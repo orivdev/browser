@@ -38,7 +38,8 @@ struct PasswordsGuide: View {
                 SettingsGroup("Set up on your Mac",
                               detail: "The picker may require Touch ID or your Mac login password.") {
                     Text("In System Settings → General → AutoFill & Passwords, enable AutoFill and select Passwords. Turn on iCloud Passwords & Keychain to use your credentials on your other Apple devices.")
-                        .foregroundStyle(theme.textSecondary)
+                        .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

@@ -2,7 +2,17 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
-## 0.30.3 — public beta
+## 0.30.4 — public beta
+
+- **A cleaner Settings window.** Rows in every section are separated by thin dividers, as in System Settings.
+- **Sync** shows its status with an icon and Sync Now on one row, the switches read "Sync this Mac" and "Allow Handoff", and the device name has an inline Save button.
+- **Privacy** groups Block YouTube ads and Skip ads that still start with ad blocking, which they need, and explains when they're unavailable.
+- **Profiles** labels the name field and keeps Save Changes disabled until you change something.
+- **Fixes:**
+  - Glass opacity is now disabled in Black, where the sidebar is always solid, instead of appearing to change it.
+  - The description of Skip ads that still start now says what it does: it presses YouTube's Skip Ad button.
+
+## 0.30.3 — public beta (2026-11-30)
 
 - **Relaunch to Update has its own row.** When an update is ready, a full-width "Relaunch to Update" row appears just above the sidebar's bottom bar, showing the new version, instead of a squeezed button inside it. In the collapsed sidebar it stays an icon.
 

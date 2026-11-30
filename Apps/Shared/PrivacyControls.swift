@@ -32,7 +32,7 @@ struct PrivacySettingsControls: View {
                 set: { session.settings.privateTabIsolation.isEnabled = $0 }
             ))
         }
-        ForEach(PrivacyLayer.allCases.filter { $0 != .cookieBanners }) { layer in
+        ForEach(PrivacyLayer.allCases.filter { $0 != .cookieBanners && (Self.showsYouTube || $0 != .youtubeAds) }) { layer in
             let unavailable = layer == .globalPrivacyControl && !BrowserPrivacy.supportsGPC
             let detail = if unavailable {
                 OrivStrings.globalPrivacyControlUnavailable
@@ -46,10 +46,12 @@ struct PrivacySettingsControls: View {
                     .disabled(unavailable)
             }
         }
-        Toggle("Skip ads that still start", isOn: Binding(
-            get: { session.settings.privacy.skipYouTubeAds },
-            set: { session.settings.privacy.skipYouTubeAds = $0 }
-        )).disabled(!session.settings.privacy.isEnabled(.youtubeAds) || session.adBlocker.mode == .off)
+        if Self.showsYouTube {
+            Toggle("Skip ads that still start", isOn: Binding(
+                get: { session.settings.privacy.skipYouTubeAds },
+                set: { session.settings.privacy.skipYouTubeAds = $0 }
+            )).disabled(!session.settings.privacy.isEnabled(.youtubeAds) || session.adBlocker.mode == .off)
+        }
         SettingRow(detail: "Reject uses known opt-out controls and hides banners when no supported opt-out succeeds.") {
             Picker("Cookie banners", selection: Binding(
                 get: { session.settings.privacy.cookieBannerMode },
@@ -58,8 +60,11 @@ struct PrivacySettingsControls: View {
                 ForEach(CookieBannerMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
             }
         }
+        #if os(iOS)
+        // On the Mac, Acknowledgments live in Settings → About.
         Button("Acknowledgments") { acknowledgements = true }
             .sheet(isPresented: $acknowledgements) { PrivacyAcknowledgements() }
+        #endif
         if !session.settings.privacy.regularExceptions.isEmpty {
             DisclosureGroup("Privacy site exceptions (\(session.settings.privacy.regularExceptions.count))") {
                 ForEach(session.settings.privacy.regularExceptions.keys.sorted(), id: \.self) { host in
@@ -76,6 +81,37 @@ struct PrivacySettingsControls: View {
         }
     }
 }
+
+extension PrivacySettingsControls {
+    /// The Mac shows the YouTube controls with ad blocking, which they depend on.
+    #if os(macOS)
+    static let showsYouTube = false
+    #else
+    static let showsYouTube = true
+    #endif
+}
+
+#if os(macOS)
+/// YouTube ad controls, shown in Settings with ad blocking because they need it on.
+struct YouTubeAdControls: View {
+    let session: BrowserSession
+    private var privacy: BrowserPrivacy { session.settings.privacy }
+
+    var body: some View {
+        let adBlockingOff = session.adBlocker.mode == .off
+        SettingRow(detail: adBlockingOff ? "Turn on ad blocking to block YouTube ads." : nil) {
+            Toggle(PrivacyLayer.youtubeAds.title, isOn: Binding(get: { privacy.isEnabled(.youtubeAds) },
+                                                                set: { privacy.setEnabled($0, .youtubeAds) }))
+                .disabled(adBlockingOff)
+        }
+        SettingRow(detail: "Presses YouTube's Skip Ad button as soon as it appears.") {
+            Toggle("Skip ads that still start", isOn: Binding(get: { privacy.skipYouTubeAds },
+                                                              set: { privacy.skipYouTubeAds = $0 }))
+                .disabled(!privacy.isEnabled(.youtubeAds) || adBlockingOff)
+        }
+    }
+}
+#endif
 
 struct PrivacyShieldControls: View {
     @Environment(\.browserTheme) private var theme
