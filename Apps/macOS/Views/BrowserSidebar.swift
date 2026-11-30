@@ -187,6 +187,7 @@ struct BrowserSidebar: View {
             if !railLayout, let profiles, profiles.canSwitchProfiles(from: controller) {
                 profileDots(profiles)
             }
+            if !railLayout, let version = AppUpdater.shared.readyVersion { updateRow(version) }
             footer
         }
         .padding(.horizontal, railLayout ? .zero : MacBrowserLayout.sidebarInset)
@@ -446,6 +447,38 @@ struct BrowserSidebar: View {
         .browserGeometryMarker("sidebarProfileDotsGeometry")
     }
 
+    /// Shown once Sparkle has downloaded an update: installs it and reopens Oriv with every tab.
+    private func updateRow(_ version: String) -> some View {
+        let increased = contrast == .increased
+        return Button { AppUpdater.shared.relaunchToUpdate() } label: {
+            HStack(spacing: OrivMacV3.SidebarLayout.tabRowInnerGap) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(OrivMacV3.Typography.detailSemibold)
+                    .frame(width: OrivMacV3.SidebarLayout.tabFaviconSize)
+                Text("Relaunch to Update").lineLimit(1)
+                Spacer(minLength: .zero)
+                Text(version)
+                    .font(OrivMacV3.Typography.shortcutHint)
+                    .tracking(OrivMacV3.Typography.labelTracking)
+                    .foregroundStyle(OrivMacV3.Ink.tertiary(mode, onSidebar: true, increasedContrast: increased))
+                    .lineLimit(1)
+            }
+            .font(OrivMacV3.Typography.sidebarNewTab)
+            .foregroundStyle(OrivMacV3.Semantic.accent(mode))
+            .padding(.horizontal, OrivMacV3.SidebarLayout.newTabLeadingPadding)
+            .frame(maxWidth: .infinity, minHeight: OrivMacV3.SidebarLayout.newTabHeight, maxHeight: OrivMacV3.SidebarLayout.newTabHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarToneButtonStyle(radius: OrivMacV3.Radius.row))
+        .focused($utilityFocus, equals: "update")
+        .modifier(SidebarFocusRing(visible: utilityFocus == "update" && controller.sidebar.showsUtilityKeyboardFocus,
+                                   radius: OrivMacV3.Radius.row))
+        .accessibilityLabel("Relaunch to update Oriv to \(version)")
+        .help("Relaunch to update Oriv to \(version). Your tabs reopen.")
+        .browserGeometryMarker("sidebarFooter-Update")
+        .padding(.bottom, MacBrowserLayout.sidebarFooterGap)
+    }
+
     private var footer: some View {
         let increased = contrast == .increased
         return VStack(spacing: .zero) {
@@ -482,17 +515,10 @@ struct BrowserSidebar: View {
             .browserGeometryMarker("sidebarFooter-\(section.rawValue)")
         }
         if !railLayout { Spacer(minLength: .zero) }
-        if let version = AppUpdater.shared.readyVersion {
+        if railLayout, let version = AppUpdater.shared.readyVersion {
             Button { AppUpdater.shared.relaunchToUpdate() } label: {
-                HStack(spacing: OrivSpacing.xs) {
-                    Image(systemName: "arrow.down.circle.fill").font(.system(size: OrivMacV3.SidebarLayout.footerIconSize))
-                    if !railLayout || peeking { Text("Update").font(OrivType.bodyEmphasized) }
-                }
-                .foregroundStyle(OrivMacV3.Semantic.accent(mode))
-                .frame(minWidth: railLayout ? MacBrowserLayout.railItemWidth : OrivMacV3.SidebarLayout.footerButtonSize,
-                       minHeight: railLayout ? MacBrowserLayout.railItemHeight : OrivMacV3.SidebarLayout.footerButtonSize)
-                .padding(.horizontal, railLayout ? .zero : OrivSpacing.small)
-                .contentShape(Rectangle())
+                footerLabel("Relaunch to Update", symbol: "arrow.down.circle.fill")
+                    .foregroundStyle(OrivMacV3.Semantic.accent(mode))
             }
             .buttonStyle(SidebarToneButtonStyle())
             .focused($utilityFocus, equals: "update")
