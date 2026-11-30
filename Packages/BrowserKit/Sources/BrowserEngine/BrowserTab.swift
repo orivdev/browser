@@ -278,6 +278,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     public var isSecure: Bool { url?.scheme == "https" && hasOnlySecureContent && !isLoading && errorMessage == nil }
     public var isInstantiated: Bool { backingWebView != nil }
+    /// The live web view, without creating one for a discarded tab.
+    var webViewIfLoaded: WKWebView? { isClosed ? nil : backingWebView }
 
     public var webView: WKWebView {
         if let backingWebView { return backingWebView }
@@ -311,6 +313,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
         backingWebView = view
         installObservations(on: view)
+        WebContentProcesses.shared.track(self)
         onWebViewCreated?(view)
         applySiteSettings()
         view.setAllMediaPlaybackSuspended(mediaSuspended || !isProfileActive, completionHandler: nil)
@@ -1049,6 +1052,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         view.uiDelegate = nil
         view.stopLoading()
         backingWebView = nil
+        WebContentProcesses.shared.tabDidChange()
         hasActiveDownloads = nil
         didStartDownload = false
     }
@@ -1202,6 +1206,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard !isClosed, backingWebView === webView else { return }
+        // A cross-site navigation can move the tab to another web content process.
+        WebContentProcesses.shared.tabDidChange()
         #if os(macOS)
         resetAudio()
         #endif
@@ -1300,6 +1306,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard !isClosed, backingWebView === webView else { return }
+        WebContentProcesses.shared.tabDidChange()
         hasRenderedContent = false
         endRefreshing()
         isLoading = false

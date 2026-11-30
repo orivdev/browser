@@ -138,6 +138,8 @@ struct PersonalBrowserApp: App {
         if let directory = VisualSnapshots.directory { Task { await VisualSnapshots.run(into: directory) }; return }
         #endif
         Task { await BrowserUpgradeCleanup.retireOldAlerts() }
+        // Labels web content processes with their sites in Oriv Pulse, only while Pulse runs.
+        PulseSiteSharing.shared.start()
         // Profiles opened later in this run follow the user's own restore setting again.
         Task { try? await Task.sleep(for: .seconds(60)); UpdateRelaunch.clear() }
     }
@@ -165,6 +167,7 @@ struct PersonalBrowserApp: App {
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
     func applicationWillTerminate(_ notification: Notification) {
+        PulseSiteSharing.shared.stop()
         if let profiles { profiles.saveAll(terminating: true); profiles.shutdown() }
         else { controller?.saveSession(terminating: true); controller?.downloads.shutdown() }
         #if ORIV_BENCH

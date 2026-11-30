@@ -8,6 +8,7 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 - **Sync** shows its status with an icon and Sync Now on one row, the switches read "Sync this Mac" and "Allow Handoff", and the device name has an inline Save button.
 - **Privacy** groups Block YouTube ads and Skip ads that still start with ad blocking, which they need, and explains when they're unavailable.
 - **Profiles** labels the name field and keeps Save Changes disabled until you change something.
+- **Oriv Pulse shows which site each Oriv process is running.** While Oriv Pulse is open on the same Mac, its "Oriv Web Content" processes are labelled with their sites, such as github.com, so you can see which tab is using CPU or memory. Private tabs are never included, and nothing leaves your Mac. See [privacy](../privacy.md#oriv-pulse-mac).
 - **Fixes:**
   - Glass opacity is now disabled in Black, where the sidebar is always solid, instead of appearing to change it.
   - The description of Skip ads that still start now says what it does: it presses YouTube's Skip Ad button.
