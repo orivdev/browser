@@ -498,12 +498,11 @@ import XCTest
             return bookmarks.maxY - address.minY
         }
         let plain = try await gap()
-        controller.profileUI.showFind = true
-        try await eventually("find bar shown") { self.marker("browserFindBarGeometry", in: window) != nil }
+        controller.browserNotice = "Saved to Downloads"
         try await Task.sleep(for: .milliseconds(400))
         // AppKit's y axis points up: the field keeps its place relative to the page content.
-        let withFindBar = try await gap()
-        XCTAssertEqual(withFindBar, plain, accuracy: 1, "The start-page field stays in its slot when a bar pushes the page down")
+        let withBanner = try await gap()
+        XCTAssertEqual(withBanner, plain, accuracy: 1, "The start-page field stays in its slot when a bar pushes the page down")
     }
 
     func testStartPageResponsiveBreakpointsWrapBookmarksAndCollapseCards() async throws {
@@ -595,6 +594,31 @@ import XCTest
                     self.marker("sitePrivacyPanelGeometry", in: $0) != nil
             }
         }
+    }
+
+    func testFindBarFloatsWithoutMovingThePage() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let controller = profiles.controller
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        tab.webView.loadHTMLString("<body style='margin:0;height:3000px'>Find fixture</body>", baseURL: URL(string: "https://fixture.example/find"))
+        try await eventually("Local page loaded") { tab.url != nil && !tab.webView.isLoading }
+        let window = makeWindow(controller, profiles: profiles, width: 1250, largestText: false)
+        defer { window.close() }
+        try await eventually("Browser controls mounted") { self.marker("browserSiteInformationGeometry", in: window) != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        let web = tab.webView
+        let pageFrame = web.convert(web.bounds, to: nil), inset = web.obscuredContentInsets.top
+        controller.findRequest += 1
+        try await eventually("find bar shown") { self.marker("browserFindBarGeometry", in: window) != nil }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(web.convert(web.bounds, to: nil), pageFrame, "Opening find never resizes or moves the page")
+        XCTAssertEqual(web.obscuredContentInsets.top, inset, accuracy: 0.5)
+        let bar = try frame("browserFindBarGeometry", in: window)
+        let toolbar = try frame("browserTopBarGeometry", in: window)
+        XCTAssertLessThanOrEqual(bar.maxY, toolbar.minY, "The bar floats below the toolbar")
+        controller.profileUI.showFind = false
+        try await eventually("find bar hidden") { self.marker("browserFindBarGeometry", in: window) == nil }
+        XCTAssertEqual(web.convert(web.bounds, to: nil), pageFrame, "Closing find never moves the page")
     }
 
     func testPrivacyShieldOpensRealPopover() async throws {
