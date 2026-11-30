@@ -2,7 +2,15 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
-## 0.30.0 — first public beta (unreleased)
+## 0.30.1 — public beta
+
+- **Pinned tabs stay put.** Pinned tiles no longer have a close button, and their menu has no Close Tab, so a stray click can't remove one. ⌘W on a pinned tab takes you back to your last tab and keeps the pin. To remove a pin, unpin it (from its menu, or by dragging it into Tabs), then close it like any tab.
+- **Find in page floats over the page.** The find bar no longer pushes the page down when it opens or closes.
+- **Fixes:**
+  - Closing find, clearing its query or switching tabs no longer leaves the last match highlighted.
+  - The toolbar takes on the colour of a site's pinned header before you scroll, including web apps such as Zoho Workplace whose header sits above a scrolling pane.
+
+## 0.30.0 — first public beta (2026-11-27)
 
 - **A new Mac design.** A floating window frame, a Liquid Glass toolbar and a refined sidebar. The address bar opens grouped glass suggestions, and there's a new "Where to?" start page.
 - **Private windows** have their own Amethyst Dusk appearance, and links opened privately from other apps get a bar for moving the page to a profile.

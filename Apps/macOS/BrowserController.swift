@@ -292,6 +292,8 @@ final class BrowserController {
     }
     func requestCloseTab(_ id: UUID) {
         guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
+        // Closing never deletes a pin; unpin it first. ⌘W leaves it for the last normal tab.
+        if tab.isPinned { session.leavePinnedTab(id); return }
         if session.requiresCloseConfirmation(id) {
             let alert = NSAlert(); alert.messageText = "Close a page with edited fields?"
             alert.informativeText = "\(tab.displayTitle) contains fields you edited. Oriv cannot determine whether the website saved them."

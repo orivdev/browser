@@ -478,7 +478,8 @@ import XCTest
         SidebarTabs.perform(.pin, tab: privateTab, controller: c)
         XCTAssertTrue(privateTab.isPinned)
         let menu = SidebarCollectionData().menu(for: privateTab).items.map(\.title)
-        for command in ["Unpin Tab", "Move Up", "Move Down", "Close Tab"] { XCTAssertTrue(menu.contains(command)) }
+        for command in ["Unpin Tab", "Move Up", "Move Down"] { XCTAssertTrue(menu.contains(command)) }
+        XCTAssertFalse(menu.contains("Close Tab"), "A pin is unpinned before it can be closed")
         SidebarTabs.perform(.pin, tab: privateTab, controller: c)
         XCTAssertFalse(privateTab.isPinned)
         second.recordFieldEdit()

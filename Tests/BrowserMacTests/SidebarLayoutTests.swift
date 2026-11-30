@@ -178,10 +178,11 @@ import XCTest
         add(attachment)
     }
 
-    func testPinnedHoverCloseMirrorsAcrossSelectedTileInRTL() async throws {
+    func testPinnedTileHasNoCloseTargetAndCloseLeavesThePin() async throws {
         for rtl in [false, true] {
             let controller = BrowserController(testing: true)
             defer { controller.shutdown() }
+            let regular = try XCTUnwrap(controller.session.selectedTab)
             let tab = controller.session.addTab(load: false)
             controller.session.togglePinned(tab.id)
             let window = makeWindow(controller, rtl: rtl, largestText: false, appearance: .light, key: false)
@@ -189,30 +190,37 @@ import XCTest
             let closeName = "sidebarClose-\(tab.id)"
             let selectionName = "sidebarSelection-\(tab.id)"
             try await eventually("selected pin pill") { self.marker(selectionName, in: window) != nil }
-            XCTAssertNil(marker(closeName, in: window))
             let content = try XCTUnwrap(window.contentView)
             let list = try XCTUnwrap(descendants(content).compactMap { $0 as? SidebarTabCollection }.first)
             let data = try XCTUnwrap(list.sidebar)
             data.setHovered(try XCTUnwrap(data.path(for: tab.id)))
-            try await eventually("pinned close target on hover") { self.marker(closeName, in: window) != nil }
-            let close = try frame(closeName, in: window)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertNil(marker(closeName, in: window), "A hovered pin shows no close button")
             let selection = try frame(selectionName, in: window)
             let icon = try frame("sidebarFavicon-\(tab.id)", in: window)
-            XCTAssertEqual(close.width, OrivMacV3.SidebarLayout.pinCloseWidth, accuracy: 1)
-            XCTAssertEqual(close.height, OrivMacV3.SidebarLayout.pinCloseHeight, accuracy: 1)
             XCTAssertEqual(selection.midX, icon.midX, accuracy: 1)
             XCTAssertEqual(selection.midY, icon.midY, accuracy: 1)
-            if rtl { XCTAssertLessThan(close.midX, icon.midX) }
-            else { XCTAssertGreaterThan(close.midX, icon.midX) }
             let path = try XCTUnwrap(data.path(for: tab.id))
-            let row = try XCTUnwrap(list.item(at: path)?.view)
+            let item = try XCTUnwrap(list.item(at: path))
+            let row = item.view
             XCTAssertEqual(row.toolTip, tab.displayTitle)
             XCTAssertTrue(row.accessibilityLabel()?.contains(tab.displayTitle) == true)
-            XCTAssertTrue(row.accessibilityLabel()?.contains("Selected") == true)
             XCTAssertEqual(row.accessibilityValue() as? String, "Pinned, 1 of 1")
-            XCTAssertFalse(list.interact(at: NSPoint(x: icon.midX, y: icon.midY)))
-            XCTAssertTrue(list.interact(at: NSPoint(x: close.midX, y: close.midY)))
-            XCTAssertFalse(controller.session.tabs.contains { $0.id == tab.id })
+            XCTAssertFalse(row.accessibilityCustomActions()?.contains { $0.name == "Close Tab" } ?? false)
+            // The tile's top-trailing corner, where the close button used to be, is now part of the tile.
+            let corner = NSPoint(x: rtl ? selection.minX + 4 : selection.maxX - 4, y: selection.maxY - 4)
+            XCTAssertFalse(list.interact(at: corner))
+            let menu = try XCTUnwrap(list.sidebar?.menu(for: tab))
+            XCTAssertFalse(menu.items.contains { $0.title == "Close Tab" })
+            XCTAssertTrue(menu.items.contains { $0.title == "Unpin Tab" })
+
+            controller.requestCloseTab(try XCTUnwrap(controller.session.selectedTabID))
+            XCTAssertTrue(controller.session.tabs.contains { $0.id == tab.id }, "⌘W never deletes a pin")
+            XCTAssertEqual(controller.session.selectedTabID, regular.id, "⌘W returns to the last normal tab")
+            controller.session.togglePinned(tab.id)
+            controller.session.selectTab(tab.id)
+            controller.requestCloseTab(try XCTUnwrap(controller.session.selectedTabID))
+            XCTAssertFalse(controller.session.tabs.contains { $0.id == tab.id }, "An unpinned tab closes as usual")
         }
     }
 
