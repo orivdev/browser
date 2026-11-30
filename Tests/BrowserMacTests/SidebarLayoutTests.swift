@@ -178,6 +178,39 @@ import XCTest
         add(attachment)
     }
 
+    func testDownloadedUpdateOffersRelaunchInTheFooterAndReopensEveryTab() async throws {
+        let controller = BrowserController(testing: true)
+        defer { controller.shutdown(); AppUpdater.shared.resetForTesting(); UpdateRelaunch.clear() }
+        let window = makeWindow(controller, rtl: false, largestText: false, appearance: .light, key: false)
+        defer { window.close() }
+        try await eventually("footer") { self.geometry("sidebarFooter-Settings", in: window) != nil }
+        XCTAssertNil(marker("sidebarFooter-Update", in: window), "No update button until one is downloaded")
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "SUEnableAutomaticChecks") as? Bool, true, "Checks without asking first, like other browsers")
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "SUAutomaticallyUpdate") as? Bool, true, "Downloads in the background and installs on quit")
+
+        var installs = 0
+        AppUpdater.shared.updateReady(version: "9.9.9") { installs += 1 }
+        try await eventually("update button") { self.marker("sidebarFooter-Update", in: window) != nil }
+        let footer = try frame("sidebarFooterGeometry", in: window)
+        let update = try frame("sidebarFooter-Update", in: window)
+        let settings = try frame("sidebarFooter-Settings", in: window)
+        let library = try LibrarySection.allCases.map { try frame("sidebarFooter-\($0.rawValue)", in: window) }
+        XCTAssertTrue(footer.contains(update))
+        XCTAssertEqual(update.height, OrivMacV3.SidebarLayout.footerButtonSize, accuracy: 1)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(library.map(\.maxX).max()), update.minX)
+        XCTAssertLessThanOrEqual(update.maxX, settings.minX)
+
+        let suite = try XCTUnwrap(UserDefaults(suiteName: "oriv.tests.update-relaunch.\(UUID())"))
+        suite.set(false, forKey: "browser.restoreTabs")
+        XCTAssertFalse(BrowserSettings(defaults: suite).restoresAllTabs)
+        AppUpdater.shared.relaunchToUpdate()
+        XCTAssertEqual(installs, 1, "Relaunch to Update installs the downloaded version")
+        XCTAssertTrue(BrowserSettings(defaults: suite).restoresAllTabs, "The relaunch reopens every tab")
+        XCTAssertFalse(UpdateRelaunch.isRecent(.standard, now: .now.addingTimeInterval(121)), "Only the relaunch itself counts")
+        UpdateRelaunch.clear()
+        XCTAssertFalse(BrowserSettings(defaults: suite).restoresAllTabs)
+    }
+
     func testPinnedTileHasNoCloseTargetAndCloseLeavesThePin() async throws {
         for rtl in [false, true] {
             let controller = BrowserController(testing: true)

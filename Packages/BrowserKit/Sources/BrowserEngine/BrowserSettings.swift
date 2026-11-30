@@ -38,6 +38,8 @@ public final class BrowserSettings {
         defaultZoom = zoom.isFinite && (0.5...3).contains(zoom) ? zoom : 1
         if let data = defaults?.data(forKey: "browser.siteRules"), let saved = try? JSONDecoder().decode([String: SiteRule].self, from: data) { rules = saved }
     }
+    /// Restore every tab at launch: the user's choice, or a relaunch to install an update.
+    public var restoresAllTabs: Bool { restoreTabs || UpdateRelaunch.isRecent(defaults == nil ? nil : .standard) }
     public func rule(for url: URL?, isPrivate: Bool) -> SiteRule {
         guard let url, let origin = SiteOrigin(url) else { return SiteRule() }
         return (isPrivate ? privateRules : rules)[origin.id] ?? SiteRule()

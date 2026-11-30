@@ -362,10 +362,16 @@ struct AppearanceSettings: View {
             }.textSelection(.enabled)
             if AppUpdater.shared.isAvailable {
                 @Bindable var updater = AppUpdater.shared
-                SettingsGroup("Updates", detail: "Oriv checks oriv.dev for a new version about once a day and asks before installing it.") {
+                SettingsGroup("Updates", detail: "Oriv checks oriv.dev for a new version about once a day. New versions download in the background and install the next time Oriv quits or relaunches. Your tabs reopen.") {
                     Toggle("Check for updates automatically", isOn: $updater.automaticallyChecks)
-                    Button("Check for Updates…") { updater.checkForUpdates() }
-                        .disabled(!updater.canCheckForUpdates)
+                    Toggle("Download and install updates automatically", isOn: $updater.automaticallyInstalls)
+                        .disabled(!updater.automaticallyChecks)
+                    if let version = updater.readyVersion {
+                        Button("Relaunch to Update to Oriv \(version)") { updater.relaunchToUpdate() }
+                    } else {
+                        Button("Check for Updates…") { updater.checkForUpdates() }
+                            .disabled(!updater.canCheckForUpdates)
+                    }
                 }
             }
             SettingsGroup("Open source") {
