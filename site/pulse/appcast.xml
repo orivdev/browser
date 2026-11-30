@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Oriv Pulse</title>
+    <link>https://oriv.dev/pulse/</link>
+    <description>Updates for Oriv Pulse.</description>
+    <language>en</language>
+    <item>
+      <title>Oriv Pulse 1.0.0</title>
+      <pubDate>Mon, 30 Nov 2026 12:56:04 GMT</pubDate>
+      <sparkle:version>1</sparkle:version>
+      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/santhoshbalaji/oriv-pulse-releases/releases/tag/v1.0.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/santhoshbalaji/oriv-pulse-releases/releases/download/v1.0.0/OrivPulse-1.0.0.dmg" length="4578653" type="application/octet-stream" sparkle:edSignature="vVxk5Ft6mP2FwWekoxucqW5EsYxbh+ZXManKQOHfpRo6ci8tEOrrkW8ayCNavp3dJa70lR8hf/RKLEkohc4iAw==" />
+    </item>
+  </channel>
+</rss>
