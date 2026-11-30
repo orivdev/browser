@@ -8,7 +8,7 @@ import XCTest
         XCTAssertEqual(WebContentProcesses.site(of: URL(string: "https://www.github.com/apple/swift?tab=readme#top")), "github.com")
         XCTAssertEqual(WebContentProcesses.site(of: URL(string: "http://Docs.Example.org:8080/a")), "docs.example.org")
         XCTAssertNil(WebContentProcesses.site(of: URL(string: "about:blank")))
-        XCTAssertNil(WebContentProcesses.site(of: URL(string: "file:///Users/me/page.html")))
+        XCTAssertNil(WebContentProcesses.site(of: URL(string: "file:///tmp/page.html")))
         XCTAssertNil(WebContentProcesses.site(of: nil))
     }
 
