@@ -3294,8 +3294,6 @@ enum OrivMacV3 {
         static let pinBottomMargin: CGFloat = 16
         static let pinIconSize: CGFloat = 18
         static let pinIconMaxSize: CGFloat = 20
-        static let pinCloseWidth: CGFloat = 20
-        static let pinCloseHeight: CGFloat = pinHeight / 2
         static let tabRowHeight: CGFloat = 34
         static let tabRowGap: CGFloat = 2
         static let tabRowPaddingHorizontal: CGFloat = 8

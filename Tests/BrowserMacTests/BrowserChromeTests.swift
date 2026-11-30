@@ -483,7 +483,8 @@ import XCTest
     func testNonFixedHeaderFallsBackToBodyAndTransparentStickyFallsThrough() async throws {
         let web = makeWebView(), chrome = PageChrome()
         let window = samplingWindow(web); defer { window.close() }
-        web.loadHTMLString("<style>body{margin:0;background:white}header{height:100px;background:#6600cc}</style><header>Header</header>", baseURL: nil)
+        // A scrolling document: its in-flow header leaves the top edge as soon as the reader scrolls.
+        web.loadHTMLString("<style>body{margin:0;height:3000px;background:white}header{height:100px;background:#6600cc}</style><header>Header</header>", baseURL: nil)
         try await wait { !web.isLoading && web.url != nil }
         chrome.observe(web)
         try await wait { chrome.sampleCount > 0 }
@@ -494,6 +495,32 @@ import XCTest
         try await wait { chrome.sampleCount > before && NSColor(chrome.color).usingColorSpace(.sRGB)!.greenComponent < 0.5 }
         XCTAssertNil(chrome.sampledTop)
         XCTAssertEqual(NSColor(chrome.color).usingColorSpace(.sRGB)!.greenComponent, 111.0/255, accuracy: 0.002)
+    }
+
+    func testAppShellHeaderIsPinnedWhileItsInnerPaneScrolls() async throws {
+        let web = makeWebView(), chrome = PageChrome()
+        let window = samplingWindow(web); defer { chrome.observe(nil); window.close() }
+        // Web mail and chat apps keep the document still and scroll an inner pane, so their
+        // in-flow header never leaves the top, like Zoho Workplace's dark header over a light body.
+        web.loadHTMLString("""
+            <style>html,body{margin:0;height:100%;overflow:hidden;background:#e0e0e0}
+            #app{height:100%;display:flex;flex-direction:column;background:#101318}
+            header{height:70px;flex:none;background:#2f3235}#pane{flex:1;overflow:auto}</style>
+            <div id="app"><header>Mail</header><div id="pane"><div style="height:3000px">Inbox</div></div></div>
+            """, baseURL: nil)
+        try await wait { !web.isLoading && web.url != nil }
+        chrome.observe(web)
+        try await wait { chrome.sampledTop != nil }
+        XCTAssertEqual(chrome.sampledTop?.red ?? -1, 47.0 / 255, accuracy: 0.002)
+        XCTAssertTrue(chrome.isDark)
+        _ = try await web.evaluateJavaScript("document.getElementById('pane').scrollTop = 600")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(chrome.sampledTop?.red ?? -1, 47.0 / 255, accuracy: 0.002, "Scrolling the inner pane keeps the header pinned")
+
+        // A full-height pane that scrolls itself is not a header: its content moves under the toolbar.
+        _ = try await web.evaluateJavaScript("document.querySelector('header').remove(); document.getElementById('pane').style.background = '#ffffff'; document.getElementById('pane').firstElementChild.style.background = '#6600cc'")
+        try await wait { chrome.sampledTop == nil }
+        XCTAssertFalse(chrome.isDark, "Scrolling content inside a pane never becomes the toolbar colour")
     }
 
     func testTranslucentHeaderClampsButDimmingOverlayComposites() async throws {

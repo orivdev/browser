@@ -892,17 +892,6 @@ struct SidebarTabArtwork: View {
             }
         }
         .browserGeometryMarker("sidebarSelection-\(id)", when: active && previewIcons == nil)
-        .overlay(alignment: .topTrailing) {
-            if tile && hovered {
-                Image(systemName: "xmark").font(OrivIcon.close)
-                    .foregroundStyle(selectedInk ?? secondaryInk)
-                    .padding(.trailing, OrivSpacing.xxs)
-                    .frame(width: OrivMacV3.SidebarLayout.pinCloseWidth, height: OrivMacV3.SidebarLayout.pinCloseHeight, alignment: .trailing)
-                    .modifier(SidebarToneSurface(tone: hoveredAccessory == .close ? .hover : nil,
-                                                 radius: OrivMacV3.Radius.accessory, drawsRim: false))
-                    .browserGeometryMarker("sidebarClose-\(id)", when: previewIcons == nil)
-            }
-        }
         .overlay {
             if tile && !active && hovered && contrast == .increased {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)

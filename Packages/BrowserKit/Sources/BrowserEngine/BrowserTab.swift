@@ -48,6 +48,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public private(set) var isPinned: Bool
     public private(set) var pageZoom: Double = 1
     public private(set) var findResult: Bool?
+    /// The last query WebKit matched. WebKit marks a match by selecting it in the page.
+    @ObservationIgnored private var findMatchText: String?
     public private(set) var mediaSuspended = false
     /// Mac sidebar metadata, updated by media events without a row polling loop.
     public private(set) var isPlayingAudio = false
@@ -617,11 +619,31 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         return true
     }
     public func find(_ text: String, backwards: Bool = false, caseSensitive: Bool = false) {
-        guard !text.isEmpty else { findResult = nil; return }
+        guard !text.isEmpty else { clearFind(); return }
         let options = WKFindConfiguration(); options.backwards = backwards; options.caseSensitive = caseSensitive; options.wraps = true
-        backingWebView?.find(text, configuration: options) { [weak self] result in self?.findResult = result.matchFound }
+        backingWebView?.find(text, configuration: options) { [weak self] result in
+            guard let self else { return }
+            findResult = result.matchFound
+            // WebKit shows a match by selecting it, and a miss keeps the previous selection.
+            if result.matchFound { findMatchText = text } else { clearFindSelection() }
+        }
     }
-    public func clearFind() { findResult = nil }
+    /// Ends a search: forgets the result and removes the selection that marked the last match.
+    public func clearFind() {
+        findResult = nil
+        clearFindSelection()
+    }
+    private func clearFindSelection() {
+        guard let text = findMatchText else { return }
+        findMatchText = nil
+        // Remove the selection only while it is still the match, never one the user made since.
+        // An isolated world shares the DOM selection without exposing anything to page scripts.
+        backingWebView?.callAsyncJavaScript("""
+            const fold = value => value.toLowerCase().replace(/\\s+/g, ' ').trim();
+            const selection = getSelection();
+            if (selection && fold(selection.toString()) === fold(text)) selection.removeAllRanges();
+            """, arguments: ["text": text], in: nil, in: .defaultClient) { _ in }
+    }
     public func toggleMediaSuspension() { mediaSuspended.toggle(); backingWebView?.setAllMediaPlaybackSuspended(mediaSuspended || !isProfileActive, completionHandler: nil) }
     #if os(macOS)
     private static let tabAudioScriptPrefix = "// Oriv tab audio\n"
@@ -1168,7 +1190,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         documentRevision += 1
         dismissError()
         hasLoaded = true
-        findResult = nil
+        findResult = nil; findMatchText = nil
         refresh(from: webView)
     }
     #if DEBUG

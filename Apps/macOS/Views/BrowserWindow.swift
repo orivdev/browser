@@ -78,7 +78,6 @@ struct BrowserWindow: View {
             || profiles?.continuity.notice != nil
             || controller.browserNotice != nil
             || session.persistenceNotice != nil
-            || ui.showFind
     }
     private var compact: Bool { controller.sidebar.rail }
     private var pageRail: Bool { controller.sidebar.reservesRail }
@@ -162,6 +161,8 @@ struct BrowserWindow: View {
                 instant.disablesAnimations = true
                 withTransaction(instant) { addressFocused = false; endAddressEditing() }
                 syncAddress()
+                // The find bar belongs to the page it searched; leave no match selected there.
+                if let previous = old.value { session.tabs.first { $0.id == previous }?.clearFind() }
                 ui.showFind = false; ui.showSiteInfo = false; ui.showProtection = false
             }
             .onChange(of: controller.scoped(tab?.url)) { old, new in
@@ -653,6 +654,15 @@ struct BrowserWindow: View {
                     .frame(height: MacBrowserLayout.headerHeight)
                     .allowsHitTesting(false)
                     .browserGeometryMarker("browserSolidScrollEdgeGeometry")
+            } else if pageChrome.sampledTop != nil && !hasPageTopBars {
+                // A header pinned to the top edge (fixed, sticky, or an app shell's) continues
+                // under the toolbar whether or not the page has scrolled. Otherwise WebKit
+                // shows the page canvas there, which can differ from the header entirely.
+                Rectangle()
+                    .fill(OrivMacV3.Toolbar.scrollEdge(v3Mode, tint: isPrivateWindow ? nil : pageChrome.color, solid: true))
+                    .frame(height: MacBrowserLayout.headerHeight)
+                    .allowsHitTesting(false)
+                    .browserGeometryMarker("browserPinnedEdgeGeometry")
             } else if pageChrome.hasScrolled && !hasPageTopBars {
                 Rectangle()
                     .fill(OrivMacV3.Toolbar.scrollEdge(v3Mode, tint: isPrivateWindow ? nil : pageChrome.color, solid: false))
@@ -1120,17 +1130,9 @@ struct BrowserWindow: View {
                         OrivBanner(notice, tone: .warning, symbol: "externaldrive.badge.exclamationmark",
                                    dismiss: session.canPersist ? { session.dismissNotice() } : nil)
                     }
-                    if ui.showFind {
-                        VStack(spacing: .zero) {
-                            findBar
-                            Divider()
-                        }
-                        .transition(.opacity)
-                    }
                 }
                 .padding(.top, hasPageTopBars ? topInset : .zero)
                 .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: showsExternalPrivateBar)
-                .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: ui.showFind)
                 if let tab {
                     ZStack(alignment: .top) {
                         tabContent(tab)
@@ -1145,6 +1147,17 @@ struct BrowserWindow: View {
                                 .padding(.top, hasPageTopBars ? 0 : topInset)
                         }
                     }
+                    // The find bar floats over the page, so opening and closing it never
+                    // resizes the web view or moves the page under the reader.
+                    .overlay(alignment: .topTrailing) {
+                        if ui.showFind {
+                            findBar
+                                .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
+                                .padding(.horizontal, OrivSpacing.medium)
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+                        }
+                    }
+                    .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: ui.showFind)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1174,9 +1187,12 @@ struct BrowserWindow: View {
             }.disabled(ui.findText.isEmpty)
             ToolbarButton(label: "Close find bar", symbol: "xmark", action: closeFindBar)
         }
-        .padding(.horizontal, OrivSpacing.medium)
+        .padding(.leading, OrivSpacing.small)
+        .padding(.trailing, OrivSpacing.xs)
         .padding(.vertical, OrivSpacing.xs)
-        .background(theme.surface)
+        .frame(maxWidth: 460)
+        .modifier(BrowserGlass(radius: OrivRadius.control + OrivSpacing.xs))
+        .orivV3Shadow(OrivMacV3.Popover.elevation(v3Mode))
         .browserGeometryMarker("browserFindBarGeometry")
     }
 

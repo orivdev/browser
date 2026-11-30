@@ -950,7 +950,7 @@ private struct SidebarSection {
             add(tab.mediaSuspended ? "Resume Media Playback" : "Pause and Block Media Playback", .media)
         }
         menu.addItem(.separator())
-        add("Close Tab", .close)
+        if !tab.isPinned { add("Close Tab", .close) }
         for (label, right) in [("Close Other Tabs", false), ("Close Tabs to the Right", true)] {
             menu.addItem(SidebarMenuItem(label) { [weak self] in self?.configuration?.confirmClose(tab.id, right) })
         }
@@ -1974,12 +1974,8 @@ private final class SidebarCollectionItem: NSCollectionViewItem {
         guard !iconOnly, let tab else { return nil }
         let rtl = collectionView?.userInterfaceLayoutDirection == .rightToLeft
         let trailing = rtl ? point.x - view.bounds.minX : view.bounds.maxX - point.x
-        if isPinTile {
-            let fromTop = view.bounds.maxY - point.y
-            return includesClose && (0..<OrivMacV3.SidebarLayout.pinCloseWidth).contains(trailing) &&
-                (0..<OrivMacV3.SidebarLayout.pinCloseHeight).contains(fromTop)
-                ? .close : nil
-        }
+        // Pins have no close target: a stray click never deletes one. Unpin it to close it.
+        if isPinTile { return nil }
         let hasAudio = tab.mediaSuspended || tab.isAudioMuted || tab.isPlayingAudio
         guard includesClose || hasAudio else { return nil }
         let slot = OrivMacV3.SidebarLayout.accessoryHitTarget
@@ -2065,7 +2061,7 @@ private final class SidebarAccessibleRow: SidebarReflowView {
     override func accessibilityPerformPress() -> Bool { item?.open?(); return item?.tab != nil }
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard let item, let tab = item.tab else { return nil }
-        var actions = [NSAccessibilityCustomAction(name: "Close Tab") { [weak item] in item?.command?(.close); return item != nil }]
+        var actions = tab.isPinned ? [] : [NSAccessibilityCustomAction(name: "Close Tab") { [weak item] in item?.command?(.close); return item != nil }]
         actions.append(NSAccessibilityCustomAction(name: tab.isPinned ? "Unpin Tab" : "Pin Tab") { [weak item] in
             item?.command?(.pin); return item != nil
         })

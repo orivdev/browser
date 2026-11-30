@@ -364,6 +364,22 @@ public final class BrowserSession {
         scheduleSave()
     }
 
+    /// Leaves a pinned tab without closing it. A selected pin hands over to the most recently
+    /// used unpinned tab in its privacy group, or to a new tab, and WebKit may then release its page.
+    public func leavePinnedTab(_ id: UUID) {
+        guard let pin = tabs.first(where: { $0.id == id }), pin.isPinned else { return }
+        if selectedTabID == id {
+            let previous = tabs.filter { !$0.isPinned && $0.isPrivate == pin.isPrivate }.max { $0.lastSelectedTime < $1.lastSelectedTime }
+            if let previous { selectTab(previous.id) } else { addTab(isPrivate: pin.isPrivate) }
+        }
+        // The page view detaches after the next layout; only an idle page without forms or media is released.
+        Task { @MainActor [weak self, weak pin] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, let pin, selectedTabID != pin.id, tabs.contains(where: { $0 === pin }) else { return }
+            pin.discardBackgroundWebView { _ in }
+        }
+    }
+
     public func selectRelativeTab(_ offset: Int) {
         let ordered = orderedTabs
         guard let current = ordered.firstIndex(where: { $0.id == selectedTabID }) else { return }

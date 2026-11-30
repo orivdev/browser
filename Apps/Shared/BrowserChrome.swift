@@ -408,6 +408,11 @@ private typealias PlatformColor = UIColor
         #else
         let diagnosticSetup = "", diagnosticHit = "", diagnosticResult = ""
         #endif
+        #if os(macOS)
+        let pinsAppShell = "true"
+        #else
+        let pinsAppShell = "false"
+        #endif
         return """
         const rgba = value => {
             if (!value || !CSS.supports('color', value)) return null;
@@ -429,18 +434,32 @@ private typealias PlatformColor = UIColor
         const top = vv?.offsetTop || 0;
         const y = Math.min(top + 1, innerHeight - 1);
         \(diagnosticSetup)
+        // App shells (web mail, chat) keep the document still and scroll inner panes,
+        // so their in-flow header never leaves the top edge, just like a fixed one.
+        const clips = el => el && /^(hidden|clip)$/.test(getComputedStyle(el).overflowY);
+        const scroller = document.scrollingElement || document.documentElement;
+        const still = \(pinsAppShell) && scrollY <= 0 && (scroller.scrollHeight <= scroller.clientHeight + 1 ||
+            clips(document.documentElement) || clips(document.body));
+        const insideScroller = el => {
+            for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+                if (/^(auto|scroll|overlay)$/.test(getComputedStyle(a).overflowY) && a.scrollHeight > a.clientHeight + 1) return true;
+            }
+            return false;
+        };
         const votes = [];
         for (const fraction of [.05, .25, .5, .75, .95]) {
-            let found = null;
+            // Paint that scrolls inside a pane is what the reader sees at this point;
+            // layers beneath it (the pane's own background) never count as a header.
+            let found = null, moving = false;
             for (const hit of document.elementsFromPoint(left + width * fraction, y)) {
-                let paint = null;
+                let paint = null, painter = null;
                 for (let el = hit; el && el !== document.documentElement; el = el.parentElement) {
                     const s = getComputedStyle(el), r = el.getBoundingClientRect();
                     if (s.visibility !== 'visible' || Number(s.opacity) < .01 || Number(s.zIndex) < 0) continue;
                     const wide = r.width >= width * .9 && r.left <= left + width * .1 && r.right >= left + width * .9;
                     if (wide && r.height > 10 && !paint) {
                         paint = rgba(s.backgroundColor);
-                        if (paint) paint[3] *= Number(s.opacity);
+                        if (paint) { paint[3] *= Number(s.opacity); painter = el; }
                     }
                     if ((s.position === 'fixed' || s.position === 'sticky') && wide &&
                         r.top <= top + 2 && r.bottom > y && r.height <= (vv?.height || innerHeight) * 1.05) {
@@ -450,6 +469,11 @@ private typealias PlatformColor = UIColor
                         }
                         // A transparent constrained container may cover another
                         // constrained layer; continue the hit stack when unpainted.
+                        break;
+                    }
+                    if (still && !moving && painter === el && el !== document.body && r.top <= top + 2) {
+                        if (insideScroller(el)) { moving = true; continue; }
+                        found = {element:el, color:paint, dimming:false};
                         break;
                     }
                 }
