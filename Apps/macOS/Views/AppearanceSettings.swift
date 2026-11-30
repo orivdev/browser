@@ -9,7 +9,7 @@ enum MacSettingsLayout {
     static let groupGap = OrivSpacing.larger
     static let groupHorizontalInset = OrivSpacing.large
     static let groupVerticalInset = OrivSpacing.medium
-    static let rowGap = OrivSpacing.xs
+    static let rowGap = OrivSpacing.small
     static let headingGap = OrivSpacing.small
 }
 
@@ -20,13 +20,13 @@ enum SettingsPane: String, CaseIterable, Hashable {
     // oriv:raw-metric Preferred Settings viewport heights, including the native toolbar.
     var windowHeight: CGFloat {
         switch self {
-        case .general: 520
+        case .general: 560
         case .profiles: 500
-        case .continuity: 720
-        case .appearance: 745
-        case .privacy: 830
+        case .continuity: 600
+        case .appearance: 770
+        case .privacy: 900
         case .passwords: 540
-        case .about: AppIdentity.isDevelopment ? 500 : 430
+        case .about: AppIdentity.isDevelopment ? 540 : 560
         }
     }
 
@@ -245,6 +245,7 @@ struct AppearanceSettings: View {
                 }
                 SettingRow(detail: reduceTransparency || contrast == .increased
                            ? "macOS uses a solid sidebar with your accessibility settings."
+                           : appearance == .t3Code ? "Black always uses a solid sidebar. Glass opacity applies in System, Light and Dark."
                            : "Controls the sidebar in browser windows.") {
                     LabeledContent("Glass opacity") {
                         Picker("Glass opacity", selection: $sidebarGlassOpacity) {
@@ -252,6 +253,7 @@ struct AppearanceSettings: View {
                                 Text(choice.rawValue).tag(choice)
                             }
                         }.labelsHidden().pickerStyle(.segmented)
+                            .disabled(appearance == .t3Code || reduceTransparency || contrast == .increased)
                     }
                 }
             }
@@ -302,6 +304,7 @@ struct AppearanceSettings: View {
                         }.labelsHidden().pickerStyle(.segmented)
                     }
                 }
+                YouTubeAdControls(session: controller.session)
                 if adBlocker.mode == .strict {
                     if adBlocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection) }
                     if let error = adBlocker.cnamePreparationError { Text(error).foregroundStyle(theme.danger) }
@@ -465,7 +468,15 @@ struct SettingsGroup<Content: View>: View {
                         .lineLimit(2)
                 }
             }
-            VStack(alignment: .leading, spacing: MacSettingsLayout.rowGap, content: content)
+            // Rows are separated by hairlines, as in System Settings, so a long group scans row by row.
+            Group(subviews: content()) { rows in
+                VStack(alignment: .leading, spacing: MacSettingsLayout.rowGap) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 { SettingsRowDivider() }
+                        row
+                    }
+                }
+            }
             if let detail {
                 Text(detail).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -483,6 +494,20 @@ struct SettingsGroup<Content: View>: View {
 
 extension View {
     func settingsGroupSurface() -> some View { modifier(SettingsGroupSurface()) }
+}
+
+/// The hairline between two rows of a Settings group; stronger with Increase Contrast.
+struct SettingsRowDivider: View {
+    @Environment(\.browserTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.chromeContrastOverride) private var captureContrast
+
+    var body: some View {
+        let increased = (captureContrast ?? systemContrast) == .increased
+        Rectangle().fill(theme.separator)
+            .frame(height: increased ? OrivOutline.enhanced : OrivOutline.hairline)
+            .accessibilityHidden(true)
+    }
 }
 
 private struct SettingsGroupSurface: ViewModifier {
