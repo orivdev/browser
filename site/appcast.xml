@@ -6,6 +6,15 @@
     <description>Updates for Oriv for Mac.</description>
     <language>en</language>
     <item>
+      <title>Oriv 0.30.1</title>
+      <pubDate>Mon, 30 Nov 2026 08:23:40 GMT</pubDate>
+      <sparkle:version>52</sparkle:version>
+      <sparkle:shortVersionString>0.30.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/santhoshbalaji/Oriv/releases/tag/v0.30.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/santhoshbalaji/Oriv/releases/download/v0.30.1/Oriv-0.30.1-macOS.dmg" length="13377335" type="application/octet-stream" sparkle:edSignature="ZeINObujUPRSPJia2BP+CJRbQLD8hndmNX8e+e0EQO+Js2/VWzUxhUYV3uAH95bhidn7v8CkVceBr+J4Hz/EDQ==" />
+    </item>
+    <item>
       <title>Oriv 0.30.0</title>
       <pubDate>Fri, 27 Nov 2026 13:37:19 GMT</pubDate>
       <sparkle:version>51</sparkle:version>
