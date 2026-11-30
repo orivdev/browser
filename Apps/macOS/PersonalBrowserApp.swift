@@ -138,6 +138,8 @@ struct PersonalBrowserApp: App {
         if let directory = VisualSnapshots.directory { Task { await VisualSnapshots.run(into: directory) }; return }
         #endif
         Task { await BrowserUpgradeCleanup.retireOldAlerts() }
+        // Profiles opened later in this run follow the user's own restore setting again.
+        Task { try? await Task.sleep(for: .seconds(60)); UpdateRelaunch.clear() }
     }
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         profiles?.continuity.remoteNotificationRegistration(succeeded: true)

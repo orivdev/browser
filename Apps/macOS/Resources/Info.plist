@@ -47,6 +47,10 @@
 	<string>$(ORIV_CONTINUITY_CONTAINER)</string>
 	<key>OrivPushEnvironment</key>
 	<string>$(ORIV_PUSH_ENVIRONMENT)</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUEnableSystemProfiling</key>

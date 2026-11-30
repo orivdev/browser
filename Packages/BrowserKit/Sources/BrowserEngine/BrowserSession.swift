@@ -142,7 +142,7 @@ public final class BrowserSession {
                     legacyBookmarksImported = snapshot.legacyBookmarksImported == true
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
                     bookmarks = snapshot.bookmarks
-                    tabs = (settings.restoreTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
+                    tabs = (settings.restoresAllTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
                     selectedTabID = snapshot.selectedTabID
                     if !tabs.contains(where: { $0.id == selectedTabID }) { selectedTabID = tabs.first?.id }
                 }

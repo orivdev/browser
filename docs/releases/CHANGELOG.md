@@ -2,7 +2,13 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
-## 0.30.1 — public beta
+## 0.30.2 — public beta
+
+- **Updates install themselves, like other browsers.** Oriv checks oriv.dev about once a day, downloads a new version in the background and installs it the next time you quit. You can turn either part off in Settings → About → Updates.
+- **Relaunch to Update.** When an update is ready, an Update button appears at the bottom of the sidebar (and in the Oriv menu). It relaunches Oriv on the new version and reopens all your tabs, even if Oriv is set not to restore tabs at launch.
+- Oriv 0.30.0 asks once, at its second launch, whether to check for updates automatically. Choose to check, and it offers this update; from 0.30.2 on, updates arrive on their own.
+
+## 0.30.1 — public beta (2026-11-30)
 
 - **Pinned tabs stay put.** Pinned tiles no longer have a close button, and their menu has no Close Tab, so a stray click can't remove one. ⌘W on a pinned tab takes you back to your last tab and keeps the pin. To remove a pin, unpin it (from its menu, or by dragging it into Tabs), then close it like any tab.
 - **Find in page floats over the page.** The find bar no longer pushes the page down when it opens or closes.

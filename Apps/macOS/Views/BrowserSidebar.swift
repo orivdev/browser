@@ -482,6 +482,25 @@ struct BrowserSidebar: View {
             .browserGeometryMarker("sidebarFooter-\(section.rawValue)")
         }
         if !railLayout { Spacer(minLength: .zero) }
+        if let version = AppUpdater.shared.readyVersion {
+            Button { AppUpdater.shared.relaunchToUpdate() } label: {
+                HStack(spacing: OrivSpacing.xs) {
+                    Image(systemName: "arrow.down.circle.fill").font(.system(size: OrivMacV3.SidebarLayout.footerIconSize))
+                    if !railLayout || peeking { Text("Update").font(OrivType.bodyEmphasized) }
+                }
+                .foregroundStyle(OrivMacV3.Semantic.accent(mode))
+                .frame(minWidth: railLayout ? MacBrowserLayout.railItemWidth : OrivMacV3.SidebarLayout.footerButtonSize,
+                       minHeight: railLayout ? MacBrowserLayout.railItemHeight : OrivMacV3.SidebarLayout.footerButtonSize)
+                .padding(.horizontal, railLayout ? .zero : OrivSpacing.small)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarToneButtonStyle())
+            .focused($utilityFocus, equals: "update")
+            .modifier(SidebarFocusRing(visible: utilityFocus == "update" && controller.sidebar.showsUtilityKeyboardFocus))
+            .accessibilityLabel("Relaunch to update Oriv to \(version)")
+            .help("Relaunch to update Oriv to \(version). Your tabs reopen.")
+            .browserGeometryMarker("sidebarFooter-Update")
+        }
         SettingsLink { footerLabel("Settings", symbol: "gearshape") }
             .buttonStyle(SidebarToneButtonStyle())
             .focused($utilityFocus, equals: "settings")
