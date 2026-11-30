@@ -15,10 +15,14 @@ struct ContinuitySettingsView: View {
     @ViewBuilder private var pane: some View {
         #if os(macOS)
         SettingsForm {
-            SettingsGroup("Status") { status }
-            SettingsGroup("Sync", scope: "All profiles on this Mac", detail: syncDetail) { syncSwitch }
-            SettingsGroup("This device", scope: continuity.state.enabled ? "Synced" : nil) { deviceNameControls }
-            SettingsGroup("Handoff", scope: "This Mac") { handoffSwitch }
+            SettingsGroup(OrivStrings.sync, scope: "All profiles on this Mac", detail: syncDetail) {
+                macStatus
+                syncSwitch
+            }
+            SettingsGroup("This device", scope: continuity.state.enabled ? "Synced" : nil) {
+                macDeviceName
+                handoffSwitch
+            }
             SettingsGroup("Stays on this device") { localData }
         }
         #else
@@ -39,12 +43,66 @@ struct ContinuitySettingsView: View {
         #endif
     }
 
+    #if os(macOS)
+    /// One row: what sync is doing, with Sync Now when it can run.
+    @ViewBuilder private var macStatus: some View {
+        let ready = continuity.isConfigured
+        HStack(alignment: .firstTextBaseline, spacing: OrivSpacing.small) {
+            Image(systemName: !ready ? "exclamationmark.icloud" : continuity.state.enabled ? "checkmark.icloud" : "icloud.slash")
+                .foregroundStyle(theme.textSecondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                Text(continuity.status).accessibilityIdentifier("continuityStatus")
+                if let date = continuity.state.lastSync {
+                    Text("Last synced \(date.formatted(date: .abbreviated, time: .shortened))")
+                        .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                }
+            }
+            Spacer(minLength: OrivSpacing.small)
+            if ready {
+                Button { Task { await continuity.syncNow() } } label: {
+                    HStack { Text(OrivStrings.syncNow); if continuity.isSyncing { ProgressView().controlSize(.small) } }
+                }
+                .orivButton(.secondary)
+                .disabled(!continuity.state.enabled || continuity.isSyncing)
+                .help("Sync runs while Oriv is active and resumes when you return.")
+            }
+        }
+    }
+
+    /// The name other devices see, saved with Return or Save.
+    private var macDeviceName: some View {
+        LabeledContent("Device name") {
+            HStack(spacing: OrivSpacing.small) {
+                TextField("Device name", text: $deviceName, prompt: Text("Name")).labelsHidden()
+                    // oriv:raw-metric Fits a typical Mac name without stretching across the group.
+                    .frame(width: 220)
+                    .accessibilityIdentifier("continuityDeviceName")
+                    .accessibilityLabel("Device name").onSubmit { saveDeviceName() }
+                Button("Save") { saveDeviceName() }
+                    .orivButton(.secondary)
+                    .disabled(!deviceNameChanged)
+                    .accessibilityLabel("Save Device Name")
+            }
+        }
+    }
+    #endif
+
+    private var deviceNameChanged: Bool {
+        deviceName != continuity.state.deviceName && !deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && deviceName.count <= 80
+    }
+
+    private func saveDeviceName() {
+        guard deviceNameChanged else { return }
+        continuity.setDeviceName(deviceName)
+    }
+
     private let syncDetail = "Uses your private iCloud database. Turning sync off pauses this device and retains existing copies. History deletions sync when your devices reconnect."
 
     private var syncSwitch: some View {
         SettingRow(detail: "Keep bookmarks, history, profiles, regular tabs and browser preferences available on your Mac and iPhone.") {
             // Wrap actor-isolated setters to avoid Xcode 26's method-reference reabstraction crash.
-            Toggle(OrivStrings.sync, isOn: Binding(get: { continuity.state.enabled }, set: { continuity.setEnabled($0) })).tint(theme.accent)
+            Toggle(Self.syncToggleTitle, isOn: Binding(get: { continuity.state.enabled }, set: { continuity.setEnabled($0) })).tint(theme.accent)
                 .disabled(!continuity.isConfigured || !continuity.canSave)
                 .accessibilityIdentifier("continuityEnabled")
         }
@@ -68,21 +126,37 @@ struct ContinuitySettingsView: View {
                 .accessibilityIdentifier("continuityDeviceName")
                 .accessibilityLabel("Device name").onSubmit { continuity.setDeviceName(deviceName) }
         }
-        Button("Save Device Name") { continuity.setDeviceName(deviceName) }
-            .disabled(deviceName == continuity.state.deviceName || deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || deviceName.count > 80)
+        Button("Save Device Name") { saveDeviceName() }
+            .disabled(!deviceNameChanged)
     }
 
     private var handoffSwitch: some View {
         SettingRow(detail: "Continue your current regular page on a nearby device signed in to the same Apple Account. Opens a new tab in the matching profile.") {
-            Toggle("Handoff", isOn: Binding(get: { continuity.isConfigured && continuity.state.handoffEnabled }, set: { continuity.setHandoff($0) })).tint(theme.accent)
+            Toggle(Self.handoffToggleTitle, isOn: Binding(get: { continuity.isConfigured && continuity.state.handoffEnabled }, set: { continuity.setHandoff($0) })).tint(theme.accent)
                 .disabled(!continuity.isConfigured || !continuity.canSave)
         }
     }
 
+    #if os(macOS)
+    private static let syncToggleTitle = "Sync this Mac"
+    private static let handoffToggleTitle = "Allow Handoff"
+    #else
+    private static let syncToggleTitle = OrivStrings.sync
+    private static let handoffToggleTitle = "Handoff"
+    #endif
+
     @ViewBuilder private var localData: some View {
+        #if os(macOS)
+        SettingRow(detail: "Passwords and passkeys are managed by Apple Passwords and iCloud Keychain, separately from Oriv sync.") {
+            Text("Website logins and cookies, private tabs, form drafts, downloads, device permissions and profile selection. Archiving a profile is local to this device.")
+                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        #else
         Text("Website logins and cookies, private tabs, form drafts, downloads, device permissions and profile selection. Archiving a profile is local to this device.")
         Text("Passwords and passkeys are managed by Apple Passwords and iCloud Keychain, separately from Oriv sync.")
             .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+        #endif
     }
 }
 

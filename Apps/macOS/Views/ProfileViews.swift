@@ -126,6 +126,11 @@ struct ProfilesView: View {
     @State private var archiveID: UUID?
     @State private var deleting: BrowserProfile?
     private var selected: BrowserProfile? { (profiles.available + profiles.archived).first { $0.id == selectedID } }
+    /// A new profile, or an edit that differs from the saved profile.
+    private var editorChanged: Bool {
+        guard !creating, let selected else { return true }
+        return name.trimmingCharacters(in: .whitespacesAndNewlines) != selected.name || color != selected.color || symbol != selected.symbol
+    }
     var body: some View {
         HStack(spacing: OrivSpacing.medium) {
             if inSettings {
@@ -178,7 +183,12 @@ struct ProfilesView: View {
     @ViewBuilder private var editorSections: some View {
         editorGroup(creating ? "New profile" : selected?.name ?? "Choose a profile",
                     detail: "Profiles keep website logins, tabs, history, settings, and bookmarks separate. Anyone using this Mac account can switch profiles. Apple Passwords and saved files use the same macOS account.") {
-            TextField("Profile name", text: $name).accessibilityIdentifier("profileNameField")
+            LabeledContent("Name") {
+                TextField("Profile name", text: $name).labelsHidden()
+                    // oriv:raw-metric Matches the width of the Symbol and Color menus' column.
+                    .frame(maxWidth: 200)
+                    .accessibilityIdentifier("profileNameField")
+            }
             Picker("Symbol", selection: $symbol) {
                 ForEach(ProfileSymbol.allCases, id: \.self) { Label($0.title, systemImage: $0.rawValue).tag($0) }
             }
@@ -188,7 +198,7 @@ struct ProfilesView: View {
             SettingRow(detail: profiles.notice) {
                 Button(creating ? "Create Profile" : "Save Changes", action: saveProfile)
                     .orivButton(.primary)
-                    .disabled(!profiles.canModify || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!profiles.canModify || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !editorChanged)
             }
             if let message {
                 Text(message).font(OrivType.caption).foregroundStyle(theme.danger)
