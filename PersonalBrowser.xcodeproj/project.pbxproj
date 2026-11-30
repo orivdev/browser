@@ -130,6 +130,7 @@
 		AC8BF2F30504BEB3A55BDC44 /* Eventually.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33574558F88C2351D8CE0A3A /* Eventually.swift */; };
 		AE071FB1F9C886A322C9BD45 /* SettingsToolbarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54EC913433B46977A52ACF48 /* SettingsToolbarTests.swift */; };
 		AF13F7A746597DAD204E0211 /* PrivacyIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC7A7BD6C8E078FD4DE7F5E5 /* PrivacyIntegrationTests.swift */; };
+		AF8E7BFC1E2FF8A0CEE8AE79 /* PulseSiteSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F246F3A1E04BDBFD961766B6 /* PulseSiteSharing.swift */; };
 		B0CBB8E5E5703E031A1B2AF1 /* OrivSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2353AAC9F2B90338EA9B9F58 /* OrivSheet.swift */; };
 		B44264910455A64371EA1A57 /* BackgroundUIMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E7B7577E600003F62813F89 /* BackgroundUIMode.swift */; };
 		B67C9174151DD01C0ACAEF6D /* MobileTabActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15D28834443837551BCE2149 /* MobileTabActions.swift */; };
@@ -348,6 +349,7 @@
 		F0936AE44C7CC73129D40196 /* ToolbarButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarButton.swift; sourceTree = "<group>"; };
 		F1E6C074563F501BA5AF99E0 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		F23399B326AF6FF974F7EC1D /* AddressCompletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressCompletionTests.swift; sourceTree = "<group>"; };
+		F246F3A1E04BDBFD961766B6 /* PulseSiteSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PulseSiteSharing.swift; sourceTree = "<group>"; };
 		F7386740AFC4831A24704F36 /* PersonalBrowserApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalBrowserApp.swift; sourceTree = "<group>"; };
 		F81E2E2FD52F9E555DBE1321 /* OrivStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrivStrings.swift; sourceTree = "<group>"; };
 		F9AFB6EF14814F1D2688BFB9 /* SpeedometerBenchmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedometerBenchmark.swift; sourceTree = "<group>"; };
@@ -538,6 +540,7 @@
 				042D301C9B932584788A342C /* MacWebUIDelegate.swift */,
 				EF258C0980E21F36427D8E49 /* PersonalBrowser.entitlements */,
 				F7386740AFC4831A24704F36 /* PersonalBrowserApp.swift */,
+				F246F3A1E04BDBFD961766B6 /* PulseSiteSharing.swift */,
 				F9AFB6EF14814F1D2688BFB9 /* SpeedometerBenchmark.swift */,
 				EF7ED141C3ADBFB83171F90D /* VisualSnapshots.swift */,
 				720CAF7F9D74C6854F0A3925 /* Resources */,
@@ -1014,6 +1017,7 @@
 				A52633980C7BC020EDCCB861 /* ProfileSidebarSwitch.swift in Sources */,
 				19638443E9547E8A6855725C /* ProfileSwipe.swift in Sources */,
 				EFC31DFE15E209B55B9D86E7 /* ProfileViews.swift in Sources */,
+				AF8E7BFC1E2FF8A0CEE8AE79 /* PulseSiteSharing.swift in Sources */,
 				98664A1F39BE3B4615E94B7A /* ReaderTextView.swift in Sources */,
 				2CC6A253DEB88891885832B9 /* SectionHeader.swift in Sources */,
 				F4664E23C0364DB15431149E /* SettingRow.swift in Sources */,

@@ -57,6 +57,15 @@ Committed `.orivrules` resources contain an attribution/licence header and base6
 
 Balanced uses EasyPrivacy and EasyList plus light generic class/ID cosmetics. Strict adds broader site/generic cosmetics, the original first-party analytics supplement, and the AdGuard list of disguised (CNAME-cloaked) trackers. The CNAME rules match requests to known tracker hosts even when WebKit treats them as first-party, and leave direct navigation available. The per-site ad-blocking exception also disables the CNAME rules. Strict prepares these rules in the background and uses about 139 MiB of extra compiled storage per device. Oriv removes that cache on the next launch when no saved profile uses Strict. Oriv refreshes the MIT-licensed host list with app updates using `CNAME_PIN` and `CNAME_SHA256` in the converter. Cookie-banner controls operate independently of the ad blocker.
 
+## Oriv Pulse (Mac)
+
+macOS names every website process "Oriv Web Content", so a performance monitor can't say which site is using CPU or memory. While [Oriv Pulse](https://github.com/santhoshbalaji/oriv-pulse-releases) is running on the same Mac, Oriv keeps one small file in its own sandbox container, `Library/Caches/Oriv Pulse/web-processes.json`. It lists each web content process ID and the host names of the regular tabs it shows, for example `github.com`. Pulse shows those names beside the process and keeps them in memory only.
+
+- Private tabs are never listed. Neither are paths, queries, page titles or history.
+- The file is written at most once a second, only while Pulse runs. It's deleted when Pulse quits, when Oriv quits, and at the next launch if Oriv stopped unexpectedly.
+- macOS lets apps from the same developer read the file without asking. Other apps need your permission (or Full Disk Access), as for any app's container. Nothing is sent over the network.
+- Each tab's process comes from WebKit's `_webProcessIdentifier`. If a WebKit update removes it, Oriv lists nothing and browsing is unaffected.
+
 ## Forget This Site
 
 Use Browser Actions or a Library history row on Mac, or the page menu on iPhone. The confirmation names the registrable domain using the bundled Mozilla Public Suffix List. Oriv removes WebKit website data and cookies, history, history-derived suggestions and frequent tiles, and site icon and tab snapshot caches in the current profile. Open tabs keep their identity and restart with a fresh browsing context. Bookmarks are preserved. The command is unavailable in private page menus.
