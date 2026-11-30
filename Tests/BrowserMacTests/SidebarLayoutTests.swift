@@ -191,14 +191,16 @@ import XCTest
         var installs = 0
         AppUpdater.shared.updateReady(version: "9.9.9") { installs += 1 }
         try await eventually("update button") { self.marker("sidebarFooter-Update", in: window) != nil }
+        // A full-width row between New Tab and the footer, so its label is never squeezed.
         let footer = try frame("sidebarFooterGeometry", in: window)
         let update = try frame("sidebarFooter-Update", in: window)
-        let settings = try frame("sidebarFooter-Settings", in: window)
-        let library = try LibrarySection.allCases.map { try frame("sidebarFooter-\($0.rawValue)", in: window) }
-        XCTAssertTrue(footer.contains(update))
-        XCTAssertEqual(update.height, OrivMacV3.SidebarLayout.footerButtonSize, accuracy: 1)
-        XCTAssertLessThanOrEqual(try XCTUnwrap(library.map(\.maxX).max()), update.minX)
-        XCTAssertLessThanOrEqual(update.maxX, settings.minX)
+        let newTab = try frame("sidebarNewTabGeometry", in: window)
+        XCTAssertEqual(footer.height, OrivMacV3.SidebarLayout.footerHeight, accuracy: 1, "The footer keeps its size")
+        XCTAssertEqual(update.height, OrivMacV3.SidebarLayout.newTabHeight, accuracy: 1)
+        XCTAssertEqual(update.minX, footer.minX, accuracy: 1)
+        XCTAssertEqual(update.width, footer.width, accuracy: 1)
+        XCTAssertEqual(update.minY - footer.maxY, MacBrowserLayout.sidebarFooterGap, accuracy: 1)
+        XCTAssertGreaterThan(newTab.minY, update.maxY)
 
         let suite = try XCTUnwrap(UserDefaults(suiteName: "oriv.tests.update-relaunch.\(UUID())"))
         suite.set(false, forKey: "browser.restoreTabs")

@@ -2,7 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
-## 0.30.2 — public beta
+## 0.30.3 — public beta
+
+- **Relaunch to Update has its own row.** When an update is ready, a full-width "Relaunch to Update" row appears just above the sidebar's bottom bar, showing the new version, instead of a squeezed button inside it. In the collapsed sidebar it stays an icon.
+
+## 0.30.2 — public beta (2026-11-30)
 
 - **Updates install themselves, like other browsers.** Oriv checks oriv.dev about once a day, downloads a new version in the background and installs it the next time you quit. You can turn either part off in Settings → About → Updates.
 - **Relaunch to Update.** When an update is ready, an Update button appears at the bottom of the sidebar (and in the Oriv menu). It relaunches Oriv on the new version and reopens all your tabs, even if Oriv is set not to restore tabs at launch.
