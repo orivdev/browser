@@ -77,8 +77,8 @@ struct ExternalPrivateBar: View {
                 Image(systemName: "chevron.up.chevron.down").font(OrivType.caption).foregroundStyle(theme.secondaryText).accessibilityHidden(true)
             }
             .padding(.horizontal, OrivSpacing.medium).frame(minHeight: targetSize)
-            .background(theme.field, in: .rect(cornerRadius: OrivRadius.small))
-            .contentShape(.rect(cornerRadius: OrivRadius.small))
+            .background(theme.field, in: .rect(cornerRadius: OrivRadius.control))
+            .contentShape(.rect(cornerRadius: OrivRadius.control))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)

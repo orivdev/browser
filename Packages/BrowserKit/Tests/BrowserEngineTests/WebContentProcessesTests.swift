@@ -32,6 +32,14 @@ import XCTest
         XCTAssertEqual(processes.first?["sites"] as? [String], ["apple.com", "swift.org"])
     }
 
+    /// Byte-for-byte the golden file in orivdev/kit (spec/web-processes-v1.json), which Oriv Pulse
+    /// also tests against. Installed versions of both apps depend on it; don't change it here alone.
+    func testMatchesTheSharedGoldenFile() {
+        let golden = #"{"processes":[{"pid":7,"sites":["apple.com","swift.org"]},{"pid":42,"sites":["github.com"]}],"version":1}"#
+        let data = WebContentProcesses.encode([42: ["github.com"], 7: ["apple.com", "swift.org"]])
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), golden)
+    }
+
     /// The process identifier comes from WebKit SPI; this fails loudly if a WebKit update removes it.
     func testWebKitStillReportsTheContentProcess() async throws {
         let view = WKWebView(frame: .zero, configuration: {

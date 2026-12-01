@@ -1,6 +1,15 @@
 {
-  "originHash" : "1ff7fc4915a61078ef055b0682d1a84b05900e25b4ea6748439b3d6a3819d4db",
+  "originHash" : "6ef402911b18891d8e524aedd98015298a96dab27a169f3c68266c03288d154c",
   "pins" : [
+    {
+      "identity" : "kit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/orivdev/kit",
+      "state" : {
+        "revision" : "afb8e5a8dbce34b1b3d63b269146fd64312cb767",
+        "version" : "0.1.0"
+      }
+    },
     {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",

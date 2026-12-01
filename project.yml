@@ -18,6 +18,9 @@ configs:
 packages:
   BrowserKit:
     path: Packages/BrowserKit
+  OrivKit:
+    url: https://github.com/orivdev/kit
+    exactVersion: 0.1.0
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
@@ -94,6 +97,8 @@ targets:
       product: BrowserEngine
     - package: Sparkle
       product: Sparkle
+    - package: OrivKit
+      product: OrivDesign
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.mac
@@ -174,6 +179,8 @@ targets:
       product: BrowserCore
     - package: BrowserKit
       product: BrowserEngine
+    - package: OrivKit
+      product: OrivDesign
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.santhoshbalaji.oriv.ios.dev
