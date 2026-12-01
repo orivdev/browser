@@ -20,7 +20,7 @@ packages:
     path: Packages/BrowserKit
   OrivKit:
     url: https://github.com/orivdev/kit
-    exactVersion: 0.1.0
+    exactVersion: 0.2.0
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1

@@ -2248,7 +2248,7 @@
 			repositoryURL = "https://github.com/orivdev/kit";
 			requirement = {
 				kind = exactVersion;
-				version = 0.1.0;
+				version = 0.2.0;
 			};
 		};
 		CA0B70F1006774398F5C4517 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
