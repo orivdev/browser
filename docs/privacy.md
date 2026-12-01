@@ -59,7 +59,7 @@ Balanced uses EasyPrivacy and EasyList plus light generic class/ID cosmetics. St
 
 ## Oriv Pulse (Mac)
 
-macOS names every website process "Oriv Web Content", so a performance monitor can't say which site is using CPU or memory. While [Oriv Pulse](https://github.com/santhoshbalaji/oriv-pulse-releases) is running on the same Mac, Oriv keeps one small file in its own sandbox container, `Library/Caches/Oriv Pulse/web-processes.json`. It lists each web content process ID and the host names of the regular tabs it shows, for example `github.com`. Pulse shows those names beside the process and keeps them in memory only.
+macOS names every website process "Oriv Web Content", so a performance monitor can't say which site is using CPU or memory. While [Oriv Pulse](https://github.com/santhoshbalaji/oriv-pulse) is running on the same Mac, Oriv keeps one small file in its own sandbox container, `Library/Caches/Oriv Pulse/web-processes.json`. It lists each web content process ID and the host names of the regular tabs it shows, for example `github.com`. Pulse shows those names beside the process and keeps them in memory only.
 
 - Private tabs are never listed. Neither are paths, queries, page titles or history.
 - The file is written at most once a second, only while Pulse runs. It's deleted when Pulse quits, when Oriv quits, and at the next launch if Oriv stopped unexpectedly.
