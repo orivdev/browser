@@ -2,7 +2,7 @@
 """Maintain oriv.dev's Sparkle appcast, and read release notes from the changelog.
 
 Add or replace a release (newest first):
-  update-appcast.py --appcast site/appcast.xml --version 0.30.0 --build 51 \
+  update-appcast.py --appcast ../oriv.dev/site/appcast.xml --version 0.30.0 --build 51 \
       --url <dmg url> --notes <release page url> --signature 'sparkle:edSignature="…" length="…"'
 Print one version's changelog section, for GitHub release notes:
   update-appcast.py --changelog docs/releases/CHANGELOG.md --version 0.30.0
