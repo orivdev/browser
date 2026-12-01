@@ -1,65 +1,9 @@
 import BrowserCore
 import BrowserEngine
 import SwiftUI
-
-enum OrivSpacing {
-    static let xxs: CGFloat = 2
-    static let xs: CGFloat = 4
-    static let small: CGFloat = 8
-    static let medium: CGFloat = 12
-    static let large: CGFloat = 16
-    static let larger: CGFloat = 20
-    static let xl: CGFloat = 24
-    static let xxl: CGFloat = 32
-}
-
-enum OrivRadius {
-    static let badge: CGFloat = 6
-    static let control: CGFloat = 8
-    static let tile: CGFloat = 10
-    static let panel: CGFloat = 12
-    static let card: CGFloat = 14
-    static let thumbnail: CGFloat = 18
-    static let capsule = Capsule()
-
-    @available(*, deprecated, renamed: "badge")
-    static var compact: CGFloat { badge }
-    @available(*, deprecated, renamed: "control")
-    static var small: CGFloat { control }
-    @available(*, deprecated, renamed: "tile")
-    static var medium: CGFloat { tile }
-    @available(*, deprecated, renamed: "panel")
-    static var popover: CGFloat { panel }
-    @available(*, deprecated, renamed: "card")
-    static var large: CGFloat { card }
-}
-
-enum OrivType {
-    #if os(macOS)
-    static let body: Font = .system(size: 13)
-    static let detail: Font = .system(size: 12)
-    static let caption: Font = .system(size: 11)
-    static let title: Font = .system(size: 15, weight: .semibold)
-    static let windowTitle: Font = .system(size: 17, weight: .semibold)
-    static let headline: Font = .system(size: 13, weight: .semibold)
-    static let bodyEmphasized: Font = .system(size: 13, weight: .medium)
-    static let sectionLabel: Font = .system(size: 11, weight: .semibold)
-    static let badge: Font = .system(size: 10, weight: .medium)
-    #else
-    static let body: Font = .body
-    static let detail: Font = .footnote
-    static let caption: Font = .caption
-    static let title: Font = .headline
-    static let windowTitle: Font = .title3.weight(.semibold)
-    static let headline: Font = .subheadline.weight(.semibold)
-    static let bodyEmphasized: Font = .body.weight(.medium)
-    static let sectionLabel: Font = .footnote.weight(.semibold)
-    static let badge: Font = .caption2.weight(.medium)
-    #endif
-
-    @available(*, deprecated, renamed: "windowTitle")
-    static var profile: Font { windowTitle }
-}
+// Shared Oriv tokens (OrivSpacing, OrivRadius, OrivType, OrivOutline) come from OrivKit; re-exported
+// so every file in the app and its tests sees them without importing the kit.
+@_exported import OrivDesign
 
 enum OrivLayout {
     static let tileMinimumHeight: CGFloat = 84
@@ -113,13 +57,6 @@ enum OrivMotion {
     static let reduced = Animation.easeInOut(duration: 0.18)
 
     static func navigation(reduceMotion: Bool) -> Animation { reduceMotion ? reduced : navigate }
-}
-
-enum OrivOutline {
-    static let hairline: CGFloat = 0.5
-    static let enhanced: CGFloat = 1.5
-    static let focus: CGFloat = 2
-    static let focusInset: CGFloat = 4
 }
 
 enum OrivIcon {
@@ -761,8 +698,8 @@ struct AppearancePreview: View {
                     RoundedRectangle(cornerRadius: 2).fill(theme.secondaryText.opacity(0.4)).frame(height: 3)
                     Spacer()
                 }.padding(OrivSpacing.small).frame(maxWidth: .infinity)
-            }.frame(height: 78).background(theme.page).clipShape(.rect(cornerRadius: OrivRadius.small))
-                .overlay { RoundedRectangle(cornerRadius: OrivRadius.small).strokeBorder(theme.separator, lineWidth: 1) }
+            }.frame(height: 78).background(theme.page).clipShape(.rect(cornerRadius: OrivRadius.control))
+                .overlay { RoundedRectangle(cornerRadius: OrivRadius.control).strokeBorder(theme.separator, lineWidth: 1) }
         }
     }
 }

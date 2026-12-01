@@ -154,6 +154,7 @@
 		D2D4AE334DE0B1ED75BA157D /* OrivButtonStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 964480D72B2F65884062A245 /* OrivButtonStyles.swift */; };
 		D3B2FC2A4CC349CA60CEA729 /* BrowserCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7461202644629BDE4F81AB96 /* BrowserCommands.swift */; };
 		D3F8FD8F11F278F0CE7B252B /* BrowserEngineeringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11518C9B56976D35E872267C /* BrowserEngineeringTests.swift */; };
+		D42D927E27704B0C116DE7E4 /* OrivDesign in Frameworks */ = {isa = PBXBuildFile; productRef = B331A79ABE11733154396BAD /* OrivDesign */; };
 		D48EBFE0C3B5EA6C9D42C6EE /* SidebarPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAFA8D2D76B5827E97C95E69 /* SidebarPresentation.swift */; };
 		D65F271BB7765222453667AD /* ToolbarButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0936AE44C7CC73129D40196 /* ToolbarButton.swift */; };
 		D76CA968B185EA1A6093CE1D /* MacPageActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02C1057E5FBE7D99E6998E48 /* MacPageActions.swift */; };
@@ -161,6 +162,7 @@
 		D8B4D71C85CB067597514035 /* MobileLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72A2C451E364D87CAA2586F /* MobileLibraryView.swift */; };
 		D8BC7652E2AAA6C2D4A35693 /* AdBlockingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2F6AD096CF2CFE90715D25 /* AdBlockingTests.swift */; };
 		D9A1E69E7EA26FE9C6210D7D /* Tile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90AC34E3A5C46619F07AFC10 /* Tile.swift */; };
+		DB298AE5B26A55068129F3D4 /* OrivDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 45124949B49532DA7AFBF9F4 /* OrivDesign */; };
 		DEFE4F8479AF2F7E872BA811 /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 566CCED9ED81C9E8A3EE2952 /* AppIdentity.swift */; };
 		DFC081CA922E404C719F1067 /* BrowserSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B45444A4BA34A62AA3C0A13 /* BrowserSidebar.swift */; };
 		E0566E58EDE29577811A402F /* BrowserPrivacyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 673B6801BF4BE3AB498BA10F /* BrowserPrivacyViews.swift */; };
@@ -386,6 +388,7 @@
 			files = (
 				65AD36DEF9669FF6AB650D55 /* BrowserCore in Frameworks */,
 				CA4E8327CE02B5D93145DBCB /* BrowserEngine in Frameworks */,
+				D42D927E27704B0C116DE7E4 /* OrivDesign in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -396,6 +399,7 @@
 				4228C13C24BEE49A3EF808F3 /* BrowserCore in Frameworks */,
 				A00EDF1C5C477043ACD72BFA /* BrowserEngine in Frameworks */,
 				3BB9E853F8D5782A6023C057 /* Sparkle in Frameworks */,
+				DB298AE5B26A55068129F3D4 /* OrivDesign in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -784,6 +788,7 @@
 			packageProductDependencies = (
 				5B8411B41460F9EB78D76787 /* BrowserCore */,
 				62E067C5B77E52927D304659 /* BrowserEngine */,
+				B331A79ABE11733154396BAD /* OrivDesign */,
 			);
 			productName = OrivMobile;
 			productReference = D26E00300785A8EE276D2E83 /* OrivMobile.app */;
@@ -824,6 +829,7 @@
 				8ECAA03ADB28A327CB2F74E9 /* BrowserCore */,
 				C375408A17C9A5901B2F1AC9 /* BrowserEngine */,
 				1223BD0F0931A63E1B41A134 /* Sparkle */,
+				45124949B49532DA7AFBF9F4 /* OrivDesign */,
 			);
 			productName = PersonalBrowser;
 			productReference = 65AAB65D9489FD4B74BEE7F6 /* PersonalBrowser.app */;
@@ -911,6 +917,7 @@
 			mainGroup = 575959E734178F5066229876;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				3F8029D453B3C4DA66CF35B4 /* XCRemoteSwiftPackageReference "kit" */,
 				CA0B70F1006774398F5C4517 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				460A2877C88FC4D7DA80F1EF /* XCLocalSwiftPackageReference "Packages/BrowserKit" */,
 			);
@@ -2236,6 +2243,14 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		3F8029D453B3C4DA66CF35B4 /* XCRemoteSwiftPackageReference "kit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/orivdev/kit";
+			requirement = {
+				kind = exactVersion;
+				version = 0.1.0;
+			};
+		};
 		CA0B70F1006774398F5C4517 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/sparkle-project/Sparkle";
@@ -2251,6 +2266,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = CA0B70F1006774398F5C4517 /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
+		};
+		45124949B49532DA7AFBF9F4 /* OrivDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3F8029D453B3C4DA66CF35B4 /* XCRemoteSwiftPackageReference "kit" */;
+			productName = OrivDesign;
 		};
 		5B8411B41460F9EB78D76787 /* BrowserCore */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -2275,6 +2295,11 @@
 		AE0E855503C1832D2A811C06 /* BrowserCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BrowserCore;
+		};
+		B331A79ABE11733154396BAD /* OrivDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3F8029D453B3C4DA66CF35B4 /* XCRemoteSwiftPackageReference "kit" */;
+			productName = OrivDesign;
 		};
 		BF149061F243B645A72D169D /* BrowserEngine */ = {
 			isa = XCSwiftPackageProductDependency;

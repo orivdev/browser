@@ -828,7 +828,7 @@ import WebKit
                                 .background(appearance.theme.canvas)
                             HStack(spacing: 0) {
                                 Color.clear.frame(width: width)
-                                Text("City design journal").font(OrivType.profile)
+                                Text("City design journal").font(OrivType.windowTitle)
                                     .padding(24)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                                     .foregroundStyle(appearance.theme.text)
