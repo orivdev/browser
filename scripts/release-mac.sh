@@ -3,6 +3,9 @@
 #
 # usage: ORIV_DEVELOPMENT_TEAM=<team> scripts/release-mac.sh [--publish]
 #
+# The feed lives in the website repo, orivdev/oriv.dev. ORIV_SITE_DIR is its checkout
+# (default: ../oriv.dev, next to this repo).
+#
 # Needs, on the release Mac:
 #   - a "Developer ID Application" certificate for ORIV_DEVELOPMENT_TEAM in the login keychain;
 #   - a notarytool keychain profile, ORIV_NOTARY_PROFILE (default "oriv-notary"), made once with
@@ -10,8 +13,8 @@
 #   - Sparkle's EdDSA private key in the login keychain (created once with Sparkle's generate_keys).
 #
 # Without --publish it stops after verifying a signed, notarized, stapled DMG and writing the
-# appcast item into site/appcast.xml. --publish also creates the GitHub prerelease and uploads
-# the DMG. The appcast change still goes through a normal commit and PR to reach oriv.dev.
+# appcast item into the website repo's site/appcast.xml. --publish also creates the GitHub
+# prerelease and uploads the DMG. The appcast change goes through a PR in orivdev/oriv.dev.
 # The team ID is read from the environment and never printed or written to the repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -109,19 +112,22 @@ shasum -a 256 "$dmg" | sed "s#  .*#  $(basename "$dmg")#" > "$dmg.sha256"
 
 log "Sign the update for Sparkle"
 signature=$("$derived/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update" "$dmg")
-python3 -I scripts/update-appcast.py --appcast site/appcast.xml --version "$version" --build "$build" \
-  --url "https://github.com/santhoshbalaji/Oriv/releases/download/$tag/$(basename "$dmg")" \
-  --notes "https://github.com/santhoshbalaji/Oriv/releases/tag/$tag" --signature "$signature"
+site_dir="${ORIV_SITE_DIR:-../oriv.dev}"
+appcast="$site_dir/site/appcast.xml"
+[[ -f "$appcast" ]] || { echo "No feed at $appcast. Clone orivdev/oriv.dev there or set ORIV_SITE_DIR." >&2; exit 1; }
+python3 -I scripts/update-appcast.py --appcast "$appcast" --version "$version" --build "$build" \
+  --url "https://github.com/orivdev/browser/releases/download/$tag/$(basename "$dmg")" \
+  --notes "https://github.com/orivdev/browser/releases/tag/$tag" --signature "$signature"
 
 echo
 echo "Ready: $dmg"
-echo "       site/appcast.xml now lists $version ($build)."
+echo "       $appcast now lists $version ($build)."
 if [[ "$publish" == 1 ]]; then
   log "Publish GitHub prerelease $tag"
   notes=$(python3 -I scripts/update-appcast.py --changelog docs/releases/CHANGELOG.md --version "$version")
   git tag "$tag" && git push origin "$tag"
   gh release create "$tag" "$dmg" "$dmg.sha256" --prerelease --title "Oriv $version (public beta)" --notes "$notes"
-  echo "Next: commit site/appcast.xml, set the oriv.dev download dialog to data-state=\"ready\", and merge."
+  echo "Next: in orivdev/oriv.dev, commit site/appcast.xml, set the download dialog to data-state=\"ready\", and merge."
 else
   echo "Next: rerun with --publish, or create the $tag release by hand and upload the DMG."
 fi
