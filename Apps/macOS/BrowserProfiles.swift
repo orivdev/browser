@@ -48,6 +48,44 @@ import Observation
         Array(controllers.values) + Array(privateWindows.values) + (externalPrivate.map { [$0] } ?? [])
     }
 
+    #if os(macOS) && ORIV_BENCH
+    struct BenchWindowSnapshot {
+        let id: String
+        let profile: String
+        let selectedTabID: UUID?
+    }
+
+    var benchWindows: [BenchWindowSnapshot] {
+        var result: [BenchWindowSnapshot] = [
+            BenchWindowSnapshot(id: "browser", profile: active.name, selectedTabID: controller.session.selectedTabID)
+        ]
+        for id in privateWindows.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+            if let context = privateWindows[id] {
+                result.append(BenchWindowSnapshot(id: "private-\(id.uuidString)", profile: "private", selectedTabID: context.session.selectedTabID))
+            }
+        }
+        if let externalPrivate {
+            result.append(BenchWindowSnapshot(id: "external-private", profile: "external-private", selectedTabID: externalPrivate.session.selectedTabID))
+        }
+        return result
+    }
+
+    var benchControllers: [BrowserController] {
+        var result: [BrowserController] = [controller]
+        let otherProfiles = controllers
+            .filter { $0.value !== controller }
+            .sorted { $0.key.uuidString < $1.key.uuidString }
+            .map(\.value)
+        result.append(contentsOf: otherProfiles)
+        let privates = privateWindows
+            .sorted { $0.key.uuidString < $1.key.uuidString }
+            .map(\.value)
+        result.append(contentsOf: privates)
+        if let externalPrivate { result.append(externalPrivate) }
+        return result
+    }
+    #endif
+
     init(rootDirectory: URL? = nil, testing: Bool? = nil) {
         let isTesting = testing ?? (ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || ProcessInfo.processInfo.environment["BROWSER_TESTING"] == "1")
         self.testing = isTesting
@@ -286,6 +324,9 @@ import Observation
         target.prepareForProfileSwitch()
         controller = target
         target.session.setProfileActive(true)
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 
     private func scheduleSelectionSave() {
@@ -378,11 +419,17 @@ import Observation
         context.appearance = controller.appearance
         context.session.inheritPrivatePreferences(from: controller.session)
         privateWindows[id] = context
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
         return id
     }
 
     func endPrivateWindow(_ id: UUID) {
         privateWindows.removeValue(forKey: id)?.shutdown()
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 
     func handleIncomingURL(_ url: URL, sourceName: String? = nil) {
@@ -417,6 +464,9 @@ import Observation
     }
     func endExternalPrivate() {
         externalPrivate?.shutdown(); externalPrivate = nil
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 }
 

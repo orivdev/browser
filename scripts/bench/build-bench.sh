@@ -6,6 +6,7 @@ mkdir -p build/bench
 xcodebuild -project PersonalBrowser.xcodeproj -scheme PersonalBrowser \
   -configuration Release -destination 'platform=macOS' -derivedDataPath build/bench/derived \
   ORIV_APP_NAME=Oriv-Bench PRODUCT_BUNDLE_IDENTIFIER=local.personalbrowser.bench \
+  ENABLE_HARDENED_RUNTIME=NO \
   'OTHER_SWIFT_FLAGS=$(inherited) -D ORIV_BENCH' build \
   > build/bench/build.log 2>&1 || { tail -80 build/bench/build.log >&2; exit 1; }
 [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist") == local.personalbrowser.bench ]]

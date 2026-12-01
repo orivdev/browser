@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Iframes fixture</title>
+<script src="probe.js"></script>
+<style>body{margin:16px;font:14px -apple-system,system-ui}iframe{width:300px;height:160px;border:1px solid #ccc;margin:4px}</style>
+<body><h1>20 same-origin frames</h1><div id="f"></div>
+<script>
+// Each frame gets every all-frames user script a browser injects, so this measures
+// per-frame overhead. Frames are static.
+const f = document.getElementById("f");
+for (let i = 0; i < 20; i++) { const fr = document.createElement("iframe"); fr.src = "article.html?frame=" + i; f.appendChild(fr); }
+</script>

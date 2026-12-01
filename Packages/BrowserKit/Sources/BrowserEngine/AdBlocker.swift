@@ -375,7 +375,12 @@ public final class AdBlocker {
         cookieBannersEnabled && (privacy?.cookieBannerMode != .reject || !CookieConsent.isAvailable)
     }
 
-    public var requiresRulePreparation: Bool { mode != .off || usesCookieHideRules }
+    public var requiresRulePreparation: Bool {
+        #if os(macOS) && ORIV_BENCH
+        if BenchmarkOptions.disabled.contains("content-blocker") { return false }
+        #endif
+        return mode != .off || usesCookieHideRules
+    }
 
     public func apply(to controller: WKUserContentController, url: URL?, isPrivate: Bool) async throws {
         if requiresRulePreparation { try await prepare() }
@@ -428,7 +433,12 @@ public final class AdBlocker {
         let host = installation.host
         let isPrivate = installation.isPrivate
         var youtubeSource: String?
-        if let host, YouTubeProtection.hosts.contains(host), mode != .off, !isException(host: host, isPrivate: isPrivate),
+        #if os(macOS) && ORIV_BENCH
+        let allowYouTube = !BenchmarkOptions.disabled.contains("youtube")
+        #else
+        let allowYouTube = true
+        #endif
+        if allowYouTube, let host, YouTubeProtection.hosts.contains(host), mode != .off, !isException(host: host, isPrivate: isPrivate),
            let privacy, privacy.isEnabled(.youtubeAds, forHost: host, isPrivate: isPrivate) {
             let disabled = YouTubeProtection.hosts.filter { host in
                 let frameURL = URL(string: "https://" + host)
@@ -447,6 +457,9 @@ public final class AdBlocker {
     }
 
     private func updateRules(on controller: WKUserContentController, installation: Installation, hideCookies: Bool) {
+        #if os(macOS) && ORIV_BENCH
+        guard !BenchmarkOptions.disabled.contains("content-blocker") else { return }
+        #endif
         let blockAds = mode != .off && !isException(host: installation.host, isPrivate: installation.isPrivate)
         var desired: [String: WKContentRuleList] = [:]
         for (key, list) in lists {

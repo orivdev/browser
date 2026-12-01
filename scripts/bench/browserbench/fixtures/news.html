@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>News fixture</title>
+<script src="probe.js"></script>
+<style>
+body{margin:0;font:14px/1.4 -apple-system,system-ui,sans-serif}
+header{position:sticky;top:0;background:#fff;border-bottom:1px solid #ddd;padding:12px 24px;z-index:2}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;padding:16px 24px}
+.card{border:1px solid #e3e3e3;border-radius:6px;padding:10px;position:relative}
+.card .tag{font-size:11px;text-transform:uppercase;color:#a00}
+.card .thumb{height:90px;border-radius:4px;margin-bottom:8px}
+.card .meta span{margin-right:6px;color:#777}
+.ad-slot,.banner-ad,.sponsored,.promo-box{min-height:90px;background:#f4f4f4}
+</style>
+<body><header><b>Fixture News</b> <nav id="nav"></nav></header><main class="grid" id="g"></main>
+<script>
+// DOM-heavy page, similar in shape to a news front page: about 600 cards and
+// 9,000 elements with many class names, including common ad class names, so
+// cosmetic filtering and style matching have real work. No timers after load.
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const w = "market city world sport science tech culture health travel climate election economy".split(" ");
+const t = n => Array.from({length: n}, () => w[Math.floor(rnd() * w.length)]).join(" ");
+document.getElementById("nav").innerHTML = w.map(x => `<a href="#${x}" class="nav-item nav-${x}">${x}</a>`).join(" ");
+let html = "";
+for (let i = 0; i < 600; i++) {
+  const extra = i % 25 === 0 ? ["ad-slot", "banner-ad", "sponsored", "promo-box"][i / 25 % 4] : "story";
+  html += `<div class="card ${extra} c-${i % 17} section-${w[i % w.length]}" data-id="${i}">
+    <div class="thumb" style="background:hsl(${i*29%360} 50% 75%)"></div>
+    <div class="tag">${w[i % w.length]}</div><h3 class="headline">${t(7)}</h3>
+    <p class="summary">${t(24)}</p>
+    <div class="meta"><span class="author">${t(2)}</span><span class="time">${i % 59} min</span><span class="comments">${i * 7 % 300}</span></div>
+    <ul class="related">${Array.from({length: 3}, () => `<li><a href="#">${t(5)}</a></li>`).join("")}</ul></div>`;
+}
+document.getElementById("g").innerHTML = html;
+</script>

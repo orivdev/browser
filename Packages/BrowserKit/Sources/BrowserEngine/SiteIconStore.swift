@@ -284,6 +284,9 @@ struct SiteIconMissCache {
         return icons[key]
     }
     public func load(_ url: URL, isPrivate: Bool) async {
+        #if os(macOS) && ORIV_BENCH
+        guard !BenchmarkOptions.disabled.contains("site-icons") else { return }
+        #endif
         guard let key = Self.key(url, isPrivate: isPrivate) else { return }
         if !isPrivate, let site = BrowserSite(url: url), forgettingSites.contains(site) { return }
         if icons[key] != nil { touch(key); return }
@@ -399,6 +402,9 @@ struct SiteIconMissCache {
     }
 
     private func fetch(in page: DiscoveryPage) async -> SiteIcon? {
+        #if os(macOS) && ORIV_BENCH
+        guard !BenchmarkOptions.disabled.contains("site-icons") else { return nil }
+        #endif
         guard let metadata = await readIconCandidates(in: page), let userAgent = metadata.first,
               !userAgent.isEmpty, currentView(for: page) != nil else { return nil }
         var candidates = metadata.dropFirst().compactMap(URL.init(string:))

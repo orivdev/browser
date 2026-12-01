@@ -1,6 +1,7 @@
-#if ORIV_BENCH
+#if os(macOS) && ORIV_BENCH
 import AppKit
 import BrowserEngine
+import Darwin
 import SwiftUI
 import WebKit
 
@@ -106,7 +107,7 @@ import WebKit
         receivedResult.continuation.finish()
     }
 
-    private static func write(_ prefix: String, _ value: [String: Any]) {
+    fileprivate static func write(_ prefix: String, _ value: [String: Any]) {
         guard let json = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { return }
         FileHandle.standardOutput.write(Data("\(prefix) ".utf8) + json + Data("\n".utf8))
     }
@@ -139,5 +140,111 @@ import WebKit
             observer.observe(target, { childList: true, characterData: true, subtree: true });
         })();
         """
+}
+
+@MainActor enum BenchmarkTabMap {
+    private static weak var profiles: BrowserProfiles?
+    // No periodic timer: it would add wake-ups to Oriv only. The map is written on
+    // every change, and on SIGUSR1, which the harness sends at each measurement mark.
+    private static var snapshotSignal: (any DispatchSourceSignal)?
+    private static var started = false
+    private static var pendingEmit = false
+    private static let timebase: mach_timebase_info_data_t = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return info
+    }()
+
+    private static var terminateSignal: (any DispatchSourceSignal)?
+
+    static func start(profiles: BrowserProfiles) {
+        // The harness quits Oriv with SIGTERM (an Apple Event quit can stall on the
+        // edited-fields prompt). Terminate through AppKit so cookies, caches and
+        // the session are written, as other browsers do on a normal quit.
+        if terminateSignal == nil {
+            signal(SIGTERM, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+            source.setEventHandler { MainActor.assumeIsolated { NSApplication.shared.terminate(nil) } }
+            source.resume()
+            terminateSignal = source
+        }
+        guard BenchmarkOptions.tabMapEnabled, !started else { return }
+        started = true
+        self.profiles = profiles
+        BenchmarkOptions.onTabMapChange = { scheduleEmit() }
+        signal(SIGUSR1, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { emitNow() } }
+        source.resume()
+        snapshotSignal = source
+        emitNow()
+    }
+
+    static func stop() {
+        snapshotSignal?.cancel()
+        snapshotSignal = nil
+        started = false
+        BenchmarkOptions.onTabMapChange = nil
+        if pendingEmit { emitNow() }
+        profiles = nil
+    }
+
+    private static func scheduleEmit() {
+        guard started, !pendingEmit else { return }
+        pendingEmit = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { emitNow() }
+        }
+    }
+
+    private static func monotonicNanoseconds() -> UInt64 {
+        let ticks = mach_continuous_time()
+        let numer = UInt64(timebase.numer)
+        let denom = UInt64(timebase.denom)
+        guard denom != 0, numer != denom else { return ticks }
+        let (quotient, remainder) = ticks.quotientAndRemainder(dividingBy: denom)
+        return quotient &* numer &+ (remainder &* numer) / denom
+    }
+
+    private static func emitNow() {
+        pendingEmit = false
+        guard let profiles else { return }
+        let windows: [[String: Any]] = profiles.benchWindows.map { window in
+            [
+                "id": window.id,
+                "profile": window.profile,
+                "selectedTabId": window.selectedTabID?.uuidString ?? NSNull()
+            ]
+        }
+        var tabs: [[String: Any]] = []
+        for controller in profiles.benchControllers {
+            let profileName = controller.profile?.name ?? (controller.session.isExternalPrivate ? "external-private" : "private")
+            let session = controller.session
+            for tab in session.orderedTabs {
+                let host = tab.url?.host.flatMap { $0.isEmpty ? nil : $0 }
+                tabs.append([
+                    "id": tab.id.uuidString,
+                    "profile": profileName,
+                    "selected": session.isProfileActive && session.selectedTabID == tab.id,
+                    "pinned": tab.isPinned,
+                    "private": tab.isPrivate,
+                    "live": tab.isInstantiated,
+                    "discarded": tab.isBenchDiscarded,
+                    "host": host ?? NSNull(),
+                    "loading": tab.isLoading,
+                    "audible": tab.isPlayingAudio,
+                    "inactivePolicy": tab.benchInactivePolicy ?? NSNull(),
+                    "attached": tab.isBenchAttached,
+                    "webPid": tab.benchWebPid ?? NSNull()
+                ])
+            }
+        }
+        SpeedometerBenchmark.write("ORIV_BENCH_TABS", [
+            "t": Date().timeIntervalSince1970,
+            "mono": monotonicNanoseconds(),
+            "windows": windows,
+            "tabs": tabs
+        ])
+    }
 }
 #endif

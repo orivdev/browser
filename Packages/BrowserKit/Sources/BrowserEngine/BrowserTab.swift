@@ -143,6 +143,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     #if DEBUG
     @ObservationIgnored var onScrollRestorationCheck: ((CGPoint, CGPoint, CGPoint?, Int) -> Void)?
     #endif
+    #if os(macOS) && ORIV_BENCH
+    @ObservationIgnored private var benchLastWebPid: Int32?
+    #endif
 
     public init(record: TabRecord = TabRecord(), isPrivate: Bool = false,
                 configuration: WKWebViewConfiguration? = nil, dataStore: WKWebsiteDataStore = .default(),
@@ -158,11 +161,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         let suppliedConfiguration = configuration != nil
         let configuration = configuration ?? WKWebViewConfiguration()
         self.configuration = configuration
-        #if os(macOS) && ORIV_BENCH
-        self.adBlocker = BenchmarkOptions.disabled.contains("content-blocker") ? nil : adBlocker
-        #else
         self.adBlocker = adBlocker
-        #endif
         if !suppliedConfiguration {
             configuration.websiteDataStore = isPrivate && dataStore.isPersistent ? .nonPersistent() : dataStore
         }
@@ -177,7 +176,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #if os(macOS)
         passwordFields.install(in: contentController)
         #endif
-        contentController.addScriptMessageHandler(CookieConsent(tab: self), contentWorld: CookieConsent.world, name: CookieConsent.handler)
+        #if os(macOS) && ORIV_BENCH
+        let installCookieConsent = !BenchmarkOptions.disabled.contains("cookie-consent")
+        #else
+        let installCookieConsent = true
+        #endif
+        if installCookieConsent {
+            contentController.addScriptMessageHandler(CookieConsent(tab: self), contentWorld: CookieConsent.world, name: CookieConsent.handler)
+        }
         let world = WKContentWorld.world(name: "OrivTabState")
         #if os(macOS) && ORIV_BENCH
         let installPaint = !BenchmarkOptions.disabled.contains("tab-paint")
@@ -281,6 +287,39 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// The live web view, without creating one for a discarded tab.
     var webViewIfLoaded: WKWebView? { isClosed ? nil : backingWebView }
 
+    #if os(macOS) && ORIV_BENCH
+    public var isBenchDiscarded: Bool { backingWebView == nil && savedInteractionState != nil }
+    public var isBenchAttached: Bool { backingWebView?.window != nil }
+    public var benchInactivePolicy: String? {
+        guard let view = backingWebView else { return nil }
+        switch view.configuration.preferences.inactiveSchedulingPolicy {
+        case .none: return "none"
+        case .throttle: return "throttle"
+        case .suspend: return "suspend"
+        @unknown default: return "unknown"
+        }
+    }
+    public var benchWebPid: Int? { currentBenchWebPid().map(Int.init) }
+
+    private func currentBenchWebPid() -> Int32? {
+        guard let view = backingWebView else { return nil }
+        let selector = NSSelectorFromString("_webProcessIdentifier")
+        guard view.responds(to: selector),
+              let value = view.value(forKey: "_webProcessIdentifier") as? NSNumber else { return nil }
+        let pid = value.int32Value
+        return pid > 0 ? pid : nil
+    }
+
+    private func notifyBenchWebPidIfChanged() {
+        guard BenchmarkOptions.tabMapEnabled else { return }
+        let current = currentBenchWebPid()
+        if current != benchLastWebPid {
+            benchLastWebPid = current
+            BenchmarkOptions.notifyTabMapChange()
+        }
+    }
+    #endif
+
     public var webView: WKWebView {
         if let backingWebView { return backingWebView }
         guard let configuration else {
@@ -325,6 +364,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             pendingNavigationHasBody = false
             view.interactionState = state
         }
+        #if os(macOS) && ORIV_BENCH
+        benchLastWebPid = currentBenchWebPid()
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
         return view
     }
 
@@ -1055,6 +1098,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         WebContentProcesses.shared.tabDidChange()
         hasActiveDownloads = nil
         didStartDownload = false
+        #if os(macOS) && ORIV_BENCH
+        benchLastWebPid = nil
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 
     public func refreshContentBlocking() {
@@ -1104,6 +1151,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         isCapturingMicrophone = view.microphoneCaptureState != .none
         if record != previous { onChange?() }
         if previous.title != title || previous.url != url { observeHistory(from: view) }
+        #if os(macOS) && ORIV_BENCH
+        notifyBenchWebPidIfChanged()
+        #endif
     }
 
     private func observeHistory(from view: WKWebView) {
@@ -1253,6 +1303,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         typedNavigation = nil
         typedURL = nil
         applySiteSettings()
+        #if os(macOS) && ORIV_BENCH
+        benchLastWebPid = currentBenchWebPid()
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
     func recordFieldEdit() { if !isClosed { hasEditedFields = true } }
     func recordDisplayCaptureRequest() {
@@ -1319,6 +1373,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         }
         errorMessage = message
         recoverContentProcessIfPossible()
+        #if os(macOS) && ORIV_BENCH
+        benchLastWebPid = currentBenchWebPid()
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 
     private func recoverContentProcessIfPossible() {

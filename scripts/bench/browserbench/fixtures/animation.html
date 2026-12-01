@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Animation fixture</title>
+<script src="probe.js"></script>
+<style>
+body{margin:0;height:100vh;display:grid;place-items:center;background:#111}
+.s{width:120px;height:120px;border-radius:24px;background:linear-gradient(135deg,#6cf,#c6f);animation:spin 2s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+<body><div class="s"></div>
+<!-- A compositor-only CSS animation, like a spinner or carousel on a real page. -->

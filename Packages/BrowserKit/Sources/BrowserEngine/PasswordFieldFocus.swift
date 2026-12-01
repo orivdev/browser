@@ -33,6 +33,10 @@ public final class PasswordFieldFocus: NSObject, WKScriptMessageHandler {
     }
 
     func install(in controller: WKUserContentController) {
+        #if os(macOS) && ORIV_BENCH
+        guard !BenchmarkOptions.disabled.contains("password-fields") else { return }
+        BenchmarkOptions.noteScript("password-fields", source: Self.script)
+        #endif
         for name in ["passwordFieldFocus", "passwordFieldGlyphFocus", "passwordFieldGlyphClick"] {
             controller.add(self, contentWorld: Self.world, name: name)
         }

@@ -107,6 +107,9 @@ final class WebViewHost: NSView {
         super.viewDidMoveToWindow()
         needsLayout = true
         if let tab { switchCover.confirmIfReady(tab) }
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 
     func attachIfWindowed() {
@@ -116,6 +119,9 @@ final class WebViewHost: NSView {
             webView.autoresizingMask = [.width, .height]
             webView.frame = bounds
             addSubview(webView,positioned:.below,relativeTo:switchCover)
+            #if os(macOS) && ORIV_BENCH
+            BenchmarkOptions.notifyTabMapChange()
+            #endif
         }
     }
 

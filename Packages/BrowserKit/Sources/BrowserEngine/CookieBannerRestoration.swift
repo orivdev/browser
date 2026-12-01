@@ -28,11 +28,19 @@ enum CookieBannerRestoration {
     })();
     """
     @MainActor static func update(_ controller: WKUserContentController, enabled: Bool) {
+        #if os(macOS) && ORIV_BENCH
+        guard !BenchmarkOptions.disabled.contains("cookie-consent") else { return }
+        #endif
         let installed = controller.userScripts.filter { $0.source == source }.count
         guard installed != (enabled ? 1 : 0) else { return }
         let kept = controller.userScripts.filter { $0.source != source }
         controller.removeAllUserScripts()
         kept.forEach { controller.addUserScript($0) }
-        if enabled { controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .world(name: "OrivCookieRestoration"))) }
+        if enabled {
+            #if os(macOS) && ORIV_BENCH
+            BenchmarkOptions.noteScript("cookie-banner-restoration", source: source)
+            #endif
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .world(name: "OrivCookieRestoration")))
+        }
     }
 }

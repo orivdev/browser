@@ -124,7 +124,10 @@ struct PersonalBrowserApp: App {
             return
         }
         #endif
-        #if ORIV_BENCH
+        #if os(macOS) && ORIV_BENCH
+        if let profiles, BenchmarkOptions.tabMapEnabled {
+            BenchmarkTabMap.start(profiles: profiles)
+        }
         if let profiles, SpeedometerBenchmark.configured {
             Task { await SpeedometerBenchmark.run(profiles: profiles) }
             return
@@ -168,6 +171,9 @@ struct PersonalBrowserApp: App {
     }
     func applicationWillTerminate(_ notification: Notification) {
         PulseSiteSharing.shared.stop()
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkTabMap.stop()
+        #endif
         if let profiles { profiles.saveAll(terminating: true); profiles.shutdown() }
         else { controller?.saveSession(terminating: true); controller?.downloads.shutdown() }
         #if ORIV_BENCH

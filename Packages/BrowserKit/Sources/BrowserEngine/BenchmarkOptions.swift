@@ -5,6 +5,14 @@ import WebKit
 /// Only compiled into the optimized benchmark build.
 public enum BenchmarkOptions {
     public static let disabled = Set((ProcessInfo.processInfo.environment["ORIV_BENCH_DISABLE"] ?? "").split(separator: ",").map(String.init))
+    public static let tabMapEnabled = ProcessInfo.processInfo.environment["ORIV_BENCH_TABMAP"] == "1"
+
+    @MainActor public static var onTabMapChange: (() -> Void)?
+
+    @MainActor public static func notifyTabMapChange() {
+        guard tabMapEnabled else { return }
+        onTabMapChange?()
+    }
 
     @MainActor private static var namesBySource: [String: String] = [:]
 

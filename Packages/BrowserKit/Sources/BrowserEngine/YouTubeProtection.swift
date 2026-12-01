@@ -26,14 +26,23 @@ import WebKit
     }
 
     @MainActor static func update(_ controller: WKUserContentController, source: String?) {
+        #if os(macOS) && ORIV_BENCH
+        guard !BenchmarkOptions.disabled.contains("youtube") else { return }
+        #endif
+        // `userScripts` can bridge WebKit's live list; materialise what to keep
+        // before `removeAllUserScripts()` empties it.
         let scripts = controller.userScripts
         let existing = scripts.filter { $0.source.hasPrefix(prefix) }
         if existing.count == 1 && existing.first?.source == source { return }
         if !existing.isEmpty {
+            let kept = scripts.filter { !$0.source.hasPrefix(prefix) }
             controller.removeAllUserScripts()
-            scripts.filter { !$0.source.hasPrefix(prefix) }.forEach(controller.addUserScript)
+            kept.forEach(controller.addUserScript)
         }
         if let source {
+            #if os(macOS) && ORIV_BENCH
+            BenchmarkOptions.noteScript("youtube", source: source)
+            #endif
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
     }

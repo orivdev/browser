@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Article fixture</title>
+<meta name="viewport" content="width=device-width">
+<script src="probe.js"></script>
+<style>
+body{font:17px/1.6 -apple-system,system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#222}
+h1{font-size:34px;line-height:1.2} figure{margin:24px 0} .ph{height:280px;border-radius:8px}
+</style>
+<body><article id="a"></article>
+<script>
+// Static long-form page: 40 sections, generated once at load, no timers afterwards.
+const words = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split(" ");
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const para = n => Array.from({length: n}, () => words[Math.floor(rnd() * words.length)]).join(" ") + ".";
+const a = document.getElementById("a");
+let html = "<h1>" + para(8) + "</h1>";
+for (let s = 0; s < 40; s++) {
+  html += "<h2>" + para(5) + "</h2>";
+  for (let p = 0; p < 4; p++) html += "<p>" + para(60) + "</p>";
+  if (s % 4 === 0) html += `<figure><div class="ph" style="background:linear-gradient(135deg,hsl(${s*37%360} 60% 70%),hsl(${(s*37+90)%360} 60% 45%))"></div><figcaption>${para(10)}</figcaption></figure>`;
+}
+a.innerHTML = html;
+</script>

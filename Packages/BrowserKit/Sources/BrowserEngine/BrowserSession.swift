@@ -193,7 +193,12 @@ public final class BrowserSession {
         #endif
     }
 
-    private func updateTabSelection() { tabs.forEach { $0.setSelected($0.id == selectedTabID) } }
+    private func updateTabSelection() {
+        tabs.forEach { $0.setSelected($0.id == selectedTabID) }
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
+    }
 
     public func activateSelectedTab() {
         adBlocker.warmUp()
@@ -263,6 +268,9 @@ public final class BrowserSession {
         tabSnapshots.removeAll()
         saveTask?.cancel()
         configureWebView = nil; handleDownload = nil; handleExternalURL = nil; didCloseTab = nil; shouldSelectTab = nil; didSelectTab = nil
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 
     #if os(macOS)
@@ -353,6 +361,9 @@ public final class BrowserSession {
         if select { selectedTabID = tab.id; didSelectTab?(tab) }
         if load && select { tab.activate() }
         scheduleSave()
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
         return tab
     }
 
@@ -428,6 +439,9 @@ public final class BrowserSession {
             if selectedTabID == id { addTab() }
         }
         scheduleSave()
+        #if os(macOS) && ORIV_BENCH
+        BenchmarkOptions.notifyTabMapChange()
+        #endif
     }
 
     public func duplicateTab(_ id: UUID) {
@@ -873,10 +887,17 @@ public final class BrowserSession {
                 } catch { self.persistenceNotice = error.localizedDescription }
             }
         }
-        tab.onDocumentReady = { [weak self, weak tab] url in
-            Task { @MainActor [weak self, weak tab] in
-                guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
-                await self.siteIcons.load(url, isPrivate: isPrivate)
+        #if os(macOS) && ORIV_BENCH
+        let loadSiteIcons = !BenchmarkOptions.disabled.contains("site-icons")
+        #else
+        let loadSiteIcons = true
+        #endif
+        if loadSiteIcons {
+            tab.onDocumentReady = { [weak self, weak tab] url in
+                Task { @MainActor [weak self, weak tab] in
+                    guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
+                    await self.siteIcons.load(url, isPrivate: isPrivate)
+                }
             }
         }
         tab.onWebViewCreated = { [weak self, weak tab] view in

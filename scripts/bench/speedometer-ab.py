@@ -17,8 +17,39 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build/bench"
 PIN = "1386415be8fef2f6b6bbdbe1828872471c5d802a"
 SHA256 = "cfefa818d7789ed2f2b9f3f1bf608cc35e4e8241489eef47049296ce92791313"
-SCRIPT_SWITCHES = ("edit-tracker", "tab-audio", "display-capture", "link-menu", "page-colour", "tab-paint")
-SWITCHES = ("cosmetics", "content-blocker", *SCRIPT_SWITCHES, "tab-kvo", "snapshot", "history")
+SCRIPT_SWITCHES = (
+    "edit-tracker",
+    "tab-audio",
+    "display-capture",
+    "link-menu",
+    "page-colour",
+    "tab-paint",
+    "password-fields",
+    "cookie-consent",
+)
+EXPECTED_SCRIPTS = {
+    "edit-tracker": (("edit-tracker", False, "start"),),
+    "tab-audio": (("tab-audio", False, "start"),),
+    "display-capture": (("display-capture", False, "start"),),
+    "link-menu": (("link-menu", False, "start"),),
+    "page-colour": (("page-colour", True, "start"),),
+    "tab-paint": (("tab-paint", True, "start"),),
+    "password-fields": (("password-fields", False, "start"),),
+    "cookie-consent": (
+        ("cookie-consent", True, "end"),
+        ("cookie-consent", False, "end"),
+    ),
+}
+SWITCHES = (
+    "cosmetics",
+    "content-blocker",
+    *SCRIPT_SWITCHES,
+    "tab-kvo",
+    "snapshot",
+    "history",
+    "site-icons",
+    "youtube",
+)
 VARIANTS = {"baseline": (), **{name: (name,) for name in SWITCHES}, "all-off": SWITCHES}
 
 
@@ -90,8 +121,15 @@ def run_variant(executable, out, url, variant, index, timeout, smoke, proxy=Fals
         error = next((line for line in lines if line.startswith("ORIV_BENCH_ERROR ")), "Missing result")
         raise RuntimeError(f"{error}. See {log}")
     row = json.loads(messages[0])
-    expected = (set(SCRIPT_SWITCHES) - set(disabled)) | {"result-reader"}
-    if row["disabled"] != sorted(disabled) or {script["name"] for script in row["scripts"]} != expected:
+    expected = [("result-reader", True, "end")]
+    for name in SCRIPT_SWITCHES:
+        if name not in disabled:
+            expected.extend(EXPECTED_SCRIPTS[name])
+    actual = [
+        (script["name"], script["mainFrameOnly"], script["time"])
+        for script in row["scripts"]
+    ]
+    if row["disabled"] != sorted(disabled) or sorted(actual) != sorted(expected):
         raise RuntimeError(f"Wrong script inventory for {variant}. See {log}")
     components = row["content_rule_components"]
     if ("content-blocker" in disabled) != (not components):

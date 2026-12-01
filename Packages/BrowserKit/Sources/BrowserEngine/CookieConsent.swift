@@ -116,18 +116,24 @@ import WebKit
     init(tab: BrowserTab) { self.tab = tab }
 
     static func update(_ controller: WKUserContentController, enabled: Bool) {
+        #if os(macOS) && ORIV_BENCH
+        guard !BenchmarkOptions.disabled.contains("cookie-consent") else { return }
+        #endif
         let source = enabled ? bundle?.source : nil
+        // `userScripts` can bridge WebKit's live list; materialise what to keep
+        // before `removeAllUserScripts()` empties it.
         let scripts = controller.userScripts
-        let current = scripts.filter { $0.source.hasPrefix(prefix) }.count
+        let kept = scripts.filter { !$0.source.hasPrefix(prefix) }
+        let current = scripts.count - kept.count
         if current == (source == nil ? 0 : 2) { return }
         if current > 0 {
             controller.removeAllUserScripts()
-            scripts.filter { !$0.source.hasPrefix(prefix) }.forEach(controller.addUserScript)
+            kept.forEach(controller.addUserScript)
         }
         if let source {
-            controller.addUserScript(WKUserScript(source: prefix + source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+            let mainScript = prefix + source
             let domains = cmpDomains.map { "'\($0)'" }.joined(separator: ",")
-            let frameProbe = """
+            let frameProbe = prefix + """
                 (() => {
                     if (window === window.top || !/^https?:$/.test(location.protocol)) return;
                     const host = location.hostname.replace(/\\.$/, '');
@@ -136,7 +142,12 @@ import WebKit
                     }
                 })();
                 """
-            controller.addUserScript(WKUserScript(source: prefix + frameProbe, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
+            #if os(macOS) && ORIV_BENCH
+            BenchmarkOptions.noteScript("cookie-consent", source: mainScript)
+            BenchmarkOptions.noteScript("cookie-consent", source: frameProbe)
+            #endif
+            controller.addUserScript(WKUserScript(source: mainScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+            controller.addUserScript(WKUserScript(source: frameProbe, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
         }
     }
 

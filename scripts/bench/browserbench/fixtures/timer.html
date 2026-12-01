@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Timer fixture</title>
+<script src="probe.js"></script>
+<body style="font:16px -apple-system,system-ui;margin:40px"><h1>1 Hz timer</h1><ol id="l"></ol>
+<script>
+// A background-sensitive page: one DOM update per second, as many real sites do.
+const l = document.getElementById("l"); let n = 0;
+setInterval(() => { const li = document.createElement("li"); li.textContent = "tick " + (++n); l.prepend(li); if (l.children.length > 50) l.lastChild.remove(); }, 1000);
+</script>
