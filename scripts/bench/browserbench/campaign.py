@@ -23,6 +23,20 @@ STATE = config.BUILD / "campaign-state.json"
 PY = sys.executable
 # Background helpers that would restart what we stop (paused with SIGSTOP, resumed with SIGCONT).
 KEEPERS = ["keep-orbstack-ready"]
+# open-fimra's autodeploy runs `orb start` and builds every 300 s unless its lock is held.
+AUTODEPLOY_LOCK = Path.home() / ".config/open-fimra/autodeploy.lock"
+
+
+def _hold_autodeploy_lock():
+    """Hold the autodeploy lock for the campaign (released in restore). Returns the pid file."""
+    if not AUTODEPLOY_LOCK.exists() or sh("which", "flock")[0]:
+        return None
+    holder = subprocess.Popen(["flock", str(AUTODEPLOY_LOCK), "sleep", "172800"], start_new_session=True,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pid_file = config.BUILD / "autodeploy-lock.pid"
+    pid_file.write_text(str(holder.pid))
+    log("autodeploy lock requested by", holder.pid)
+    return str(pid_file)
 
 # Core scope (chosen November 2026). Validation first: its noise floor feeds every report.
 SESSIONS = [
@@ -59,7 +73,8 @@ LONG_SESSIONS = [
     ("long-settle", ["--browsers", "Oriv", "Oriv+live12", "Chrome", "Ardia", "--workloads", "long-settle",
                      "--minimal", "--warmup", "0", "--max-reruns", "1"]),
 ]
-PLANS = {"full": SESSIONS, "fast": FAST_SESSIONS, "controlled": CONTROLLED_SESSIONS, "long": LONG_SESSIONS}
+PLANS = {"full": SESSIONS, "fast": FAST_SESSIONS, "controlled": CONTROLLED_SESSIONS, "long": LONG_SESSIONS,
+         "overnight": CONTROLLED_SESSIONS + LONG_SESSIONS}  # steps 3 and 5 in one quiet machine state
 
 
 def log(*parts):
@@ -106,6 +121,8 @@ def quiet():
     state = {"booted_simulators": booted, "keepers": keepers, "orbstack_was_running": orb_running,
              "orbstack_app_was_running": app_running, "quiet_apps": quiet_apps, "quieted_at": time.time()}
     STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(state, indent=1))
+    state["autodeploy_lock_pid_file"] = _hold_autodeploy_lock()
     STATE.write_text(json.dumps(state, indent=1))
     log("machine state:", state)
     for pid in keepers:
@@ -186,7 +203,11 @@ def restore():
     if lock_pid_file and Path(lock_pid_file).exists():
         # A held `flock` on open-fimra's autodeploy.lock paused deploys; releasing it resumes them.
         try:
-            os.kill(int(Path(lock_pid_file).read_text().strip()), signal.SIGTERM)
+            pid = int(Path(lock_pid_file).read_text().strip())
+            try:
+                os.killpg(pid, signal.SIGTERM)  # flock and its sleep (own session)
+            except (ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGTERM)
             log("autodeploy lock released")
         except (ProcessLookupError, ValueError):
             pass
