@@ -1817,13 +1817,8 @@ enum OrivMacV3 {
             mode.isDark ? 0.52 : 0.55
         }
 
-        static func profileDotRingInner(_ mode: AppearanceMode) -> Color {
-            switch mode {
-            case .light: rgba(0xFFFFFF, 0.88)
-            case .dark: rgba(0x191E2A, 0.92)
-            case .black: Theme.hex(0x0A0A0A)
-            case .private: Theme.hex(0x1E1232)
-            }
+        static func profileIconSelectedFillOpacity(_ mode: AppearanceMode) -> Double {
+            mode.isDark ? 0.22 : 0.16
         }
 
         static func profileDotHalo(_ profile: ProfileColor, mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
@@ -3234,10 +3229,12 @@ enum OrivMacV3 {
         static let newTabTopMargin: CGFloat = 6
         static let newTabLeadingPadding: CGFloat = 8
         static let profileDotSize: CGFloat = 7
-        static let profileDotInnerRingSize: CGFloat = 11
-        static let profileDotHaloSize: CGFloat = 13
+        /// The circle behind the current profile's icon in the sidebar footer.
+        static let profileDotHaloSize: CGFloat = 18
+        /// Each profile's icon in the sidebar footer.
+        static let profileIconSize: CGFloat = 10
         static let profileDotGap: CGFloat = 10
-        static let profileDotItemWidth: CGFloat = 18
+        static let profileDotItemWidth: CGFloat = 22
         static let profileDotsPaddingTop: CGFloat = 6
         static let profileDotsPaddingBottom: CGFloat = 8
         static let profileDotHitTarget: CGFloat = 24

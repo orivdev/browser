@@ -145,12 +145,12 @@ struct StartPage: View {
             .foregroundStyle(OrivMacV3.Semantic.privateAccent(.private, increasedContrast: increasedContrast))
         } else {
             let activeColor = profile?.color ?? .mulberry
-            let activeSymbol = profile?.symbol.rawValue ?? ProfileSymbol.person.rawValue
+            let activeIcon = profile?.displayIcon ?? ProfileIcon(.person)
             let activeName = profile?.name ?? "Personal"
             HStack(spacing: OrivMacV3.StartLayout.profileChipGap) {
                 ZStack {
                     Circle().fill(OrivMacV3.StartPage.profileChipGradient(activeColor))
-                    Image(systemName: activeSymbol)
+                    ProfileIconView(icon: activeIcon)
                         .font(OrivMacV3.Typography.startProfileChipSymbol)
                         .foregroundStyle(OrivMacV3.StartPage.appIconOnColor)
                 }

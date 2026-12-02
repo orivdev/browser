@@ -53,7 +53,7 @@ actions, page tools, site actions and Settings. Open Library from Tab actions
 in the grid. Library links to Bookmarks, History, Other devices and Downloads.
 
 The iPhone tab grid uses a native **Tabs / Private** segmented control and a
-separate profile chip. The chip shows the active profile name and symbol in
+separate profile chip. The chip shows the active profile name and icon in
 its profile tint. At accessibility text sizes it moves into the top toolbar.
 New Tab follows the selected segment. Done returns to a tab in that mode or
 opens a blank tab when the mode is empty. The grid retains swipe-to-close and
@@ -148,9 +148,10 @@ search. Reduce Transparency and Increase Contrast use an opaque
 backing and solid control fills. Increase Contrast strengthens outlines.
 [Sidebar backing tokens](appearance.md#mac-sidebar-color)
 
-The profile picker shows the current profile’s symbol and color in both
+The profile picker shows the current profile’s icon and color in both
 layouts. Expanded mode also shows the profile name (without a redundant tab count)
-and colored profile dots above the footer for direct switching. Keyboard focus
+and each profile’s icon, small and in its color, above the footer for direct
+switching; the current one sits on a tinted circle. Keyboard focus
 receives a visible outline. Expanded rows are 34 pt high at standard text sizes
 in v3 (see [the Mac design v3 spec](design/spec-mac-v3.md)) and show audio or
 close accessories only when needed so quiet rows use the full title width. The

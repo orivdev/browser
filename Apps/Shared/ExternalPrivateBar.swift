@@ -68,11 +68,13 @@ struct ExternalPrivateBar: View {
     private var picker: some View {
         Menu {
             Picker("Destination profile", selection: $selection) {
-                ForEach(profiles) { Label($0.name, systemImage: $0.symbol.rawValue).tag($0.id) }
+                ForEach(profiles) { profile in
+                    Label { Text(profile.name) } icon: { profile.displayIcon.image(pointSize: 17) }.tag(profile.id)
+                }
             }
         } label: {
             HStack(spacing: OrivSpacing.small) {
-                Image(systemName: selectedProfile?.symbol.rawValue ?? "person.crop.circle").foregroundStyle(theme.secondaryText).accessibilityHidden(true)
+                ProfileIconView(icon: selectedProfile?.displayIcon ?? ProfileIcon(.person)).foregroundStyle(theme.secondaryText).accessibilityHidden(true)
                 Text(selectedName).foregroundStyle(theme.text).fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.up.chevron.down").font(OrivType.caption).foregroundStyle(theme.secondaryText).accessibilityHidden(true)
             }
@@ -224,7 +226,9 @@ struct ExternalPrivateBar: View {
         let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.profileAvatar, style: .continuous)
         return Menu {
             Picker("Destination profile", selection: $selection) {
-                ForEach(profiles) { Label($0.name, systemImage: $0.symbol.rawValue).tag($0.id) }
+                ForEach(profiles) { profile in
+                    Label { Text(profile.name) } icon: { profile.displayIcon.image(pointSize: 14) }.tag(profile.id)
+                }
             }
         } label: {
             HStack(spacing: OrivMacV3.ToolbarLayout.handoffPickerInnerGap) {

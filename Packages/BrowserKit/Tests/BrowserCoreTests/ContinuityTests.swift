@@ -203,12 +203,48 @@ struct ContinuityTests {
         #expect(imported.profiles.first { $0.id == archived.id }?.archivedAt == archived.archivedAt)
         #expect(try imported.importingContinuity([ContinuityProfile(second)]) == imported)
     }
+    @Test func syncedProfileIconsSurviveDevicesThatPredateThem() throws {
+        var work = BrowserProfile(name: "Work", symbol: .work)
+        let local = ProfileRegistry(profiles: [profile, work], activeID: profile.id)
+        work.setIcon(try #require(ProfileIcon.emoji("🦊")))
+        let withEmoji = try local.importingContinuity([ContinuityProfile(work)])
+        #expect(withEmoji.profiles[1].displayIcon.kind == .emoji("🦊"))
+
+        // An older device renames the profile and sends no icon: the emoji stays.
+        var older = ContinuityProfile(work); older.icon = nil; older.name = "Job"
+        let renamed = try withEmoji.importingContinuity([older])
+        #expect(renamed.profiles[1].name == "Job")
+        #expect(renamed.profiles[1].displayIcon.kind == .emoji("🦊"))
+
+        // An older device picks another original symbol: that replaces the emoji.
+        older.symbol = .study
+        let changed = try renamed.importingContinuity([older])
+        #expect(changed.profiles[1].displayIcon == ProfileIcon(.study))
+
+        // A newer device switches back to the profile's original symbol.
+        var back = changed.profiles[1]; back.setIcon(try #require(ProfileIcon.emoji("🎒")))
+        let emojiAgain = try changed.importingContinuity([ContinuityProfile(back)])
+        back.setIcon(ProfileIcon(.study))
+        #expect(try emojiAgain.importingContinuity([ContinuityProfile(back)]).profiles[1].displayIcon == ProfileIcon(.study))
+
+        // A record from an older device decodes without the icon key.
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(ContinuityProfile(work))) as? [String: Any])
+        json["icon"] = nil
+        let decoded = try JSONDecoder().decode(ContinuityProfile.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.icon == nil && decoded.symbol == .work)
+    }
     @Test func handoffRejectsPrivateAndExecutableURLsAndPreservesProfile() throws {
         let url = URL(string: "https://example.test/page")!
         #expect(ContinuityPage(url: url, title: "Private", profile: profile, isPrivate: true) == nil)
         #expect(ContinuityPage(url: URL(string: "javascript:alert(1)"), title: "Script", profile: profile, isPrivate: false) == nil)
         let page = try #require(ContinuityPage(url: url, title: "Page", profile: profile, isPrivate: false))
         #expect(ContinuityPage(userInfo: page.userInfo) == page)
+        var emojiProfile = profile; emojiProfile.setIcon(try #require(ProfileIcon.emoji("🦊")))
+        let emojiPage = try #require(ContinuityPage(url: url, title: "Page", profile: emojiProfile, isPrivate: false))
+        #expect(emojiPage.userInfo["profileIcon"] == "🦊")
+        #expect(ContinuityPage(userInfo: emojiPage.userInfo) == emojiPage)
+        var olderSender = emojiPage.userInfo; olderSender["profileIcon"] = nil
+        #expect(ContinuityPage(userInfo: olderSender)?.profile.icon == nil)
         var bad = page.userInfo; bad["profileID"] = "broken"
         #expect(ContinuityPage(userInfo: bad) == nil)
         #expect(!page.userInfo.keys.contains("cookies")); #expect(!page.userInfo.keys.contains("form"))

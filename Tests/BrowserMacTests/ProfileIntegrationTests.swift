@@ -62,6 +62,24 @@ import SwiftUI
         XCTAssertThrowsError(try reopened.archive(BrowserProfile.personalID))
         XCTAssertThrowsError(try reopened.create(name: " work ", color: .ocean, symbol: .work))
     }
+    func testProfileIconsPersistAndKeepAnOriginalSymbol() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profiles = BrowserProfiles(rootDirectory: root, testing: true)
+        let fox = try XCTUnwrap(ProfileIcon.emoji("🦊")), house = try XCTUnwrap(ProfileIcon(rawValue: "house"))
+        let travel = try profiles.create(name: "Travel", color: .amber, icon: fox)
+        XCTAssertEqual(travel.symbol, .person, "Older versions see an original symbol")
+        let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        try profiles.update(work.id, name: "Work", color: .ocean, icon: house)
+        profiles.saveAll(); profiles.shutdown()
+        let reopened = BrowserProfiles(rootDirectory: root, testing: true)
+        defer { reopened.shutdown() }
+        XCTAssertEqual(reopened.available.first { $0.id == travel.id }?.displayIcon, fox)
+        let reopenedWork = try XCTUnwrap(reopened.available.first { $0.id == work.id })
+        XCTAssertEqual(reopenedWork.displayIcon, house)
+        XCTAssertEqual(reopenedWork.symbol, .work)
+        XCTAssertEqual(ProfileIcon.emojiImage("🦊", pointSize: 14).size.width, ProfileIcon.emojiImage("🦊", pointSize: 14).size.height)
+    }
     func testSelectionSaveOrdersOutgoingSessionAndProfileMetadata() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

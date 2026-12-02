@@ -38,4 +38,47 @@ struct ProfileTests {
         #expect(throws: ProfileError.self) { try store.load() }
         #expect(try Data(contentsOf: store.fileURL) == future)
     }
+    @Test func profileIconsAcceptOfferedSymbolsAndSingleEmojiOnly() throws {
+        #expect(ProfileIcon.symbols.count == Set(ProfileIcon.symbols).count)
+        #expect(Array(ProfileIcon.symbols.prefix(5)) == ProfileSymbol.allCases.map(\.rawValue))
+        #expect(ProfileIcon(rawValue: "house")?.kind == .symbol("house"))
+        #expect(ProfileIcon(rawValue: "trash") == nil)
+        for emoji in ["🦊", "👩🏽‍💻", "🏳️‍🌈", "❤️", "1️⃣", "🇮🇳"] {
+            #expect(ProfileIcon.emoji(emoji)?.kind == .emoji(emoji), "\(emoji)")
+        }
+        for text in ["", "a", "1", "#", "🦊🦊", "ab", "❤"] {
+            #expect(ProfileIcon.emoji(text) == nil, "\(text)")
+        }
+        #expect(ProfileIcon.emoji(" 🦊\n") == ProfileIcon(rawValue: "🦊"))
+    }
+    @Test func newIconsKeepAnOriginalSymbolForOlderVersions() throws {
+        var profile = BrowserProfile(name: "Travel", symbol: .travel)
+        profile.setIcon(try #require(ProfileIcon.emoji("🦊")))
+        #expect(profile.symbol == .travel)
+        #expect(profile.displayIcon.kind == .emoji("🦊"))
+        profile.setIcon(ProfileIcon(.work))
+        #expect(profile.symbol == .work)
+        #expect(profile.displayIcon == ProfileIcon(.work))
+
+        // What an older version stored still loads, and shows its symbol.
+        var registry = ProfileRegistry(); registry.profiles.append(BrowserProfile(name: "Old", symbol: .study))
+        let old = try JSONEncoder().encode(registry)
+        let loaded = try JSONDecoder().decode(ProfileRegistry.self, from: old)
+        #expect(loaded.profiles[1].displayIcon == ProfileIcon(.study))
+
+        // An older version reads the new format: the "icon" key is ignored and the symbol remains valid.
+        registry.profiles[1].setIcon(try #require(ProfileIcon.emoji("🎒")))
+        let encoded = try JSONEncoder().encode(registry)
+        let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let stored = try #require((json["profiles"] as? [[String: Any]])?.last)
+        #expect(stored["symbol"] as? String == ProfileSymbol.study.rawValue)
+        #expect(stored["icon"] as? String == "🎒")
+        #expect(try JSONDecoder().decode(ProfileRegistry.self, from: encoded) == registry)
+
+        // An icon this version can't show is dropped, not the whole profile list.
+        let unknown = String(decoding: encoded, as: UTF8.self).replacingOccurrences(of: "\"🎒\"", with: "\"future.symbol\"")
+        let recovered = try JSONDecoder().decode(ProfileRegistry.self, from: Data(unknown.utf8))
+        #expect(recovered.profiles[1].icon == nil)
+        #expect(recovered.profiles[1].displayIcon == ProfileIcon(.study))
+    }
 }

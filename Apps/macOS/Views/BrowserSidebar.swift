@@ -418,21 +418,23 @@ struct BrowserSidebar: View {
                         profiles.switchFromSidebar(profile.id, source: controller)
                     } label: {
                         ZStack {
+                            if selected {
+                                Circle()
+                                    .fill(dotColor.opacity(OrivMacV3.Sidebar.profileIconSelectedFillOpacity(mode)))
+                                    .frame(width: OrivMacV3.SidebarLayout.profileDotHaloSize,
+                                           height: OrivMacV3.SidebarLayout.profileDotHaloSize)
+                            }
                             if selected || increased {
                                 Circle()
                                     .strokeBorder(OrivMacV3.Sidebar.profileDotHalo(profile.color, mode: mode, increasedContrast: increased),
-                                                  lineWidth: increased ? OrivOutline.enhanced : OrivOutline.hairline * 2)
+                                                  lineWidth: increased ? OrivOutline.enhanced : OrivOutline.hairline)
                                     .frame(width: OrivMacV3.SidebarLayout.profileDotHaloSize,
                                            height: OrivMacV3.SidebarLayout.profileDotHaloSize)
-                                Circle()
-                                    .fill(OrivMacV3.Sidebar.profileDotRingInner(mode))
-                                    .frame(width: OrivMacV3.SidebarLayout.profileDotInnerRingSize,
-                                           height: OrivMacV3.SidebarLayout.profileDotInnerRingSize)
                             }
-                            Circle()
-                                .fill(dotColor)
+                            ProfileIconView(icon: profile.displayIcon)
+                                .font(.system(size: OrivMacV3.SidebarLayout.profileIconSize, weight: .semibold))
+                                .foregroundStyle(dotColor)
                                 .opacity(selected || increased ? 1 : OrivMacV3.Sidebar.profileDotInactiveOpacity(mode))
-                                .frame(width: OrivMacV3.SidebarLayout.profileDotSize, height: OrivMacV3.SidebarLayout.profileDotSize)
                         }
                         .frame(width: ProfileDotsScrollMetrics.itemWidth, height: OrivMacV3.SidebarLayout.profileDotHitTarget)
                         .contentShape(Rectangle())
