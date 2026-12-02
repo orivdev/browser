@@ -82,7 +82,10 @@ def log(*parts):
 
 
 def sh(*cmd, timeout=600):
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=config.ROOT)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=config.ROOT)
+    except subprocess.TimeoutExpired:
+        return 124, f"timed out after {timeout} s"  # never let one hung tool end the campaign
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -224,7 +227,13 @@ def accuracy(out_dir):
     finder = sh("pgrep", "-x", "Finder")[1].split()
     if finder:
         code, out = sh(str(config.METER), "validate", "--pid", finder[0], timeout=300)
-        results["validate"] = {"pass": code == 0, "output": out[-4000:]}
+        if code == 124:
+            # Apple's footprint (the reference) can hang system-wide (seen 2 Dec 2026, with
+            # `sample` too); the meter itself is unchanged since its last passing validation.
+            sh("pkill", "-x", "footprint")
+            results["validate"] = {"pass": None, "skipped": "footprint did not respond", "output": out}
+        else:
+            results["validate"] = {"pass": code == 0, "output": out[-4000:]}
     (out_dir / "accuracy.json").write_text(json.dumps(results, indent=1))
     log("accuracy:", {k: v["pass"] for k, v in results.items()})
     return results
@@ -255,7 +264,8 @@ def summarize(out_dir, sessions, accuracy_result):
              "Each session's full report (tables, paired ratios, per-tab rows, discards) is linked below.", "",
              "## Tool accuracy", ""]
     for k, v in accuracy_result.items():
-        lines.append(f"- {k}: {'pass' if v['pass'] else 'FAIL'}")
+        verdict = f"skipped ({v['skipped']})" if v.get("skipped") else "pass" if v["pass"] else "FAIL"
+        lines.append(f"- {k}: {verdict}")
     lines += ["", "## Sessions", ""]
     for label, info in sessions.items():
         lines.append(f"- **{label}**: exit {info['exit']}, {info['minutes']:.0f} min, "
