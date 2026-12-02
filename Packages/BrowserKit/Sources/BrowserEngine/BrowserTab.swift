@@ -300,7 +300,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         }
     }
     /// The tab's web content process, for the benchmark tab map (same lookup Oriv Pulse uses).
-    public var benchWebPid: Int? { webContentProcessID.map(Int.init) }
+    public var benchWebPid: Int? { currentBenchWebPid().map(Int.init) }
+
+    private func currentBenchWebPid() -> Int32? { webContentProcessID }
 
     private func notifyBenchWebPidIfChanged() {
         guard BenchmarkOptions.tabMapEnabled else { return }
