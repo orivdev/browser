@@ -1174,6 +1174,7 @@ public final class BrowserSession {
             }
         }
         tab.onDocumentPainted = { [weak self, weak tab] url in
+            self?.siteIcons.endStartupHydrationDeferral()
             Task { @MainActor [weak self, weak tab] in
                 guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
                 await self.siteIcons.loadEarly(url, isPrivate: isPrivate)
