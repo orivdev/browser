@@ -43,7 +43,7 @@ Publish the GitHub release before the appcast reaches oriv.dev, so the DMG link 
 
 # Releasing Oriv for iPhone
 
-The iPhone app (`com.santhoshbalaji.oriv.ios`) is iPhone-only and goes out through TestFlight, then the App Store. It meets Apple's default-browser requirements: http/https schemes, WebKit only, a start page with an address field, and no full photo-library, always-on location, HomeKit, Bluetooth or Health permissions. The default-browser entitlement is added to `Apps/iOS/ContinuityRelease.entitlements` only after Apple grants it.
+The iPhone app (`com.santhoshbalaji.oriv.ios`) is iPhone-only and goes out through TestFlight, then the App Store. It meets Apple's default-browser requirements: http/https schemes, WebKit only, a start page with an address field, and no full photo-library, always-on location, HomeKit, Bluetooth or Health permissions. Apple granted the default-browser entitlement (`com.apple.developer.web-browser`) for this bundle ID in December 2026. It is in `Apps/iOS/ContinuityRelease.entitlements`, and the release script refuses to upload a build whose signature lacks it.
 
 ## One-time setup
 
