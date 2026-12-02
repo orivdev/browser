@@ -110,6 +110,10 @@ public final class BrowserSession {
     private var recentlyClosed: [TabRecord] = []
     @ObservationIgnored private let regularDataStore: WKWebsiteDataStore
     @ObservationIgnored private var privateDataStore: WKWebsiteDataStore?
+    @ObservationIgnored private var prewarmWebView: WKWebView?
+    @ObservationIgnored private var prewarmReleaseTask: Task<Void, Never>?
+    @ObservationIgnored private var didPrewarmWebKit = false
+    var hasActivePrewarmWebView: Bool { prewarmWebView != nil }
     #if os(macOS)
     @ObservationIgnored private(set) var tabReclamationMonitor: TabReclamationMonitor?
     @ObservationIgnored private var tabReclamationTask: Task<Void, Never>?
@@ -217,6 +221,31 @@ public final class BrowserSession {
         }
     }
 
+    /// Warm up WebKit's Networking and WebContent processes for the active regular
+    /// profile at launch without instantiating lazy tabs or leaving a persistent
+    /// extra WebContent process running. Never touches private data stores.
+    public func prewarmWebKit(releaseAfter: Duration = .milliseconds(500)) {
+        guard !isExternalPrivate, !isShutDown, !didPrewarmWebKit else { return }
+        didPrewarmWebKit = true
+        adBlocker.warmUp()
+        guard !tabs.contains(where: \.isInstantiated) else { return }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = regularDataStore
+        BrowserWebConfiguration.apply(to: configuration)
+        prewarmWebView = WKWebView(frame: .zero, configuration: configuration)
+        prewarmReleaseTask?.cancel()
+        prewarmReleaseTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: releaseAfter) } catch { return }
+            self?.releasePrewarmWebView()
+        }
+    }
+
+    func releasePrewarmWebView() {
+        prewarmReleaseTask?.cancel()
+        prewarmReleaseTask = nil
+        prewarmWebView = nil
+    }
+
     /// Profile-less sessions receive settings by value and keep their own site state.
     public func inheritPrivatePreferences(from source: BrowserSession) {
         guard isExternalPrivate else { return }
@@ -254,6 +283,7 @@ public final class BrowserSession {
         tabs.forEach { $0.setProfileActive(active) }
     }
     public func shutdown() {
+        releasePrewarmWebView()
         saveNow(); flushPersistence()
         onContinuitySnapshotChange = nil; onContinuityChange = nil; onContinuityHistoryRemoved = nil; onContinuityHistoryCleared = nil
         siteIcons.shutdown()
@@ -908,6 +938,7 @@ public final class BrowserSession {
         }
         tab.onWebViewCreated = { [weak self, weak tab] view in
             guard let tab else { return }
+            self?.releasePrewarmWebView()
             self?.configureWebView?(view, tab)
         }
         tab.onDownload = { [weak self] download in self?.handleDownload?(download) }

@@ -434,7 +434,14 @@ import Observation
 
     func handleIncomingURL(_ url: URL, sourceName: String? = nil) {
         guard ExternalLinkRouting.accepts(url) else { return }
-        guard openExternalLinksPrivately else { controller.openExternal(url); return }
+        guard openExternalLinksPrivately else {
+            controller.openExternal(url)
+            showRegularWindow?()
+            if !testing {
+                BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))
+            }
+            return
+        }
         if externalPrivate == nil {
             let context = BrowserController(profile: nil, testing: testing, privateTabIsolation: privateTabIsolation)
             context.appearance = controller.appearance
