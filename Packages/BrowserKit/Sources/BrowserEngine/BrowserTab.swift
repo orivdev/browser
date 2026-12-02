@@ -654,12 +654,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     // The current mute state is embedded for future documents. Existing frames
     // receive the revision directly, including frames restored from history.
     private func installTabAudioScript(in controller: WKUserContentController) {
-        let scripts = controller.userScripts
-        let kept = scripts.filter { !$0.source.hasPrefix(Self.tabAudioScriptPrefix) }
-        if kept.count != scripts.count {
-            controller.removeAllUserScripts()
-            kept.forEach(controller.addUserScript)
-        }
+        controller.removeUserScripts { $0.source.hasPrefix(Self.tabAudioScriptPrefix) }
         let source = Self.tabAudioScriptPrefix + """
             (() => {
                 const key = '\(audioChannel)';

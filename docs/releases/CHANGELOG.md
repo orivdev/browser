@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.6 — public beta
+
+- **Fixes:**
+  - Oriv no longer quits when a link downloads a file such as a PDF, or when you change a site's privacy settings. Changing cookie-consent or YouTube protection for a page also no longer switches off Oriv's other page features in that tab, such as password field detection.
+
 ## 0.30.5 — public beta (2026-12-02)
 
 - **Oriv Pulse shows which site each Oriv process is running.** While Oriv Pulse is open on the same Mac, its "Oriv Web Content" processes are labelled with their sites, such as github.com, so you can see which tab is using CPU or memory. Private tabs are never included, and nothing leaves your Mac. See [privacy](../privacy.md#oriv-pulse-mac).

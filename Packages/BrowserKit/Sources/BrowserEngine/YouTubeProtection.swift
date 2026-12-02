@@ -26,13 +26,9 @@ import WebKit
     }
 
     @MainActor static func update(_ controller: WKUserContentController, source: String?) {
-        let scripts = controller.userScripts
-        let existing = scripts.filter { $0.source.hasPrefix(prefix) }
+        let existing = controller.userScripts.filter { $0.source.hasPrefix(prefix) }
         if existing.count == 1 && existing.first?.source == source { return }
-        if !existing.isEmpty {
-            controller.removeAllUserScripts()
-            scripts.filter { !$0.source.hasPrefix(prefix) }.forEach(controller.addUserScript)
-        }
+        controller.removeUserScripts { $0.source.hasPrefix(prefix) }
         if let source {
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
