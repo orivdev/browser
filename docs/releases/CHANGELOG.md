@@ -4,6 +4,7 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 
 ## 0.30.6 — public beta
 
+- **The downloads icon shows progress.** While files download, a ring around the icon in the sidebar and toolbar fills as they progress, and a checkmark shows briefly when the last one is saved. With Reduce Motion, the icon changes without moving.
 - **Fixes:**
   - Oriv no longer quits when a link downloads a file such as a PDF, or when you change a site's privacy settings. Changing cookie-consent or YouTube protection for a page also no longer switches off Oriv's other page features in that tab, such as password field detection.
   - Returning to a tab, with a shortcut, by clicking it or after closing another tab, gives its page keyboard focus again, so you can keep typing in the field you were using.

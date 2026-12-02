@@ -176,6 +176,34 @@ import XCTest
         XCTAssertEqual(item.status, "Completed")
         XCTAssertEqual(try Data(contentsOf: destination), Data(repeating: 81, count: 8 * 1024 * 1024))
     }
+    func testDownloadIndicatorFillsThenBrieflyConfirmsOnlySavedFiles() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = DownloadManager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        manager.completionHold = .milliseconds(400)
+        manager.chooseDestination = { _ in directory.appendingPathComponent("\(UUID().uuidString).bin") }
+        XCTAssertEqual(manager.indicator, .idle)
+        var seen = Set<Int>()
+        view.startDownload(using: URLRequest(url: base.appendingPathComponent("large-download"))) { manager.begin($0) }
+        try await wait("Download saved") {
+            if case .downloading(let percent?) = manager.indicator { seen.insert(percent) }
+            return manager.items.first?.isFinished == true
+        }
+        XCTAssertEqual(manager.items.first?.status, "Completed")
+        XCTAssertTrue(seen.contains { $0 > 0 && $0 < 100 }, "Progress was reported in between: \(seen.sorted())")
+        XCTAssertTrue(seen.allSatisfy { (0...100).contains($0) })
+        XCTAssertEqual(manager.indicator, .completed)
+        XCTAssertEqual(manager.indicator.accessibilityLabel, "Download complete")
+        try await wait("Confirmation ends") { manager.indicator == .idle }
+
+        view.startDownload(using: URLRequest(url: base.appendingPathComponent("large-download"))) { manager.begin($0) }
+        try await wait("Second download progresses") { manager.items.count == 2 && manager.items.first!.bytesReceived > 65536 }
+        let item = try XCTUnwrap(manager.items.first); manager.cancel(item)
+        try await wait("Cancelled") { item.isFinished }
+        XCTAssertEqual(manager.indicator, .idle, "A cancelled download shows no checkmark")
+        XCTAssertNil(manager.progressPercent)
+    }
     func testDownloadFilenameIsBoundedAndCannotEscapeDestination() {
         XCTAssertEqual(DownloadManager.safeFilename("../../test.txt"), "test.txt")
         XCTAssertEqual(DownloadManager.safeFilename("..\\..\\test.txt"), "test.txt")

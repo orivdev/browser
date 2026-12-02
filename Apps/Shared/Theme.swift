@@ -3247,8 +3247,6 @@ enum OrivMacV3 {
         static let footerButtonSize: CGFloat = 32
         static let footerIconSize: CGFloat = 15
         static let downloadDotSize: CGFloat = 6
-        static let downloadDotRingWidth: CGFloat = 1.5
-        static let downloadDotInset: CGFloat = 5
         static let railItemSize = CGSize(width: 42, height: 36)
         static let railFaviconSize: CGFloat = 22
     }

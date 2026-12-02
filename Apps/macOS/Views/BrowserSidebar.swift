@@ -503,14 +503,14 @@ struct BrowserSidebar: View {
 
     @ViewBuilder private var footerButtons: some View {
         ForEach(LibrarySection.allCases) { section in
-            let activeDownload = section == .downloads && controller.downloads.hasActiveDownloads
+            let download = section == .downloads ? controller.downloads.indicator : nil
             Button { controller.library = section } label: {
-                footerLabel(section.title, symbol: section.symbol, activeDownload: activeDownload)
+                footerLabel(section.title, symbol: section.symbol, download: download)
             }
             .buttonStyle(SidebarToneButtonStyle())
             .focused($utilityFocus, equals: section.rawValue)
             .modifier(SidebarFocusRing(visible: utilityFocus == section.rawValue && controller.sidebar.showsUtilityKeyboardFocus))
-            .accessibilityLabel(activeDownload ? "Downloads in progress" : section.title)
+            .accessibilityLabel(download?.accessibilityLabel ?? section.title)
             .help(section.title)
             .browserGeometryMarker("sidebarFooter-\(section.rawValue)")
         }
@@ -535,24 +535,17 @@ struct BrowserSidebar: View {
             .browserGeometryMarker("sidebarFooter-Settings")
     }
 
-    private func footerLabel(_ title: String, symbol: String, activeDownload: Bool = false) -> some View {
+    private func footerLabel(_ title: String, symbol: String, download: DownloadIndicator? = nil) -> some View {
         HStack(spacing: OrivSpacing.small) {
-            Image(systemName: symbol).font(.system(size: OrivMacV3.SidebarLayout.footerIconSize))
-                .frame(width: railLayout ? MacBrowserLayout.railItemWidth : OrivMacV3.SidebarLayout.footerButtonSize,
-                       height: railLayout ? MacBrowserLayout.railItemHeight : OrivMacV3.SidebarLayout.footerButtonSize)
-                .overlay(alignment: .topTrailing) {
-                    if activeDownload {
-                        Circle()
-                            .fill(OrivMacV3.Semantic.accent(mode))
-                            .overlay {
-                                Circle().stroke(OrivMacV3.Sidebar.downloadDotRing(mode),
-                                                lineWidth: OrivMacV3.SidebarLayout.downloadDotRingWidth)
-                            }
-                            .frame(width: OrivMacV3.SidebarLayout.downloadDotSize, height: OrivMacV3.SidebarLayout.downloadDotSize)
-                            .padding(OrivMacV3.SidebarLayout.downloadDotInset)
-                            .accessibilityHidden(true)
-                    }
+            Group {
+                if let download {
+                    DownloadStatusIcon(indicator: download, idleSymbol: symbol, size: OrivMacV3.SidebarLayout.footerIconSize)
+                } else {
+                    Image(systemName: symbol).font(.system(size: OrivMacV3.SidebarLayout.footerIconSize))
                 }
+            }
+            .frame(width: railLayout ? MacBrowserLayout.railItemWidth : OrivMacV3.SidebarLayout.footerButtonSize,
+                   height: railLayout ? MacBrowserLayout.railItemHeight : OrivMacV3.SidebarLayout.footerButtonSize)
             if peeking { Text(title).modifier(SidebarLabelFade()); Spacer(minLength: .zero) }
         }
         .contentShape(Rectangle())

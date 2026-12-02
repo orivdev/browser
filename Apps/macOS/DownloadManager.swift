@@ -27,10 +27,37 @@ final class DownloadItem: Identifiable {
     @ObservationIgnored var scopedAccess = false
 }
 
+/// What the downloads icon shows. Progress changes in whole percents, so the icon
+/// redraws at most a hundred times for a download, however fast bytes arrive.
+enum DownloadIndicator: Equatable {
+    case idle
+    /// `percent` is nil while no running download has reported its size.
+    case downloading(percent: Int?)
+    /// The last running download saved its file. Shown briefly, then back to idle.
+    case completed
+
+    var accessibilityLabel: String? {
+        switch self {
+        case .idle: nil
+        case .downloading(let percent?): "Downloads in progress, \(percent) percent"
+        case .downloading(nil): "Downloads in progress"
+        case .completed: "Download complete"
+        }
+    }
+}
+
 @MainActor @Observable
 final class DownloadManager: NSObject, WKDownloadDelegate {
     var items: [DownloadItem] = []
     var hasActiveDownloads: Bool { items.contains { !$0.isFinished } }
+    var indicator: DownloadIndicator {
+        if hasActiveDownloads { return .downloading(percent: progressPercent) }
+        return showsCompletion ? .completed : .idle
+    }
+    private(set) var progressPercent: Int?
+    private(set) var showsCompletion = false
+    @ObservationIgnored var completionHold: Duration = .seconds(2.5)
+    @ObservationIgnored private var completionTask: Task<Void, Never>?
     @ObservationIgnored private var active: [ObjectIdentifier: DownloadItem] = [:]
     @ObservationIgnored var activityChanged: ((WKWebView) -> Void)?
     @ObservationIgnored var chooseDestination: ((String) async -> URL?)?
@@ -48,14 +75,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         item.download = download; item.isFinished = false; item.isFailed = false; item.isPaused = false
         active[ObjectIdentifier(download)] = item
         download.delegate = self
+        endCompletion()
         notifyActivity(for: item)
         let progress = download.progress
-        item.observations = [progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak item] value, _ in
+        item.observations = [progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak self, weak item] value, _ in
             let received = value.completedUnitCount, total = value.totalUnitCount
-            Task { @MainActor in item?.bytesReceived = received; item?.totalBytes = total }
-        }, progress.observe(\.totalUnitCount, options: [.initial, .new]) { [weak item] value, _ in
+            Task { @MainActor in item?.bytesReceived = received; item?.totalBytes = total; self?.refreshProgress() }
+        }, progress.observe(\.totalUnitCount, options: [.initial, .new]) { [weak self, weak item] value, _ in
             let total = value.totalUnitCount
-            Task { @MainActor in item?.totalBytes = total }
+            Task { @MainActor in item?.totalBytes = total; self?.refreshProgress() }
         }]
     }
 
@@ -143,7 +171,33 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         guard let item = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
         item.observations = []; item.download = nil
         if !preservingPartial { cleanup(item) }
+        refreshProgress()
+        if item.isFinished && !item.isFailed && item.status == "Completed" && active.isEmpty { showCompletion() }
         notifyActivity(for: item)
+    }
+
+    /// Combined progress of running downloads whose size is known, in whole percents.
+    func refreshProgress() {
+        var received: Int64 = 0, total: Int64 = 0
+        for item in active.values where item.totalBytes > 0 {
+            received += min(max(item.bytesReceived, 0), item.totalBytes); total += item.totalBytes
+        }
+        let percent = total > 0 ? Int(Double(received) * 100 / Double(total)) : nil
+        if percent != progressPercent { progressPercent = percent }
+    }
+    private func showCompletion() {
+        completionTask?.cancel()
+        showsCompletion = true
+        let hold = completionHold
+        completionTask = Task { [weak self] in
+            try? await Task.sleep(for: hold)
+            guard !Task.isCancelled else { return }
+            self?.showsCompletion = false
+        }
+    }
+    private func endCompletion() {
+        completionTask?.cancel(); completionTask = nil
+        if showsCompletion { showsCompletion = false }
     }
     private func notifyActivity(for item: DownloadItem) {
         if let view = item.sourceView { activityChanged?(view) }
