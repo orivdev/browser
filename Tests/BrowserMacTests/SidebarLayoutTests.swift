@@ -286,13 +286,16 @@ import XCTest
             let rowView = try XCTUnwrap(window.contentView.flatMap {
                 descendants($0).first { $0.identifier?.rawValue == "sidebarItem-\(tab)" }
             })
-            let scroll = try XCTUnwrap(rowView.enclosingScrollView)
-            let scrollerGutter = scroll.bounds.width - scroll.contentView.bounds.width
+            let scroll = try XCTUnwrap(rowView.enclosingScrollView as? SidebarTabScrollView)
+            // The tab list reaches the surface edge so its scroller sits in the edge padding; the
+            // tabs end at least as far in as everything else (further with a legacy scroller).
+            let listTrailing = scroll.bounds.width - scroll.listWidth
+            XCTAssertGreaterThanOrEqual(listTrailing, 8 - 0.5)
             for name in ["sidebarSearchGeometry", "sidebarItem-\(tab)", "sidebarSelection-\(tab)", "sidebarNewTabGeometry", "sidebarFooterGeometry"] {
                 let rect = try frame(name, in: window)
-                let gutter = name.hasPrefix("sidebarItem-") || name.hasPrefix("sidebarSelection-") ? scrollerGutter : 0
+                let inList = name.hasPrefix("sidebarItem-") || name.hasPrefix("sidebarSelection-")
                 XCTAssertEqual(rect.minX - surface.minX, 8, accuracy: 1, name)
-                XCTAssertEqual(surface.maxX - rect.maxX, 8 + gutter, accuracy: 1, name)
+                XCTAssertEqual(surface.maxX - rect.maxX, inList ? listTrailing : 8, accuracy: 1, name)
             }
             let row = try frame("sidebarItem-\(tab)", in: window)
             let icon = try frame("sidebarFavicon-\(tab)", in: window)

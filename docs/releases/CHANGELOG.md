@@ -7,6 +7,7 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 - **Fixes:**
   - Oriv no longer quits when a link downloads a file such as a PDF, or when you change a site's privacy settings. Changing cookie-consent or YouTube protection for a page also no longer switches off Oriv's other page features in that tab, such as password field detection.
   - Returning to a tab, with a shortcut, by clicking it or after closing another tab, gives its page keyboard focus again, so you can keep typing in the field you were using.
+  - The tab list's scroll bar is thinner and sits in the sidebar's margin, so it no longer covers tab titles or close buttons.
 
 ## 0.30.5 — public beta (2026-12-02)
 

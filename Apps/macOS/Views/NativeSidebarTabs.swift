@@ -92,6 +92,10 @@ struct NativeSidebarTabs: NSViewRepresentable {
         scroll.usesIconLayout = iconLayout
         scroll.scrollerStyle = (iconLayout || !overflowing) ? .overlay : NSScroller.preferredScrollerStyle
         scroll.hasVerticalScroller = !iconLayout
+        // The list reaches into the sidebar's edge padding so the slim overlay scroller is drawn
+        // there, beside the tabs instead of over them (#25); the tabs keep their width.
+        scroll.scrollerGutter = iconLayout ? .zero : MacBrowserLayout.sidebarInset
+        scroll.verticalScroller?.controlSize = .small
         handle.collection = list
         let profileChanged = context.coordinator.controller.map { $0 !== controller } ?? false
         if profileChanged { list.resetKeyboardNavigation() }
@@ -181,7 +185,7 @@ private final class SidebarTabLayout: NSCollectionViewLayout {
     override func prepare() {
         super.prepare()
         guard let list = collectionView as? SidebarTabCollection, let data = list.sidebar else { return }
-        let width = list.enclosingScrollView?.contentView.bounds.width ?? list.bounds.width
+        let width = (list.enclosingScrollView as? SidebarTabScrollView)?.listWidth ?? list.bounds.width
         let icons = data.isIconLayout
         let edge = icons ? MacBrowserLayout.railInset : 0
         let rowWidth = data.isRail ? MacBrowserLayout.railItemWidth : max(0, width - 2 * edge)
@@ -364,7 +368,16 @@ private final class SidebarTabClipView: NSClipView {
 
 final class SidebarTabScrollView: ProfileSidebarScrollView {
     var usesIconLayout = false
+    /// Trailing space the scroll view extends past the tabs, for the overlay scroller.
+    var scrollerGutter: CGFloat = 0 {
+        didSet { if scrollerGutter != oldValue { needsLayout = true } }
+    }
     private var viewportWidth: CGFloat = 0
+    private var listOffset: CGFloat = 0
+
+    /// The width the tabs are laid out in. An overlay scroller leaves the clip view full width, so
+    /// the gutter is taken off it; a legacy scroller already takes its own width off the clip view.
+    var listWidth: CGFloat { max(.zero, min(contentView.bounds.width, bounds.width - scrollerGutter)) }
     // AppKit can request a scroller again after laying out its document view.
     override var hasVerticalScroller: Bool {
         get { super.hasVerticalScroller }
@@ -379,10 +392,14 @@ final class SidebarTabScrollView: ProfileSidebarScrollView {
     override func tile() {
         super.tile()
         guard let list = documentView as? SidebarTabCollection else { return }
-        let width = contentView.bounds.width
-        if width > 0, width != viewportWidth {
+        let width = listWidth
+        // Right to left, the scroller and its gutter are on the left, so the tabs start after it.
+        let offset = userInterfaceLayoutDirection == .rightToLeft ? contentView.bounds.width - width : .zero
+        if width > 0, width != viewportWidth || offset != listOffset {
             viewportWidth = width
+            listOffset = offset
             list.setFrameSize(NSSize(width: width, height: list.frame.height))
+            list.setFrameOrigin(NSPoint(x: offset, y: list.frame.origin.y))
             list.collectionViewLayout?.invalidateLayout()
         }
     }

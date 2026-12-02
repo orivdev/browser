@@ -305,7 +305,7 @@ import XCTest
         let pins = c.session.orderedTabs.filter(\.isPinned)
         let content = try XCTUnwrap(w.contentView)
         let collection = try XCTUnwrap(views(content).compactMap { $0 as? SidebarTabCollection }.first)
-        let scroll = try XCTUnwrap(collection.enclosingScrollView)
+        let scroll = try XCTUnwrap(collection.enclosingScrollView as? SidebarTabScrollView)
         scroll.autohidesScrollers = false
         for style: NSScroller.Style in [.overlay, .legacy] {
             scroll.scrollerStyle = style
@@ -319,8 +319,13 @@ import XCTest
             let surface = try XCTUnwrap(all.first { $0.identifier?.rawValue == "sidebarSurfaceGeometry" })
             XCTAssertEqual(surface.bounds.width, 256, accuracy: 1)
             if style == .legacy { XCTAssertLessThan(scroll.contentView.bounds.width, scroll.bounds.width) }
-            let grid = SidebarTabs.PinGrid(availableWidth: scroll.contentView.bounds.width)
+            let grid = SidebarTabs.PinGrid(availableWidth: scroll.listWidth)
             XCTAssertEqual(grid.columns, 4)
+            // The scroller's knob is drawn beside the tiles, never over them (#25).
+            if let scroller = scroll.verticalScroller {
+                let knob = scroller.convert(scroller.rect(for: .knob), to: nil)
+                for frame in frames { XCTAssertGreaterThanOrEqual(knob.minX, frame.maxX - 0.5, "\(style)") }
+            }
             for (index, frame) in frames.enumerated() {
                 XCTAssertEqual(frame.height, OrivMacV3.SidebarLayout.pinHeight, accuracy: 1)
                 XCTAssertEqual(frame.width, grid.tileWidth, accuracy: 1)
