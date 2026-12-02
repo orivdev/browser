@@ -75,15 +75,10 @@ private typealias PlatformColor = UIColor
         #endif
         let controller = web.configuration.userContentController
         let source = observerSource(isPrivate: isPrivate)
-        let scripts = controller.userScripts
-        let ownScripts = scripts.filter { isChromeScript($0.source) }
+        let ownScripts = controller.userScripts.filter { isChromeScript($0.source) }
         let expected = source.map { [$0] } ?? []
         if ownScripts.map(\.source) == expected { return }
-        if !ownScripts.isEmpty {
-            // Materialise the retained scripts before mutating WebKit's list.
-            let retained = scripts.filter { !isChromeScript($0.source) }
-            controller.removeAllUserScripts()
-            retained.forEach(controller.addUserScript)
+        if controller.removeUserScripts(where: { isChromeScript($0.source) }) > 0 {
             web.evaluateJavaScript("window.__orivChromeStop?.(); void 0", in:nil, in:contentWorld) { _ in }
         }
         guard let source else { return }

@@ -117,13 +117,9 @@ import WebKit
 
     static func update(_ controller: WKUserContentController, enabled: Bool) {
         let source = enabled ? bundle?.source : nil
-        let scripts = controller.userScripts
-        let current = scripts.filter { $0.source.hasPrefix(prefix) }.count
+        let current = controller.userScripts.filter { $0.source.hasPrefix(prefix) }.count
         if current == (source == nil ? 0 : 2) { return }
-        if current > 0 {
-            controller.removeAllUserScripts()
-            scripts.filter { !$0.source.hasPrefix(prefix) }.forEach(controller.addUserScript)
-        }
+        controller.removeUserScripts { $0.source.hasPrefix(prefix) }
         if let source {
             controller.addUserScript(WKUserScript(source: prefix + source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
             let domains = cmpDomains.map { "'\($0)'" }.joined(separator: ",")
