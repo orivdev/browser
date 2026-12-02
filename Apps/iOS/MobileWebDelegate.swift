@@ -91,17 +91,46 @@ import Observation
         var isActive = true
         var bytesReceived: Int64 = 0
         var totalBytes: Int64 = 0
+        /// Stopped with resume data; Resume continues from the partial file.
+        var canResume = false
+        /// Failed without resume data, but a plain web GET that can start over.
+        var canRetry = false
     }
     private let stagingDirectory: URL
     init(stagingDirectory: URL = SessionFactory.downloadStagingDirectory(for: nil)) { self.stagingDirectory = stagingDirectory }
     var entries: [Entry] = []
     var activeCount: Int { entries.filter(\.isActive).count }
     var hasActivity: Bool { !entries.isEmpty }
+    /// Supplies a web view in a data store when the tab that began a download is gone.
+    @ObservationIgnored var makeHostWebView: ((WKWebsiteDataStore) -> WKWebView?)?
+    /// How long to wait before automatic resume attempt `n` (1-based).
+    @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
     @ObservationIgnored private var observations: [UUID: [NSKeyValueObservation]] = [:]
     @ObservationIgnored private var active: [ObjectIdentifier: (WKDownload, UUID, URL?)] = [:]
+    /// What each download needs to continue or start over after it stops.
+    private struct Recovery {
+        weak var source: WKWebView?
+        weak var store: WKWebsiteDataStore?
+        var host: WKWebView?
+        var request: URLRequest?
+        var destination: URL?
+        var resumeData: Data?
+        var autoResume: Task<Void, Never>?
+        var attempts = 0
+        var bytesAtLastFailure: Int64 = 0
+        /// Stopped by a network failure, so returning to the foreground resumes it.
+        var resumesInForeground = false
+    }
+    @ObservationIgnored private var recovery: [UUID: Recovery] = [:]
+
     func begin(_ download: WKDownload) {
         let id = UUID(); entries.insert(Entry(id: id, name: "Download", status: "Starting"), at: 0)
-        active[ObjectIdentifier(download)] = (download, id, nil); download.delegate = self
+        recovery[id] = Recovery(source: download.webView, store: download.webView?.configuration.websiteDataStore,
+                                request: download.originalRequest.flatMap(DownloadRecovery.retryableRequest))
+        track(download, id: id, destination: nil)
+    }
+    private func track(_ download: WKDownload, id: UUID, destination: URL?) {
+        active[ObjectIdentifier(download)] = (download, id, destination); download.delegate = self
         observations[id] = [download.progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak self] value, _ in
             let received = value.completedUnitCount, total = value.totalUnitCount
             Task { @MainActor in self?.update(id) { $0.bytesReceived = max(0, received); $0.totalBytes = max(0, total) } }
@@ -118,23 +147,111 @@ import Observation
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent(name.isEmpty || name == "." || name == ".." ? "download" : name)
+            try? FileManager.default.removeItem(at: url)  // A retry starts over in the same folder.
             active[ObjectIdentifier(download)] = (download, entry.1, url)
+            recovery[entry.1]?.destination = url
             update(entry.1) { $0.name = url.lastPathComponent; $0.status = "Downloading" }; completionHandler(url)
         } catch { update(entry.1) { $0.status = error.localizedDescription; $0.isActive = false }; completionHandler(nil) }
     }
     func downloadDidFinish(_ download: WKDownload) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        observations[entry.1] = nil
-        update(entry.1) { $0.url = entry.2; $0.status = "Ready to save to Files or share"; $0.isActive = false }
+        observations[entry.1] = nil; recovery[entry.1]?.host = nil
+        update(entry.1) { $0.url = entry.2; $0.status = "Ready to save to Files or share"; $0.isActive = false; $0.canRetry = false }
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        observations[entry.1] = nil
-        update(entry.1) { $0.status = error.localizedDescription; $0.isActive = false }
+        let id = entry.1
+        observations[id] = nil
+        guard var state = recovery[id] else {
+            update(id) { $0.status = error.localizedDescription; $0.isActive = false }; return
+        }
+        state.host = nil; state.resumeData = resumeData
+        let received = entries.first(where: { $0.id == id })?.bytesReceived ?? 0
+        // An attempt that got further than the last one earns a fresh set of automatic tries.
+        if received > state.bytesAtLastFailure { state.attempts = 0 }
+        state.bytesAtLastFailure = received
+        let transient = resumeData != nil && DownloadRecovery.isTransientNetworkFailure(error)
+        state.resumesInForeground = transient
+        let automatic = transient && state.attempts < DownloadRecovery.maxAutomaticAttempts
+        if !automatic, resumeData == nil { removePartial(id) }
+        let canRetry = resumeData == nil && state.request != nil
+        recovery[id] = state
+        update(id) {
+            $0.isActive = false; $0.canResume = resumeData != nil; $0.canRetry = canRetry
+            $0.status = automatic ? "Connection interrupted — resuming automatically…" : error.localizedDescription
+        }
+        if automatic { scheduleAutoResume(id) }
+    }
+    private func scheduleAutoResume(_ id: UUID) {
+        guard var state = recovery[id] else { return }
+        state.attempts += 1
+        let delay = autoResumeDelay(state.attempts)
+        state.autoResume = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.recovery[id]?.autoResume = nil
+            self.resume(id, automatic: true)
+        }
+        recovery[id] = state
+    }
+    func resume(_ id: UUID) { resume(id, automatic: false) }
+    private func resume(_ id: UUID, automatic: Bool) {
+        guard var state = recovery[id], let data = state.resumeData else { return }
+        state.autoResume?.cancel(); state.autoResume = nil; state.resumesInForeground = false
+        if !automatic { state.attempts = 0 }
+        guard let view = hostView(&state) else {
+            state.resumeData = nil; state.request = nil; recovery[id] = state; removePartial(id)
+            update(id) { $0.canResume = false; $0.canRetry = false; $0.status = "Can’t resume after its private tabs closed" }
+            return
+        }
+        state.resumeData = nil; recovery[id] = state
+        let destination = state.destination
+        update(id) { $0.isActive = true; $0.canResume = false; $0.canRetry = false; $0.status = "Resuming…" }
+        view.resumeDownload(fromResumeData: data) { [weak self] download in
+            guard let self, self.entries.first(where: { $0.id == id })?.isActive == true else { download.cancel { _ in }; return }
+            self.track(download, id: id, destination: destination)
+            self.update(id) { $0.status = "Downloading" }
+        }
+    }
+    func retry(_ id: UUID) {
+        guard var state = recovery[id], let request = state.request,
+              entries.first(where: { $0.id == id })?.canRetry == true else { return }
+        guard let view = hostView(&state) else {
+            state.request = nil; recovery[id] = state
+            update(id) { $0.canRetry = false; $0.status = "Can’t retry after its private tabs closed" }
+            return
+        }
+        recovery[id] = state
+        update(id) { $0.isActive = true; $0.canRetry = false; $0.bytesReceived = 0; $0.totalBytes = 0; $0.status = "Retrying…" }
+        view.startDownload(using: request) { [weak self] download in
+            guard let self, self.entries.first(where: { $0.id == id })?.isActive == true else { download.cancel { _ in }; return }
+            self.track(download, id: id, destination: nil)
+        }
+    }
+    /// Resumes downloads a network failure stopped, as when iOS cut them off in the background,
+    /// without waiting for a pending automatic attempt.
+    func resumeInterrupted() {
+        for (id, state) in recovery where state.resumesInForeground && state.resumeData != nil {
+            resume(id, automatic: true)
+        }
+    }
+    /// The tab that began the download when it is still open, otherwise a detached view in its data store.
+    private func hostView(_ state: inout Recovery) -> WKWebView? {
+        if let view = state.source { return view }
+        guard let store = state.store, let view = makeHostWebView?(store) else { return nil }
+        state.host = view; state.source = view
+        return view
     }
     func cancel(_ id: UUID) {
-        guard let pair = active.first(where: { $0.value.1 == id }) else { return }
-        pair.value.0.cancel { _ in }; active.removeValue(forKey: pair.key); observations[id] = nil; update(id) { $0.status = "Cancelled"; $0.isActive = false }
+        recovery[id]?.autoResume?.cancel()
+        if let pair = active.first(where: { $0.value.1 == id }) {
+            pair.value.0.cancel { _ in }; active.removeValue(forKey: pair.key); observations[id] = nil
+        }
+        recovery[id] = nil; removePartial(id)
+        update(id) { $0.status = "Cancelled"; $0.isActive = false; $0.canResume = false; $0.canRetry = false }
+    }
+    private func removePartial(_ id: UUID) {
+        try? FileManager.default.removeItem(at: stagingDirectory.appendingPathComponent(id.uuidString, isDirectory: true))
     }
     private func update(_ id: UUID, change: (inout Entry) -> Void) { if let index = entries.firstIndex(where: { $0.id == id }) { change(&entries[index]) } }
 }

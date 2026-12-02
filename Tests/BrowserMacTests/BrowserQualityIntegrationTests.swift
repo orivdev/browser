@@ -277,15 +277,6 @@ import XCTest
         XCTAssertFalse(item.isWaitingForNetwork)
         XCTAssertEqual(try Data(contentsOf: destination), Data(repeating: 68, count: 1024 * 1024))
     }
-    func testOnlyNetworkFailuresResumeAutomatically() {
-        for code in [NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet, NSURLErrorTimedOut] {
-            XCTAssertTrue(DownloadManager.isTransientNetworkFailure(NSError(domain: NSURLErrorDomain, code: code)))
-        }
-        for code in [NSURLErrorCancelled, NSURLErrorBadServerResponse, NSURLErrorCannotWriteToFile, NSURLErrorServerCertificateUntrusted] {
-            XCTAssertFalse(DownloadManager.isTransientNetworkFailure(NSError(domain: NSURLErrorDomain, code: code)))
-        }
-        XCTAssertFalse(DownloadManager.isTransientNetworkFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))))
-    }
     func testFailedDownloadWithoutResumeSupportRetriesToTheSameDestination() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -312,16 +303,6 @@ import XCTest
         XCTAssertEqual(prompts, 1)
         XCTAssertEqual(try Data(contentsOf: destination), Data(repeating: 68, count: 1024 * 1024))
     }
-    func testOnlyPlainWebGetDownloadsCanBeRetried() throws {
-        let page = try XCTUnwrap(URL(string: "https://example.test/file.zip"))
-        XCTAssertNotNil(DownloadManager.retryableRequest(URLRequest(url: page)))
-        var form = URLRequest(url: page); form.httpMethod = "POST"
-        XCTAssertNil(DownloadManager.retryableRequest(form))
-        var body = URLRequest(url: page); body.httpBody = Data("a=1".utf8)
-        XCTAssertNil(DownloadManager.retryableRequest(body))
-        XCTAssertNil(DownloadManager.retryableRequest(URLRequest(url: try XCTUnwrap(URL(string: "blob:https://example.test/1")))))
-        XCTAssertNil(DownloadManager.retryableRequest(URLRequest(url: try XCTUnwrap(URL(string: "data:text/plain,hi")))))
-    }
     func testDownloadHostsNeverOutliveAPrivateSession() {
         let regularStore = WKWebsiteDataStore.nonPersistent()
         let session = BrowserSession(dataStore: regularStore, settings: BrowserSettings(defaults: nil))
@@ -333,6 +314,108 @@ import XCTest
         XCTAssertTrue(session.makeDownloadHost(for: privateStore)?.configuration.websiteDataStore === privateStore)
         session.closeTab(privateTab.id)
         XCTAssertNil(session.makeDownloadHost(for: privateStore))
+    }
+    private func downloadDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+    func testDownloadRunningAtQuitContinuesAfterRelaunch() async throws {
+        let directory = try downloadDirectory(), storage = directory.appendingPathComponent("Downloads")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("relaunched.bin")
+        let store = WKWebsiteDataStore.default(), configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        let first = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        first.chooseDestination = { _ in destination }
+        view.startDownload(using: URLRequest(url: base.appendingPathComponent("large-download"))) { first.begin($0) }
+        try await wait("Download progresses") { first.items.first?.bytesReceived ?? 0 > 65536 }
+        let running = try XCTUnwrap(first.items.first)
+        XCTAssertTrue(running.temporaryURL?.path.hasPrefix(storage.path) == true, "Partial files live in the profile")
+        await first.suspendForQuit()
+        XCTAssertTrue(running.isPaused, running.status); XCTAssertTrue(running.resumeOnLaunch)
+        first.shutdown()
+        let partial = try XCTUnwrap(running.temporaryURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path), "Quitting keeps the partial file")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: storage.appendingPathComponent("downloads.plist").path))
+
+        let second = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        second.launchResumeDelay = .milliseconds(50)
+        second.makeHostWebView = { store in
+            let configuration = WKWebViewConfiguration(); configuration.websiteDataStore = store
+            return WKWebView(frame: .zero, configuration: configuration)
+        }
+        second.restore(dataStore: store)
+        let restored = try XCTUnwrap(second.items.first)
+        XCTAssertEqual(restored.id, running.id); XCTAssertEqual(restored.name, "quality-download.bin")
+        try await wait("Continued by itself") { restored.status == "Completed" }
+        XCTAssertEqual(try Data(contentsOf: destination), Data(repeating: 81, count: 8 * 1024 * 1024))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.path), [], "Nothing is left behind")
+    }
+    func testRestoredDownloadAsksWhereToSaveWhenItsLocationIsGone() async throws {
+        let directory = try downloadDirectory(), storage = directory.appendingPathComponent("Downloads")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A destination Oriv can no longer write to, as after the sandbox forgets a chosen location.
+        let unavailable = directory.appendingPathComponent("missing/folder/file.bin")
+        let chosen = directory.appendingPathComponent("chosen.bin")
+        let first = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        first.chooseDestination = { _ in unavailable }
+        first.autoResumeDelay = { _ in .seconds(600) }
+        let url = base.appendingPathComponent("drop-resumable-download").appending(queryItems: [URLQueryItem(name: "id", value: UUID().uuidString)])
+        view.startDownload(using: URLRequest(url: url)) { first.begin($0) }
+        try await wait("Download dropped") { first.items.first?.isPaused == true }
+        first.shutdown()
+
+        let second = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        second.makeHostWebView = { store in
+            let configuration = WKWebViewConfiguration(); configuration.websiteDataStore = store
+            return WKWebView(frame: .zero, configuration: configuration)
+        }
+        second.restore(dataStore: .default())
+        let item = try XCTUnwrap(second.items.first)
+        XCTAssertTrue(item.canResume, item.status)
+        second.resume(item)
+        try await wait("Finished but unsaved") { item.needsSaveLocation }
+        XCTAssertEqual(item.status, "Downloaded. Choose where to save it.")
+        second.removeFinished()
+        XCTAssertTrue(second.items.contains { $0 === item }, "Clear Finished keeps a file that still needs saving")
+        second.shutdown()
+
+        let third = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        third.restore(dataStore: .default())
+        let waiting = try XCTUnwrap(third.items.first)
+        XCTAssertTrue(waiting.needsSaveLocation, "The finished file is still kept after another relaunch")
+        third.chooseDestination = { _ in chosen }
+        third.chooseSaveLocation(waiting)
+        try await wait("Saved") { waiting.status == "Completed" }
+        XCTAssertEqual(try Data(contentsOf: chosen), Data(repeating: 68, count: 1024 * 1024))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.path), [])
+    }
+    func testPrivateDownloadsStopAtQuitAndLeftoverPartialFilesAreRemoved() async throws {
+        let directory = try downloadDirectory(), storage = directory.appendingPathComponent("Downloads")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        let configuration = WKWebViewConfiguration(); configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        manager.chooseDestination = { _ in directory.appendingPathComponent("private.bin") }
+        view.startDownload(using: URLRequest(url: base.appendingPathComponent("large-download"))) { manager.begin($0) }
+        try await wait("Download progresses") { manager.items.first?.bytesReceived ?? 0 > 65536 }
+        let item = try XCTUnwrap(manager.items.first)
+        XCTAssertTrue(item.isPrivate)
+        XCTAssertFalse(item.temporaryURL?.path.hasPrefix(storage.path) == true, "Private partial files stay temporary")
+        await manager.suspendForQuit()
+        XCTAssertEqual(item.status, "Stopped"); XCTAssertFalse(item.isPaused); XCTAssertNil(item.temporaryURL)
+        manager.shutdown()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storage.appendingPathComponent("downloads.plist").path))
+
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        try Data("orphan".utf8).write(to: storage.appendingPathComponent("oriv-download-orphan"))
+        let relaunched = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        relaunched.restore(dataStore: .default())
+        XCTAssertTrue(relaunched.items.isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.path), [])
     }
     func testDownloadFilenameIsBoundedAndCannotEscapeDestination() {
         XCTAssertEqual(DownloadManager.safeFilename("../../test.txt"), "test.txt")

@@ -123,7 +123,7 @@ The browser milestone has four acceptance areas:
 
 Execution order: audit browser network/privacy behavior and establish whole-app performance baselines; fix observed isolation/resource issues; expand standards and real-site acceptance; complete distribution gates. Future Workspace planning remains outside this milestone.
 
-Specific open browser work includes independent windows/tab moves, wider authenticated-site and passkey acceptance, visible media/DRM/conferencing, accessible keyboard and VoiceOver flows, physical-device permissions, signed default-browser capability, remote CI, Developer ID/notarization and a secure update channel. Existing downloads remain session-scoped. Full application restart restores URL metadata rather than website form values or full back/forward stacks; in-session reclamation preserves WebKit interaction state in RAM.
+Specific open browser work includes independent windows/tab moves, wider authenticated-site and passkey acceptance, visible media/DRM/conferencing, accessible keyboard and VoiceOver flows, physical-device permissions, signed default-browser capability, remote CI, Developer ID/notarization and a secure update channel. On Mac, a regular download that is paused, interrupted or running at quit keeps its partial file in the profile and continues after relaunch; private downloads, and all iPhone downloads, remain session-scoped. Full application restart restores URL metadata rather than website form values or full back/forward stacks; in-session reclamation preserves WebKit interaction state in RAM.
 
 ## Tab reclamation and process recovery, 16 November 2026
 

@@ -207,6 +207,9 @@ public final class BrowserSession {
         }
     }
 
+    /// The data store of this session's regular (non-private) tabs.
+    public var regularWebsiteDataStore: WKWebsiteDataStore { regularDataStore }
+
     /// A blank, detached web view in `store`, used to resume or retry a download after the
     /// tab that started it has closed. A private store only qualifies while one of this
     /// session's tabs still uses it, so a private download never outlives its private session.

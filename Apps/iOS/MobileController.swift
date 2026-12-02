@@ -99,6 +99,7 @@ import WebKit
             guard let self, session.isProfileActive else { download.cancel { _ in }; return }
             downloads.begin(download)
         }
+        downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         session.handleExternalURL = { [weak self] url in
             guard self?.session.isProfileActive == true else { return }
             let alert = UIAlertController(title: "Open another app?", message: url.absoluteString, preferredStyle: .alert)
@@ -203,7 +204,10 @@ import WebKit
         chromes.values.forEach { $0.observe(nil) }
         chromes.removeAll()
     }
-    func foreground() { tabPresentation.resume(); session.setProfileActive(true); session.activateSelectedTab(); trimBackgroundTabs() }
+    func foreground() {
+        tabPresentation.resume(); session.setProfileActive(true); session.activateSelectedTab(); trimBackgroundTabs()
+        downloads.resumeInterrupted()
+    }
     func background(leavingProfile: Bool = false) {
         tabPresentation.discard()
         session.saveNow()

@@ -219,6 +219,9 @@ struct LibraryView: View {
                         } else if item.canResume {
                             Button("Resume") { controller.downloads.resume(item) }.buttonStyle(.borderless)
                             Button("Cancel") { controller.downloads.cancel(item) }.buttonStyle(.borderless)
+                        } else if item.needsSaveLocation {
+                            Button("Save…") { controller.downloads.chooseSaveLocation(item) }.buttonStyle(.borderless)
+                            Button("Discard") { controller.downloads.cancel(item) }.buttonStyle(.borderless)
                         } else if item.canRetry {
                             Button("Retry") { controller.downloads.retry(item) }.buttonStyle(.borderless)
                         } else if !item.isFinished {

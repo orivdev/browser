@@ -50,6 +50,7 @@ suites=(
   SiteIconAndSuggestionTests
   WebPlatformTests
   MobileSuggestionTests
+  MobileDownloadRecoveryTests
   TabGestureTests
   MobileGestureIntegrationTests/testNativeRefreshEndsOnFinishFailureCancelAndShortPagesBounce
   MobileGestureIntegrationTests/testRefreshInsetsRemainStableDuringSwiftUIUpdates
