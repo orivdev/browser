@@ -81,7 +81,8 @@ struct BrowserWindow: View {
     }
     private var compact: Bool { controller.sidebar.rail }
     private var pageRail: Bool { controller.sidebar.reservesRail }
-    private var showsToolbarDownloads: Bool { controller.downloads.hasActiveDownloads }
+    /// Stays for a moment after the last download finishes, to show it was saved.
+    private var showsToolbarDownloads: Bool { controller.downloads.indicator != .idle }
     private var showsExpandedToolbarActions: Bool { pageRail || windowWidth - controller.sidebar.reservation - cardInset >= 728 }
     private var canFillPassword: Bool {
         controller.canAutoFillPassword && !addressFocused && !findFocused && !sidebarContainsKeyboardFocus
@@ -996,8 +997,7 @@ struct BrowserWindow: View {
                 if canFillPassword { toolbarGroupDivider }
             }
             if showsToolbarDownloads && showsExpandedToolbarActions {
-                ToolbarButton(label: "Downloads in progress", symbol: "arrow.down.circle.fill",
-                              help: "View downloads in progress", active: true) { controller.library = .downloads }
+                ToolbarDownloadsButton(indicator: controller.downloads.indicator) { controller.library = .downloads }
                 toolbarGroupDivider
             }
             ToolbarButton(label: OrivStrings.sitePrivacy, symbol: "shield.lefthalf.filled", active: ui.showProtection) {

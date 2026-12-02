@@ -18,6 +18,22 @@ struct ToolbarButton: View {
     }
 }
 
+struct ToolbarDownloadsButton: View {
+    let indicator: DownloadIndicator
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            DownloadStatusIcon(indicator: indicator, idleSymbol: "arrow.down.circle.fill", size: OrivIcon.toolbar)
+                .frame(width: OrivTarget.macToolbar.width, height: OrivTarget.macToolbar.height)
+        }
+        .buttonStyle(ToolbarButtonStyle(active: true))
+        .accessibilityLabel(indicator.accessibilityLabel ?? "Downloads")
+        .help(indicator == .completed ? "View downloads" : "View downloads in progress")
+        .browserGeometryMarker("toolbarDownloads")
+    }
+}
+
 /// Works on normal buttons, native menus and system share controls.
 struct ToolbarButtonStyle: ButtonStyle {
     var active = false
