@@ -219,6 +219,7 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in self?.adapters.removeValue(forKey: id); self?.privacyMenus.removeValue(forKey: id)?.invalidate() }
+        downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.activityChanged = { [weak self] view in
             self?.session.tabs.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }

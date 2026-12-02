@@ -207,6 +207,16 @@ public final class BrowserSession {
         }
     }
 
+    /// A blank, detached web view in `store`, used to resume or retry a download after the
+    /// tab that started it has closed. A private store only qualifies while one of this
+    /// session's tabs still uses it, so a private download never outlives its private session.
+    public func makeDownloadHost(for store: WKWebsiteDataStore) -> WKWebView? {
+        guard !isShutDown, store === regularDataStore || tabs.contains(where: { $0.websiteDataStore === store }) else { return nil }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        return WKWebView(frame: .zero, configuration: configuration)
+    }
+
     /// Profile-less sessions receive settings by value and keep their own site state.
     public func inheritPrivatePreferences(from source: BrowserSession) {
         guard isExternalPrivate else { return }
