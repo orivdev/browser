@@ -1,13 +1,13 @@
 {
-  "originHash" : "6418d1f6895dd39bda1def0cfea67be895a956608fbfde2e59527a8923c93dfd",
+  "originHash" : "07331385d87cf17a7d524ed46122332b7cc29f9e5ead56e230f178823bd38347",
   "pins" : [
     {
       "identity" : "kit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/orivdev/kit",
       "state" : {
-        "revision" : "6cb830c7d914d76edb820ead9ef696eb81291576",
-        "version" : "0.2.0"
+        "revision" : "0c07a1c7b21a97f21f043a94505f8fc8d3ddcb35",
+        "version" : "0.4.0"
       }
     },
     {

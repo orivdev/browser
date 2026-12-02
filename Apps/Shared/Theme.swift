@@ -1,7 +1,7 @@
 import BrowserCore
 import BrowserEngine
 import SwiftUI
-// Shared Oriv tokens (OrivSpacing, OrivRadius, OrivType, OrivOutline) come from OrivKit; re-exported
+// Shared Oriv tokens (OrivSpacing, OrivRadius, OrivType, OrivOutline, OrivMotion) come from OrivKit; re-exported
 // so every file in the app and its tests sees them without importing the kit.
 @_exported import OrivDesign
 
@@ -48,15 +48,6 @@ enum OrivLayout {
     static let rowInset = OrivSpacing.large
     static let contentMaxWidth: CGFloat = 650
     #endif
-}
-
-enum OrivMotion {
-    static let quick = Animation.easeOut(duration: 0.10)
-    static let standard = Animation.easeInOut(duration: 0.20)
-    static let navigate = Animation.spring(response: 0.38, dampingFraction: 0.9)
-    static let reduced = Animation.easeInOut(duration: 0.18)
-
-    static func navigation(reduceMotion: Bool) -> Animation { reduceMotion ? reduced : navigate }
 }
 
 enum OrivIcon {
