@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .config import BUILD, ORIV_ARMS, ORIV_BENCH_APP, ORIV_RELEASE_APP, WINDOW
+from .config import BUILD, ORIV_ARMS, ORIV_BENCH_APP, ORIV_RELEASE_APP, WINDOW, WKHOST_APP
 
 HOME = Path.home()
 
@@ -96,7 +96,7 @@ class Browser:
     services = ()  # helper processes the responsibility API doesn't attribute to the browser
     live_sites = True  # False: the profile can't be reset, so live sites would differ
     verifiable = True  # False: the build can't report its tabs (shipping Oriv)
-    resizes_by_script = False  # True when place_window resizes a running window (AppleScript bounds)
+    resizes_by_script = False  # True when place_window resizes a running window
     windows = None  # {"single": frame, "multi": frame}; set by viewport calibration
 
     def frame(self, multi=False):
@@ -317,7 +317,7 @@ class OrivRelease(Oriv):
 
     def __init__(self, disable=()):
         super().__init__(())
-        self.network_options = {}
+        self.env = {}  # the shipping build ignores bench options
 
     def launch(self, url, run_dir):
         t = time.time()
@@ -334,6 +334,88 @@ class OrivRelease(Oriv):
         if self.running():
             osascript(f'tell application "{self.app}" to quit', timeout=15)  # no edited fields in these runs
         self._wait_exit(20)
+
+
+class WKHost(Browser):
+    name = process = "WKHost"
+    app = WKHOST_APP
+    services = WEBKIT_SERVICES
+    resizes_by_script = True
+
+    def __init__(self):
+        self.control_dir = None
+
+    @property
+    def executable(self):
+        return self.app / "Contents/MacOS/WKHost"
+
+    def settings(self):
+        version = subprocess.check_output([str(self.executable), "--version"], text=True).strip()
+        return {"profile": "default persistent WebKit store, cleared per session", "webkit_version": version}
+
+    def reset_profile(self, session_dir):
+        if self.running():
+            raise RuntimeError("WKHost must be closed before resetting its profile")
+        subprocess.run([str(self.executable), "--reset-profile"], check=True, timeout=60)
+
+    @staticmethod
+    def frame_arg(frame):
+        return ",".join(str(frame[k]) for k in ("x", "y", "width", "height"))
+
+    def launch(self, url, run_dir):
+        self.control_dir = run_dir / "wkhost-control"
+        self.control_dir.mkdir(parents=True, exist_ok=True)
+        (self.control_dir / "state.json").unlink(missing_ok=True)
+        log = str(run_dir / "WKHost-stdout.log")
+        cmd = ["open", "-a", str(self.app), "--stdout", log, "--stderr", log, "--args",
+               "--frame", self.frame_arg(self.frame()), "--control-dir", str(self.control_dir), url]
+        t = time.time()
+        subprocess.run(cmd, check=True)
+        return t
+
+    def _resize(self, pid, frame):
+        pending = self.control_dir / "frame.tmp"
+        pending.write_text(self.frame_arg(frame))
+        pending.replace(self.control_dir / "frame")
+        os.kill(pid, signal.SIGUSR1)
+
+    def place_window(self, multi=False, nudge=False):
+        pid = self.main_pid()
+        if not pid or self.control_dir is None:
+            return
+        frame = self.frame(multi)
+        if nudge:
+            self._resize(pid, {**frame, "width": frame["width"] - 40, "height": frame["height"] - 40})
+            time.sleep(0.5)
+        self._resize(pid, frame)
+
+    def activate(self):
+        subprocess.run(["open", "-a", str(self.app)], check=True)
+
+    def state(self):
+        if self.control_dir is not None:
+            try:
+                return json.loads((self.control_dir / "state.json").read_text())
+            except FileNotFoundError:
+                pass
+        return None
+
+    def counts(self):
+        state = self.state()
+        return (state["windows"], state["tabs"]) if state else None
+
+    def selected_url(self):
+        state = self.state()
+        return state["selected"] if state else None
+
+    def quit(self):
+        pid = self.main_pid()
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            self._wait_exit(5)
 
 
 class Safari(Browser):
@@ -492,13 +574,14 @@ def make(name, oriv_disable=()):
         arm = ORIV_ARMS[name.partition("+")[2]]
         return Oriv(tuple(oriv_disable) + tuple(arm.get("disable", ())), arm.get("env"), name)
     return {"Oriv": lambda: Oriv(oriv_disable), "OrivRelease": OrivRelease, "Safari": Safari, "Chrome": Chrome,
-            "Ardia": Ardia}[name]()
+            "Ardia": Ardia, "WKHost": WKHost}[name]()
 
 
 ALL = ["Oriv", "Safari", "Chrome", "Ardia"]
-CHOICES = ALL + ["OrivRelease"] + [f"Oriv+{arm}" for arm in ORIV_ARMS]
+CHOICES = ALL + ["OrivRelease", "WKHost"] + [f"Oriv+{arm}" for arm in ORIV_ARMS]
 # Never running when a session starts or during preflight.
+FORBIDDEN = ["Oriv", "Oriv-Bench", "Oriv-Release", "Oriv-Compare", "Oriv-Dev", "Safari", "Google Chrome", "Ardia",
+             "WKHost"]
 # Other apps that must not run during a measurement (preflight fails); the campaign quits and reopens them.
 # Oriv Pulse samples every process, and while it runs Oriv also writes a site list for it each second.
 QUIET_APPS = ["Oriv Pulse"]
-FORBIDDEN = ["Oriv", "Oriv-Bench", "Oriv-Release", "Oriv-Compare", "Oriv-Dev", "Safari", "Google Chrome", "Ardia"]

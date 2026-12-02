@@ -103,6 +103,24 @@ cookies, logins and cache would change what live sites serve. Live-site scenario
 Chrome and Ardia, each with a fresh profile. (Decided November 2026. A dedicated macOS user
 account would allow Safari on live sites later.)
 
+**WKHost** is an opt-in baseline for the system WebKit used by Oriv. Build it with
+`scripts/bench/build-wkhost.sh` or select it with `--browsers WKHost` to build it
+as needed. To open a URL manually, run
+`open -a build/bench/WKHost.app 'https://example.com/'`. Its executable at
+`build/bench/WKHost.app/Contents/MacOS/WKHost` also takes URLs directly, prints
+the WebKit framework build with `--version`, and accepts `--ephemeral` to use a
+single non-persistent store across that instance's tabs. The adapter always
+uses the default persistent WebKit store and clears its website data once
+per session. Use the dedicated WKHost bundle for disposable browsing data.
+
+WKHost uses AppKit tabs with one web view per tab and has no navigation
+controls, custom scripts, content blockers or per-tab process map. The adapter
+verifies the number of windows and tabs and the URL originally opened in the
+selected tab. Page probes verify viewport dimensions and page readiness. The
+outer window frame is specified in points from the top-left of the main display
+with `--frame x,y,w,h`. The harness updates a frame file in its control directory
+and sends `SIGUSR1` to resize the running app. `SIGTERM` requests a normal quit.
+
 **Viewport.** The harness sizes each browser's window so the page viewport is 1200×760 CSS px
 (±8 px), measured by the in-page probe. That size fits Oriv's sidebar on the native 1512×982
 display mode. Calibration runs once per session, measuring two window sizes per browser: one

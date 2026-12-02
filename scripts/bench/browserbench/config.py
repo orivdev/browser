@@ -9,6 +9,7 @@ RUNS_DIR = BUILD / "runs"
 METER = ROOT / "tools/oriv-meter/target/release/oriv-meter"
 ORIV_BENCH_APP = ROOT / "build/bench/derived/Build/Products/Release/Oriv-Bench.app"
 ORIV_RELEASE_APP = ROOT / "build/bench/release-derived/Build/Products/Release/Oriv-Release.app"
+WKHOST_APP = ROOT / "build/bench/WKHost.app"
 
 # Exact commits and archive digests. The suites are served from loopback only.
 SUITES = {

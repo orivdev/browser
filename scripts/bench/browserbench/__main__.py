@@ -84,6 +84,8 @@ def cmd_session(args):
         subprocess.run([str(config.ROOT / "scripts/bench/build-bench.sh")], check=True)
     if "OrivRelease" in args.browsers and stale(config.ORIV_RELEASE_APP, *APP_SOURCES):
         subprocess.run([str(config.ROOT / "scripts/bench/build-release.sh")], check=True)
+    if "WKHost" in args.browsers and stale(config.WKHOST_APP, "tools/wkhost"):
+        subprocess.run([str(config.ROOT / "scripts/bench/build-wkhost.sh")], check=True)
     suites.prepare([w for w in args.workloads if w in runner.SPEED])
     meter.ensure_built()
     label = args.label or "-".join(args.workloads)[:40]
