@@ -1,11 +1,14 @@
 import AppKit
 import BrowserCore
+import BrowserEngine
+import Network
 import Observation
 import WebKit
 
 @MainActor @Observable
 final class DownloadItem: Identifiable {
-    let id = UUID()
+    let id: UUID
+    init(id: UUID = UUID()) { self.id = id }
     var name = "Preparing download…"
     var status = "Choosing destination"
     var destination: URL?
@@ -18,10 +21,29 @@ final class DownloadItem: Identifiable {
     var totalBytes: Int64 = 0
     var sourceURL: URL?
     var isPrivate = false
-    var canResume: Bool { isPaused && resumeData != nil && sourceView != nil }
+    /// Finished after a relaunch, but the sandbox no longer allows writing to the destination
+    /// chosen before it; the file waits in the profile until the user picks a location.
+    var needsSaveLocation = false
+    var canResume: Bool { isPaused && resumeData != nil && !isCancelling }
+    /// A failed download that can't be resumed can start over when it was a plain web GET.
+    var canRetry: Bool { isFailed && !isPaused && !isCancelling && download == nil && retryRequest != nil }
     var fractionCompleted: Double? { totalBytes > 0 ? min(1, Double(bytesReceived) / Double(totalBytes)) : nil }
     @ObservationIgnored var download: WKDownload?
     @ObservationIgnored weak var sourceView: WKWebView?
+    /// The data store the download belongs to, so it can resume or restart after its tab closes.
+    @ObservationIgnored weak var dataStore: WKWebsiteDataStore?
+    /// A detached web view that is resuming or retrying this download; released when it ends.
+    @ObservationIgnored var host: WKWebView?
+    @ObservationIgnored var retryRequest: URLRequest?
+    /// A pending automatic resume after a network failure.
+    @ObservationIgnored var autoResume: Task<Void, Never>?
+    @ObservationIgnored var autoResumeAttempts = 0
+    @ObservationIgnored var bytesAtLastFailure: Int64 = 0
+    @ObservationIgnored var isWaitingForNetwork = false
+    /// Restored from a previous launch.
+    @ObservationIgnored var isRestored = false
+    /// Running when Oriv quit, so it continues by itself at the next launch.
+    @ObservationIgnored var resumeOnLaunch = false
     @ObservationIgnored var resumeData: Data?
     @ObservationIgnored var observations: [NSKeyValueObservation] = []
     @ObservationIgnored var scopedAccess = false
@@ -61,12 +83,34 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     @ObservationIgnored private var active: [ObjectIdentifier: DownloadItem] = [:]
     @ObservationIgnored var activityChanged: ((WKWebView) -> Void)?
     @ObservationIgnored var chooseDestination: ((String) async -> URL?)?
+    /// Supplies a web view in the given data store when the tab that began a download is gone.
+    @ObservationIgnored var makeHostWebView: ((WKWebsiteDataStore) -> WKWebView?)?
+    /// How long to wait before automatic resume attempt `n` (1-based).
+    @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
+    /// How long after launch a download that was running at quit continues.
+    @ObservationIgnored var launchResumeDelay: Duration = .seconds(2)
+    @ObservationIgnored private let monitorsNetwork: Bool
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var isNetworkAvailable = true
+    /// The profile's folder for partial downloads and the list of paused ones. Without it
+    /// (tests, private-only windows) partial files are temporary and nothing is kept.
+    @ObservationIgnored private let storageDirectory: URL?
+    private static let recordsName = "downloads.plist"
+
+    /// `monitorsNetwork` is off only in tests, which drive `networkChanged(_:)` themselves.
+    init(monitorsNetwork: Bool = true, storageDirectory: URL? = nil) {
+        self.monitorsNetwork = monitorsNetwork
+        self.storageDirectory = storageDirectory
+        super.init()
+    }
 
     func begin(_ download: WKDownload) {
         let item = DownloadItem()
         item.sourceView = download.webView
         item.isPrivate = download.webView?.configuration.websiteDataStore.isPersistent == false
+        item.dataStore = download.webView?.configuration.websiteDataStore
         item.sourceURL = download.originalRequest?.url
+        item.retryRequest = download.originalRequest.flatMap(DownloadRecovery.retryableRequest)
         items.insert(item, at: 0)
         attach(download, to: item)
     }
@@ -90,21 +134,18 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void) {
         guard let item = active[ObjectIdentifier(download)] else { completionHandler(nil); return }
-        item.name = Self.safeFilename(suggestedFilename)
+        // A retry writes to the destination already chosen instead of asking again.
+        let chosen = item.destination
+        if chosen == nil { item.name = Self.safeFilename(suggestedFilename) }
         Task { @MainActor in
             let url: URL?
-            if let chooseDestination { url = await chooseDestination(item.name) }
-            else {
-                let panel = NSSavePanel(); panel.nameFieldStringValue = item.name; panel.title = "Save download"
-                panel.canCreateDirectories = true
-                url = await panel.begin() == .OK ? panel.url : nil
-            }
+            if let chosen { url = chosen } else { url = await askForDestination(item.name, in: nil) }
             guard let url, active[ObjectIdentifier(download)] === item, !item.isCancelling else {
                 completionHandler(nil); item.status = "Cancelled"; item.isFinished = true; finish(download); return
             }
             item.scopedAccess = url.startAccessingSecurityScopedResource()
             item.destination = url
-            let temporaryURL = FileManager.default.temporaryDirectory.appendingPathComponent("oriv-download-\(UUID().uuidString)")
+            let temporaryURL = partialFileURL(isPrivate: item.isPrivate)
             item.temporaryURL = temporaryURL; item.status = "Downloading"
             completionHandler(temporaryURL)
         }
@@ -116,10 +157,12 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             do {
                 // Keep Gatekeeper metadata even when WebKit used a temporary destination.
                 try Self.markDownloadedFile(temporary, source: item.isPrivate ? nil : item.sourceURL)
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary)
-                } else { try FileManager.default.moveItem(at: temporary, to: destination) }
+                try Self.place(temporary, at: destination)
                 item.status = "Completed"
+            } catch where item.isRestored {
+                // The sandbox forgets a chosen location when Oriv quits. Keep the file and ask.
+                item.needsSaveLocation = true; item.status = "Downloaded. Choose where to save it."
+                item.isFinished = true; finish(download, preservingPartial: true); return
             } catch { item.status = "Could not save file: \(error.localizedDescription)"; item.isFailed = true }
         } else { item.status = "No download destination was selected."; item.isFailed = true }
         item.isFinished = true; finish(download)
@@ -130,6 +173,12 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         item.status = error.localizedDescription; item.isFailed = true; item.isFinished = true
         item.resumeData = resumeData; item.isPaused = resumeData != nil
         finish(download, preservingPartial: resumeData != nil)
+        // An attempt that got further than the last one earns a fresh set of automatic tries.
+        if item.bytesReceived > item.bytesAtLastFailure { item.autoResumeAttempts = 0 }
+        item.bytesAtLastFailure = item.bytesReceived
+        if resumeData != nil, DownloadRecovery.isTransientNetworkFailure(error), item.autoResumeAttempts < DownloadRecovery.maxAutomaticAttempts {
+            scheduleAutoResume(item)
+        }
     }
 
     func pause(_ item: DownloadItem) {
@@ -141,12 +190,36 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             self?.finish(download, preservingPartial: data != nil)
         }
     }
-    func resume(_ item: DownloadItem) {
-        guard item.canResume, let data = item.resumeData, let view = item.sourceView else { return }
+    func resume(_ item: DownloadItem) { resume(item, automatic: false) }
+    private func resume(_ item: DownloadItem, automatic: Bool) {
+        guard item.canResume, let data = item.resumeData else { return }
+        stopAutoResume(item); item.resumeOnLaunch = false
+        if !automatic { item.autoResumeAttempts = 0 }
+        guard let view = hostView(for: item) else {
+            // Only a private download whose private windows have all closed lands here.
+            cleanup(item); item.isPaused = false; item.retryRequest = nil
+            item.status = "Can’t resume after its private window closed"
+            persist()
+            return
+        }
         item.resumeData = nil; item.isPaused = false; item.isFinished = false; item.status = "Resuming…"
+        persist()
         view.resumeDownload(fromResumeData: data) { [weak self] download in
             guard let self, !item.isFinished else { download.cancel { _ in }; return }
             self.attach(download, to: item); item.status = "Downloading"
+        }
+    }
+    func retry(_ item: DownloadItem) {
+        guard item.canRetry, let request = item.retryRequest else { return }
+        guard let view = hostView(for: item) else {
+            item.retryRequest = nil; item.status = "Can’t retry after its private window closed"
+            return
+        }
+        item.isFailed = false; item.isFinished = false; item.bytesReceived = 0; item.totalBytes = 0
+        item.status = "Retrying…"
+        view.startDownload(using: request) { [weak self] download in
+            guard let self, !item.isFinished else { download.cancel { _ in }; return }
+            self.attach(download, to: item)
         }
     }
     func cancel(_ item: DownloadItem) {
@@ -158,22 +231,200 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
                 self?.finish(download)
             }
         } else {
-            cleanup(item); item.isCancelling = false; item.isPaused = false; item.isFinished = true; item.status = "Cancelled"
+            cleanup(item); item.isCancelling = false; item.isPaused = false; item.needsSaveLocation = false
+            item.isFinished = true; item.status = "Cancelled"
+            persist()
         }
     }
     func removeFinished() {
-        for item in items where item.isFinished && !item.isPaused { cleanup(item) }
-        items.removeAll { $0.isFinished && !$0.isPaused }
+        let removable = { (item: DownloadItem) in item.isFinished && !item.isPaused && !item.needsSaveLocation }
+        for item in items where removable(item) { cleanup(item) }
+        items.removeAll(where: removable)
     }
-    func shutdown() { for item in items { if let download = item.download { download.cancel { _ in } }; cleanup(item) } }
+    /// Saves a download finished after a relaunch, once the user picks where it goes.
+    func chooseSaveLocation(_ item: DownloadItem) {
+        guard item.needsSaveLocation, let temporary = item.temporaryURL else { return }
+        Task { @MainActor in
+            guard let url = await askForDestination(item.name, in: item.destination?.deletingLastPathComponent()),
+                  item.needsSaveLocation else { return }
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            do {
+                try Self.place(temporary, at: url)
+                item.destination = url; item.temporaryURL = nil; item.needsSaveLocation = false; item.status = "Completed"
+            } catch { item.status = "Could not save file: \(error.localizedDescription)" }
+            persist()
+        }
+    }
+    /// Before quitting: pauses running downloads so they continue at the next launch.
+    /// Private ones, and ones still waiting for a destination, stop as before.
+    func suspendForQuit() async {
+        let running = items.filter { $0.download != nil && !$0.isCancelling }
+        guard !running.isEmpty else { return }
+        let pending = QuitBarrier(count: running.count)
+        for item in running {
+            guard let download = item.download else { pending.arrive(); continue }
+            let keep = !item.isPrivate && item.temporaryURL != nil && isStored(item.temporaryURL)
+            item.isCancelling = true
+            download.cancel { [weak self] data in
+                item.isCancelling = false; item.isFinished = true
+                let resumable = keep && data != nil
+                item.resumeData = resumable ? data : nil; item.isPaused = resumable; item.resumeOnLaunch = resumable
+                item.status = resumable ? "Paused" : "Stopped"
+                self?.finish(download, preservingPartial: resumable)
+                pending.arrive()
+            }
+        }
+        await pending.wait(timeout: .seconds(3))
+        persist()
+    }
+    func shutdown() {
+        pathMonitor?.cancel(); pathMonitor = nil
+        persist()
+        for item in items {
+            if let download = item.download { download.cancel { _ in } }
+            if item.download == nil, isKept(item) {
+                // Its partial file stays for the next launch; only release this launch's access.
+                stopAutoResume(item)
+                if item.scopedAccess { item.destination?.stopAccessingSecurityScopedResource(); item.scopedAccess = false }
+            } else { cleanup(item) }
+        }
+    }
+
+    /// Brings back downloads paused in an earlier launch, deleting partial files nothing
+    /// refers to. Ones that were running at quit continue after `launchResumeDelay`.
+    func restore(dataStore: WKWebsiteDataStore) {
+        guard let storageDirectory else { return }
+        let records = (try? Data(contentsOf: storageDirectory.appendingPathComponent(Self.recordsName)))
+            .flatMap { try? PropertyListDecoder().decode([SavedDownload].self, from: $0) } ?? []
+        var kept: Set<String> = [Self.recordsName]
+        for record in records where isStored(record.partial) && FileManager.default.fileExists(atPath: record.partial.path)
+            && !items.contains(where: { $0.id == record.id }) {
+            let item = DownloadItem(id: record.id)
+            item.name = record.name; item.destination = record.destination; item.temporaryURL = record.partial
+            item.sourceURL = record.sourceURL; item.retryRequest = record.retryURL.map { URLRequest(url: $0) }
+            item.bytesReceived = record.bytesReceived; item.totalBytes = record.totalBytes
+            item.dataStore = dataStore; item.isRestored = true; item.isFinished = true
+            if let data = record.resumeData {
+                item.resumeData = data; item.isPaused = true; item.status = "Paused"
+            } else {
+                item.needsSaveLocation = true; item.status = "Downloaded. Choose where to save it."
+            }
+            items.append(item); kept.insert(record.partial.lastPathComponent)
+            if record.resumeOnLaunch, item.isPaused {
+                item.status = "Continuing shortly…"
+                let delay = launchResumeDelay
+                item.autoResume = Task { @MainActor [weak self, weak item] in
+                    try? await Task.sleep(for: delay)
+                    guard !Task.isCancelled, let self, let item else { return }
+                    item.autoResume = nil; self.resume(item, automatic: true)
+                }
+            }
+        }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: storageDirectory.path)) ?? []
+        for name in files where !kept.contains(name) {
+            try? FileManager.default.removeItem(at: storageDirectory.appendingPathComponent(name))
+        }
+        persist()
+    }
 
     private func finish(_ download: WKDownload, preservingPartial: Bool = false) {
         guard let item = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
         item.observations = []; item.download = nil
         if !preservingPartial { cleanup(item) }
+        persist()
         refreshProgress()
         if item.isFinished && !item.isFailed && item.status == "Completed" && active.isEmpty { showCompletion() }
         notifyActivity(for: item)
+        if item.host != nil { item.host = nil; item.sourceView = nil }
+    }
+    private func scheduleAutoResume(_ item: DownloadItem) {
+        startMonitoringNetwork()
+        item.autoResumeAttempts += 1
+        guard isNetworkAvailable else { waitForNetwork(item); return }
+        item.status = "Connection interrupted — resuming automatically…"
+        let delay = autoResumeDelay(item.autoResumeAttempts)
+        item.autoResume = Task { @MainActor [weak self, weak item] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, let item else { return }
+            item.autoResume = nil
+            if self.isNetworkAvailable { self.resume(item, automatic: true) } else { self.waitForNetwork(item) }
+        }
+    }
+    private func waitForNetwork(_ item: DownloadItem) {
+        item.isWaitingForNetwork = true; item.status = "Waiting for a network connection…"
+    }
+    private func stopAutoResume(_ item: DownloadItem) {
+        item.autoResume?.cancel(); item.autoResume = nil; item.isWaitingForNetwork = false
+    }
+    /// Resumes downloads that were waiting for the network once it comes back.
+    func networkChanged(_ available: Bool) {
+        isNetworkAvailable = available
+        guard available else { return }
+        for item in items where item.isWaitingForNetwork && item.canResume { resume(item, automatic: true) }
+    }
+    private func startMonitoringNetwork() {
+        guard monitorsNetwork, pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            Task { @MainActor in self?.networkChanged(available) }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.oriv.downloads.network", qos: .utility))
+        pathMonitor = monitor
+    }
+    private func askForDestination(_ name: String, in directory: URL?) async -> URL? {
+        if let chooseDestination { return await chooseDestination(name) }
+        let panel = NSSavePanel(); panel.nameFieldStringValue = name; panel.title = "Save download"
+        panel.canCreateDirectories = true
+        if let directory { panel.directoryURL = directory }
+        return await panel.begin() == .OK ? panel.url : nil
+    }
+    /// Where WebKit writes a download in progress. Regular downloads use the profile's folder
+    /// so a paused one survives quitting; private ones stay temporary.
+    private func partialFileURL(isPrivate: Bool) -> URL {
+        let name = "oriv-download-\(UUID().uuidString)"
+        if !isPrivate, let storageDirectory,
+           (try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)) != nil {
+            return storageDirectory.appendingPathComponent(name)
+        }
+        return FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    }
+    private func isStored(_ url: URL?) -> Bool {
+        guard let url, let storageDirectory else { return false }
+        return url.deletingLastPathComponent().standardizedFileURL.path == storageDirectory.standardizedFileURL.path
+    }
+    /// Kept across launches: a regular download that is paused with resume data, or finished
+    /// and waiting for a save location, whose file is in the profile's folder.
+    private func isKept(_ item: DownloadItem) -> Bool {
+        !item.isPrivate && isStored(item.temporaryURL) && ((item.isPaused && item.resumeData != nil) || item.needsSaveLocation)
+    }
+    /// Writes the list of kept downloads, or removes it when there are none.
+    private func persist() {
+        guard let storageDirectory else { return }
+        let url = storageDirectory.appendingPathComponent(Self.recordsName)
+        let records = items.filter(isKept).compactMap { item in
+            item.temporaryURL.map { SavedDownload(
+                id: item.id, name: item.name, destination: item.destination, partial: $0,
+                resumeData: item.needsSaveLocation ? nil : item.resumeData, sourceURL: item.sourceURL,
+                retryURL: item.retryRequest?.url, bytesReceived: item.bytesReceived, totalBytes: item.totalBytes,
+                resumeOnLaunch: item.resumeOnLaunch || item.autoResume != nil || item.isWaitingForNetwork) }
+        }
+        if records.isEmpty { try? FileManager.default.removeItem(at: url); return }
+        try? PropertyListEncoder().encode(records).write(to: url, options: .atomic)
+    }
+    private static func place(_ file: URL, at destination: URL) throws {
+        if FileManager.default.fileExists(atPath: destination.path) {
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: file)
+        } else { try FileManager.default.moveItem(at: file, to: destination) }
+    }
+    /// The tab that began the download when it is still open, otherwise a detached view in
+    /// the same data store, kept alive by the item until the download ends.
+    private func hostView(for item: DownloadItem) -> WKWebView? {
+        if let view = item.sourceView { return view }
+        guard let store = item.dataStore, let view = makeHostWebView?(store) else { return nil }
+        item.host = view; item.sourceView = view
+        return view
     }
 
     /// Combined progress of running downloads whose size is known, in whole percents.
@@ -204,6 +455,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     }
     private func cleanup(_ item: DownloadItem) {
         if let temporary = item.temporaryURL { try? FileManager.default.removeItem(at: temporary) }
+        stopAutoResume(item)
         item.temporaryURL = nil; item.resumeData = nil
         if item.scopedAccess { item.destination?.stopAccessingSecurityScopedResource(); item.scopedAccess = false }
     }
@@ -217,4 +469,35 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         if let source, AddressResolver.isWebURL(source) { properties["LSQuarantineDataURL"] = source }
         try (url as NSURL).setResourceValue(properties, forKey: .quarantinePropertiesKey)
     }
+}
+
+/// A download kept across launches, in the profile's `downloads.plist`.
+struct SavedDownload: Codable {
+    var id: UUID
+    var name: String
+    var destination: URL?
+    var partial: URL
+    /// Nil once the file is complete and only waits for a save location.
+    var resumeData: Data?
+    var sourceURL: URL?
+    var retryURL: URL?
+    var bytesReceived: Int64
+    var totalBytes: Int64
+    var resumeOnLaunch: Bool
+}
+
+/// Waits until every download paused for quitting has reported back, or the timeout passes.
+@MainActor private final class QuitBarrier {
+    private var remaining: Int
+    private var continuation: CheckedContinuation<Void, Never>?
+    init(count: Int) { remaining = count }
+    func arrive() { remaining -= 1; if remaining <= 0 { release() } }
+    func wait(timeout: Duration) async {
+        guard remaining > 0 else { return }
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            Task { @MainActor [weak self] in try? await Task.sleep(for: timeout); self?.release() }
+        }
+    }
+    private func release() { continuation?.resume(); continuation = nil }
 }

@@ -159,12 +159,23 @@ struct PersonalBrowserApp: App {
         #endif
         let controllers = profiles?.allControllers ?? controller.map { [$0] } ?? []
         let downloads = controllers.contains { $0.downloads.hasActiveDownloads }
+        let privateDownloads = controllers.contains { $0.downloads.items.contains { !$0.isFinished && $0.isPrivate } }
         let edited = controllers.contains { $0.session.tabs.contains(where: \.hasEditedFields) }
         guard downloads || edited else { return .terminateNow }
         let alert = NSAlert(); alert.messageText = "Quit Oriv?"
-        alert.informativeText = (downloads ? "Active downloads will stop and cannot resume after quitting. " : "") + (edited ? "Some pages have edited fields. Oriv cannot determine whether the websites saved them." : "")
+        let downloadNote = privateDownloads
+            ? "Downloads will pause and continue when you next open Oriv. Private downloads will stop. "
+            : "Downloads will pause and continue when you next open Oriv. "
+        alert.informativeText = (downloads ? downloadNote : "") + (edited ? "Some pages have edited fields. Oriv cannot determine whether the websites saved them." : "")
         alert.addButton(withTitle: "Keep browsing"); alert.addButton(withTitle: "Quit")
-        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        guard downloads else { return .terminateNow }
+        // Pause running downloads first so their resume data is saved; this waits at most a few seconds.
+        Task { @MainActor in
+            for controller in controllers { await controller.downloads.suspendForQuit() }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) {
         PulseSiteSharing.shared.stop()

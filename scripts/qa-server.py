@@ -4,6 +4,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 from pathlib import Path
 import re
+import socket
+import threading
 import argparse
 import html
 import ipaddress
@@ -13,6 +15,9 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / 'scripts' / 'fixtures'
 MEDIA = ROOT / 'build' / 'media-fixtures'
+# Download ids whose first attempt was already cut off; later attempts succeed.
+DROPPED_DOWNLOADS = set()
+DROPPED_LOCK = threading.Lock()
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
 <style>body{{font:18px -apple-system,sans-serif;max-width:800px;margin:70px auto;padding:24px;color:#172536;background:#f7f9fc}}h1{{font-size:44px}}a{{color:#246bce}}input,button{{font:inherit;padding:10px}}section{{margin:28px 0;padding:24px;background:white;border-radius:12px}}nav{{display:flex;gap:24px}}</style></head>
@@ -314,6 +319,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.page('Authenticated fixture', '<p id="authenticated">Synthetic test credentials accepted.</p>')
             return
+        if path in ('/drop-download', '/drop-resumable-download'):
+            self.dropping_download(path == '/drop-resumable-download')
+            return
         if path == '/large-download':
             length = 8 * 1024 * 1024
             match = re.fullmatch(r'bytes=(\d+)-', self.headers.get('Range', ''))
@@ -472,6 +480,41 @@ class Handler(BaseHTTPRequestHandler):
         if not head:
             try: self.wfile.write(data[start:end + 1])
             except (BrokenPipeError, ConnectionResetError): pass
+
+    def dropping_download(self, resumable):
+        """A 1 MB download whose first request per ?id= drops the connection a quarter of the
+        way in. The resumable variant sends validators and serves byte ranges."""
+        token = parse_qs(urlsplit(self.path).query).get('id', [''])[0]
+        length = 1024 * 1024
+        match = re.fullmatch(r'bytes=(\d+)-', self.headers.get('Range', '')) if resumable else None
+        start = int(match.group(1)) if match else 0
+        if start >= length:
+            self.send_error(416); return
+        with DROPPED_LOCK:
+            drop = token not in DROPPED_DOWNLOADS
+            DROPPED_DOWNLOADS.add(token)
+        self.send_response(206 if match else 200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Content-Disposition', 'attachment; filename="dropped-download.bin"')
+        self.send_header('Content-Length', str(length - start))
+        if resumable:
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('ETag', '"oriv-drop-v1"')
+            self.send_header('Last-Modified', 'Mon, 26 Oct 2026 00:00:00 GMT')
+            if match: self.send_header('Content-Range', f'bytes {start}-{length - 1}/{length}')
+        self.end_headers()
+        end = length // 4 if drop else length
+        try:
+            for position in range(start, end, 65536):
+                self.wfile.write(b'D' * min(65536, end - position))
+                self.wfile.flush()
+                time.sleep(0.02)
+            if drop:
+                time.sleep(0.2)
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def page(self, title, body):
         data = PAGE.format(title=title, body=body).encode()

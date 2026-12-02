@@ -281,6 +281,13 @@ struct MobileDownloadsView: View {
                         else { ProgressView() }
                         Text(ByteCountFormatter.string(fromByteCount: entry.bytesReceived, countStyle: .file)).font(OrivType.caption)
                         Button("Cancel") { downloads.cancel(entry.id) }
+                    } else if entry.canResume {
+                        HStack(spacing: OrivSpacing.large) {
+                            Button("Resume") { downloads.resume(entry.id) }
+                            Button("Cancel") { downloads.cancel(entry.id) }
+                        }.buttonStyle(.borderless)
+                    } else if entry.canRetry {
+                        Button("Retry") { downloads.retry(entry.id) }
                     }
                     if let url = entry.url { ShareLink("Save to Files or Share", item: url) }
                 }.padding(.vertical, OrivSpacing.small).listRowBackground(theme.surfaceRaised)

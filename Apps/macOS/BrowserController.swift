@@ -55,7 +55,7 @@ final class BrowserController {
     }
 
     let session: BrowserSession
-    let downloads = DownloadManager()
+    let downloads: DownloadManager
     let sidebar = SidebarPresentation()
     let testing: Bool
     let sidebarTooltip = SidebarTooltip()
@@ -190,6 +190,7 @@ final class BrowserController {
             privateTabIsolation: privateTabIsolation)
         let defaults = factory.defaults
         profileDefaults = defaults
+        downloads = DownloadManager(storageDirectory: factory.downloadsDirectory)
         storedSidebarColor = SidebarColor.saved(defaults?.string(forKey: SidebarColor.preferenceKey))
         sidebar.preferredRail = defaults?.bool(forKey: "compactSidebar") ?? false
         sidebar.hoverEnabled = defaults?.bool(forKey: "hoverSidebar") ?? false
@@ -219,6 +220,8 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in self?.adapters.removeValue(forKey: id); self?.privacyMenus.removeValue(forKey: id)?.invalidate() }
+        downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
+        downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
             self?.session.tabs.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }

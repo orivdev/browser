@@ -14,6 +14,9 @@ import WebKit
     public let defaults: UserDefaults?
     private let profileDirectory: URL?
 
+    /// The profile's folder for downloads in progress and paused ones; nil without a profile folder.
+    public var downloadsDirectory: URL? { profileDirectory?.appendingPathComponent("Downloads", isDirectory: true) }
+
     public static var isTesting: Bool {
         let environment = ProcessInfo.processInfo.environment
         return environment["XCTestConfigurationFilePath"] != nil || environment["BROWSER_TESTING"] == "1"
