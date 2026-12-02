@@ -18,14 +18,14 @@ public struct BrowserSite: Hashable, Sendable {
     }
 
     /// Parse the Public Suffix List off the main thread so the first site lookup
-    /// does not stall launch or navigation. Safe to call repeatedly.
+    /// does not stall launch or navigation. Safe to call repeatedly; a lookup that
+    /// arrives first simply waits for (or performs) the one-time initialisation.
     public static func warmUp() {
-        SuffixLoader.shared.warmUp()
+        DispatchQueue.global(qos: .userInitiated).async { _ = suffixes }
     }
 
-    static var isSuffixListLoaded: Bool {
-        SuffixLoader.shared.isLoaded
-    }
+    static var isSuffixListLoaded: Bool { suffixListLoaded.withLock { $0 } }
+    private static let suffixListLoaded = OSAllocatedUnfairLock(initialState: false)
 
     public func contains(_ url: URL) -> Bool { BrowserSite(url: url) == self }
     public func contains(host: String) -> Bool { BrowserSite(host: host) == self }
@@ -35,149 +35,36 @@ public struct BrowserSite: Hashable, Sendable {
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }
 
-    private static func isHostnameByte(_ byte: UInt8) -> Bool {
-        (byte >= 0x61 && byte <= 0x7A) // a-z
-            || (byte >= 0x30 && byte <= 0x39) // 0-9
-            || byte == 0x2D // -
-            || byte == 0x2E // .
-            || byte == 0x5F // _
-    }
-
-    private static func isValidNormalizedASCIIHost(_ host: String) -> Bool {
-        var previousWasDot = false
-        for byte in host.utf8 {
-            guard isHostnameByte(byte) else { return false }
-            if byte == 0x2E {
-                if previousWasDot { return false }
-                previousWasDot = true
-            } else {
-                previousWasDot = false
-            }
-        }
-        return true
-    }
-
     private static func normalizedHost(_ value: String) -> String? {
-        var slice = value[...]
-        while slice.first == "." { slice = slice.dropFirst() }
-        while slice.last == "." { slice = slice.dropLast() }
-        guard !slice.isEmpty else { return nil }
-
-        let utf8 = slice.utf8
-        let firstByte = utf8[utf8.startIndex]
-        let isASCII = utf8.allSatisfy { $0 < 128 }
-        let needsLowercase = !isASCII || utf8.contains { $0 >= 0x41 && $0 <= 0x5A }
-        let host = needsLowercase ? slice.lowercased() : String(slice)
-
+        let host = value.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        guard !host.isEmpty else { return nil }
+        let ip = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
         // WebKit canonicalizes IP literals before exposing them as URLs or cookie domains.
         // inet_aton also handles legacy shortened IPv4 spellings in older history.
-        // Fast-path: IPv6 literals always contain ':', and inet_aton inputs always start with an ASCII digit.
-        if firstByte >= 0x30 && firstByte <= 0x39 {
-            var ipv4 = in_addr()
-            var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-            if inet_aton(host, &ipv4) == 1, inet_ntop(AF_INET, &ipv4, &buffer, socklen_t(buffer.count)) != nil {
-                return String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
-            }
+        var ipv4 = in_addr()
+        var ipv6 = in6_addr()
+        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        if inet_aton(ip, &ipv4) == 1, inet_ntop(AF_INET, &ipv4, &buffer, socklen_t(buffer.count)) != nil {
+            return String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
         }
-        if host.utf8.contains(0x3A) { // ':'
-            let ip = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
-            var ipv6 = in6_addr()
-            var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-            if inet_pton(AF_INET6, ip, &ipv6) == 1, inet_ntop(AF_INET6, &ipv6, &buffer, socklen_t(buffer.count)) != nil {
-                return String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
-            }
+        if inet_pton(AF_INET6, ip, &ipv6) == 1, inet_ntop(AF_INET6, &ipv6, &buffer, socklen_t(buffer.count)) != nil {
+            return String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
         }
-
-        let ascii = isASCII ? host : URL(string: "https://" + host)?.host?.lowercased()
-        guard let ascii, !ascii.isEmpty, isValidNormalizedASCIIHost(ascii) else { return nil }
+        let ascii = host.utf8.allSatisfy { $0 < 128 } ? host : URL(string: "https://" + host)?.host?.lowercased()
+        guard let ascii,
+              ascii.utf8.allSatisfy(Self.hostnameBytes.contains),
+              ascii.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty }) else { return nil }
         return ascii
     }
 
-    private static var suffixes: SuffixRules? { SuffixLoader.shared.rules }
-
-    private final class SuffixLoader: @unchecked Sendable {
-        static let shared = SuffixLoader()
-        private let lock = OSAllocatedUnfairLock(initialState: State())
-
-        private struct State: @unchecked Sendable {
-            var workItem: DispatchWorkItem?
-            var syncGroup: DispatchGroup?
-            var loaded = false
-            var rules: SuffixRules?
-        }
-
-        private struct WorkBox: @unchecked Sendable {
-            let item: DispatchWorkItem
-        }
-
-        private enum Action: @unchecked Sendable {
-            case ready(SuffixRules?)
-            case waitWorkItem(DispatchWorkItem)
-            case waitGroup(DispatchGroup)
-            case loadSync(DispatchGroup)
-        }
-
-        var isLoaded: Bool {
-            lock.withLock(\.loaded)
-        }
-
-        func warmUp() {
-            let box: WorkBox? = lock.withLock { state in
-                guard !state.loaded, state.workItem == nil, state.syncGroup == nil else { return nil }
-                let item = DispatchWorkItem(qos: .utility) { [self] in
-                    let parsed = Self.loadRules()
-                    lock.withLock { state in
-                        state.rules = parsed
-                        state.loaded = true
-                        state.workItem = nil
-                    }
-                }
-                state.workItem = item
-                return WorkBox(item: item)
-            }
-            if let box {
-                DispatchQueue.global(qos: .utility).async(execute: box.item)
-            }
-        }
-
-        var rules: SuffixRules? {
-            let action: Action = lock.withLock { state in
-                if state.loaded { return .ready(state.rules) }
-                if let workItem = state.workItem { return .waitWorkItem(workItem) }
-                if let group = state.syncGroup { return .waitGroup(group) }
-                let group = DispatchGroup()
-                group.enter()
-                state.syncGroup = group
-                return .loadSync(group)
-            }
-            switch action {
-            case .ready(let rules):
-                return rules
-            case .waitWorkItem(let workItem):
-                // DispatchWorkItem.wait() propagates QoS to avoid priority inversion.
-                workItem.wait()
-                return lock.withLock(\.rules)
-            case .waitGroup(let group):
-                group.wait()
-                return lock.withLock(\.rules)
-            case .loadSync(let group):
-                let parsed = Self.loadRules()
-                lock.withLock { state in
-                    state.rules = parsed
-                    state.loaded = true
-                    state.syncGroup = nil
-                }
-                group.leave()
-                return parsed
-            }
-        }
-
-        private static func loadRules() -> SuffixRules? {
-            guard let url = Bundle.module.url(forResource: "public_suffix_list", withExtension: "dat"),
-                  let list = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-            return SuffixRules(list)
-        }
-    }
+    private static let hostnameBytes = Set("abcdefghijklmnopqrstuvwxyz0123456789-._".utf8)
+    /// Swift initialises a static once, blocking concurrent first callers safely.
+    private static let suffixes: SuffixRules? = {
+        defer { suffixListLoaded.withLock { $0 = true } }
+        guard let url = Bundle.module.url(forResource: "public_suffix_list", withExtension: "dat"),
+              let list = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return SuffixRules(list)
+    }()
 
     struct SuffixRules: Sendable, Equatable {
         var exact = Set<String>()

@@ -151,6 +151,41 @@ import XCTest
         XCTAssertEqual(groupFailures, 0, "Every grouped probe selector list must parse cleanly in WebKit")
     }
 
+    /// A first-party ConsentManager or an inlined Cookiebot has no DOM hint before its banner
+    /// renders; the page-global check still finds it.
+    func testPageGlobalsProbeFindsCookiebotAndConsentManagerWithoutDOMHints() async throws {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: config)
+        let waiter = LoadWaiter()
+        webView.navigationDelegate = waiter
+        for (html, expected) in [("<p>Site</p>", false),
+                                 ("<script>window.__cmp = function() {};</script><p>Site</p>", true),
+                                 ("<script>window.Cookiebot = { consent: {} };</script><p>Site</p>", true)] {
+            webView.loadHTMLString("<!doctype html><html><body>\(html)</body></html>", baseURL: URL(string: "https://example.test/"))
+            try await waiter.waitForFinish()
+            let found = try await webView.callAsyncJavaScript(CookieConsent.pageGlobalsProbe, arguments: [:], in: nil,
+                                                              contentWorld: .page) as? Bool
+            XCTAssertEqual(found, expected, html)
+        }
+    }
+
+    /// Patterns whose host part continues after the first domain (alternations, optional
+    /// TLD groups) must stay reachable; these five were indexed under a truncated domain.
+    func testSiteSpecificPatternsWithWideHostsStayReachable() async throws {
+        let preparedBundle = await CookieConsent.preparedBundle()
+        let probe = try XCTUnwrap(preparedBundle).probe
+        for address in ["https://music.amazon.com/", "https://music.amazon.co.uk/", "https://pay.amazon.com/",
+                        "https://orders.bestsecret.com/", "https://www.galaxus.fr/", "https://www.net-a-porter.com/"] {
+            let url = try XCTUnwrap(URL(string: address))
+            XCTAssertTrue(probe.matchesSpecificURL(url, host: try XCTUnwrap(url.host)), address)
+        }
+        XCTAssertTrue(CookieConsent.ProbeIndex.domainEndsPattern(""))
+        XCTAssertTrue(CookieConsent.ProbeIndex.domainEndsPattern("/path"))
+        XCTAssertFalse(CookieConsent.ProbeIndex.domainEndsPattern("\\.(com|co\\.uk)/"))
+        XCTAssertFalse(CookieConsent.ProbeIndex.domainEndsPattern("(?:\\.de)?/"))
+    }
+
     func testProbeSkipsFullScriptOnCleanPageAndInjectsOnCMPPage() async throws {
         let settings = BrowserSettings()
         settings.privacy.setEnabled(true, .cookieBanners)
