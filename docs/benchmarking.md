@@ -178,7 +178,7 @@ browserbench session as **arms**, browsers named `Oriv+<arm>` (defined in `ORIV_
 | `noblock` | `ORIV_BENCH_DISABLE=content-blocker` |
 | `nocosmetics` | `ORIV_BENCH_DISABLE=cosmetics` |
 | `alloff` | every switch below |
-| `rules0`, `rules50k`, `rules100k` | `ORIV_BENCH_NETWORK_RULES=<n>`: only the first n network rules (198,462 ship) |
+| `rules0`, `rules50k`, `rules100k` | `ORIV_BENCH_NETWORK_RULES=<n>`: n network rules in total, both lists kept in proportion (198,462 ship) |
 | `noexceptions` | `ORIV_BENCH_NETWORK_EXCEPTIONS=off`: no `ignore-previous-rules` |
 | `live12` | `ORIV_BENCH_LIVE_TABS=12`: like-for-like live sites (the shipping budget of 8 unloads tabs) |
 
@@ -207,8 +207,9 @@ Switches (`--oriv-disable` applies them to every Oriv browser in a session):
 - `pulse-sharing` (Oriv's site list for Oriv Pulse; Pulse itself is quit for measurements)
 
 For a network rule size sweep, set `ORIV_BENCH_NETWORK_RULES=N` in the environment
-of either launcher. The bench app takes the first N block rules from `network-0`
-then `network-1`. A retained chunk keeps all of its original
+of either launcher (or use the arms). The bench app keeps N rules in total, shared
+across `network-0` and `network-1` in proportion to their size (each keeps the
+first rules of its own chunk), so every N has both lists. A retained chunk keeps all of its original
 `ignore-previous-rules` entries in source order. Each chunk currently carries
 the same 1,585 exceptions. Zero omits both chunks. An unset, invalid, negative
 or out-of-range integer leaves the budget unlimited. A valid budget larger

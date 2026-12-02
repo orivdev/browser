@@ -85,4 +85,26 @@ import Testing
         #expect(BrowserSite(host: "::1")?.domain == "::1")
         #expect(BrowserSite(host: "A.Example.COM.")?.domain == "example.com")
     }
+
+    /// Many first lookups racing the warm-up must all get the same answer (a second
+    /// DispatchWorkItem.wait() used to trap here).
+    @Test func concurrentFirstLookupsDuringWarmUp() async {
+        BrowserSite.warmUp()
+        let domains = await withTaskGroup(of: String?.self) { group in
+            for i in 0..<64 {
+                group.addTask { BrowserSite(host: "a\(i).example.co.uk")?.domain }
+            }
+            return await group.reduce(into: [String?]()) { $0.append($1) }
+        }
+        #expect(domains.count == 64)
+        #expect(domains.allSatisfy { $0 == "example.co.uk" })
+    }
+
+    /// The host normalisation is unchanged from 0.30: dots-only IDNA results and bracketed
+    /// IPv4 literals keep their old answers.
+    @Test func normalisationMatchesTheOriginal() {
+        #expect(BrowserSite(host: "example\u{3002}") == nil)
+        #expect(BrowserSite(host: "[127.0.0.1]")?.domain == "127.0.0.1")
+        #expect(BrowserSite(host: "WWW.Example.COM.")?.domain == "example.com")
+    }
 }

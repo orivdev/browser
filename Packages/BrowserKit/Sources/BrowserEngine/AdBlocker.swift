@@ -232,18 +232,23 @@ public final class AdBlocker {
             return (rules, network.reduce(0) { $0 + $1.rules })
         }
         var sources = Dictionary(uniqueKeysWithValues: rules.map { ($0.key, $0) })
-        var remaining = BenchmarkOptions.networkRuleLimit ?? Int.max
+        // Every list keeps the same share of its rules, so a smaller N changes only the rule
+        // count, never which lists are present (taking the first N overall dropped network-1).
+        let total = max(1, network.reduce(0) { $0 + $1.rules })
         var count = 0
         for entry in network {
             let key = (entry.file as NSString).deletingPathExtension
-            guard let source = sources.removeValue(forKey: key), remaining > 0 else { continue }
-            let (kept, blocks, total) = try autoreleasepool { () throws -> (RuleSource?, Int, Int) in
+            let limit = BenchmarkOptions.networkRuleLimit.map {
+                Int((Double($0) * Double(entry.rules) / Double(total)).rounded())
+            } ?? Int.max
+            guard let source = sources.removeValue(forKey: key), limit > 0 else { continue }
+            let (kept, _, rulesKept) = try autoreleasepool { () throws -> (RuleSource?, Int, Int) in
                 let json = try source.read()
                 guard let decoded = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
                 let selection = BenchmarkOptions.trimNetworkChunk(
-                    decoded, limit: remaining, keepExceptions: BenchmarkOptions.keepNetworkExceptions
+                    decoded, limit: limit, keepExceptions: BenchmarkOptions.keepNetworkExceptions
                 )
                 guard !selection.rules.isEmpty else { return (nil, 0, 0) }
                 if selection.rules.count == decoded.count {
@@ -256,8 +261,7 @@ public final class AdBlocker {
                 return (trimmed, selection.blockCount, selection.rules.count)
             }
             sources[key] = kept
-            remaining -= blocks
-            count += total
+            count += kept == nil ? 0 : rulesKept
         }
         return (Array(sources.values), count)
     }

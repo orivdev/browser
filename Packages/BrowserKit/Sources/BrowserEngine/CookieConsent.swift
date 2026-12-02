@@ -521,7 +521,8 @@ import WebKit
                           let regex = try? NSRegularExpression(pattern: pattern, options: []) else { continue }
                     if let domainRegex = Self.simpleDomainPatternRegex,
                        let match = domainRegex.firstMatch(in: pattern, range: NSRange(pattern.startIndex..., in: pattern)),
-                       let range = Range(match.range(at: 1), in: pattern) {
+                       let range = Range(match.range(at: 1), in: pattern),
+                       Self.domainEndsPattern(pattern[range.upperBound...]), !pattern.contains("|") {
                         let domain = pattern[range].replacingOccurrences(of: "\\.", with: ".").lowercased()
                         domainPatterns[domain, default: []].append(regex)
                     } else {
@@ -531,6 +532,13 @@ import WebKit
             }
             self.specificDomainPatterns = domainPatterns
             self.specificFallbackPatterns = fallbackPatterns
+        }
+
+        /// A pattern is indexed under its domain only when nothing after the domain can widen
+        /// the host (e.g. `music\.amazon\.(com|co\.uk)` or a trailing optional group); anything
+        /// else stays in the fallback list, which is checked for every page.
+        static func domainEndsPattern(_ rest: Substring) -> Bool {
+            rest.isEmpty || rest.hasPrefix("/") || rest.hasPrefix("\\/") || rest.hasPrefix("$")
         }
 
         func matchesSpecificURL(_ url: URL, host: String) -> Bool {
@@ -569,7 +577,8 @@ import WebKit
     private static let mainProbeSource: String = prefix + """
         (() => {
             if (window !== window.top || !/^https?:$/.test(location.protocol)) return;
-            void window.webkit.messageHandlers.orivConsent.postMessage({ type: 'probeMain' }).catch(() => {});
+            const doc = window.__orivConsentDoc || (window.__orivConsentDoc = Math.random().toString(36).slice(2));
+            void window.webkit.messageHandlers.orivConsent.postMessage({ type: 'probeMain', doc }).catch(() => {});
         })();
         """
 
@@ -647,25 +656,35 @@ import WebKit
         let frame = message.frameInfo
         switch type {
         case "probeMain" where frame.isMainFrame:
+            // The probe waits (rules, a 500 ms retry), so re-check after each await that the frame
+            // still shows the same document. A same-document URL change (replaceState, a fragment,
+            // a client-side redirect) keeps it, and the current URL is what rules match against.
+            let doc = body["doc"] as? String
             guard let bundle = await Self.preparedBundle(),
-                  view.url == top, tab.allowsCookieRejection(on: top) else { return (false, nil) }
-            if bundle.probe.matchesSpecificURL(top, host: topHost) {
+                  let (current, host) = await currentDocument(view, frame, doc: doc, tab: tab) else { return (false, nil) }
+            if bundle.probe.matchesSpecificURL(current, host: host) {
                 Self.warmUpSnippets(runtime: bundle.runtime)
                 _ = try? await view.evaluateJavaScript(bundle.source, in: frame, contentWorld: Self.world)
                 return (true, nil)
             }
-            let detected = (try? await view.callAsyncJavaScript(
+            var detected = (try? await view.callAsyncJavaScript(
                 Self.domProbeScript,
                 arguments: ["groups": bundle.probe.genericSelectorGroups, "retryDelayMs": 500],
                 in: frame,
                 contentWorld: Self.world
             )) as? Bool ?? false
-            guard view.url == top, tab.allowsCookieRejection(on: top) else { return (false, nil) }
+            if !detected {
+                // Cookiebot and ConsentManager are detected by page globals that a renamed or inlined
+                // loader can hide from the DOM probe; checking them costs one tiny evaluation.
+                detected = (try? await view.callAsyncJavaScript(Self.pageGlobalsProbe, arguments: [:], in: frame,
+                                                                contentWorld: .page)) as? Bool ?? false
+            }
+            guard let (current, host) = await currentDocument(view, frame, doc: doc, tab: tab) else { return (false, nil) }
             if detected {
                 Self.warmUpSnippets(runtime: bundle.runtime)
                 _ = try? await view.evaluateJavaScript(bundle.source, in: frame, contentWorld: Self.world)
             } else {
-                await runFallback(tab: tab, view: view, frame: frame, top: top, topHost: topHost)
+                await runFallback(tab: tab, view: view, frame: frame, top: current, topHost: host)
             }
         case "startFrame" where !frame.isMainFrame:
             if let bundle = await Self.preparedBundle(),
@@ -691,12 +710,27 @@ import WebKit
         return (true, nil)
     }
 
+    /// The frame's current URL and host if it still shows the document that sent `doc` (any
+    /// same-document URL change included) and cookie handling is still allowed there.
+    private func currentDocument(_ view: WKWebView, _ frame: WKFrameInfo, doc: String?, tab: BrowserTab) async -> (URL, String)? {
+        if let doc {
+            let same = try? await view.callAsyncJavaScript("return window.__orivConsentDoc === doc;",
+                arguments: ["doc": doc], in: frame, contentWorld: Self.world)
+            guard same as? Bool == true else { return nil }
+        }
+        guard let current = view.url, let host = AdBlocker.host(for: current),
+              tab.allowsCookieRejection(on: current) else { return nil }
+        return (current, host)
+    }
+
+    static let pageGlobalsProbe = "return typeof window.Cookiebot === 'object' && window.Cookiebot !== null || typeof window.__cmp === 'function';"
+
     private func runFallback(tab: BrowserTab, view: WKWebView, frame: WKFrameInfo, top: URL, topHost: String) async {
         let rules = await Self.preparedFallbackRules()
-        guard view.url == top, tab.allowsCookieRejection(on: top) else { return }
+        guard view.url?.host == top.host, tab.allowsCookieRejection(on: top) else { return }
         let selectors = rules.selectors(for: top, host: topHost)
         let result = await applyFallback(selectors, to: view, frame: frame)
-        if result, view.url == top, tab.cookieBannerResult == nil {
+        if result, view.url?.host == top.host, tab.cookieBannerResult == nil {
             tab.cookieBannerResult = "Hidden only"
         }
     }

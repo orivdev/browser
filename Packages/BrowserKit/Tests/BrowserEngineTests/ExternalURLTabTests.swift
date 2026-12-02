@@ -24,6 +24,22 @@ import XCTest
         XCTAssertEqual(session.selectedTab?.url, second)
     }
 
+    /// A page's blank `window.open('')` popup already has a web view its opener can script;
+    /// an external link must not load into it.
+    func testOpenExternalURLNeverReusesAnInstantiatedBlankTab() throws {
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(rules: [:]))
+        defer { session.shutdown() }
+        let blank = try XCTUnwrap(session.selectedTab)
+        _ = blank.webView  // what a popup has from the start
+        XCTAssertTrue(blank.isInstantiated)
+        XCTAssertNil(blank.url)
+
+        let opened = session.openExternalURL(URL(string: "https://example.test/mail-link")!)
+        XCTAssertNotEqual(opened?.id, blank.id)
+        XCTAssertEqual(session.tabs.count, 2)
+        XCTAssertNil(blank.url)
+    }
+
     func testOpenExternalURLNeverReplacesPrivateTabOrNonWebScheme() throws {
         let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(rules: [:]))
         defer { session.shutdown() }

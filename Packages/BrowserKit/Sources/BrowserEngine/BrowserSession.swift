@@ -227,8 +227,7 @@ public final class BrowserSession {
     public func prewarmWebKit(releaseAfter: Duration = .milliseconds(500)) {
         guard !isExternalPrivate, !isShutDown, !didPrewarmWebKit else { return }
         didPrewarmWebKit = true
-        adBlocker.warmUp()
-        CookieConsent.warmUp()
+        adBlocker.warmUp()  // also prepares cookie consent, only when banner handling is on
         guard !tabs.contains(where: \.isInstantiated) else { return }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = regularDataStore
@@ -593,7 +592,9 @@ public final class BrowserSession {
     /// reopening Oriv with a URL does not leave a blank tab behind.
     @discardableResult public func openExternalURL(_ url: URL) -> BrowserTab? {
         guard AddressResolver.isWebURL(url) else { return nil }
-        if let selected = selectedTab,
+        // A tab that already has a web view (for example a page's `window.open('')` popup, which
+        // its opener can still script) is never reused, only a never-loaded empty tab.
+        if let selected = selectedTab, !selected.isInstantiated,
            selected.url == nil, !selected.hasLoaded, !selected.isPrivate, !selected.isPinned {
             selected.navigate(to: url)
             return selected

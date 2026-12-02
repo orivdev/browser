@@ -515,20 +515,24 @@ def _drive(ctx, browser, workload, token, mark, run_dir, record):
         time.sleep(t["tab_interval"])
     if front_blank:
         _open(browser, ctx.url("/fixtures/blank.html", token, "&front=1"))
+    last_hidden = time.time()  # the last _open above hid the tab before it
+    record["last_hidden"] = last_hidden
     expected = 1 + len(urls) + (1 if front_blank else 0)
     marker = "front=1" if front_blank else "apple.com"
     if workload == "long-settle":
         # Minutes from the first tab: load 0-2, window 2-9, then 12-15 after reclamation.
         verify = None
-        for label, minute in (("load_end", 2), ("w1_start", 2), ("w1_end", 9), ("w2_start", 12), ("w2_end", 15)):
-            time.sleep(max(0, opened + minute * t["long_minute"] - time.time()))
+        # w1 also waits for WebKit's 120 s media cleanup after the last hide (hidden_settle).
+        w1 = max(opened + 2 * t["long_minute"], last_hidden + t["hidden_settle"] - t["side_check_gap"])
+        for label, at in (("load_end", opened + 2 * t["long_minute"]), ("w1_start", w1),
+                          ("w1_end", opened + 9 * t["long_minute"]), ("w2_start", opened + 12 * t["long_minute"]),
+                          ("w2_end", opened + 15 * t["long_minute"])):
+            time.sleep(max(0, at - time.time()))
             mark(label)
             if label == "load_end":
                 verify = _verify(browser, expected)
                 _expect_selected(verify, marker)
         return {"verify": verify, "front_blank": front_blank}
-    last_hidden = time.time()  # the last _open above hid the tab before it
-    record["last_hidden"] = last_hidden
     time.sleep(max(0, opened + t["load_window"] - time.time()))
     mark("load_end")
     verify = _verify(browser, expected)

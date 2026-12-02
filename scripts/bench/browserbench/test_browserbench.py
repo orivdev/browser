@@ -194,9 +194,6 @@ class ReportTests(unittest.TestCase):
         self.assertGreaterEqual(hi, 0.1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class HarnessChangesTest(unittest.TestCase):
     """December 2026: side checks outside windows, Oriv arms, engine builds, quiet apps."""
@@ -280,3 +277,7 @@ class HarnessChangesTest(unittest.TestCase):
         finally:
             campaign.sh = original
         self.assertEqual(calls, [("open", "-g", "-a", "/Applications/Oriv Pulse.app", "--args", "--background")])
+
+
+if __name__ == "__main__":
+    unittest.main()
