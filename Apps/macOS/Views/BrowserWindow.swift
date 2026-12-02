@@ -165,6 +165,13 @@ struct BrowserWindow: View {
                 if let previous = old.value { session.tabs.first { $0.id == previous }?.clearFind() }
                 ui.showFind = false; ui.showSiteInfo = false; ui.showProtection = false
             }
+            .onChange(of: controller.scoped(controller.addressFocusDismissRequest)) { old, new in
+                guard old.owner == new.owner else { return }
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { addressFocused = false; endAddressEditing() }
+                syncAddress()
+            }
             .onChange(of: controller.scoped(tab?.url)) { old, new in
                 if old.owner == new.owner, !addressFocused { syncAddress() }
             }
@@ -263,7 +270,9 @@ struct BrowserWindow: View {
     private func prepareWindow() {
         session.activateSelectedTab()
         syncAddress()
-        if controller.addressFocusRequestAtProfileSwitch == nil, tab?.url == nil, tab?.hasLoaded != true {
+        if controller.addressFocusRequestAtProfileSwitch == nil,
+           tab?.url == nil, tab?.hasLoaded != true,
+           profiles?.externalPrivate == nil {
             controller.focusAddress()
         }
         if !session.isExternalPrivate {
@@ -747,7 +756,8 @@ struct BrowserWindow: View {
                          placeholder: placeholder, displayText: isBigField ? nil : compactAddress,
                          foreground: explicitInk, isBigField: isBigField, showsNativePlaceholder: false,
                          focusRequest: controller.activeAddressFocusRequest,
-                         profileEpoch: controller.sidebarDragID, focusStillValid: { controller.session.isProfileActive }, submit: {
+                         profileEpoch: controller.sidebarDragID,
+                         focusStillValid: { controller.session.isProfileActive && controller.activeAddressFocusRequest > 0 }, submit: {
                 if ui.addressMatches.query == ui.address, let index = ui.addressMatches.selected, suggestions.indices.contains(index) {
                     chooseSuggestion(suggestions[index])
                     return true

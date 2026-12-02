@@ -151,8 +151,12 @@ final class BrowserController {
     }
     var addressFocusRequest = 0
     private(set) var addressFocusRequestAtProfileSwitch: Int?
+    private(set) var addressFocusDismissRequest = 0
+    private var suppressedAddressFocusRequest: Int?
     var activeAddressFocusRequest: Int {
-        addressFocusRequest == addressFocusRequestAtProfileSwitch ? 0 : addressFocusRequest
+        if addressFocusRequest == addressFocusRequestAtProfileSwitch
+            || addressFocusRequest == suppressedAddressFocusRequest { return 0 }
+        return addressFocusRequest
     }
     var findRequest = 0
     var findNextRequest = 0
@@ -266,7 +270,14 @@ final class BrowserController {
         })
     }
     func newTab(isPrivate: Bool? = nil) { session.addTab(isPrivate: isPrivate ?? session.selectedTab?.isPrivate ?? session.isExternalPrivate); focusAddress() }
-    func focusAddress() { addressFocusRequest += 1 }
+    func focusAddress() {
+        suppressedAddressFocusRequest = nil
+        addressFocusRequest += 1
+    }
+    func dismissAddressFocus() {
+        suppressedAddressFocusRequest = addressFocusRequest
+        addressFocusDismissRequest += 1
+    }
     func prepareForProfileSwitch() {
         // Only requests made after selection should reach the retained address field.
         addressFocusRequestAtProfileSwitch = addressFocusRequest
@@ -321,7 +332,8 @@ final class BrowserController {
     }
     func openExternal(_ url: URL) {
         guard AddressResolver.isWebURL(url) else { return }
-        session.addTab(url: url)
+        dismissAddressFocus()
+        session.openExternalURL(url)
     }
     func suggestions(for query: String, isPrivate: Bool) -> [BrowserSuggestion] {
         session.suggestions(for: query, isPrivate: isPrivate)

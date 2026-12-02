@@ -588,6 +588,18 @@ public final class BrowserSession {
         } else { addTab(url: url) }
     }
 
+    /// External URLs reuse an untouched empty regular tab so launching or
+    /// reopening Oriv with a URL does not leave a blank tab behind.
+    @discardableResult public func openExternalURL(_ url: URL) -> BrowserTab? {
+        guard AddressResolver.isWebURL(url) else { return nil }
+        if let selected = selectedTab,
+           selected.url == nil, !selected.hasLoaded, !selected.isPrivate, !selected.isPinned {
+            selected.navigate(to: url)
+            return selected
+        }
+        return addTab(url: url)
+    }
+
     public func requiresCloseConfirmation(_ id: UUID) -> Bool {
         tabs.first { $0.id == id }?.hasEditedFields == true
     }

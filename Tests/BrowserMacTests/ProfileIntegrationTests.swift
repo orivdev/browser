@@ -373,11 +373,21 @@ import SwiftUI
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }
         profiles.openExternalLinksPrivately = false
+        let initialID = try XCTUnwrap(profiles.controller.session.selectedTabID)
+        profiles.controller.focusAddress()
+        XCTAssertGreaterThan(profiles.controller.activeAddressFocusRequest, 0)
         let url = URL(string: "https://example.test/regular")!
         profiles.handleIncomingURL(url)
         XCTAssertEqual(profiles.externalPresentationRequest, 0)
-        XCTAssertNil(profiles.externalPrivate); XCTAssertEqual(profiles.controller.session.selectedTab?.url, url)
+        XCTAssertNil(profiles.externalPrivate)
+        XCTAssertEqual(profiles.controller.session.tabs.count, 1, "Launching or reopening with a URL must reuse the initial empty tab")
+        XCTAssertEqual(profiles.controller.session.selectedTabID, initialID)
+        XCTAssertEqual(profiles.controller.session.selectedTab?.url, url)
         XCTAssertFalse(profiles.controller.session.selectedTab?.isPrivate ?? true)
+        XCTAssertEqual(profiles.controller.activeAddressFocusRequest, 0, "Incoming URL must suppress any pending address focus request")
+        XCTAssertGreaterThan(profiles.controller.addressFocusDismissRequest, 0)
+        profiles.controller.focusAddress()
+        XCTAssertGreaterThan(profiles.controller.activeAddressFocusRequest, 0, "Subsequent manual focus requests must still work")
         profiles.openExternalLinksPrivately = true
         profiles.handleIncomingURL(URL(string: "file:///tmp/synthetic")!)
         XCTAssertEqual(profiles.externalPresentationRequest, 0)
