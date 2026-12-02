@@ -228,6 +228,7 @@ public final class BrowserSession {
         guard !isExternalPrivate, !isShutDown, !didPrewarmWebKit else { return }
         didPrewarmWebKit = true
         adBlocker.warmUp()
+        CookieConsent.warmUp()
         guard !tabs.contains(where: \.isInstantiated) else { return }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = regularDataStore

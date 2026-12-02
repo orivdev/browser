@@ -340,6 +340,9 @@ public final class AdBlocker {
     public func endPrivateSession() { privateExceptions.removeAll() }
 
     func warmUp() {
+        if cookieBannersEnabled && !usesCookieHideRules {
+            CookieConsent.warmUp()
+        }
         guard requiresRulePreparation, !isWarming else { return }
         if !lists.isEmpty {
             startCNAMEPreparation()
