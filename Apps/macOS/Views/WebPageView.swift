@@ -75,13 +75,26 @@ final class WebViewHost: NSView {
             }
             pendingTab = nil; closingPresentation = false
             fullscreenObservation = nil
+            let keepsPageFocus = pageHasKeyboardFocus
             webView.removeFromSuperview()
             webView = view; self.tab = tab
             switchCover.fadesWhenReady = self.profileEpoch != profileEpoch
             self.profileEpoch = profileEpoch
             attachIfWindowed(); switchCover.begin(tab,in:view,waitForLayout:true); needsLayout = true; observeFullscreen()
+            // Typing went to the page before the switch, so it goes to this page now. WebKit then
+            // focuses the field that had focus in it, as in Safari (#27).
+            if keepsPageFocus, let window, view.superview === self { window.makeFirstResponder(view) }
         } else { pendingTab = nil }
         switchCover.confirmIfReady(tab)
+    }
+    /// Whether keys go to the page shown here: the web view (or a view inside it) is first
+    /// responder, or nothing is, as after its tab was closed. The address bar, sidebar and other
+    /// controls keep their focus.
+    var pageHasKeyboardFocus: Bool {
+        guard let window else { return false }
+        guard let responder = window.firstResponder, responder !== window else { return true }
+        guard let view = responder as? NSView else { return false }
+        return view === webView || view.isDescendant(of: webView)
     }
     private func finishPendingSelection() {
         guard webView.fullscreenState == .notInFullscreen, let pendingTab else { return }
