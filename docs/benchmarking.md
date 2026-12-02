@@ -326,8 +326,7 @@ Before any browser result is used:
    app.
    - The shipping configuration is built by `scripts/bench/build-release.sh` as `Oriv-Release`
      and run as browser `OrivRelease`.
-   - That script also fails if bench-only symbols (`_webProcessIdentifier`, `ORIV_BENCH_*`) appear
-     in the binary.
+   - That script checks the binary for `ORIV_BENCH_*` markers and benchmark tab-map symbols.
 
 ## Campaign (first trustworthy comparison)
 
