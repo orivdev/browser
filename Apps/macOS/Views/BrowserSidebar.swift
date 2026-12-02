@@ -240,6 +240,8 @@ struct BrowserSidebar: View {
                     controller.profileUI.closeOthers = id
                 }
                 .frame(height: listHeight)
+                // Into the sidebar's edge padding: the list's overlay scroller is drawn there.
+                .padding(.trailing, railLayout ? .zero : -MacBrowserLayout.sidebarInset)
                 if !railLayout {
                     newTab
                         .padding(.top, newTabGap)
