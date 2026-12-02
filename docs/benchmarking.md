@@ -70,7 +70,7 @@ to 5 minutes, and refuses to start until all of these hold:
 | Other apps | no browser and no Oriv Pulse (a process monitor; while it runs Oriv also writes a site list for it each second). The campaign quits Pulse and reopens it afterwards. Oriv's own Sparkle update checks are switched off in the bench and release profiles. |
 | Session | on the console, screen unlocked, display awake. The harness holds `caffeinate -dimsu` for the session. |
 | Display | the built-in display is in its default (native) mode. Each display's mode and refresh rate are recorded. |
-| Foreground | at every mark, taken **outside** the measured window (before a `_start` mark, followed by a 15 s quiet gap; after an `_end` mark; never during a speed suite), because Oriv reacts to a window capture: the browser is the frontmost app, and no other window intersects its window (`oriv-meter foreground`). The pointer is parked outside the window. Do Not Disturb must be on and no notification banner may be showing; a banner over the window invalidates the run. |
+| Foreground | at every mark, taken **outside** the measured window (before a `_start` mark, followed by a 20 s quiet gap; after an `_end` mark; never during a speed suite), because Oriv reacts to a window capture: the browser is the frontmost app, and no other window intersects its window (`oriv-meter foreground`). The pointer is parked outside the window. Do Not Disturb must be on and no notification banner may be showing; a banner over the window invalidates the run. |
 | Browsers | none of the tested browsers is already running |
 | Automation | Safari, Chrome and Ardia respond to AppleScript (the permission is granted) |
 

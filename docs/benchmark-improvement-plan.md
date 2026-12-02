@@ -16,7 +16,7 @@ hypothesis still to be tested.
 | Earlier reading | Correction |
 |---|---|
 | "Oriv and Safari run the same engine." | **[V]** Safari 27.2 runs its own staged WebKit (21625.2.8.18.4, in `/System/Cryptexes/App/System/Library/StagedFrameworks/Safari`). Oriv, like every WKWebView app, uses the system WebKit (21624.5.1.11.3) on macOS 26.7.4. Part of every Oriv–Safari gap is the engine version. |
-| "Oriv's idle app process uses 85 times Safari's CPU." | **[V]** The high number came from the harness: about 700 of 870 ms land 1 s and 11 s after `idle_start`, after the foreground check's window capture. Without it Oriv matches Safari (0.74 wake-ups/s, 0.008% CPU). **But** Safari barely reacts to the same capture, so Oriv's reaction is a small real behaviour (screenshot tools, recorders and video calls capture windows too) **[V]**, cause unknown. The capture also ran inside the fixture and live-site windows, so those are slightly inflated. |
+| "Oriv's idle app process uses 85 times Safari's CPU." | **[V]** The high number came from the harness: about 700 of 870 ms land 1 s and 11 s after `idle_start`, after the foreground check's window capture. Without it Oriv matches Safari (0.74 wake-ups/s, 0.008% CPU). **But** Safari barely reacted to the same side checks, so Oriv's reaction was real behaviour **[V]**; it did not reproduce on 0.30.5 in isolation (step 6). The side checks also ran inside the fixture and live-site windows, so those are slightly inflated. |
 | "Oriv uses the least memory on live sites." | **[V]** Oriv's live-tab budget of 8 discarded 3–4 of the 10 tabs before `load_end` in every run. Not like-for-like. Its 80 J load energy was spent on fewer live tabs, so that gap is understated. |
 | "Safari's GPU process wakes 22 times a second when settled." | **[V]** That is 11 s at about 55/s, then zero: Safari's media cleanup fires 120 s after hide, inside the window. |
 | "Background tabs ignore `.suspend`." | **[V]** WebKit grants hidden views an 8-minute grace period on this build (4 minutes in newer WebKit) before suspending them. Every settled window so far was 60–180 s after hide, inside the grace period. Nothing has measured what happens after it. |
@@ -35,7 +35,7 @@ have no valid data, so "slowest" rests on Speedometer alone.
 | 3 | **Cookie consent** costs about 170 ms of page CPU per load and a 196–257 ms main-thread stall on first use. | JSON decoding and per-call regexes on the main thread ([CookieConsent.swift](../Packages/BrowserKit/Sources/BrowserEngine/CookieConsent.swift)), plus the 712 KB script in every page. | Profiling **[V]**; load times from 2 samples each **[I]** |
 | 4 | **The address bar is focused, with its popover open, when a URL opens Oriv**, and an empty tab is left behind. | [BrowserWindow.swift](../Apps/macOS/Views/BrowserWindow.swift) `prepareWindow()`, [AddressField.swift](../Apps/macOS/Views/AddressField.swift) | Every Oriv screenshot **[V]** |
 | 5 | **Hidden tabs keep working** in the first minutes: timer ticks start display-link bursts in the app (about 20/s); a paused video keeps a GPU media queue at about 55/s. | **[H]** Rendering commits from runnable hidden pages; the media queue may be an engine difference. | Feature switches made no difference **[V]** |
-| 6 | **Oriv reacts to a window capture** with about 700 ms of app CPU; Safari doesn't. | Unknown. | Idle runs **[V]** |
+| 6 | **Oriv used about 600 ms of app CPU after the harness's side checks** in November; Safari didn't. | Unknown; not reproduced on 0.30.5 in isolation. | November idle runs **[V]** |
 | 7 | **Live-site load energy is 80 J** against 50–57 J, on fewer live tabs. | WebContent in each tab's first 20 s (55 J against 27–29 J); cookie consent and rule matching **[H]**. | Campaign **[V]** |
 
 ## 3. Plan, in order
@@ -46,7 +46,7 @@ have no valid data, so "slowest" rests on Speedometer alone.
 - **Address bar:** no focus, no popover and no leftover empty tab when Oriv opens with a URL.
 
 ### Step 2: harness changes (done 2 December 2026)
-- Foreground capture and Oriv's tab-map snapshot run **outside** measured windows: before a `_start` mark with a 15 s quiet gap, after an `_end` mark, and never during a speed suite.
+- Foreground capture and Oriv's tab-map snapshot run **outside** measured windows: before a `_start` mark with a 20 s quiet gap, after an `_end` mark, and never during a speed suite.
 - Settled windows start at least 150 s after the last tab was hidden.
 - Oriv Pulse fails preflight; the campaign quits it and reopens it with its arguments.
 - Oriv's Sparkle checks and installs are off for the bench and release bundle IDs.
@@ -67,8 +67,14 @@ Taken on step 3's data. If the cost scales with rules, trim to the rules that fi
 ### Step 5: background tabs after the grace period (`campaign --plan long`, about 4.5 h)
 Oriv, Oriv+live12, Chrome, Ardia on the 15-minute live-site run (windows at 2–9 and 12–15 minutes). Phase C below starts only for the costs that remain.
 
-### Step 6: why Oriv reacts to a window capture
-Profile Oriv-Bench idle while `oriv-meter foreground` captures it (Time Profiler, app process).
+### Step 6: why Oriv reacted at the November marks
+In every November idle round, Oriv's app used about 240 ms and 350 ms of CPU 1–2 s and 11–12 s
+after `idle_start`, right after the tab-map signal and the window capture. On 2 December, on the
+0.30.5 bench build, neither the capture, the signal, the pointer park nor all of them together
+after loading a page reproduced it (about 10 ms). Either 0.30.1–0.30.5 fixed it or it needs
+something else from the November harness. The new harness keeps it outside windows either way;
+the step 3 and 5 sessions' samples before each `_start` mark will show whether it still happens,
+and only then is it worth profiling.
 
 ### Step 7: the full re-run night (cool Mac, lid open)
 MotionMark, then JetStream, each run starting at nominal thermal state; then before-and-after Speedometer and resources with every fix in place.

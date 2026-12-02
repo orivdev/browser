@@ -64,7 +64,7 @@ TIMING = {
     "long_minute": 60,  # long settle runs 15 of these
     "profile_settle": 60,  # after the first page loads, following a profile reset (was 300; shortened Nov 2026)
     "baseline": 60,
-    "side_check_gap": 15,  # after the foreground capture / tab map, before a window starts
+    "side_check_gap": 20,  # Nov bursts came 1 s and 11-12 s after a side check; keep both outside
     "hidden_settle": 150,  # settled windows start this long after the last tab was hidden
 }
 SAMPLE_INTERVAL_MS = 1000
