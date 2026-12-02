@@ -299,16 +299,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         @unknown default: return "unknown"
         }
     }
-    public var benchWebPid: Int? { currentBenchWebPid().map(Int.init) }
-
-    private func currentBenchWebPid() -> Int32? {
-        guard let view = backingWebView else { return nil }
-        let selector = NSSelectorFromString("_webProcessIdentifier")
-        guard view.responds(to: selector),
-              let value = view.value(forKey: "_webProcessIdentifier") as? NSNumber else { return nil }
-        let pid = value.int32Value
-        return pid > 0 ? pid : nil
-    }
+    /// The tab's web content process, for the benchmark tab map (same lookup Oriv Pulse uses).
+    public var benchWebPid: Int? { webContentProcessID.map(Int.init) }
 
     private func notifyBenchWebPidIfChanged() {
         guard BenchmarkOptions.tabMapEnabled else { return }

@@ -143,9 +143,12 @@ def write(session, noise_path=None):
     lines += [
              f"- Meter: {meta['meter']}", f"- Screen: {meta['screen']}",
              f"- Viewport target: {meta.get('viewport') or meta.get('window')}", ""]
-    lines += ["| Browser | Version | Settings |", "|---|---|---|"]
+    lines += ["| Browser | Version | Engine | Settings |", "|---|---|---|---|"]
     for name, b in (meta.get("browsers") or {}).items():
-        lines.append(f"| {name} | {b.get('version')} ({b.get('build')}) | {json.dumps(b.get('settings'))} |")
+        e = b.get("engine") or {}
+        number = e.get("version") if e.get("engine") == "Chromium" else e.get("build")
+        engine = f"{e.get('engine')} {number}" if e else "not recorded"
+        lines.append(f"| {name} | {b.get('version')} ({b.get('build')}) | {engine} | {json.dumps(b.get('settings'))} |")
     if not noise_data:
         lines += ["", "No noise floor given (`--noise`): differences are stated on the bootstrap interval alone."]
     for workload in workloads:

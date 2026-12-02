@@ -115,7 +115,12 @@ public final class BrowserSession {
     @ObservationIgnored private var tabReclamationTask: Task<Void, Never>?
     @ObservationIgnored private var isReclaimingTabs = false
     @ObservationIgnored private var pendingTabPressure = false
+    #if os(macOS) && ORIV_BENCH
+    /// `ORIV_BENCH_LIVE_TABS=<n>` lets like-for-like benchmarks keep every opened tab loaded.
+    private static let liveTabBudget = BenchmarkOptions.liveTabBudget ?? 8
+    #else
     private static let liveTabBudget = 8
+    #endif
     #endif
 
     public init(store: (any BrowserSessionStore)? = nil, dataStore: WKWebsiteDataStore = .default(),

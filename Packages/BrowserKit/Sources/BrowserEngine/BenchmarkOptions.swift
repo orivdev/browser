@@ -6,6 +6,8 @@ import WebKit
 public enum BenchmarkOptions {
     public static let disabled = Set((ProcessInfo.processInfo.environment["ORIV_BENCH_DISABLE"] ?? "").split(separator: ",").map(String.init))
     public static let tabMapEnabled = ProcessInfo.processInfo.environment["ORIV_BENCH_TABMAP"] == "1"
+    /// Overrides the live-tab budget (8) for like-for-like live-site runs; nil keeps the shipping value.
+    public static let liveTabBudget = ProcessInfo.processInfo.environment["ORIV_BENCH_LIVE_TABS"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
 
     @MainActor public static var onTabMapChange: (() -> Void)?
 

@@ -67,9 +67,10 @@ to 5 minutes, and refuses to start until all of these hold:
 | Memory | pressure normal, swap recorded |
 | Screen Sharing and recording | no `screensharingd` process and no established connection on port 5900; no screen recording |
 | Simulators and VMs | no `launchd_sim`, and no OrbStack, Docker, UTM or Virtualization process |
+| Other apps | no browser and no Oriv Pulse (a process monitor; while it runs Oriv also writes a site list for it each second). The campaign quits Pulse and reopens it afterwards. Oriv's own Sparkle update checks are switched off in the bench and release profiles. |
 | Session | on the console, screen unlocked, display awake. The harness holds `caffeinate -dimsu` for the session. |
 | Display | the built-in display is in its default (native) mode. Each display's mode and refresh rate are recorded. |
-| Foreground | at every mark: the browser is the frontmost app, and no other window intersects its window (`oriv-meter foreground`). The pointer is parked outside the window. Do Not Disturb must be on and no notification banner may be showing; a banner over the window invalidates the run. |
+| Foreground | at every mark, taken **outside** the measured window (before a `_start` mark, followed by a 15 s quiet gap; after an `_end` mark; never during a speed suite), because Oriv reacts to a window capture: the browser is the frontmost app, and no other window intersects its window (`oriv-meter foreground`). The pointer is parked outside the window. Do Not Disturb must be on and no notification banner may be showing; a banner over the window invalidates the run. |
 | Browsers | none of the tested browsers is already running |
 | Automation | Safari, Chrome and Ardia respond to AppleScript (the permission is granted) |
 
@@ -150,8 +151,26 @@ Each scenario starts from a fresh launch:
   compositor scrolling. Live-site load time needs record and replay.
 
 ### Oriv-only ablations
-`ORIV_BENCH_DISABLE` switches measure each Oriv feature's cost on its own, in both
-`scripts/bench/speedometer-ab.py` and the browserbench sessions (`--oriv-disable`).
+`ORIV_BENCH_DISABLE` switches measure each Oriv feature's cost on its own. Compare them in one
+browserbench session as **arms**, browsers named `Oriv+<arm>` (defined in `ORIV_ARMS`,
+`config.py`), so they are interleaved, preflighted and contamination-checked like any browser:
+
+| Arm | Launch environment |
+|---|---|
+| `noblock` | `ORIV_BENCH_DISABLE=content-blocker` |
+| `nocosmetics` | `ORIV_BENCH_DISABLE=cosmetics` |
+| `alloff` | every switch below |
+| `rules0`, `rules50k`, `rules100k` | `ORIV_BENCH_NETWORK_RULES=<n>`: only the first n network rules (198,462 ship) |
+| `noexceptions` | `ORIV_BENCH_NETWORK_EXCEPTIONS=off`: no `ignore-previous-rules` |
+| `live12` | `ORIV_BENCH_LIVE_TABS=12`: like-for-like live sites (the shipping budget of 8 unloads tabs) |
+
+Arms share Oriv-Bench's container, which is reset once per session, so each arm keeps its own
+compiled rule lists. **WKHost** (`scripts/bench/build-wkhost.sh`), a bare `WKWebView` app on the
+system WebKit, is the engine baseline: WKHost ÷ Safari is the engine's share of a gap, and
+Oriv ÷ WKHost is Oriv's own. `scripts/bench/speedometer-ab.py` is an uncontrolled local check
+only; its numbers are never compared.
+
+Switches (`--oriv-disable` applies them to every Oriv browser in a session):
 - `cosmetics`
 - `content-blocker` (network and cosmetic rule lists only)
 - `cookie-consent`
@@ -167,6 +186,7 @@ Each scenario starts from a fresh launch:
 - `snapshot`
 - `history`
 - `site-icons`
+- `pulse-sharing` (Oriv's site list for Oriv Pulse; Pulse itself is quit for measurements)
 
 ## Metrics and tools
 

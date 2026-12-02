@@ -28,6 +28,10 @@ import BrowserEngine
 
     func start() {
         guard runningApps == nil, !SessionFactory.isTesting else { return }
+        #if ORIV_BENCH
+        // Benchmarks compare browsers on equal terms; Pulse is quit for campaigns anyway.
+        if BenchmarkOptions.disabled.contains("pulse-sharing") { return }
+        #endif
         remove()
         // Launch and quit notifications skip menu bar apps such as Pulse; the running-apps list doesn't.
         runningApps = NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in

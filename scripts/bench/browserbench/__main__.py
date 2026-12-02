@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import config, meter, runner, schedule, suites
-from .browsers import ALL, CHOICES, FORBIDDEN, make, screen
+from .browsers import ALL, CHOICES, FORBIDDEN, QUIET_APPS, make, screen
 from .server import start
 
 # One well-known place for the display mode to restore, so a session killed hard is
@@ -45,7 +45,7 @@ def cmd_prepare(_):
 
 def cmd_preflight(args):
     restore_display()
-    report = meter.preflight(window_s=args.window, forbid=FORBIDDEN)
+    report = meter.preflight(window_s=args.window, forbid=FORBIDDEN + QUIET_APPS)
     print(json.dumps(report, indent=1))
     sys.exit(0 if report.get("pass") else 1)
 
@@ -80,7 +80,7 @@ def cmd_session(args):
                              profile_settle=15, baseline=10)
     runner.IGNORE_PREFLIGHT = args.ignore_preflight
     # Never measure a stale build.
-    if "Oriv" in args.browsers and stale(config.ORIV_BENCH_APP, *APP_SOURCES):
+    if any(n == "Oriv" or n.startswith("Oriv+") for n in args.browsers) and stale(config.ORIV_BENCH_APP, *APP_SOURCES):
         subprocess.run([str(config.ROOT / "scripts/bench/build-bench.sh")], check=True)
     if "OrivRelease" in args.browsers and stale(config.ORIV_RELEASE_APP, *APP_SOURCES):
         subprocess.run([str(config.ROOT / "scripts/bench/build-release.sh")], check=True)
@@ -127,8 +127,11 @@ def cmd_session(args):
         runner.baseline(ctx, run_dir("baseline", "none", "baseline"), config.TIMING["baseline"])
         for name, b in browsers.items():
             print(f"{name}: profile reset and first-launch settle ...", flush=True)
+            # Oriv arms share one container: reset it once, so each arm's compiled lists survive.
+            shared = getattr(b, "container", None)
+            if shared is None or shared not in [getattr(r, "container", None) for r in reset]:
+                b.reset_profile(session_dir)
             reset.append(b)
-            b.reset_profile(session_dir)
             meta["first_launch"][name] = runner.settle_profile(ctx, b, config.TIMING["profile_settle"])
             meta["calibration"][name] = runner.calibrate_viewport(ctx, b)
             print(f"  viewport calibrated: {meta['calibration'][name]['viewport']}", flush=True)

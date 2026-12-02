@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from . import analysis, meter, suites
-from .browsers import FORBIDDEN
+from .browsers import FORBIDDEN, QUIET_APPS
 from .config import DISPLAY_MODE, FIXTURES, METER, SITES, SUITES, TIMING, VIEWPORT, WINDOW
 
 SPEED = list(SUITES)
@@ -124,13 +124,13 @@ def wait_preflight(max_wait_s=1800, log=None):
     """Block until the machine is quiet and cool (up to 30 minutes: a long suite can leave the
     Mac warm). Returns the passing report."""
     if IGNORE_PREFLIGHT:
-        report = meter.preflight(window_s=3, forbid=FORBIDDEN, require_mode=REQUIRED_MODE)
+        report = meter.preflight(window_s=3, forbid=FORBIDDEN + QUIET_APPS, require_mode=REQUIRED_MODE)
         report["ignored"] = True
         return report
     start, last = time.time(), None
     while time.time() - start < max_wait_s:
         clear_screen(log if log is not None else {})
-        last = meter.preflight(window_s=10, forbid=FORBIDDEN, require_mode=REQUIRED_MODE)
+        last = meter.preflight(window_s=10, forbid=FORBIDDEN + QUIET_APPS, require_mode=REQUIRED_MODE)
         if last.get("pass"):
             return last
         checks = last.get("checks") or {}
@@ -178,14 +178,26 @@ class Marks:
         record.setdefault("harness_cpu_s", {})
 
     def __call__(self, label, check_foreground=True):
+        # Oriv's tab-map snapshot and the foreground capture make the browser do work, so they run
+        # outside measured windows: before a "_start" mark (followed by a quiet gap, since a window
+        # capture can trigger work for several seconds) and after any other mark.
+        side = label != "suite_start"  # the suite is already running: no side work until it ends
+        starting = side and label.endswith("_start")
+        if starting:
+            self._side_checks(label, check_foreground)
+            time.sleep(TIMING["side_check_gap"])
         self.record["harness_cpu_s"][label] = harness_cpu_s()
         self.record.setdefault("ps", {})[label] = ps_snapshot()
         try:
             self.sampler.mark(label)
         except (BrokenPipeError, OSError) as e:
             raise Invalid(f"sampler died before mark {label}: {e}")
+        if side and not starting:
+            self._side_checks(label, check_foreground)
+
+    def _side_checks(self, label, check_foreground):
         pid = self.browser.main_pid()
-        if pid and self.browser.name == "Oriv":  # never OrivRelease: SIGUSR1 would kill it
+        if pid and getattr(self.browser, "tabmap_signal", False):  # never OrivRelease: SIGUSR1 would kill it
             try:
                 os.kill(pid, signal.SIGUSR1)
             except ProcessLookupError:
@@ -515,10 +527,14 @@ def _drive(ctx, browser, workload, token, mark, run_dir, record):
                 verify = _verify(browser, expected)
                 _expect_selected(verify, marker)
         return {"verify": verify, "front_blank": front_blank}
+    last_hidden = time.time()  # the last _open above hid the tab before it
+    record["last_hidden"] = last_hidden
     time.sleep(max(0, opened + t["load_window"] - time.time()))
     mark("load_end")
     verify = _verify(browser, expected)
     _expect_selected(verify, marker)
+    # WebKit tidies hidden media 120 s after hide; settled windows start after that.
+    time.sleep(max(0, last_hidden + t["hidden_settle"] - t["side_check_gap"] - time.time()))
     mark("settled_start")
     time.sleep(t["settled_window"])
     mark("settled_end")

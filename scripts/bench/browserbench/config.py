@@ -64,8 +64,28 @@ TIMING = {
     "long_minute": 60,  # long settle runs 15 of these
     "profile_settle": 60,  # after the first page loads, following a profile reset (was 300; shortened Nov 2026)
     "baseline": 60,
+    "side_check_gap": 15,  # after the foreground capture / tab map, before a window starts
+    "hidden_settle": 150,  # settled windows start this long after the last tab was hidden
 }
 SAMPLE_INTERVAL_MS = 1000
 # Every run starts at nominal thermal state. Allowing "fair" starts (tried 29 Nov 2026 to save
 # time) let heat build across JetStream runs: scores fell 30-50% by round 2. Never relax this.
 THERMAL_ALLOW_FAIR = False
+
+# Oriv variant arms for controlled ablations, run as browsers named "Oriv+<arm>" beside plain "Oriv".
+# They share Oriv-Bench's container (reset once per session) and differ only in launch environment.
+ORIV_SWITCHES = ["content-blocker", "cookie-consent", "cosmetics", "display-capture", "edit-tracker", "history",
+                 "link-menu", "page-colour", "password-fields", "pulse-sharing", "site-icons", "snapshot",
+                 "tab-audio", "tab-kvo", "tab-paint", "youtube"]
+ORIV_ARMS = {
+    "noblock": {"disable": ["content-blocker"]},
+    "nocosmetics": {"disable": ["cosmetics"]},
+    "alloff": {"disable": ORIV_SWITCHES},
+    # Network block-list size (198,462 rules in the shipping lists): does the cost scale with rules?
+    "rules0": {"env": {"ORIV_BENCH_NETWORK_RULES": "0"}},
+    "rules50k": {"env": {"ORIV_BENCH_NETWORK_RULES": "50000"}},
+    "rules100k": {"env": {"ORIV_BENCH_NETWORK_RULES": "100000"}},
+    "noexceptions": {"env": {"ORIV_BENCH_NETWORK_EXCEPTIONS": "off"}},
+    # Live sites like-for-like: the shipping budget of 8 unloads 3-4 of the 10 sites.
+    "live12": {"env": {"ORIV_BENCH_LIVE_TABS": "12"}},
+}

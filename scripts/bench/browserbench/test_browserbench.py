@@ -196,3 +196,87 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HarnessChangesTest(unittest.TestCase):
+    """December 2026: side checks outside windows, Oriv arms, engine builds, quiet apps."""
+
+    class FakeSampler:
+        def __init__(self, log):
+            self.log = log
+
+        def mark(self, label):
+            self.log.append(("mark", label))
+
+    class FakeBrowser:
+        name, tabmap_signal = "Safari", False
+
+        def __init__(self, log):
+            self.log = log
+
+        def main_pid(self):
+            self.log.append(("side", None))
+            return None  # no pid: side checks stop after asking
+
+    def marks(self):
+        log = []
+        record = {}
+        m = runner.Marks(self.FakeSampler(log), self.FakeBrowser(log), record)
+        original = runner.TIMING
+        self.addCleanup(setattr, runner, "TIMING", original)
+        runner.TIMING = dict(original, side_check_gap=0)
+        return m, log
+
+    def test_side_checks_come_before_start_marks_and_after_end_marks(self):
+        m, log = self.marks()
+        m("settled_start")
+        m("settled_end")
+        self.assertEqual(log, [("side", None), ("mark", "settled_start"), ("mark", "settled_end"), ("side", None)])
+
+    def test_no_side_checks_around_a_running_suite(self):
+        m, log = self.marks()
+        m("suite_start")
+        self.assertEqual(log, [("mark", "suite_start")])
+
+    def test_oriv_arms_share_the_bench_app_with_their_own_environment(self):
+        from . import browsers, config
+        arm = browsers.make("Oriv+rules50k", ["history"])
+        self.assertEqual(arm.name, "Oriv+rules50k")
+        self.assertEqual(arm.process, "Oriv-Bench")
+        self.assertEqual(arm.env, {"ORIV_BENCH_NETWORK_RULES": "50000"})
+        self.assertEqual(arm.disable, ("history",))
+        self.assertEqual(arm.container, browsers.make("Oriv").container)
+        self.assertTrue(arm.tabmap_signal)
+        self.assertFalse(browsers.make("OrivRelease").tabmap_signal)
+        self.assertEqual(set(browsers.make("Oriv+alloff").disable), set(config.ORIV_SWITCHES))
+        self.assertIn("Oriv+noblock", browsers.CHOICES)
+
+    def test_engine_of_a_wkwebview_app_is_the_system_webkit(self):
+        from . import browsers
+        with tempfile.TemporaryDirectory() as d:
+            app = type("App", (), {"name": "Oriv", "app": Path(d) / "X.app"})()
+            info = browsers.engine_info(app)
+        if browsers.SYSTEM_WEBKIT.exists():
+            self.assertEqual(info["engine"], "WebKit (system)")
+
+    def test_chromium_engine_comes_from_the_bundled_framework(self):
+        import plistlib
+        from . import browsers
+        with tempfile.TemporaryDirectory() as d:
+            res = Path(d) / "C.app/Contents/Frameworks/Chromium Framework.framework/Resources"
+            res.mkdir(parents=True)
+            (res / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "158.0.1.2"}))
+            app = type("App", (), {"name": "Ardia", "app": Path(d) / "C.app"})()
+            self.assertEqual(browsers.engine_info(app)["version"], "158.0.1.2")
+
+    def test_quiet_apps_reopen_with_their_arguments(self):
+        from . import campaign
+        calls = []
+        original = campaign.sh
+        campaign.sh = lambda *cmd, timeout=600: (calls.append(cmd), (0, ""))[1]
+        try:
+            campaign._reopen({"name": "Oriv Pulse",
+                              "command": "/Applications/Oriv Pulse.app/Contents/MacOS/Oriv Pulse --background"})
+        finally:
+            campaign.sh = original
+        self.assertEqual(calls, [("open", "-g", "-a", "/Applications/Oriv Pulse.app", "--args", "--background")])

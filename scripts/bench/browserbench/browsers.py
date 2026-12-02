@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .config import BUILD, ORIV_BENCH_APP, ORIV_RELEASE_APP, WINDOW
+from .config import BUILD, ORIV_ARMS, ORIV_BENCH_APP, ORIV_RELEASE_APP, WINDOW
 
 HOME = Path.home()
 
@@ -64,6 +64,32 @@ def bundle_info(app):
             "build": info.get("CFBundleVersion")}
 
 
+SYSTEM_WEBKIT = Path("/System/Library/Frameworks/WebKit.framework/Resources/Info.plist")
+# Safari 26+ can ship its own, newer WebKit in the Safari cryptex instead of the system one.
+SAFARI_WEBKIT = Path("/System/Cryptexes/App/System/Library/StagedFrameworks/Safari/WebKit.framework/Resources/Info.plist")
+
+
+def engine_info(browser):
+    """The engine build a browser actually runs. WKWebView apps (Oriv, WKHost) use the system
+    WebKit; Safari may use its staged copy; Chromium browsers carry their own framework."""
+    def read(plist, kind):
+        try:
+            with open(plist, "rb") as f:
+                info = plistlib.load(f)
+        except OSError:
+            return None
+        return {"engine": kind, "version": info.get("CFBundleShortVersionString"),
+                "build": info.get("CFBundleVersion"), "source": str(plist)}
+
+    frameworks = Path(browser.app) / "Contents/Frameworks"
+    chromium = sorted(frameworks.glob("*Framework.framework/Resources/Info.plist")) if frameworks.exists() else []
+    if chromium:  # "Google Chrome Framework", "Chromium Framework"
+        return read(chromium[0], "Chromium")
+    if browser.name == "Safari" and SAFARI_WEBKIT.exists():
+        return read(SAFARI_WEBKIT, "WebKit (Safari staged)")
+    return read(SYSTEM_WEBKIT, "WebKit (system)")
+
+
 class Browser:
     name = app = process = None
     script_name = None  # AppleScript application name, if scriptable
@@ -82,7 +108,8 @@ class Browser:
         return min(found) if found else None
 
     def info(self):
-        return {"name": self.name, "app": str(self.app), "process": self.process, **bundle_info(self.app)}
+        return {"name": self.name, "app": str(self.app), "process": self.process, **bundle_info(self.app),
+                "engine": engine_info(self)}
 
     def settings(self):
         return {}
@@ -171,9 +198,12 @@ class Oriv(Browser):
     app = ORIV_BENCH_APP
     bundle = "local.personalbrowser.bench"
     services = WEBKIT_SERVICES  # WebKit's Safe Browsing service also works for Oriv
+    tabmap_signal = True  # answers SIGUSR1 with a tab map
 
-    def __init__(self, disable=()):
+    def __init__(self, disable=(), env=None, name=None):
         self.disable = tuple(disable)
+        self.env = dict(env or {})
+        self.name = name or self.name
         self.log = None
 
     @property
@@ -191,9 +221,10 @@ class Oriv(Browser):
     def settings(self):
         # Read back what the app will actually use; anything unset is the shipping default.
         keys = ("browser.restoreTabs", "browser.openExternalLinksPrivately", "privacy.cookieBannerMode",
-                "privacy.skipYouTubeAds", "adBlocking.mode", "browser.adBlockingMode")
+                "privacy.skipYouTubeAds", "adBlocking.mode", "browser.adBlockingMode",
+                "SUEnableAutomaticChecks", "SUAutomaticallyUpdate")
         return {"build": f"{self.process} Release", "disabled_features": list(self.disable),
-                "preferences": {k: self._pref(k) for k in keys}}
+                "environment": self.env, "preferences": {k: self._pref(k) for k in keys}}
 
     def reset_profile(self, session_dir):
         for sub in ("Library/Application Support", "Library/Caches", "Library/WebKit", "Library/Preferences",
@@ -206,12 +237,15 @@ class Oriv(Browser):
         d = str(self.domain)
         subprocess.run(["defaults", "write", d, "browser.restoreTabs", "-bool", "false"], check=True)
         subprocess.run(["defaults", "write", d, "browser.openExternalLinksPrivately", "-bool", "false"], check=True)
+        # Oriv updates itself through Sparkle (0.30.2+); no update checks or downloads during runs.
+        for key in ("SUEnableAutomaticChecks", "SUAutomaticallyUpdate"):
+            subprocess.run(["defaults", "write", d, key, "-bool", "false"], check=True)
         subprocess.run(["defaults", "write", d, "NSWindow Frame browser", cocoa_frame_string(self.frame(multi))],
                        check=True)
 
     def launch(self, url, run_dir):
         self.log = run_dir / f"{self.process}-stdout.log"
-        env = {"ORIV_BENCH_TABMAP": "1", "ORIV_BENCH_DISABLE": ",".join(self.disable)}
+        env = {"ORIV_BENCH_TABMAP": "1", "ORIV_BENCH_DISABLE": ",".join(self.disable), **self.env}
         cmd = ["open", "-a", str(self.app), "--stdout", str(self.log), "--stderr", str(self.log)]
         for k, v in env.items():
             cmd += ["--env", f"{k}={v}"]
@@ -275,6 +309,7 @@ class OrivRelease(Oriv):
     app = ORIV_RELEASE_APP
     bundle = "local.personalbrowser.release"
     verifiable = False
+    tabmap_signal = False
 
     def __init__(self, disable=()):
         super().__init__(())
@@ -448,11 +483,17 @@ class Ardia(Browser):
 
 
 def make(name, oriv_disable=()):
+    if name.startswith("Oriv+"):
+        arm = ORIV_ARMS[name.partition("+")[2]]
+        return Oriv(tuple(oriv_disable) + tuple(arm.get("disable", ())), arm.get("env"), name)
     return {"Oriv": lambda: Oriv(oriv_disable), "OrivRelease": OrivRelease, "Safari": Safari, "Chrome": Chrome,
             "Ardia": Ardia}[name]()
 
 
 ALL = ["Oriv", "Safari", "Chrome", "Ardia"]
-CHOICES = ALL + ["OrivRelease"]
+CHOICES = ALL + ["OrivRelease"] + [f"Oriv+{arm}" for arm in ORIV_ARMS]
 # Never running when a session starts or during preflight.
+# Other apps that must not run during a measurement (preflight fails); the campaign quits and reopens them.
+# Oriv Pulse samples every process, and while it runs Oriv also writes a site list for it each second.
+QUIET_APPS = ["Oriv Pulse"]
 FORBIDDEN = ["Oriv", "Oriv-Bench", "Oriv-Release", "Oriv-Compare", "Oriv-Dev", "Safari", "Google Chrome", "Ardia"]

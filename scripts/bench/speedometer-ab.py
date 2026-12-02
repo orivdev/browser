@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Oriv-Bench launcher and loopback server for a pinned Speedometer build."""
+"""Oriv-Bench launcher and loopback server for a pinned Speedometer build.
+
+Not for comparisons: it has no preflight or contamination check, and its November 2026 ablation
+round disagreed with itself by about 2.5%. Use browserbench arms instead, for example
+`python3 -m scripts.bench.browserbench session --browsers Oriv Oriv+noblock --workloads speedometer`.
+Kept for quick local smoke checks of the bench switches.
+"""
 import argparse
 from functools import partial
 import hashlib
@@ -10,6 +16,7 @@ from pathlib import Path
 import plistlib
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -164,6 +171,8 @@ def main():
     parser.add_argument("--output", type=Path, help="New output directory (default build/bench/run-*)")
     parser.add_argument("--skip-build", action="store_true", help="Use the previously built Oriv-Bench.app")
     args = parser.parse_args()
+    print("speedometer-ab: uncontrolled local check, not a benchmark result (use browserbench arms)",
+          file=sys.stderr)
     smoke = args.smoke or args.cosmetic_proxy
     if args.variants is None:
         args.variants = ["baseline", "cosmetics"] if args.cosmetic_proxy else list(VARIANTS)

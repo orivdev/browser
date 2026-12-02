@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import config
+from .browsers import QUIET_APPS
 
 STATE = config.BUILD / "campaign-state.json"
 PY = sys.executable
@@ -44,6 +45,22 @@ FAST_SESSIONS = [
     ("jetstream", ["--workloads", "jetstream", *FAST]),
 ]
 
+# December 2026 plan, step 3: one controlled Speedometer session in place of the one-off ablation.
+# "engine" separates the engine version (WKHost vs Safari) from Oriv's own cost (Oriv vs WKHost);
+# "rules" tests whether the block-list cost scales with the number of rules. About 1.6 h each.
+CONTROLLED = ["--workloads", "speedometer", "--minimal", "--warmup", "1", "--max-reruns", "1"]
+CONTROLLED_SESSIONS = [
+    ("engine", ["--browsers", "Safari", "WKHost", "Oriv", "Oriv+noblock", "Oriv+alloff", *CONTROLLED]),
+    ("rules", ["--browsers", "Oriv", "Oriv+rules0", "Oriv+rules100k", "Oriv+noexceptions", "Oriv+nocosmetics",
+               *CONTROLLED]),
+]
+# Step 5: background tabs after WebKit's 8-minute grace period (15-minute runs, about 4.5 h).
+LONG_SESSIONS = [
+    ("long-settle", ["--browsers", "Oriv", "Oriv+live12", "Chrome", "Ardia", "--workloads", "long-settle",
+                     "--minimal", "--warmup", "0", "--max-reruns", "1"]),
+]
+PLANS = {"full": SESSIONS, "fast": FAST_SESSIONS, "controlled": CONTROLLED_SESSIONS, "long": LONG_SESSIONS}
+
 
 def log(*parts):
     print(f"{datetime.now():%Y-%m-%d %H:%M:%S}", *parts, flush=True)
@@ -69,6 +86,10 @@ def quiet():
         if sh("orb", "status")[1].strip().lower() == "running":
             log("orb stop:", sh("orb", "stop", timeout=300))
         _quit_orbstack_app()
+        quit_apps = _quit_quiet_apps()
+        known = {a["command"] for a in state.get("quiet_apps", [])}
+        state.setdefault("quiet_apps", []).extend(a for a in quit_apps if a["command"] not in known)
+        STATE.write_text(json.dumps(state, indent=1))
         return
     booted = []
     code, out = sh("xcrun", "simctl", "list", "devices", "booted", "-j", timeout=120)
@@ -81,8 +102,9 @@ def quiet():
         keepers += [int(p) for p in out.split()] if code == 0 else []
     orb_running = sh("orb", "status")[1].strip().lower() == "running"
     app_running = sh("pgrep", "-x", "OrbStack")[0] == 0
+    quiet_apps = [{"name": name, "command": cmd} for name in QUIET_APPS for cmd in _commands_of(name)]
     state = {"booted_simulators": booted, "keepers": keepers, "orbstack_was_running": orb_running,
-             "orbstack_app_was_running": app_running, "quieted_at": time.time()}
+             "orbstack_app_was_running": app_running, "quiet_apps": quiet_apps, "quieted_at": time.time()}
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=1))
     log("machine state:", state)
@@ -94,6 +116,42 @@ def quiet():
         log("simulator shutdown:", udid, sh("xcrun", "simctl", "shutdown", udid, timeout=300))
     sh("pkill", "-x", "Simulator")
     _quit_orbstack_app()
+    _quit_quiet_apps()
+
+
+def _commands_of(name):
+    """Full command lines of running processes with this exact name (to reopen them identically)."""
+    code, out = sh("pgrep", "-x", name)
+    if code:
+        return []
+    return [sh("ps", "-ww", "-o", "command=", "-p", pid)[1] for pid in out.split()]
+
+
+def _quit_quiet_apps():
+    """Quit apps that must not run during measurements (QUIET_APPS). Returns what was running."""
+    found = []
+    for name in QUIET_APPS:
+        commands = _commands_of(name)
+        if not commands:
+            continue
+        found += [{"name": name, "command": c} for c in commands]
+        sh("osascript", "-e", f'quit app "{name}"', timeout=60)
+        time.sleep(5)
+        sh("pkill", "-x", name)
+        log(f"{name} quit")
+    return found
+
+
+def _reopen(app):
+    """Reopen a quit app in the background with its original arguments."""
+    command = app["command"]
+    bundle, sep, rest = command.partition(".app/Contents/MacOS/")
+    if not sep:
+        log(f"{app['name']}: cannot reopen from {command!r}")
+        return
+    args = rest[len(app["name"]):].split()  # executable name, then its arguments
+    log(f"{app['name']} reopen:", sh("open", "-g", "-a", bundle + ".app", *(["--args", *args] if args else []),
+                                    timeout=120))
 
 
 def _quit_orbstack_app():
@@ -120,6 +178,8 @@ def restore():
             os.kill(pid, signal.SIGCONT)
         except ProcessLookupError:
             pass
+    for app in state.get("quiet_apps", []):
+        _reopen(app)
     for udid in state.get("booted_simulators", []):
         log("simulator boot:", udid, sh("xcrun", "simctl", "boot", udid, timeout=600))
     lock_pid_file = state.get("autodeploy_lock_pid_file")
@@ -187,7 +247,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--restore-only", action="store_true")
     p.add_argument("--only", nargs="*", help="labels of the sessions to run")
-    p.add_argument("--plan", choices=["full", "fast"], default="full")
+    p.add_argument("--plan", choices=list(PLANS), default="full")
     p.add_argument("--reuse", nargs="*", default=[], metavar="LABEL=SESSION_DIR",
                    help="completed sessions to use instead of running them (noise floor, reports)")
     args = p.parse_args()
@@ -210,7 +270,7 @@ def main():
         quiet()
         time.sleep(30)  # let the machine settle after stopping things
         acc = accuracy(out_dir)
-        for label, extra in (FAST_SESSIONS if args.plan == "fast" else SESSIONS):
+        for label, extra in PLANS[args.plan]:
             if (args.only and label not in args.only) or label in reused:
                 continue
             started = time.time()
