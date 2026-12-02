@@ -2,6 +2,13 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.7 — public beta (2026-12-03)
+
+- **Failed downloads can be resumed or retried.** A download that stops partway shows Resume in Downloads, even after you close the tab it came from. If the server can't continue it, Retry starts it again and saves it to the same place.
+- **Downloads continue after a network drop.** When the connection fails during a download, Oriv resumes it on its own a few seconds later, and if you're offline, it waits until you're back online. A download you pause yourself stays paused.
+- **Downloads continue after you quit.** Quitting Oriv pauses downloads in progress, and they continue when you next open it. If Oriv can no longer save to the folder you chose, the finished download asks where to save it. Private downloads stop when you quit and leave nothing behind.
+- **On iPhone,** Downloads also shows Resume and Retry for downloads that stopped, and downloads interrupted while Oriv was in the background continue when you return to it.
+
 ## 0.30.6 — public beta (2026-12-02)
 
 - **The downloads icon shows progress.** While files download, a ring around the icon in the sidebar and toolbar fills as they progress, and a checkmark shows briefly when the last one is saved. With Reduce Motion, the icon changes without moving.
