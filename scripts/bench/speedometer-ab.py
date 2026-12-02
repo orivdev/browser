@@ -94,6 +94,9 @@ def run_variant(executable, out, url, variant, index, timeout, smoke, proxy=Fals
         "ORIV_BENCH_DISABLE": ",".join(disabled),
         "ORIV_BENCH_SMOKE": "1" if smoke else "0",
     }
+    for key in ("ORIV_BENCH_NETWORK_RULES", "ORIV_BENCH_NETWORK_EXCEPTIONS"):
+        if key in os.environ:
+            env[key] = os.environ[key]
     log = out / f"{index:02d}-{variant}.log"
     launch = ["/usr/bin/open", "-n", "-W"]
     if smoke:

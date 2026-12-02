@@ -113,12 +113,20 @@ public final class AdBlocker {
                     } + (cnameOnly ? [] : [RuleSource(key: "original-strict", json: AdBlockingRules.bundled[.strict]!)])
                 }
                 #if os(macOS) && ORIV_BENCH
+                var selectedRules = rules
+                if fixture == nil, cnameFixture == nil, !cnameOnly {
+                    let selection = try selectBenchmarkNetworkRules(from: rules)
+                    selectedRules = selection.rules
+                    await BenchmarkOptions.reportNetworkRuleCount(selection.count)
+                }
                 if BenchmarkOptions.disabled.contains("cosmetics") {
-                    let source = try Dictionary(uniqueKeysWithValues: rules.map { ($0.key, try $0.read()) })
+                    let source = try Dictionary(uniqueKeysWithValues: selectedRules.map { ($0.key, try $0.read()) })
                     return try removingCosmetics(from: source).map { RuleSource(key: $0.key, json: $0.value) }
                 }
-                #endif
+                return selectedRules
+                #else
                 return rules
+                #endif
             }.value
             guard !rules.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             var result: [String: WKContentRuleList] = [:]
@@ -208,6 +216,52 @@ public final class AdBlocker {
     }
 
     #if os(macOS) && ORIV_BENCH
+    /// Normally the startup warm-up reports the selected count during compilation.
+    public func reportInactiveBenchmarkNetworkRulesAtLaunch() {
+        if mode == .off || BenchmarkOptions.disabled.contains("content-blocker") {
+            BenchmarkOptions.reportNetworkRuleCount(0)
+        }
+    }
+
+    nonisolated private static func selectBenchmarkNetworkRules(from rules: [RuleSource]) throws
+        -> (rules: [RuleSource], count: Int) {
+        // The manifest lists the network chunks in converter order and keeps CNAME,
+        // cookies and both cosmetic groups separate.
+        let network = try BundledPrivacyRules.manifest().outputs["network"] ?? []
+        guard BenchmarkOptions.networkRuleLimit != nil || !BenchmarkOptions.keepNetworkExceptions else {
+            return (rules, network.reduce(0) { $0 + $1.rules })
+        }
+        var sources = Dictionary(uniqueKeysWithValues: rules.map { ($0.key, $0) })
+        var remaining = BenchmarkOptions.networkRuleLimit ?? Int.max
+        var count = 0
+        for entry in network {
+            let key = (entry.file as NSString).deletingPathExtension
+            guard let source = sources.removeValue(forKey: key), remaining > 0 else { continue }
+            let (kept, blocks, total) = try autoreleasepool { () throws -> (RuleSource?, Int, Int) in
+                let json = try source.read()
+                guard let decoded = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let selection = BenchmarkOptions.trimNetworkChunk(
+                    decoded, limit: remaining, keepExceptions: BenchmarkOptions.keepNetworkExceptions
+                )
+                guard !selection.rules.isEmpty else { return (nil, 0, 0) }
+                if selection.rules.count == decoded.count {
+                    return (source, selection.blockCount, selection.rules.count)
+                }
+                // The digest of the actual trimmed payload separates its WebKit cache entry
+                // from the bundled list and from other payloads with the same component key.
+                let data = try JSONSerialization.data(withJSONObject: selection.rules, options: .sortedKeys)
+                let trimmed = RuleSource(key: key, json: String(decoding: data, as: UTF8.self))
+                return (trimmed, selection.blockCount, selection.rules.count)
+            }
+            sources[key] = kept
+            remaining -= blocks
+            count += total
+        }
+        return (Array(sources.values), count)
+    }
+
     nonisolated private static func removingCosmetics(from source: [String: String]) throws -> [String: String] {
         var components = source
         for (key, json) in source where !key.hasPrefix("cookies") {
@@ -563,7 +617,13 @@ public enum BundledPrivacyRules {
         return ([notice, license, cname, suffixes] + consent).joined(separator: "\n\n")
     }
     struct Manifest: Decodable { let rulesVersion: String; let outputs: [String: [Entry]] }
-    struct Entry: Decodable { let file: String; let sha256: String }
+    struct Entry: Decodable {
+        let file: String
+        let sha256: String
+        #if os(macOS) && ORIV_BENCH
+        let rules: Int
+        #endif
+    }
     private static let root = Bundle.module.url(forResource: "Privacy", withExtension: nil)
 
     static func manifest() throws -> Manifest {

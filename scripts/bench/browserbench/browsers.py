@@ -202,7 +202,11 @@ class Oriv(Browser):
 
     def __init__(self, disable=(), env=None, name=None):
         self.disable = tuple(disable)
-        self.env = dict(env or {})
+        # Network-rule options set in the harness's own environment apply to every Oriv browser;
+        # an arm's environment overrides them.
+        inherited = {key: os.environ[key] for key in ("ORIV_BENCH_NETWORK_RULES", "ORIV_BENCH_NETWORK_EXCEPTIONS")
+                     if key in os.environ}
+        self.env = {**inherited, **(env or {})}
         self.name = name or self.name
         self.log = None
 
@@ -313,6 +317,7 @@ class OrivRelease(Oriv):
 
     def __init__(self, disable=()):
         super().__init__(())
+        self.network_options = {}
 
     def launch(self, url, run_dir):
         t = time.time()

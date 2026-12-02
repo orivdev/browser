@@ -9,6 +9,38 @@ public enum BenchmarkOptions {
     /// Overrides the live-tab budget (8) for like-for-like live-site runs; nil keeps the shipping value.
     public static let liveTabBudget = ProcessInfo.processInfo.environment["ORIV_BENCH_LIVE_TABS"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
 
+    static let networkRuleLimit: Int? = {
+        guard let raw = ProcessInfo.processInfo.environment["ORIV_BENCH_NETWORK_RULES"],
+              let limit = Int(raw), limit >= 0 else { return nil }
+        return limit
+    }()
+    static let keepNetworkExceptions = ProcessInfo.processInfo.environment["ORIV_BENCH_NETWORK_EXCEPTIONS"] != "off"
+
+    @MainActor private static var didReportNetworkRules = false
+
+    @MainActor static func reportNetworkRuleCount(_ count: Int) {
+        guard !didReportNetworkRules else { return }
+        didReportNetworkRules = true
+        FileHandle.standardOutput.write(Data("ORIV_BENCH_NETWORK_RULE_COUNT \(count)\n".utf8))
+    }
+
+    /// Count non-exception rules against the budget. Each retained chunk keeps its
+    /// own exceptions in source order because they only affect earlier rules in that list.
+    static func trimNetworkChunk(_ rules: [[String: Any]], limit: Int, keepExceptions: Bool)
+        -> (rules: [[String: Any]], blockCount: Int) {
+        guard limit > 0 else { return ([], 0) }
+        var blockCount = 0
+        let kept = rules.filter { rule in
+            if (rule["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules" {
+                return keepExceptions
+            }
+            guard blockCount < limit else { return false }
+            blockCount += 1
+            return true
+        }
+        return (blockCount > 0 ? kept : [], blockCount)
+    }
+
     @MainActor public static var onTabMapChange: (() -> Void)?
 
     @MainActor public static func notifyTabMapChange() {

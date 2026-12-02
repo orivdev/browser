@@ -18,6 +18,7 @@ struct PersonalBrowserApp: App {
         BackgroundUIMode.installAtLaunch()
         #if ORIV_BENCH
         let initial = BrowserProfiles(rootDirectory: SpeedometerBenchmark.profileDirectory, testing: false)
+        initial.controller.session.adBlocker.reportInactiveBenchmarkNetworkRulesAtLaunch()
         #elseif DEBUG
         let initial = BrowserProfiles(testing: SyncTimingProbe.requested ? true : nil)
         #else

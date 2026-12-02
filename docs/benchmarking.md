@@ -188,6 +188,29 @@ Switches (`--oriv-disable` applies them to every Oriv browser in a session):
 - `site-icons`
 - `pulse-sharing` (Oriv's site list for Oriv Pulse; Pulse itself is quit for measurements)
 
+For a network rule size sweep, set `ORIV_BENCH_NETWORK_RULES=N` in the environment
+of either launcher. The bench app takes the first N block rules from `network-0`
+then `network-1`. A retained chunk keeps all of its original
+`ignore-previous-rules` entries in source order. Each chunk currently carries
+the same 1,585 exceptions. Zero omits both chunks. An unset, invalid, negative
+or out-of-range integer leaves the budget unlimited. A valid budget larger
+than the available block rules keeps all of them. Set
+`ORIV_BENCH_NETWORK_EXCEPTIONS=off` to drop all exceptions from these chunks,
+with or without a block budget. Other values keep exceptions.
+
+With both switches unset, the current bundle has 195,292 block rules and 3,170
+exception entries. Oriv emits `ORIV_BENCH_NETWORK_RULE_COUNT <count>` once on
+startup for these chunks, including retained exceptions. Global content-blocker
+disable and an active profile with blocking Off report zero. Both switches
+change only the shared network chunks. The Strict supplement, CNAME rules,
+cosmetics and cookie rules still follow their own settings.
+
+Modified chunks use the digest of their new payload as their WebKit cache
+identifier suffix. A cache miss compiles the changed chunk. The first-launch
+settle should finish before measuring it. Tuned launches decode the affected
+source chunks to select and count the rules, even when WebKit reuses its
+compiled entry.
+
 ## Metrics and tools
 
 ### `oriv-meter` (Rust, `tools/oriv-meter`)
