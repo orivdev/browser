@@ -899,7 +899,8 @@ public final class BrowserSession {
         #endif
         if loadSiteIcons {
             tab.onDocumentReady = { [weak self, weak tab] url in
-                Task { @MainActor [weak self, weak tab] in
+                self?.siteIcons.endStartupHydrationDeferral()
+                Task(priority: .utility) { @MainActor [weak self, weak tab] in
                     guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
                     await self.siteIcons.load(url, isPrivate: isPrivate)
                 }
