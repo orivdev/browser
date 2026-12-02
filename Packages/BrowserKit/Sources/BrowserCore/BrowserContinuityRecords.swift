@@ -18,8 +18,20 @@ public struct ContinuityProfile: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var color: ProfileColor
     public var symbol: ProfileSymbol
-    public init(_ profile: BrowserProfile) { id = profile.id; name = profile.name; color = profile.color; symbol = profile.symbol }
-    public var browserProfile: BrowserProfile { BrowserProfile(id: id, name: name, color: color, symbol: symbol) }
+    /// Added in 0.30.6; absent from older devices' records.
+    public var icon: ProfileIcon?
+    public init(_ profile: BrowserProfile) { id = profile.id; name = profile.name; color = profile.color; symbol = profile.symbol; icon = profile.icon }
+    public var browserProfile: BrowserProfile {
+        var profile = BrowserProfile(id: id, name: name, color: color, symbol: symbol); profile.icon = icon; return profile
+    }
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        color = try container.decode(ProfileColor.self, forKey: .color)
+        symbol = try container.decode(ProfileSymbol.self, forKey: .symbol)
+        icon = try? container.decodeIfPresent(ProfileIcon.self, forKey: .icon)
+    }
 }
 
 public struct ContinuityDevice: Codable, Equatable, Sendable, Identifiable {

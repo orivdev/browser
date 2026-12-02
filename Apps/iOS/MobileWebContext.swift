@@ -141,7 +141,10 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
     func linkActions(_ url: URL, revision: Int) -> [UIMenuElement] {
         guard let tab, let session, let controller else { return [] }
         func action(_ title: String, _ symbol: String, _ operation: @escaping () -> Void) -> UIAction {
-            UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in
+            action(title, image: UIImage(systemName: symbol), operation)
+        }
+        func action(_ title: String, image: UIImage?, _ operation: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, image: image) { [weak self] _ in
                 guard self?.contextIsCurrent(revision) == true else { return }; operation()
             }
         }
@@ -164,7 +167,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
         let profiles = controller.profiles
         items.append(UIMenu(title: "Open in Another Profile", image: UIImage(systemName: "person.crop.circle"), children:
             (profiles?.profiles ?? []).filter { $0.archivedAt == nil && $0.id != controller.profileID }.map { profile in
-                action(profile.name, profile.symbol.rawValue) { profiles?.open(url, in: profile, isPrivate: tab.isPrivate) }
+                action(profile.name, image: profile.displayIcon.uiImage()) { profiles?.open(url, in: profile, isPrivate: tab.isPrivate) }
             }))
         items += [
             action("Download Linked File", "arrow.down.circle") { [weak controller] in

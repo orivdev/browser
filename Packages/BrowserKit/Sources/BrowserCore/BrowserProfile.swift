@@ -3,20 +3,106 @@ import Foundation
 public enum ProfileColor: String, Codable, CaseIterable, Sendable {
     case mulberry, ocean, fern, amber, slate
 }
+/// The five original profile symbols. Versions of Oriv before 0.30.6 can read only these, so every
+/// profile keeps one, alongside any newer `ProfileIcon`.
 public enum ProfileSymbol: String, Codable, CaseIterable, Sendable {
     case person = "person.crop.circle", work = "briefcase", study = "graduationcap", travel = "globe", creative = "paintbrush"
 }
+
+/// A profile's icon: one of `ProfileIcon.symbols`, or a single emoji.
+public struct ProfileIcon: Codable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable {
+        case symbol(String)
+        case emoji(String)
+    }
+    public let rawValue: String
+    public let kind: Kind
+
+    public init?(rawValue: String) {
+        if Self.symbols.contains(rawValue) { kind = .symbol(rawValue) }
+        else if Self.isSingleEmoji(rawValue) { kind = .emoji(rawValue) }
+        else { return nil }
+        self.rawValue = rawValue
+    }
+    public init(_ symbol: ProfileSymbol) { rawValue = symbol.rawValue; kind = .symbol(symbol.rawValue) }
+    public static func emoji(_ value: String) -> ProfileIcon? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isSingleEmoji(trimmed) ? ProfileIcon(rawValue: trimmed) : nil
+    }
+    public var isEmoji: Bool { if case .emoji = kind { true } else { false } }
+    /// The original symbol to save for older versions, when this icon is one of them.
+    public var legacySymbol: ProfileSymbol? { ProfileSymbol(rawValue: rawValue) }
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        guard let icon = ProfileIcon(rawValue: value) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown profile icon"))
+        }
+        self = icon
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer(); try container.encode(rawValue)
+    }
+
+    /// SF Symbols offered for profiles, in picker order. The first five are the original symbols.
+    public static let symbols: [String] = ProfileSymbol.allCases.map(\.rawValue) + [
+        "house", "building.2", "laptopcomputer", "chevron.left.forwardslash.chevron.right", "hammer",
+        "book", "books.vertical", "pencil", "lightbulb", "atom",
+        "heart", "star", "sparkles", "bolt", "flame",
+        "leaf", "pawprint", "sun.max", "moon", "cloud",
+        "airplane", "car", "map", "bag", "cart",
+        "gamecontroller", "music.note", "film", "camera", "theatermasks",
+        "dumbbell", "figure.run", "fork.knife", "cup.and.saucer", "gift",
+        "banknote", "chart.line.uptrend.xyaxis", "stethoscope", "lock", "flag",
+    ]
+
+    /// One character drawn as emoji: a single grapheme that has emoji presentation, by default
+    /// or through a variation selector, keycap or joiner sequence.
+    public static func isSingleEmoji(_ value: String) -> Bool {
+        guard value.count == 1, value.unicodeScalars.count <= 16, let first = value.unicodeScalars.first else { return false }
+        let scalars = value.unicodeScalars
+        guard first.properties.isEmoji else { return false }
+        return first.properties.isEmojiPresentation || scalars.count > 1
+    }
+}
+
 public struct BrowserProfile: Identifiable, Codable, Equatable, Sendable {
     public static let personalID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     public let id: UUID
     public var name: String
     public var color: ProfileColor
+    /// The original symbol. Older versions read this; newer ones show `icon` when it is set.
     public var symbol: ProfileSymbol
+    /// Added in 0.30.6. An unreadable value is ignored rather than failing the whole profile list.
+    public var icon: ProfileIcon?
     public let createdAt: Date
     public var archivedAt: Date?
     public var isPersonal: Bool { id == Self.personalID }
+    /// What to draw for this profile.
+    public var displayIcon: ProfileIcon { icon ?? ProfileIcon(symbol) }
     public init(id: UUID = UUID(), name: String, color: ProfileColor = .mulberry, symbol: ProfileSymbol = .person) {
         self.id = id; self.name = name; self.color = color; self.symbol = symbol; createdAt = .now
+    }
+    public init(id: UUID = UUID(), name: String, color: ProfileColor = .mulberry, icon: ProfileIcon) {
+        self.init(id: id, name: name, color: color, symbol: .person)
+        setIcon(icon)
+    }
+    /// Sets the icon, and the original symbol when the icon is one of them. Other icons keep the
+    /// previous original symbol, so older versions show what they showed before. The icon is
+    /// always stored, so a synced change back to an original symbol replaces an emoji.
+    public mutating func setIcon(_ icon: ProfileIcon) {
+        if let legacy = icon.legacySymbol { symbol = legacy }
+        self.icon = icon
+    }
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        color = try container.decode(ProfileColor.self, forKey: .color)
+        symbol = try container.decode(ProfileSymbol.self, forKey: .symbol)
+        icon = try? container.decodeIfPresent(ProfileIcon.self, forKey: .icon)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
     }
     public static var personal: BrowserProfile { BrowserProfile(id: personalID, name: "Personal") }
     public func directory(in root: URL) -> URL {

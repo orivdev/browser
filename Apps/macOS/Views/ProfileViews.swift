@@ -14,15 +14,94 @@ extension ProfileColor {
     var title: String { rawValue.capitalized }
 }
 
-private extension ProfileSymbol {
+extension ProfileIcon {
+    /// Spoken name of a symbol, or the emoji itself.
     var title: String {
-        switch self {
-        case .person: "Personal"
-        case .work: "Work"
-        case .study: "Study"
-        case .travel: "Travel"
-        case .creative: "Creative"
+        switch kind {
+        case .emoji(let value): value
+        case .symbol(let name): Self.symbolTitles[name] ?? name.replacingOccurrences(of: ".", with: " ")
         }
+    }
+    private static let symbolTitles: [String: String] = [
+        "person.crop.circle": "Personal", "briefcase": "Work", "graduationcap": "Study", "globe": "Travel",
+        "paintbrush": "Creative", "house": "Home", "building.2": "Office", "laptopcomputer": "Laptop",
+        "chevron.left.forwardslash.chevron.right": "Code", "hammer": "Build", "book": "Book", "books.vertical": "Library",
+        "pencil": "Writing", "lightbulb": "Ideas", "atom": "Science", "heart": "Heart", "star": "Star",
+        "sparkles": "Sparkles", "bolt": "Bolt", "flame": "Flame", "leaf": "Leaf", "pawprint": "Pets", "sun.max": "Sun",
+        "moon": "Moon", "cloud": "Cloud", "airplane": "Airplane", "car": "Car", "map": "Map", "bag": "Shopping bag",
+        "cart": "Shopping cart", "gamecontroller": "Games", "music.note": "Music", "film": "Film", "camera": "Camera",
+        "theatermasks": "Theatre", "dumbbell": "Fitness", "figure.run": "Running", "fork.knife": "Food",
+        "cup.and.saucer": "Coffee", "gift": "Gift", "banknote": "Money", "chart.line.uptrend.xyaxis": "Finance",
+        "stethoscope": "Health", "lock": "Private", "flag": "Flag",
+    ]
+}
+
+/// Choose one of Oriv's symbols, or type or pick an emoji.
+struct ProfileIconPicker: View {
+    @Environment(\.browserTheme) private var theme
+    @Binding var selection: ProfileIcon
+    let tint: Color
+    @State private var showing = false
+    @State private var emoji = ""
+    @FocusState private var emojiFocused: Bool
+    private static let cell = OrivTarget.macToolbar.height
+    private static let columns = Array(repeating: GridItem(.fixed(cell), spacing: OrivSpacing.xs), count: 9)
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            HStack(spacing: OrivSpacing.small) {
+                ProfileIconView(icon: selection).font(.system(size: OrivIcon.footer)).foregroundStyle(tint)
+                    .frame(width: OrivIcon.footer + OrivSpacing.xs, height: OrivIcon.footer + OrivSpacing.xs)
+                Image(systemName: "chevron.up.chevron.down").font(OrivType.caption).foregroundStyle(theme.textSecondary)
+            }
+        }
+        .accessibilityLabel("Icon: \(selection.title)")
+        .accessibilityIdentifier("profileIconButton")
+        .popover(isPresented: $showing, arrowEdge: .trailing) { grid }
+    }
+
+    private var grid: some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.medium) {
+            LazyVGrid(columns: Self.columns, spacing: OrivSpacing.xs) {
+                ForEach(ProfileIcon.symbols, id: \.self) { name in
+                    let icon = ProfileIcon(rawValue: name)!
+                    Button { selection = icon; showing = false } label: {
+                        Image(systemName: name).font(OrivIcon.toolbarFont)
+                            .frame(width: Self.cell, height: Self.cell)
+                            .foregroundStyle(selection == icon ? tint : theme.text)
+                            .background(selection == icon ? tint.opacity(0.16) : .clear, in: .rect(cornerRadius: OrivRadius.badge))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(icon.title)
+                    .accessibilityLabel(icon.title)
+                    .accessibilityAddTraits(selection == icon ? [.isSelected] : [])
+                }
+            }
+            Divider()
+            HStack(spacing: OrivSpacing.small) {
+                TextField("Emoji", text: $emoji, prompt: Text("Type an emoji"))
+                    .focused($emojiFocused)
+                    .frame(width: 120)
+                    .accessibilityIdentifier("profileEmojiField")
+                    .onChange(of: emoji) { _, value in useEmoji(value) }
+                Button("Emoji & Symbols…") {
+                    emojiFocused = true
+                    DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
+                }
+            }
+            if case .emoji(let value) = selection.kind {
+                Text("Using \(value)").font(OrivType.caption).foregroundStyle(theme.textSecondary)
+            }
+        }
+        .padding(OrivSpacing.medium)
+        .onAppear { emoji = "" }
+    }
+
+    /// Uses the last emoji typed or picked, so pasting over an earlier one replaces it.
+    private func useEmoji(_ value: String) {
+        guard let last = value.last, let icon = ProfileIcon.emoji(String(last)) else { return }
+        selection = icon
     }
 }
 
@@ -40,8 +119,11 @@ struct ProfileMenu: View {
                 Button {
                     profiles.switchFromSidebar(profile.id, source: profiles.controller)
                 } label: {
-                    Label(profile.name + (profile.id == profiles.active.id ? " — Current" : ""),
-                          systemImage: profile.id == profiles.active.id ? "checkmark" : profile.symbol.rawValue)
+                    Label {
+                        Text(profile.name + (profile.id == profiles.active.id ? " — Current" : ""))
+                    } icon: {
+                        profile.id == profiles.active.id ? Image(systemName: "checkmark") : profile.displayIcon.image(pointSize: 14)
+                    }
                 }
             }
             Divider()
@@ -85,7 +167,9 @@ struct ProfileHeaderArtwork: View {
                 } else if increased {
                     avatarShape.strokeBorder(OrivMacV3.Card.rimIncreasedContrast(mode), lineWidth: OrivOutline.hairline)
                 }
-                Image(systemName: profile?.symbol.rawValue ?? "eyeglasses")
+                Group {
+                    if let profile { ProfileIconView(icon: profile.displayIcon) } else { Image(systemName: "eyeglasses") }
+                }
                     .font(OrivMacV3.Typography.detailSemibold)
                     .foregroundStyle(OrivMacV3.Sidebar.profileAvatarInk(mode, profile: profileColor))
             }
@@ -121,7 +205,7 @@ struct ProfilesView: View {
     @State private var creating = false
     @State private var name = ""
     @State private var color: ProfileColor = .mulberry
-    @State private var symbol: ProfileSymbol = .person
+    @State private var icon = ProfileIcon(.person)
     @State private var message: String?
     @State private var archiveID: UUID?
     @State private var deleting: BrowserProfile?
@@ -129,7 +213,7 @@ struct ProfilesView: View {
     /// A new profile, or an edit that differs from the saved profile.
     private var editorChanged: Bool {
         guard !creating, let selected else { return true }
-        return name.trimmingCharacters(in: .whitespacesAndNewlines) != selected.name || color != selected.color || symbol != selected.symbol
+        return name.trimmingCharacters(in: .whitespacesAndNewlines) != selected.name || color != selected.color || icon != selected.displayIcon
     }
     var body: some View {
         HStack(spacing: OrivSpacing.medium) {
@@ -174,7 +258,7 @@ struct ProfilesView: View {
                 }
             }
             Button("Add Profile", systemImage: "plus") {
-                selectedID = nil; creating = true; name = ""; color = .ocean; symbol = .work; message = nil
+                selectedID = nil; creating = true; name = ""; color = .ocean; icon = ProfileIcon(.work); message = nil
             }.orivButton(.secondary).disabled(!profiles.canModify)
         }
         .frame(width: 175)
@@ -185,12 +269,12 @@ struct ProfilesView: View {
                     detail: "Profiles keep website logins, tabs, history, settings, and bookmarks separate. Anyone using this Mac account can switch profiles. Apple Passwords and saved files use the same macOS account.") {
             LabeledContent("Name") {
                 TextField("Profile name", text: $name).labelsHidden()
-                    // oriv:raw-metric Matches the width of the Symbol and Color menus' column.
+                    // oriv:raw-metric Matches the width of the Icon and Color controls' column.
                     .frame(maxWidth: 200)
                     .accessibilityIdentifier("profileNameField")
             }
-            Picker("Symbol", selection: $symbol) {
-                ForEach(ProfileSymbol.allCases, id: \.self) { Label($0.title, systemImage: $0.rawValue).tag($0) }
+            LabeledContent("Icon") {
+                ProfileIconPicker(selection: $icon, tint: color == .mulberry ? theme.private : color.tint(in: theme))
             }
             Picker("Color", selection: $color) {
                 ForEach(ProfileColor.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -247,9 +331,9 @@ struct ProfilesView: View {
     private func saveProfile() {
         perform {
             if creating {
-                choose(try profiles.create(name: name, color: color, symbol: symbol))
+                choose(try profiles.create(name: name, color: color, icon: icon))
             } else if let selected {
-                try profiles.update(selected.id, name: name, color: color, symbol: symbol)
+                try profiles.update(selected.id, name: name, color: color, icon: icon)
             }
         }
     }
@@ -257,7 +341,7 @@ struct ProfilesView: View {
     private func profileRow(_ profile: BrowserProfile) -> some View {
         Button { choose(profile) } label: {
             HStack(spacing: OrivSpacing.small) {
-                Image(systemName: profile.symbol.rawValue)
+                ProfileIconView(icon: profile.displayIcon)
                     .foregroundStyle(inSettings && profile.color == .mulberry
                                      ? theme.private : profile.color.tint(in: theme))
                     .frame(width: OrivSpacing.larger)
@@ -276,7 +360,7 @@ struct ProfilesView: View {
             .accessibilityAddTraits(selectedID == profile.id ? [.isSelected] : [])
     }
     private func choose(_ profile: BrowserProfile) {
-        selectedID = profile.id; creating = false; name = profile.name; color = profile.color; symbol = profile.symbol; message = nil
+        selectedID = profile.id; creating = false; name = profile.name; color = profile.color; icon = profile.displayIcon; message = nil
     }
     private func perform(_ body: () throws -> Void) { do { try body(); message = nil } catch { message = error.localizedDescription } }
 }

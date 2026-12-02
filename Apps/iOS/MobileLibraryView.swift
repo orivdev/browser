@@ -211,10 +211,16 @@ struct MobileTabsView: View {
     private func closeModeTabs() { controller.close(modeTabs.map(\.id), confirmAll: true) }
     @ViewBuilder private var profileChoices: some View {
         ForEach(profiles.profiles.filter { $0.archivedAt == nil }) { profile in
-            Button(profile.name, systemImage: controller.profileID == profile.id ? "checkmark" : profile.symbol.rawValue) {
+            Button {
                 guard controller.profileID != profile.id else { return }
                 controller.sheet = nil
                 profiles.select(profile); profiles.current.sheet = .tabs
+            } label: {
+                Label {
+                    Text(profile.name)
+                } icon: {
+                    controller.profileID == profile.id ? Image(systemName: "checkmark") : profile.displayIcon.image(pointSize: 17)
+                }
             }
         }
         if profiles.externalPrivate != nil {
@@ -234,7 +240,9 @@ struct MobileTabsView: View {
             profileChoices
         } label: {
             HStack(spacing: OrivSpacing.xs) {
-                Image(systemName: profile?.symbol.rawValue ?? "eyeglasses")
+                Group {
+                    if let profile { ProfileIconView(icon: profile.displayIcon) } else { Image(systemName: "eyeglasses") }
+                }
                     .foregroundStyle(profileInk(profile?.color))
                 Text(name).font(OrivType.detail.weight(.semibold))
                     .lineLimit(1)

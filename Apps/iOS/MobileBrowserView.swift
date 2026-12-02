@@ -89,7 +89,7 @@ struct MobileBrowserView: View {
             AnyHashable(showsExternalPrivateBar),AnyHashable(profiles.externalMoveProfileID),
             AnyHashable(profiles.externalPrivate?.profileID),
             AnyHashable(profiles.profiles.map(\.id)),AnyHashable(profiles.profiles.map(\.name)),
-            AnyHashable(profiles.profiles.map { $0.symbol.rawValue }),
+            AnyHashable(profiles.profiles.map { $0.displayIcon.rawValue }),
             AnyHashable(profiles.profiles.map { $0.archivedAt != nil })]
     }
     var body: some View {

@@ -158,15 +158,21 @@ import Observation
         return name
     }
     @discardableResult func create(name: String, color: ProfileColor, symbol: ProfileSymbol) throws -> BrowserProfile {
-        let profile = BrowserProfile(name: try normalizedName(name), color: color, symbol: symbol)
+        try create(name: name, color: color, icon: ProfileIcon(symbol))
+    }
+    @discardableResult func create(name: String, color: ProfileColor, icon: ProfileIcon) throws -> BrowserProfile {
+        let profile = BrowserProfile(name: try normalizedName(name), color: color, icon: icon)
         var next = registry; next.profiles.append(profile); try commit(next)
         return profile
     }
     func update(_ id: UUID, name: String, color: ProfileColor, symbol: ProfileSymbol) throws {
+        try update(id, name: name, color: color, icon: ProfileIcon(symbol))
+    }
+    func update(_ id: UUID, name: String, color: ProfileColor, icon: ProfileIcon) throws {
         let name = try normalizedName(name, excluding: id)
         var next = registry
         guard let index = next.profiles.firstIndex(where: { $0.id == id }) else { throw ProfileError.missing }
-        next.profiles[index].name = name; next.profiles[index].color = color; next.profiles[index].symbol = symbol
+        next.profiles[index].name = name; next.profiles[index].color = color; next.profiles[index].setIcon(icon)
         try commit(next)
     }
     func loadedController(_ id: UUID) -> BrowserController? { controllers[id] }

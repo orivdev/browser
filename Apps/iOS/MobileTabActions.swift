@@ -80,7 +80,9 @@ struct MobileMoveTabMenu: View {
     var body: some View {
         Menu("Move to Profile", systemImage: "person.crop.circle") {
             ForEach(profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }) { profile in
-                Button(profile.name, systemImage: profile.symbol.rawValue) { controller.move(tab, to: profile) }
+                Button { controller.move(tab, to: profile) } label: {
+                    Label { Text(profile.name) } icon: { profile.displayIcon.image(pointSize: 17) }
+                }
             }
         }.disabled(tab.url == nil || !profiles.profiles.contains { $0.archivedAt == nil && $0.id != controller.profileID })
     }
@@ -169,7 +171,10 @@ struct MobileAddressMenuSource: UIViewRepresentable {
         button.accessibilityIdentifier = compact ? "browserCompactAddress" : "browserAddressDisplay"
         button.accessibilityLabel = compact ? "Expand browser controls, \(tab?.hostname ?? "Oriv")" : "\(tab.map { ConnectionCue($0) == .notSecure } == true ? "Not Secure. " : "")Address and search, \(tab?.url?.absoluteString ?? "new tab")"
         func item(_ title: String, _ symbol: String, disabled: Bool = false, destructive: Bool = false, _ perform: @escaping () -> Void) -> UIAction {
-            UIAction(title: title, image: UIImage(systemName: symbol), attributes: destructive ? .destructive : disabled ? .disabled : []) { _ in perform() }
+            item(title, image: UIImage(systemName: symbol), disabled: disabled, destructive: destructive, perform)
+        }
+        func item(_ title: String, image: UIImage?, disabled: Bool = false, destructive: Bool = false, _ perform: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, image: image, attributes: destructive ? .destructive : disabled ? .disabled : []) { _ in perform() }
         }
         func group(_ children: [UIMenuElement]) -> UIMenu { UIMenu(options: .displayInline, children: children) }
         let copy = item("Copy", "doc.on.doc", disabled: tab?.url == nil) { if let url = tab?.url { PrivacyPasteboard.copy(url) } }
@@ -181,7 +186,7 @@ struct MobileAddressMenuSource: UIViewRepresentable {
         var sharing: [UIMenuElement] = [item("Share", "square.and.arrow.up", disabled: tab?.url == nil) { if let url = tab?.url { controller.share([URLCleaner.clean(url)]) } }]
         if let tab {
             sharing.append(UIMenu(title: "Move to Profile", image: UIImage(systemName: "person.crop.circle"), children: profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }.map { profile in
-                item(profile.name, profile.symbol.rawValue, disabled: tab.url == nil) { controller.move(tab, to: profile) }
+                item(profile.name, image: profile.displayIcon.uiImage(), disabled: tab.url == nil) { controller.move(tab, to: profile) }
             }))
             let page = profiles.profiles.first { $0.id == controller.profileID }.flatMap { ContinuityPage(url: tab.url, title: tab.title, profile: $0, isPrivate: tab.isPrivate) }
             let destinations: [UIMenuElement] = profiles.continuity.otherDevices.map { device in
