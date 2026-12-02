@@ -21,7 +21,7 @@ Use the shared tokens in `Theme.swift` for new UI. Document local platform geome
 | `OrivType` on Mac | `windowTitle` 17 semibold, `title` 15 semibold, `headline` 13 semibold, `body` 13, `bodyEmphasized` 13 medium, `detail` 12, `caption` 11, `sectionLabel` 11 semibold, `badge` 10 medium |
 | `OrivType` on iPhone | System Dynamic Type styles from title 3 through caption 2 |
 | Layout and targets | `OrivLayout` supplies row, control and content dimensions. `OrivTarget` defines Mac minimum, toolbar and rail targets and iPhone touch and bar targets |
-| Icons and motion | `OrivIcon` sizes SF Symbols. `OrivMotion` supplies quick and standard fades, a navigation spring and a reduced-motion cross-fade |
+| Icons and motion | `OrivIcon` sizes SF Symbols. `OrivMotion` (from OrivKit, shared with Oriv Pulse) supplies quick and standard fades, a navigation spring and a reduced-motion cross-fade |
 | Elevation | `OrivElevation` supplies flat, overlay and drawer recipes |
 
 Use `textTertiary` on `canvas`, `surface`, or `surfaceRaised`. Use `danger` for
