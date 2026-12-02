@@ -19,6 +19,10 @@ struct PersonalBrowserApp: App {
         BackgroundUIMode.installAtLaunch()
         // Before any tab exists, so tabs know whether to load Oriv Passwords' form script.
         _ = OrivPasswords.shared
+        let isTesting = SessionFactory.isTesting
+        if !isTesting {
+            BrowserSite.warmUp()
+        }
         #if ORIV_BENCH
         let initial = BrowserProfiles(rootDirectory: SpeedometerBenchmark.profileDirectory, testing: false)
         #elseif DEBUG
@@ -26,6 +30,17 @@ struct PersonalBrowserApp: App {
         #else
         let initial = BrowserProfiles()
         #endif
+        if !isTesting {
+            #if DEBUG
+            let skipLaunchWarmup = SyncTimingProbe.requested || VisualSnapshots.directory != nil
+            #else
+            let skipLaunchWarmup = false
+            #endif
+            if !skipLaunchWarmup {
+                initial.controller.session.siteIcons.deferStartupHydration()
+                initial.controller.session.prewarmWebKit()
+            }
+        }
         _profiles = State(initialValue: initial)
         appDelegate.profiles = initial; appDelegate.controller = initial.controller
     }
@@ -42,7 +57,6 @@ struct PersonalBrowserApp: App {
                     if value != .active { profiles.saveAll() }
                     profiles.continuity.setForeground(value == .active)
                 }
-                .onOpenURL { url in profiles.handleIncomingURL(url, sourceName: AppDelegate.externalSourceName) }
                 .frame(minWidth: 760, minHeight: 520)
                 .browserAppearance(appearance)
                 .overlay { ProfileSidebarOverlayHost(profiles: profiles) }
@@ -109,7 +123,31 @@ struct PersonalBrowserApp: App {
         return app.localizedName
     }
     weak var controller: BrowserController?
-    weak var profiles: BrowserProfiles?
+    weak var profiles: BrowserProfiles? {
+        didSet { flushPendingIncomingURLs() }
+    }
+    private var pendingIncomingURLs: [(url: URL, sourceName: String?)] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let source = Self.externalSourceName
+        for url in urls {
+            if let profiles {
+                profiles.handleIncomingURL(url, sourceName: source)
+            } else {
+                pendingIncomingURLs.append((url, source))
+            }
+        }
+    }
+
+    private func flushPendingIncomingURLs() {
+        guard let profiles, !pendingIncomingURLs.isEmpty else { return }
+        let queued = pendingIncomingURLs
+        pendingIncomingURLs.removeAll()
+        for item in queued {
+            profiles.handleIncomingURL(item.url, sourceName: item.sourceName)
+        }
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) { BackgroundUIMode.installAtLaunch() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Starts Sparkle in Developer ID builds; a no-op everywhere else.
