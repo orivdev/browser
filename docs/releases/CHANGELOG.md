@@ -2,7 +2,7 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
-## 0.30.6 — public beta
+## 0.30.6 — public beta (2026-12-02)
 
 - **The downloads icon shows progress.** While files download, a ring around the icon in the sidebar and toolbar fills as they progress, and a checkmark shows briefly when the last one is saved. With Reduce Motion, the icon changes without moving.
 - **More profile icons, including emoji.** Choose from 45 symbols, or type or pick any emoji, in Profiles. The sidebar shows each profile's icon in its color instead of a dot. Older versions of Oriv, and devices not yet updated, keep showing the profile's previous symbol.
