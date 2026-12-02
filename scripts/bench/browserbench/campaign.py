@@ -228,9 +228,16 @@ def accuracy(out_dir):
     if finder:
         code, out = sh(str(config.METER), "validate", "--pid", finder[0], timeout=300)
         if code == 124:
-            # Apple's footprint (the reference) can hang system-wide (seen 2 Dec 2026, with
-            # `sample` too); the meter itself is unchanged since its last passing validation.
+            # footprint (the reference) waits on a "Developer Tools Access" password dialog when
+            # macOS wants authorisation to inspect another process (2 Dec 2026). Nobody is there
+            # to answer, and the dialog would sit over every browser window, so cancel any that
+            # appeared during this check. The meter is unchanged since its last passing run.
             sh("pkill", "-x", "footprint")
+            for pid in sh("pgrep", "-x", "SecurityAgent")[1].split():
+                elapsed = _elapsed_s(pid)
+                if elapsed is not None and elapsed <= 320:
+                    sh("kill", "-9", pid)
+                    log("cancelled a Developer Tools Access dialog raised by footprint")
             results["validate"] = {"pass": None, "skipped": "footprint did not respond", "output": out}
         else:
             results["validate"] = {"pass": code == 0, "output": out[-4000:]}
@@ -252,6 +259,18 @@ def merge_noise(sources, out_dir):
     path.write_text(json.dumps(merged, indent=1))
     log("noise floor:", path, len(merged), "measures")
     return path
+
+
+def _elapsed_s(pid):
+    """Seconds since a process started (ps etime: [[dd-]hh:]mm:ss), or None."""
+    code, out = sh("ps", "-o", "etime=", "-p", str(pid))
+    if code or not out:
+        return None
+    days, _, clock = out.strip().rpartition("-")
+    parts = [int(x) for x in clock.split(":")]
+    while len(parts) < 3:
+        parts.insert(0, 0)
+    return (int(days) if days else 0) * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
 def newest_session(label, after):
