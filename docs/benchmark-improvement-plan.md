@@ -37,7 +37,7 @@ have no valid data, so "slowest" rests on Speedometer alone.
 | 4 | **The address bar is focused, with its popover open, when a URL opens Oriv**, and an empty tab is left behind. | [BrowserWindow.swift](../Apps/macOS/Views/BrowserWindow.swift) `prepareWindow()`, [AddressField.swift](../Apps/macOS/Views/AddressField.swift) | Every Oriv screenshot **[V]** |
 | 5 | **Hidden tabs keep working for the 8-minute grace period**: WebContent, GPU and Networking wake 3–20 times as often as Chromium's. After suspension they are quiet (WebContent about 1/s) and Oriv uses the least CPU, energy and memory of the four. | **[V]** WebKit's grace period; the GPU and Networking rates may be engine differences **[H]**. | Step 5 (partial) |
 | 6 | ~~Oriv used about 600 ms of app CPU after the harness's side checks~~ | **Closed:** did not occur in the step 5 runs. | Step 6 |
-| 8 | **After about 11 minutes the app process wakes about 130 times a second in 60-second bursts**, 60 s apart; nothing is drawn. Settled wake-ups are 78/s against Ardia's 7. | **[H]** A display link left running, starting 0–60 s after the 10-minute idle discard. | All 4 step 5 Oriv runs **[V]** |
+| 8 | ~~After about 11 minutes the app process wakes about 130 times a second in 60-second bursts~~ | **Fixed 3 December:** every 60-second reclaim poll asked paused-media tabs for their media state again, waking their suspended WebContent and leaving the display link running. A refusal now waits an idle interval. App wake-ups 62–72/s → 1.2/s. | Thread sampler and a verification run **[I]** |
 | 7 | **Live-site load energy is 80 J** against 50–57 J, on fewer live tabs. | WebContent in each tab's first 20 s (55 J against 27–29 J); cookie consent and rule matching **[H]**. | Campaign **[V]** |
 
 ## 3. Plan, in order
@@ -70,6 +70,11 @@ cost 1.1% on their own, 15 times a block rule's share, so merging or narrowing t
 win that doesn't weaken blocking. Cosmetics cost 3.1%. Options: (a) trim to the rules that fire on a
 crawl of popular sites, keeping the full list for Strict; (b) restructure the exceptions; (c) both.
 
+**Done 3 December (owner: proceed):** first the lossless part. 92,091 rules could never match (the
+`$` twins of bare-host rules), so the network list is now one list of 104,766 rules with the
+exceptions once. Blocking is unchanged. Tonight's `lists` session measures it; trimming to rules
+that fire is decided on what remains after it.
+
 ### Step 5: background tabs after the grace period (partial, 3 December 2026)
 Oriv, Oriv+live12, Chrome, Ardia on the 15-minute live-site run (windows at 2–9 and 12–15 minutes).
 Stopped in round 3 when another job's builds took the Mac; 9 valid runs, only 1 for plain Oriv. The
@@ -93,8 +98,7 @@ and only then is it worth profiling.
 MotionMark, then JetStream, each run starting at nominal thermal state; then before-and-after Speedometer and resources with every fix in place.
 
 ### Phase C (after step 5): background experiments
-0. **Issue 8 first:** profile the app process 11–15 minutes after opening 12 tabs, and find the display
-   link or animation that runs without drawing.
+0. ~~Issue 8 first~~: fixed 3 December (see issue 8).
 1. ~~`DebugWebProcessSuspensionDelay=130`~~: not needed; step 5 confirmed hidden-tab wake-ups stop at suspension.
 2. Detached versus hidden, for the video media queue and the GPU and Networking wake-ups in the grace period.
 3. Earlier discard of cold tabs (keep the 3-tab recent reserve; discard tabs with paused media after about 2 minutes). **Owner decision.**

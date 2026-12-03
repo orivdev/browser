@@ -89,4 +89,9 @@ ORIV_ARMS = {
     "noexceptions": {"env": {"ORIV_BENCH_NETWORK_EXCEPTIONS": "off"}},
     # Live sites like-for-like: the shipping budget of 8 unloads 3-4 of the 10 sites.
     "live12": {"env": {"ORIV_BENCH_LIVE_TABS": "12"}},
+    # Earlier discard of idle background tabs (shipping: 10 minutes), inside WebKit's 8-minute grace.
+    "discard3m": {"env": {"ORIV_BENCH_IDLE_DISCARD": "180"}},
+    # The privacy lists bundled before the 3 December converter change (198,462 network rules in
+    # two lists, against 104,766 in one), copied into the container at launch.
+    "oldrules": {"privacy_rules": "build/bench/privacy-2026-11-21"},
 }

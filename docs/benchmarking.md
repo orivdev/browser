@@ -178,9 +178,11 @@ browserbench session as **arms**, browsers named `Oriv+<arm>` (defined in `ORIV_
 | `noblock` | `ORIV_BENCH_DISABLE=content-blocker` |
 | `nocosmetics` | `ORIV_BENCH_DISABLE=cosmetics` |
 | `alloff` | every switch below |
-| `rules0`, `rules50k`, `rules100k` | `ORIV_BENCH_NETWORK_RULES=<n>`: n network rules in total, both lists kept in proportion (198,462 ship) |
+| `rules0`, `rules50k`, `rules100k` | `ORIV_BENCH_NETWORK_RULES=<n>`: n network rules in total, every network list kept in proportion (104,766 ship since 3 December 2026; 198,462 before) |
 | `noexceptions` | `ORIV_BENCH_NETWORK_EXCEPTIONS=off`: no `ignore-previous-rules` |
 | `live12` | `ORIV_BENCH_LIVE_TABS=12`: like-for-like live sites (the shipping budget of 8 unloads tabs) |
+| `discard3m` | `ORIV_BENCH_IDLE_DISCARD=180`: background tabs idle 3 minutes are discarded (10 minutes ship) |
+| `oldrules` | `ORIV_BENCH_PRIVACY_RULES=<dir>`: the privacy lists from `build/bench/privacy-2026-11-21` (the bundle before the 3 December rebuild), copied into the container at launch because the app is sandboxed |
 
 Arms share Oriv-Bench's container, which is reset once per session, so each arm keeps its own
 compiled rule lists. **WKHost** (`scripts/bench/build-wkhost.sh`), a bare `WKWebView` app on the
@@ -208,17 +210,18 @@ Switches (`--oriv-disable` applies them to every Oriv browser in a session):
 
 For a network rule size sweep, set `ORIV_BENCH_NETWORK_RULES=N` in the environment
 of either launcher (or use the arms). The bench app keeps N rules in total, shared
-across `network-0` and `network-1` in proportion to their size (each keeps the
-first rules of its own chunk), so every N has both lists. A retained chunk keeps all of its original
-`ignore-previous-rules` entries in source order. Each chunk currently carries
-the same 1,585 exceptions. Zero omits both chunks. An unset, invalid, negative
+across the network chunks in proportion to their size (each keeps the
+first rules of its own chunk), so every N has every list. Since 3 December 2026 there is one
+chunk, `network-0`; the `oldrules` lists have two. A retained chunk keeps all of its original
+`ignore-previous-rules` entries in source order. Every chunk carries the same exceptions. Zero omits both chunks. An unset, invalid, negative
 or out-of-range integer leaves the budget unlimited. A valid budget larger
 than the available block rules keeps all of them. Set
 `ORIV_BENCH_NETWORK_EXCEPTIONS=off` to drop all exceptions from these chunks,
 with or without a block budget. Other values keep exceptions.
 
-With both switches unset, the current bundle has 195,292 block rules and 3,170
-exception entries. Oriv emits `ORIV_BENCH_NETWORK_RULE_COUNT <count>` once on
+With both switches unset, the current bundle has 103,373 block rules and 1,393
+exception entries in one chunk (before 3 December: 195,292 block rules and 3,170 exception
+entries in two). Oriv emits `ORIV_BENCH_NETWORK_RULE_COUNT <count>` once on
 startup for these chunks, including retained exceptions. Global content-blocker
 disable and an active profile with blocking Off report zero. Both switches
 change only the shared network chunks. The Strict supplement, CNAME rules,

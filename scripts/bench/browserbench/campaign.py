@@ -73,8 +73,18 @@ LONG_SESSIONS = [
     ("long-settle", ["--browsers", "Oriv", "Oriv+live12", "Chrome", "Ardia", "--workloads", "long-settle",
                      "--minimal", "--warmup", "0", "--max-reruns", "1"]),
 ]
+# 3 December 2026: step 4's list rebuild against the previous lists, then step 5 again with an
+# earlier-discard arm in place of live12 (about 6.5 h).
+LISTS_SESSIONS = [
+    ("lists", ["--browsers", "Oriv", "Oriv+oldrules", "Oriv+rules0", "Oriv+noblock", *CONTROLLED]),
+]
+DISCARD_SESSIONS = [
+    ("long-settle", ["--browsers", "Oriv", "Oriv+discard3m", "Chrome", "Ardia", "--workloads", "long-settle",
+                     "--minimal", "--warmup", "0", "--max-reruns", "1"]),
+]
 PLANS = {"full": SESSIONS, "fast": FAST_SESSIONS, "controlled": CONTROLLED_SESSIONS, "long": LONG_SESSIONS,
-         "overnight": CONTROLLED_SESSIONS + LONG_SESSIONS}  # steps 3 and 5 in one quiet machine state
+         "overnight": CONTROLLED_SESSIONS + LONG_SESSIONS,  # steps 3 and 5 in one quiet machine state
+         "lists-discard": LISTS_SESSIONS + DISCARD_SESSIONS}
 
 
 def log(*parts):

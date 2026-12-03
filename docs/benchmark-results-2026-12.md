@@ -119,3 +119,64 @@ Findings:
 The November reaction (240–350 ms of app CPU 1–12 s after the side checks) did not occur. In the
 20 s quiet gap before each `w1_start` and `w2_start`, Oriv's app used 3–95 ms, the same as in the
 first 20 s of the window itself (the larger values follow the bursts in finding 4).
+
+## 3 December, morning: step 4 list rebuild and issue 8
+
+### The network list had 92,091 rules that could never match
+
+ABP's `^` means "separator or end of URL", and WebKit has no alternation, so the converter wrote two
+rules for every pattern ending in `^`: one ending in a separator class and one ending in `$`. For a
+bare host (`||tracker.example^`) the `$` twin is `^https?://([^/]+\.)?tracker\.example$`. An http(s)
+URL always has a path after its host (at least `/`), so that twin never matches; the separator twin
+covers every real URL, ports included. 91,919 of the 195,292 block rules and 172 exceptions were such
+twins, and 362 more in the cookie list.
+
+`scripts/convert-privacy-lists.py` (converter version 4) no longer writes them. Checked:
+- the converter reproduced the previous bundle byte for byte before the change;
+- the new lists are exactly the old lists minus the dead twins: nothing added, and every removed
+  rule's separator twin is still present;
+- the network rules now fit one WebKit list, so the exceptions are stored once instead of twice.
+
+| | Before | After |
+|---|---|---|
+| Network lists | 2 (140,000 + 58,462 rules) | 1 (104,766 rules) |
+| Block rules | 195,292 | 103,373 |
+| Exception entries | 3,170 (1,585 in each list) | 1,393 |
+| Compiled size on disk | 78 MB | 53 MB |
+
+Blocking is unchanged, so this is not the trimming decision; it is measured tonight (`lists`
+session: Oriv, Oriv+oldrules with the November lists, Oriv+rules0, Oriv+noblock). The step 3 data
+predicts about 2–2.5% of Speedometer back.
+
+WebKit's store also kept every previous build's compiled lists: nothing removed core lists after an
+update. `AdBlocker.removeStaleCoreLists` now deletes the bundled namespace's other core lists once
+the current ones have compiled (not in bench builds, whose arms alternate list builds).
+
+### Issue 8: the app's display-link bursts
+
+A per-thread sampler (`scripts/bench/thread-sampler.py`, `proc_pidinfo`, no Developer Tools Access
+needed) showed the bursts are Oriv's `CVDisplayLink` thread plus the main thread and WebKit's
+`libpas` scavenger, starting and stopping exactly on the 60-second tab reclaim poll.
+
+Cause: an idle discard first asks the page for its media state. Tabs holding paused media
+(Wikipedia, YouTube, NYTimes and Reddit here) always refuse, but every poll asked again. Each ask
+wakes a WebContent process that WebKit had suspended, and the woken page left the UI process's
+display link running until the next ask.
+
+Fix (`BrowserTab.discardBackgroundWebView`): a page that refused because of media is not asked again
+for another idle interval (10 minutes). Memory pressure and an over-budget working set still ask
+every time. Bench builds log each attempt as `ORIV_BENCH_DISCARD <host> <outcome>`.
+
+One diagnostic run on a busy Mac (indicative), minutes 12–15:
+
+| | Before | After |
+|---|---|---|
+| App process wake-ups/s | 62–72 (in bursts) | 1.2 |
+| All Oriv processes wake-ups/s | 78 | 15.8 |
+| WebContent wake-ups/s | 1.0–1.3 | 0.5 |
+
+What remains after suspension is the GPU process (about 9/s) and Networking (about 5/s), against
+under 1/s each for Chromium.
+
+The trace also shows why `live12` and the default ended with 7 live tabs: 4 of the 10 sites hold
+paused media and are never discarded, and 3 more are the recent-use reserve.

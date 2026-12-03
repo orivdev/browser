@@ -279,5 +279,25 @@ class HarnessChangesTest(unittest.TestCase):
         self.assertEqual(calls, [("open", "-g", "-a", "/Applications/Oriv Pulse.app", "--args", "--background")])
 
 
+    def test_privacy_rules_arm_copies_lists_into_the_container(self):
+        from unittest import mock
+        from . import browsers
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = tmp / "lists-old"
+            source.mkdir()
+            (source / "manifest.json").write_text("{}")
+            (source / "network-0.orivrules").write_text("x")
+            b = browsers.make("Oriv+oldrules")
+            b.privacy_rules = str(source)  # absolute: ROOT / absolute is the absolute path
+            calls = []
+            with mock.patch.object(browsers.Oriv, "container", new_callable=mock.PropertyMock, return_value=tmp / "c"), \
+                    mock.patch.object(browsers.subprocess, "run", side_effect=lambda cmd, **_: calls.append(cmd)):
+                b.launch("http://127.0.0.1/", tmp)
+            target = tmp / "c/Library/Application Support/OrivBench/lists-old"
+            self.assertTrue((target / "network-0.orivrules").exists())
+            self.assertIn(f"ORIV_BENCH_PRIVACY_RULES={target}", calls[0])
+            self.assertEqual(browsers.make("Oriv+discard3m").env, {"ORIV_BENCH_IDLE_DISCARD": "180"})
+
 if __name__ == "__main__":
     unittest.main()

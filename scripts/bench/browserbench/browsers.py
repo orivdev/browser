@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .config import BUILD, ORIV_ARMS, ORIV_BENCH_APP, ORIV_RELEASE_APP, WINDOW, WKHOST_APP
+from .config import BUILD, ORIV_ARMS, ORIV_BENCH_APP, ORIV_RELEASE_APP, ROOT, WINDOW, WKHOST_APP
 
 HOME = Path.home()
 
@@ -200,8 +200,9 @@ class Oriv(Browser):
     services = WEBKIT_SERVICES  # WebKit's Safe Browsing service also works for Oriv
     tabmap_signal = True  # answers SIGUSR1 with a tab map
 
-    def __init__(self, disable=(), env=None, name=None):
+    def __init__(self, disable=(), env=None, name=None, privacy_rules=None):
         self.disable = tuple(disable)
+        self.privacy_rules = privacy_rules  # repo-relative directory of alternative privacy lists
         # Network-rule options set in the harness's own environment apply to every Oriv browser;
         # an arm's environment overrides them.
         inherited = {key: os.environ[key] for key in ("ORIV_BENCH_NETWORK_RULES", "ORIV_BENCH_NETWORK_EXCEPTIONS")
@@ -228,7 +229,8 @@ class Oriv(Browser):
                 "privacy.skipYouTubeAds", "adBlocking.mode", "browser.adBlockingMode",
                 "SUEnableAutomaticChecks", "SUAutomaticallyUpdate")
         return {"build": f"{self.process} Release", "disabled_features": list(self.disable),
-                "environment": self.env, "preferences": {k: self._pref(k) for k in keys}}
+                "environment": self.env, "privacy_rules": self.privacy_rules or "bundled",
+                "preferences": {k: self._pref(k) for k in keys}}
 
     def reset_profile(self, session_dir):
         for sub in ("Library/Application Support", "Library/Caches", "Library/WebKit", "Library/Preferences",
@@ -250,6 +252,15 @@ class Oriv(Browser):
     def launch(self, url, run_dir):
         self.log = run_dir / f"{self.process}-stdout.log"
         env = {"ORIV_BENCH_TABMAP": "1", "ORIV_BENCH_DISABLE": ",".join(self.disable), **self.env}
+        if self.privacy_rules:
+            # The app is sandboxed: it can read its own container, not the repository.
+            source = ROOT / self.privacy_rules
+            if not (source / "manifest.json").exists():
+                raise RuntimeError(f"no privacy lists at {source}")
+            target = self.container / "Library/Application Support/OrivBench" / source.name
+            if not (target / "manifest.json").exists():
+                shutil.copytree(source, target, dirs_exist_ok=True)
+            env["ORIV_BENCH_PRIVACY_RULES"] = str(target)
         cmd = ["open", "-a", str(self.app), "--stdout", str(self.log), "--stderr", str(self.log)]
         for k, v in env.items():
             cmd += ["--env", f"{k}={v}"]
@@ -572,7 +583,8 @@ class Ardia(Browser):
 def make(name, oriv_disable=()):
     if name.startswith("Oriv+"):
         arm = ORIV_ARMS[name.partition("+")[2]]
-        return Oriv(tuple(oriv_disable) + tuple(arm.get("disable", ())), arm.get("env"), name)
+        return Oriv(tuple(oriv_disable) + tuple(arm.get("disable", ())), arm.get("env"), name,
+                    arm.get("privacy_rules"))
     return {"Oriv": lambda: Oriv(oriv_disable), "OrivRelease": OrivRelease, "Safari": Safari, "Chrome": Chrome,
             "Ardia": Ardia, "WKHost": WKHost}[name]()
 
