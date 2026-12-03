@@ -54,6 +54,9 @@ for forbidden in NSPhotoLibraryUsageDescription NSLocationAlwaysUsageDescription
   fi
 done
 
+[[ "$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -extract com\\.apple\\.developer\\.web-browser raw - 2>/dev/null)" == "true" ]] \
+  || { echo "The signed app lacks the default-browser entitlement." >&2; exit 1; }
+
 log "Upload to App Store Connect"
 options="$out/ExportOptions.plist"
 cat > "$options" <<PLIST
