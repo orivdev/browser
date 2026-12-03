@@ -27,9 +27,12 @@ if [[ -z "$simulator" ]]; then
 import json, sys
 runtimes = [r for r in json.load(sys.stdin)["runtimes"]
             if r["isAvailable"] and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
-            and int(r["version"].split(".")[0]) >= 26]
+            and int(r["version"].split(".")[0]) >= 26
+            # Skip runtimes made for one device model, which reject the iPhone 17.
+            and any(d["identifier"] == "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+                    for d in r.get("supportedDeviceTypes", []))]
 if not runtimes:
-    sys.exit("No supported iOS Simulator runtime is installed")
+    sys.exit("No installed iOS Simulator runtime supports the iPhone 17")
 print(max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))["identifier"])
 ')
   simulator=$(xcrun simctl create 'Oriv CI iPhone' com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
