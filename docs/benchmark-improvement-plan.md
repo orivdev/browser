@@ -1,6 +1,7 @@
 # Benchmark improvement plan (after the November 2026 campaign)
 
 Revised 2 December 2026, after a second look at the evidence and a rebase onto Oriv 0.30.5.
+Updated 3 December 2026 with the overnight results: [benchmark-results-2026-12.md](benchmark-results-2026-12.md).
 
 Sources:
 - [benchmark-results-2026-11.md](benchmark-results-2026-11.md), the campaign results;
@@ -30,12 +31,13 @@ have no valid data, so "slowest" rests on Speedometer alone.
 
 | # | Issue | Cause | Evidence |
 |---|---|---|---|
-| 1 | **Speedometer is 19% behind Safari.** NewsSite 1.83–1.87×, Perf-Dashboard 1.48×, Charts-observable-plot 1.41×. | Network block lists **[I]**: `network-0` (140,000) and `network-1` (58,462) are all resource-typed `block` rules plus 1,585 `ignore-previous-rules` each, no CSS. So the cost is URL matching per request. Whether it scales with rule count is **[H]**: if it is mostly per-request overhead, trimming won't help. Engine version for the rest **[H]**. | Campaign subtests **[V]**; one ablation round **[I]** |
-| 2 | **Warm launch is 751 ms** against 448–548 ms. | SwiftUI builds and lays out the window (about 175 ms) before `handleIncomingURL`, so the web processes start about 400 ms late; the public-suffix list parse takes 33 ms on the main thread ([BrowserSite.swift](../Packages/BrowserKit/Sources/BrowserCore/BrowserSite.swift)). | Time Profiler **[V]** |
+| 1 | **Speedometer is 18% behind Safari** (0.822). NewsSite 1.83–1.87×, Perf-Dashboard 1.48×, Charts-observable-plot 1.41×. | **[V]** Content blocking 7.3% (network rules 4.2%, scaling with rule count; cosmetics 3.1%); Safari's newer engine 6.5%; Oriv's own overhead with every switch off 4.8% (unexplained). | Step 3 sessions, 5 paired rounds each |
+| 2 | **Warm launch was 751 ms** against 448–548 ms; **584 ms after step 1** (WKHost 335 ms). | SwiftUI builds and lays out the window (about 175 ms) before `handleIncomingURL`, so the web processes start about 400 ms late; the public-suffix list parse takes 33 ms on the main thread ([BrowserSite.swift](../Packages/BrowserKit/Sources/BrowserCore/BrowserSite.swift)). | Time Profiler **[V]** |
 | 3 | **Cookie consent** costs about 170 ms of page CPU per load and a 196–257 ms main-thread stall on first use. | JSON decoding and per-call regexes on the main thread ([CookieConsent.swift](../Packages/BrowserKit/Sources/BrowserEngine/CookieConsent.swift)), plus the 712 KB script in every page. | Profiling **[V]**; load times from 2 samples each **[I]** |
 | 4 | **The address bar is focused, with its popover open, when a URL opens Oriv**, and an empty tab is left behind. | [BrowserWindow.swift](../Apps/macOS/Views/BrowserWindow.swift) `prepareWindow()`, [AddressField.swift](../Apps/macOS/Views/AddressField.swift) | Every Oriv screenshot **[V]** |
-| 5 | **Hidden tabs keep working** in the first minutes: timer ticks start display-link bursts in the app (about 20/s); a paused video keeps a GPU media queue at about 55/s. | **[H]** Rendering commits from runnable hidden pages; the media queue may be an engine difference. | Feature switches made no difference **[V]** |
-| 6 | **Oriv used about 600 ms of app CPU after the harness's side checks** in November; Safari didn't. | Unknown; not reproduced on 0.30.5 in isolation. | November idle runs **[V]** |
+| 5 | **Hidden tabs keep working for the 8-minute grace period**: WebContent, GPU and Networking wake 3–20 times as often as Chromium's. After suspension they are quiet (WebContent about 1/s) and Oriv uses the least CPU, energy and memory of the four. | **[V]** WebKit's grace period; the GPU and Networking rates may be engine differences **[H]**. | Step 5 (partial) |
+| 6 | ~~Oriv used about 600 ms of app CPU after the harness's side checks~~ | **Closed:** did not occur in the step 5 runs. | Step 6 |
+| 8 | **After about 11 minutes the app process wakes about 130 times a second in 60-second bursts**, 60 s apart; nothing is drawn. Settled wake-ups are 78/s against Ardia's 7. | **[H]** A display link left running, starting 0–60 s after the 10-minute idle discard. | All 4 step 5 Oriv runs **[V]** |
 | 7 | **Live-site load energy is 80 J** against 50–57 J, on fewer live tabs. | WebContent in each tab's first 20 s (55 J against 27–29 J); cookie consent and rule matching **[H]**. | Campaign **[V]** |
 
 ## 3. Plan, in order
@@ -56,18 +58,29 @@ have no valid data, so "slowest" rests on Speedometer alone.
 - With Sol: `ORIV_BENCH_NETWORK_RULES`, `ORIV_BENCH_NETWORK_EXCEPTIONS`, and **WKHost**, a bare `WKWebView` app on the system WebKit.
 - `speedometer-ab.py` is marked as an uncontrolled local check.
 
-### Step 3: one controlled Oriv session (`campaign --plan controlled`, about 3.5 h, quiet and cool Mac)
+### Step 3: one controlled Oriv session (done 2–3 December 2026; results in benchmark-results-2026-12.md)
 - **engine:** Safari, WKHost, Oriv, Oriv+noblock, Oriv+alloff. WKHost ÷ Safari is the engine's share; Oriv+alloff ÷ WKHost is Oriv's own remaining overhead.
 - **rules:** Oriv (198k rules), Oriv+rules100k, Oriv+rules0, Oriv+noexceptions, Oriv+nocosmetics. Shows whether the block-list cost scales with the number of rules, and whether the exception rules drive it.
 - Also measures step 1's launch fix against the November baseline.
 
 ### Step 4: the block-list decision (owner)
-Taken on step 3's data. If the cost scales with rules, trim to the rules that fire (Strict keeps the full list). If it doesn't, look at the exception rules or list structure instead, and blocking strength needn't change.
+Step 3 says the cost scales with rule count (about 2.2% of Speedometer per 100k rules), so trimming
+works: halving the list recovers about 2%, dropping all network rules 4.2%. The 3,170 exception rules
+cost 1.1% on their own, 15 times a block rule's share, so merging or narrowing them is the cheapest
+win that doesn't weaken blocking. Cosmetics cost 3.1%. Options: (a) trim to the rules that fire on a
+crawl of popular sites, keeping the full list for Strict; (b) restructure the exceptions; (c) both.
 
-### Step 5: background tabs after the grace period (`campaign --plan long`, about 4.5 h)
-Oriv, Oriv+live12, Chrome, Ardia on the 15-minute live-site run (windows at 2–9 and 12–15 minutes). Phase C below starts only for the costs that remain.
+### Step 5: background tabs after the grace period (partial, 3 December 2026)
+Oriv, Oriv+live12, Chrome, Ardia on the 15-minute live-site run (windows at 2–9 and 12–15 minutes).
+Stopped in round 3 when another job's builds took the Mac; 9 valid runs, only 1 for plain Oriv. The
+findings are clear enough to act on (suspension works; the cost is in the grace period; issue 8), but
+paired intervals need a fresh `campaign --plan long` (about 4.5 h) on a quiet Mac, ideally after
+issue 8 is fixed.
 
-### Step 6: why Oriv reacted at the November marks
+### Step 6: why Oriv reacted at the November marks (closed 3 December 2026)
+Not seen in the step 5 runs: in the 20 s before each window the app used 3–95 ms, the same as inside
+the window. Background kept below.
+
 In every November idle round, Oriv's app used about 240 ms and 350 ms of CPU 1–2 s and 11–12 s
 after `idle_start`, right after the tab-map signal and the window capture. On 2 December, on the
 0.30.5 bench build, neither the capture, the signal, the pointer park nor all of them together
@@ -80,14 +93,18 @@ and only then is it worth profiling.
 MotionMark, then JetStream, each run starting at nominal thermal state; then before-and-after Speedometer and resources with every fix in place.
 
 ### Phase C (after step 5): background experiments
-1. `DebugWebProcessSuspensionDelay=130` (diagnostic only), to confirm hidden-tab wake-ups stop when WebContent suspends.
-2. Detached versus hidden, for the video media queue.
+0. **Issue 8 first:** profile the app process 11–15 minutes after opening 12 tabs, and find the display
+   link or animation that runs without drawing.
+1. ~~`DebugWebProcessSuspensionDelay=130`~~: not needed; step 5 confirmed hidden-tab wake-ups stop at suspension.
+2. Detached versus hidden, for the video media queue and the GPU and Networking wake-ups in the grace period.
 3. Earlier discard of cold tabs (keep the 3-tab recent reserve; discard tabs with paused media after about 2 minutes). **Owner decision.**
 4. Hidden-page timer throttling SPI: diagnostic only.
 
 ## 4. Decisions for the owner
-1. **Network list trimming:** after step 3.
-2. **Earlier discard:** after step 5.
+1. **Network list trimming:** data is in (step 4 above).
+2. **Earlier discard:** the grace period is where Oriv loses (CPU twice Chrome's, 2–3 times the
+   wake-ups); suspension after it works. Discarding or shortening the grace for cold tabs targets
+   exactly that window.
 3. **Engine baseline:** recommended: WKHost (same engine as Oriv) as the primary fairness measure, Safari as context, and a "blocking off" row in every report, since only Oriv blocks.
 
 ## 5. Ownership
