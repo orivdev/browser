@@ -58,14 +58,15 @@ import Observation
     @ObservationIgnored private var pendingPushProof: (account: String, date: Date)?
     @ObservationIgnored private var pushCompletions: [UUID: (ContinuityPushFetchResult) -> Void] = [:]
     @ObservationIgnored private var pushDeadlines: [UUID: Task<Void, Never>] = [:]
-    public init(root: URL?, deviceName: String, containerIdentifier: String? = nil, activityType: String = "com.santhoshbalaji.oriv.dev.browsing",
+    public init(root: URL?, deviceName: String, containerIdentifier: String? = nil, activityType: String? = nil,
                 transportFactory: (() -> any ContinuityTransport)? = nil, replicaStore: (any ContinuityReplicaStore)? = nil,
                 now: @escaping () -> Date = { .now }, pushCompletionTimeout: Duration = .seconds(25)) {
         store = replicaStore ?? root.map { ContinuityStore(url: $0.appendingPathComponent("continuity/replica.json")) }
         let identifier = containerIdentifier ?? Bundle.main.object(forInfoDictionaryKey: "OrivContinuityContainer") as? String ?? ""
         isConfigured = !identifier.isEmpty || transportFactory != nil
         self.containerIdentifier = identifier; self.now = now; self.pushCompletionTimeout = pushCompletionTimeout
-        self.activityType = activityType
+        // The type each build declares in NSUserActivityTypes; publishing any other is ignored.
+        self.activityType = activityType ?? Self.declaredActivityType
         self.transportFactory = transportFactory ?? { ContinuityCloudTransport(containerIdentifier: identifier) }
         var initial = ContinuityReplica(deviceName: deviceName)
         do { if let saved = try store?.load() { initial = saved; replicaTouched = true } }
@@ -543,5 +544,11 @@ import Observation
             source.session.onContinuitySnapshotChange = nil; source.session.onContinuityChange = nil; source.session.onContinuityHistoryRemoved = nil; source.session.onContinuityHistoryCleared = nil
         }
     }
+    nonisolated static var declaredActivityType: String {
+        (Bundle.main.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String])?
+            .first { $0.hasSuffix(".browsing") } ?? "com.santhoshbalaji.oriv.dev.browsing"
+    }
     public var canHandoff: Bool { state.enabled && state.handoffEnabled && isConfigured && canSave && accountVerified }
+    /// Handoff is on, but sync hasn't confirmed the iCloud account yet, as just after launch.
+    public var awaitsHandoffAccount: Bool { state.enabled && state.handoffEnabled && isConfigured && canSave && !accountVerified }
 }

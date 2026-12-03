@@ -66,6 +66,9 @@ public final class AdBlocker {
     private static var cnameCleanup: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var compilation: Task<CompiledRules, Error>?
     @ObservationIgnored private var didStartCNAME = false
+    /// After a failed CNAME compilation, the next one waits so navigation doesn't retry it in a loop.
+    @ObservationIgnored private var cnameRetryAfter: ContinuousClock.Instant?
+    @ObservationIgnored private var cnameFailures = 0
     @ObservationIgnored private var isWarming = false
     private final class Installation {
         var host: String?
@@ -336,7 +339,8 @@ public final class AdBlocker {
     }
 
     private func startCNAMEPreparation() {
-        guard mode == .strict, !lists.isEmpty, !didStartCNAME, fixtureSource == nil || cnameFixture != nil else { return }
+        guard mode == .strict, !lists.isEmpty, !didStartCNAME, fixtureSource == nil || cnameFixture != nil,
+              cnameRetryAfter.map({ ContinuousClock.now >= $0 }) ?? true else { return }
         didStartCNAME = true
         preparingCNAME = true
         let pending: Task<CompiledRules, Error>
@@ -353,11 +357,17 @@ public final class AdBlocker {
                 self.lists.merge(compiled.lists) { _, new in new }
                 self.compilationMeasurements += compiled.measurements
                 if self.mode == .strict { self.refreshInstalledRules() }
-                self.preparingCNAME = false
+                self.preparingCNAME = false; self.cnameError = nil; self.cnameFailures = 0; self.cnameRetryAfter = nil
             } catch {
                 Self.logger.error("CNAME tracker rules failed to prepare (code \((error as NSError).code, privacy: .public))")
-                self?.cnameError = "Additional tracker protection is unavailable. Other privacy filters are still active."
-                self?.preparingCNAME = false
+                if Self.sharedCNAMECompilation == pending { Self.sharedCNAMECompilation = nil }
+                guard let self else { return }
+                self.cnameError = "Additional tracker protection is unavailable. Other privacy filters are still active."
+                self.preparingCNAME = false
+                // Try again on a later page load: after 1, 2, 4… minutes, at most an hour apart.
+                self.cnameFailures += 1
+                self.cnameRetryAfter = .now + .seconds(60 * min(60, 1 << min(self.cnameFailures - 1, 6)))
+                self.didStartCNAME = false
             }
         }
     }

@@ -84,7 +84,9 @@ regular history/bookmarks nor any private visit history is exposed. Private
 browsing never records visits or visit counts.
 
 Site icons come from icon/apple-touch-icon links in an already loaded page, with
-that site's `/favicon.ico` as a fallback. Looking up a saved-page icon never loads
+that site's `/favicon.ico` as a fallback. Icon requests bypass WebKit's content blockers, so
+Oriv fetches only icons on the page's own site (registrable domain), including after redirects;
+an icon on another site or a local-network address is skipped. Looking up a saved-page icon never loads
 that page or wakes a sleeping tab. There is no third-party favicon service. Icon
 requests use the page’s WebKit User-Agent and an ephemeral URLSession with
 cookies, credential storage and HTTP caching disabled. Icon URLs with embedded

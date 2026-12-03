@@ -10,6 +10,11 @@ struct AddressTests {
         #expect(try AddressResolver.resolve("localhost:8080/hello").absoluteString == "http://localhost:8080/hello")
         #expect(try AddressResolver.resolve("127.0.0.1:8090").scheme == "http")
         #expect(try AddressResolver.resolve("[::1]:8080").scheme == "http")
+        #expect(try AddressResolver.resolve("192.168.1.1").absoluteString == "http://192.168.1.1")
+        #expect(try AddressResolver.resolve("10.0.0.2:8443/admin").scheme == "http")
+        #expect(try AddressResolver.resolve("nas.local").absoluteString == "http://nas.local")
+        #expect(try AddressResolver.resolve("8.8.8.8").scheme == "https")
+        #expect(try AddressResolver.resolve("printer.example.com").scheme == "https")
     }
 
     @Test func encodesSearchWithoutInjectingParameters() throws {

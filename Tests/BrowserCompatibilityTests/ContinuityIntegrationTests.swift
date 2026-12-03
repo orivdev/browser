@@ -46,6 +46,11 @@ import WebKit
         }, importProfiles: { _ in })
         return result
     }
+    func testHandoffUsesTheActivityTypeThisBuildDeclares() {
+        let declared = Bundle.main.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String] ?? []
+        let continuity = BrowserContinuity(root: nil, deviceName: "Test device")
+        XCTAssertTrue(declared.contains(continuity.activityType), "\(continuity.activityType) is not in \(declared)")
+    }
     func testNoCloudAccessUntilExplicitOptInAndPrivateTabsNeverLeaveDevice() async throws {
         let transport = MemoryContinuityTransport(), session = session()
         let sync = continuity(transport, session: session)

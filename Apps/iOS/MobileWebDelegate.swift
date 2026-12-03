@@ -97,7 +97,15 @@ import Observation
         var canRetry = false
     }
     private let stagingDirectory: URL
-    init(stagingDirectory: URL = SessionFactory.downloadStagingDirectory(for: nil)) { self.stagingDirectory = stagingDirectory }
+    init(stagingDirectory: URL = SessionFactory.downloadStagingDirectory(for: nil)) {
+        self.stagingDirectory = stagingDirectory
+        // iPhone downloads last for one run of the app. Files from an earlier run, private
+        // ones included, have no entry left to save or share them from, so remove them.
+        if Self.cleanedDirectories.insert(stagingDirectory.standardizedFileURL.path).inserted {
+            try? FileManager.default.removeItem(at: stagingDirectory)
+        }
+    }
+    private static var cleanedDirectories: Set<String> = []
     var entries: [Entry] = []
     var activeCount: Int { entries.filter(\.isActive).count }
     var hasActivity: Bool { !entries.isEmpty }
