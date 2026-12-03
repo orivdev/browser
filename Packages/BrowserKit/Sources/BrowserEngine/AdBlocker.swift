@@ -132,9 +132,11 @@ public final class AdBlocker {
             }.value
             guard !rules.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             var result: [String: WKContentRuleList] = [:]
+            var identifiers: Set<String> = []
             var measurements: [RuleCompilationMeasurement] = []
             for rule in rules.sorted(by: { $0.key < $1.key }) {
                 let identifier = cnameOnly ? "\(namespace).cname.\(rule.digest)" : "\(namespace).\(rule.digest)"
+                identifiers.insert(identifier)
                 #if DEBUG
                 let started = ProcessInfo.processInfo.systemUptime
                 let before = RuleCompilationMeasurement.residentBytes()
@@ -155,7 +157,28 @@ public final class AdBlocker {
                     residentBefore: before, residentAfter: RuleCompilationMeasurement.residentBytes()))
                 #endif
             }
+            #if !(os(macOS) && ORIV_BENCH)  // bench arms alternate list builds in one container
+            if namespace == bundledNamespace, fixture == nil, cnameFixture == nil, !cnameOnly {
+                removeStaleCoreLists(namespace: namespace, keeping: identifiers)
+            }
+            #endif
             return CompiledRules(lists: result, measurements: measurements)
+        }
+    }
+
+    /// A list update leaves the previous build's compiled lists (tens of MB) in WebKit's store.
+    /// Once the current core lists are compiled, remove the namespace's other core lists. CNAME
+    /// lists have their own cleanup.
+    @discardableResult
+    static func removeStaleCoreLists(namespace: String, keeping current: Set<String>) -> Task<Void, Never> {
+        Task(priority: .background) {
+            guard let store = ruleStore else { return }
+            let identifiers = await store.availableIdentifiers() ?? []
+            for identifier in identifiers where identifier.hasPrefix("\(namespace).")
+                && !identifier.hasPrefix("\(namespace).cname.") && !current.contains(identifier) {
+                do { try await store.removeContentRuleList(forIdentifier: identifier) }
+                catch { logger.error("Could not remove stale privacy rules (code \((error as NSError).code, privacy: .public))") }
+            }
         }
     }
 
