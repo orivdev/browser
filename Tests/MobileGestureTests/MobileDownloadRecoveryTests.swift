@@ -25,18 +25,34 @@ import WebKit
     }
     private func start(_ url: URL, in downloads: MobileDownloads, from view: WKWebView) async throws -> UUID {
         view.startDownload(using: URLRequest(url: url)) { downloads.begin($0) }
-        try await eventually("Download started", timeout: 20) { !downloads.entries.isEmpty }
+        try await waitForFixtureCondition("Download started", timeout: 20) { !downloads.entries.isEmpty }
         return downloads.entries[0].id
     }
     private func entry(_ downloads: MobileDownloads, _ id: UUID) -> MobileDownloads.Entry? { downloads.entries.first { $0.id == id } }
     private let ready = "Ready to save to Files or share"
+    /// Waits for an entry state, reporting the statuses it went through if it never arrives.
+    private func wait(_ description: String, _ downloads: MobileDownloads, _ id: UUID,
+                      file: StaticString = #filePath, line: UInt = #line,
+                      until predicate: @escaping (MobileDownloads.Entry) -> Bool) async throws {
+        var trail: [String] = []
+        do {
+            try await waitForFixtureCondition(description, timeout: 20, file: file, line: line) {
+                guard let entry = self.entry(downloads, id) else { return false }
+                let step = "\(entry.status) (\(entry.bytesReceived) B)"
+                if trail.last != step { trail.append(step) }
+                return predicate(entry)
+            }
+        } catch {
+            XCTFail("\(description): \(trail.joined(separator: " → "))", file: file, line: line); throw error
+        }
+    }
 
     func testDroppedDownloadResumesAutomatically() async throws {
         let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         var attempts: [Int] = []
         downloads.autoResumeDelay = { attempts.append($0); return .milliseconds(50) }
         let id = try await start(dropping(resumable: true), in: downloads, from: view)
-        try await eventually("Completed without any action", timeout: 20) { self.entry(downloads, id)?.status == self.ready }
+        try await wait("Completed without any action", downloads, id) { $0.status == self.ready }
         XCTAssertEqual(attempts, [1])
         let file = try XCTUnwrap(entry(downloads, id)?.url)
         XCTAssertEqual(try Data(contentsOf: file), Data(repeating: 68, count: 1024 * 1024))
@@ -46,27 +62,27 @@ import WebKit
         var view: WKWebView? = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         downloads.autoResumeDelay = { _ in .seconds(600) }
         let id = try await start(dropping(resumable: true), in: downloads, from: try XCTUnwrap(view))
-        try await eventually("Download dropped", timeout: 20) { self.entry(downloads, id)?.canResume == true }
+        try await wait("Download dropped", downloads, id) { $0.canResume == true }
         XCTAssertEqual(downloads.activeCount, 0)
         view = nil  // The tab that started it has closed.
         downloads.resumeInterrupted()
-        try await eventually("Resumed on returning to the foreground", timeout: 20) { self.entry(downloads, id)?.status == self.ready }
+        try await wait("Resumed on returning to the foreground", downloads, id) { $0.status == self.ready }
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(entry(downloads, id)?.url)), Data(repeating: 68, count: 1024 * 1024))
     }
     func testDownloadWithoutResumeSupportRetries() async throws {
         let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         let id = try await start(dropping(resumable: false), in: downloads, from: view)
-        try await eventually("Download failed", timeout: 20) { self.entry(downloads, id)?.canRetry == true }
+        try await wait("Download failed", downloads, id) { $0.canRetry == true }
         XCTAssertFalse(entry(downloads, id)?.canResume ?? true)
         downloads.retry(id)
-        try await eventually("Retried download completed", timeout: 20) { self.entry(downloads, id)?.status == self.ready }
+        try await wait("Retried download completed", downloads, id) { $0.status == self.ready }
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(entry(downloads, id)?.url)), Data(repeating: 68, count: 1024 * 1024))
     }
     func testCancellingAPausedDownloadRemovesItsPartialFile() async throws {
         let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         downloads.autoResumeDelay = { _ in .seconds(600) }
         let id = try await start(dropping(resumable: true), in: downloads, from: view)
-        try await eventually("Download dropped", timeout: 20) { self.entry(downloads, id)?.canResume == true }
+        try await wait("Download dropped", downloads, id) { $0.canResume == true }
         XCTAssertTrue(FileManager.default.fileExists(atPath: staging.appendingPathComponent(id.uuidString).path))
         downloads.cancel(id)
         XCTAssertEqual(entry(downloads, id)?.status, "Cancelled"); XCTAssertFalse(entry(downloads, id)?.canResume ?? true)
