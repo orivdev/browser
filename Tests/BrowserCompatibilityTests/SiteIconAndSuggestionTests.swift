@@ -9,11 +9,23 @@ import WebKit
         BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(defaults: nil),
                        settings: BrowserSettings(defaults: nil), faviconDirectory: directory)
     }
-    private func load(_ tab: BrowserTab, run: String = "") async throws {
-        tab.navigate(to: URL(string: "http://127.0.0.1:18768/favicon-page?run=\(run)")!)
+    private func load(_ tab: BrowserTab, run: String = "", crossSite: Bool = false) async throws {
+        tab.navigate(to: URL(string: "http://127.0.0.1:18768/favicon-page?run=\(run)\(crossSite ? "&cross=1" : "")")!)
         try await waitForFixtureCondition("the favicon fixture", timeout: 7.5) {
             tab.webView.title == "Favicon fixture" && !tab.webView.isLoading
         }
+    }
+    func testIconOnAnotherSiteIsNeverRequested() async throws {
+        let session = session(); defer { session.shutdown() }
+        let tab = try XCTUnwrap(session.selectedTab)
+        let run = UUID().uuidString
+        let detachTab = try mountWebFixture(tab)
+        defer { detachTab() }
+        try await load(tab, run: run, crossSite: true)
+        await session.siteIcons.load(try XCTUnwrap(tab.url), isPrivate: false)
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:18768/favicon-requests?run=\(run)")!)
+        let requests = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        XCTAssertTrue(requests.isEmpty, "Icon requests skip WebKit's blockers, so another site's icon must not be fetched: \(requests)")
     }
     func testSiteOwnedSVGUsesAnonymousBrowserIdentityAndPersistsRegularOnly() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("OrivIcons-\(UUID())")

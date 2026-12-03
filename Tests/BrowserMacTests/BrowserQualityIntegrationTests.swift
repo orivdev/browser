@@ -393,6 +393,30 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: chosen), Data(repeating: 68, count: 1024 * 1024))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.path), [])
     }
+    func testDownloadThatCannotBeSavedKeepsTheFileAndAsksWithQuarantine() async throws {
+        let directory = try downloadDirectory(), storage = directory.appendingPathComponent("Downloads")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let unavailable = directory.appendingPathComponent("missing/folder/file.bin")
+        let chosen = directory.appendingPathComponent("chosen.bin")
+        try Data("older file".utf8).write(to: chosen)  // Saving replaces an existing file.
+        let manager = DownloadManager(monitorsNetwork: false, storageDirectory: storage)
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        manager.chooseDestination = { _ in unavailable }
+        manager.autoResumeDelay = { _ in .milliseconds(50) }
+        let url = base.appendingPathComponent("drop-resumable-download").appending(queryItems: [URLQueryItem(name: "id", value: UUID().uuidString)])
+        view.startDownload(using: URLRequest(url: url)) { manager.begin($0) }
+        try await wait("Download started") { !manager.items.isEmpty }
+        let item = try XCTUnwrap(manager.items.first)
+        try await wait("Finished but unsaved") { item.needsSaveLocation }
+        XCTAssertEqual(item.status, "Couldn’t save to that folder. Choose where to save it.")
+        XCTAssertFalse(item.isFailed)
+        manager.chooseDestination = { _ in chosen }
+        manager.chooseSaveLocation(item)
+        try await wait("Saved") { item.status == "Completed" }
+        XCTAssertEqual(try Data(contentsOf: chosen), Data(repeating: 68, count: 1024 * 1024))
+        XCTAssertNotNil(try (chosen as NSURL).resourceValues(forKeys: [.quarantinePropertiesKey])[.quarantinePropertiesKey])
+        manager.shutdown()
+    }
     func testPrivateDownloadsStopAtQuitAndLeftoverPartialFilesAreRemoved() async throws {
         let directory = try downloadDirectory(), storage = directory.appendingPathComponent("Downloads")
         defer { try? FileManager.default.removeItem(at: directory) }

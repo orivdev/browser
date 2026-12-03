@@ -130,6 +130,9 @@ class Handler(BaseHTTPRequestHandler):
             icon = '/favicon-redirect?run=' + quote(run, safe='')
             if query.get('slow') == ['1']:
                 icon += '&amp;slow=1'
+            if query.get('cross') == ['1']:
+                # Same server under another site name: Oriv must not fetch it.
+                icon = f'http://localhost:{self.server.server_address[1]}/favicon-image.svg?run=' + quote(run, safe='')
             body = f'<html><head><title>Favicon fixture</title><link rel="icon" href="{icon}"></head><body><h1>Site icon</h1><input value="Keyboard fixture"></body></html>'.encode()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')

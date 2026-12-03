@@ -72,8 +72,13 @@ public final class WebsiteDataManager {
         isWorking = true; defer { isWorking = false }
         records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()).sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
+    /// Removal the user asked for waits for a running refresh instead of being skipped,
+    /// since the caller then reports it as done.
+    private func waitUntilIdle() async {
+        while isWorking { try? await Task.sleep(for: .milliseconds(50)) }
+    }
     public func remove(_ records: [WKWebsiteDataRecord]) async {
-        guard !isWorking else { return }
+        await waitUntilIdle()
         isWorking = true
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: records)
         isWorking = false
@@ -92,7 +97,7 @@ public final class WebsiteDataManager {
         records = await store.dataRecords(ofTypes: types).sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
     public func clear(since: Date, cacheOnly: Bool) async {
-        guard !isWorking else { return }
+        await waitUntilIdle()
         isWorking = true
         let types = cacheOnly ? Set([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeOfflineWebApplicationCache]) : WKWebsiteDataStore.allWebsiteDataTypes()
         await store.removeData(ofTypes: types, modifiedSince: since)

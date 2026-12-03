@@ -1120,7 +1120,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         historyCandidate?.cancel()
         historyCandidateURL = current
         historyCandidate = Task { @MainActor [weak self, weak view] in
-            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+                // A typed or clicked load changes the URL before didStartProvisionalNavigation,
+                // which can arrive late. Wait for loading to settle: a real navigation then
+                // resets historyDocumentURL and is recorded (or excluded) by its own callbacks.
+                var waited = 0
+                while let view, view.isLoading, waited < 300 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
+            } catch { return }
             guard let self else { return }
             self.historyCandidate = nil
             self.historyCandidateURL = nil

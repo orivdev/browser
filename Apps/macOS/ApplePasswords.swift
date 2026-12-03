@@ -84,14 +84,19 @@ import WebKit
 
 /// Native handoff only. Oriv never reads the vault, clipboard credentials or password fields.
 @MainActor enum ApplePasswords {
+    /// AppKit's own title for a menu item, in the language it builds menus in for this app.
+    private static func appKitTitle(_ key: String) -> String {
+        Bundle(for: NSApplication.self).localizedString(forKey: key, value: key, table: "InputManager")
+    }
     static func passwordsItem(in contextMenu: NSMenu) -> NSMenuItem? {
+        let autoFillTitles: Set = ["AutoFill", appKitTitle("AutoFill")]
+        let passwordsTitles: Set = ["Passwords…", "Passwords...", appKitTitle("Passwords…")]
         let autoFill = contextMenu.items.first {
             !$0.isHidden && $0.isEnabled && $0.submenu != nil &&
-                ($0.identifier?.rawValue == "_NSMenuItemAutoFillIdentifier" || $0.title == "AutoFill")
+                ($0.identifier?.rawValue == "_NSMenuItemAutoFillIdentifier" || autoFillTitles.contains($0.title))
         }
         return autoFill?.submenu?.items.first {
-            !$0.isHidden && $0.isEnabled && $0.action != nil && $0.submenu == nil &&
-                ($0.title == "Passwords…" || $0.title == "Passwords...")
+            !$0.isHidden && $0.isEnabled && $0.action != nil && $0.submenu == nil && passwordsTitles.contains($0.title)
         }
     }
 

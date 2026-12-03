@@ -33,7 +33,9 @@ public enum AddressResolver {
         let isLocal = host == "localhost" || host == "127.0.0.1" || authority.hasPrefix("[::1]")
         let looksLikeHost = isLocal || host.contains(".") || authority.hasPrefix("[")
         if looksLikeHost && !value.contains(where: \.isWhitespace) && !value.contains("@") {
-            return try validatedWebURL("\(isLocal ? "http" : "https")://\(value)")
+            // Routers, printers and NAS admin pages on the local network often serve only HTTP.
+            let local = isLocal || URL(string: "http://\(value)").map { $0.host != nil && HTTPSUpgradePolicy.isExempt($0) } == true
+            return try validatedWebURL("\(local ? "http" : "https")://\(value)")
         }
         return searchEngine.searchURL(value)
     }

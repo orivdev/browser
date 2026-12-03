@@ -157,13 +157,22 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             do {
                 // Keep Gatekeeper metadata even when WebKit used a temporary destination.
                 try Self.markDownloadedFile(temporary, source: item.isPrivate ? nil : item.sourceURL)
+            } catch {
+                // Never hand over a file Gatekeeper wouldn't check.
+                item.status = "Could not save file: \(error.localizedDescription)"; item.isFailed = true
+                item.isFinished = true; finish(download); return
+            }
+            do {
                 try Self.place(temporary, at: destination)
                 item.status = "Completed"
-            } catch where item.isRestored {
-                // The sandbox forgets a chosen location when Oriv quits. Keep the file and ask.
-                item.needsSaveLocation = true; item.status = "Downloaded. Choose where to save it."
+            } catch {
+                // The sandbox forgets a chosen location when Oriv quits, and a folder can
+                // disappear or become read-only. Keep the finished file and ask where to save it.
+                item.needsSaveLocation = true
+                item.status = item.isRestored ? "Downloaded. Choose where to save it."
+                    : "Couldn’t save to that folder. Choose where to save it."
                 item.isFinished = true; finish(download, preservingPartial: true); return
-            } catch { item.status = "Could not save file: \(error.localizedDescription)"; item.isFailed = true }
+            }
         } else { item.status = "No download destination was selected."; item.isFailed = true }
         item.isFinished = true; finish(download)
     }
@@ -250,6 +259,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             do {
+                try Self.markDownloadedFile(temporary, source: item.isPrivate ? nil : item.sourceURL)
                 try Self.place(temporary, at: url)
                 item.destination = url; item.temporaryURL = nil; item.needsSaveLocation = false; item.status = "Completed"
             } catch { item.status = "Could not save file: \(error.localizedDescription)" }
@@ -413,10 +423,19 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         if records.isEmpty { try? FileManager.default.removeItem(at: url); return }
         try? PropertyListEncoder().encode(records).write(to: url, options: .atomic)
     }
-    private static func place(_ file: URL, at destination: URL) throws {
-        if FileManager.default.fileExists(atPath: destination.path) {
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: file)
-        } else { try FileManager.default.moveItem(at: file, to: destination) }
+    static func place(_ file: URL, at destination: URL) throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: destination.path) else { try files.moveItem(at: file, to: destination); return }
+        do {
+            _ = try files.replaceItemAt(destination, withItemAt: file)
+        } catch where ((error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError).map({ $0.domain == NSPOSIXErrorDomain && $0.code == Int(EXDEV) }) == true {
+            // Replacing works only within a volume: copy next to the old file first.
+            let staged = destination.deletingLastPathComponent()
+                .appendingPathComponent(".oriv-\(UUID().uuidString)-\(destination.lastPathComponent)")
+            try files.moveItem(at: file, to: staged)
+            do { _ = try files.replaceItemAt(destination, withItemAt: staged) }
+            catch { try? files.moveItem(at: staged, to: file); throw error }
+        }
     }
     /// The tab that began the download when it is still open, otherwise a detached view in
     /// the same data store, kept alive by the item until the download ends.

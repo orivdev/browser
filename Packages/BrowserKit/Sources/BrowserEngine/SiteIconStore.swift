@@ -411,7 +411,7 @@ struct SiteIconMissCache {
         configuration.httpAdditionalHeaders = ["User-Agent": userAgent]
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 5; configuration.timeoutIntervalForResource = 8
-        let transport = IconTransport(securePage: page.url.scheme == "https")
+        let transport = IconTransport(page: page.url)
         let session = URLSession(configuration: configuration, delegate: transport, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         for url in candidates.prefix(9) {
@@ -487,14 +487,17 @@ struct SiteIconMissCache {
 }
 
 /// Anonymous transport for both discovered URLs and redirected favicon requests.
+/// Icons come only from the page's own site: these requests bypass WebKit's content blockers,
+/// so a third-party icon URL could otherwise reach a tracker or a device on the local network.
 private final class IconTransport: NSObject, URLSessionTaskDelegate {
     let securePage: Bool
+    let site: BrowserSite?
 
-    init(securePage: Bool) { self.securePage = securePage }
+    init(page: URL) { securePage = page.scheme == "https"; site = BrowserSite(url: page) }
 
     func allows(_ url: URL) -> Bool {
         AddressResolver.isWebURL(url) && (!securePage || url.scheme == "https") &&
-            url.user() == nil && url.password() == nil
+            url.user() == nil && url.password() == nil && site != nil && BrowserSite(url: url) == site
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
