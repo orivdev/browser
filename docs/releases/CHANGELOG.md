@@ -2,6 +2,18 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.8 — public beta (2026-12-03)
+
+- **Handoff works between your devices.** Pages you open on your Mac or iPhone now appear on your other devices in released builds, and a page handed off while Oriv is still confirming your iCloud account opens as soon as it's confirmed.
+- **Downloads saved to another disk.** Oriv can now save a download to a folder on a different disk, such as an external drive. If it still can't save there, it keeps the file and asks where to save it, and the file keeps its downloaded-from-the-internet warning.
+- **Site icons come only from the site you're on.** Oriv no longer loads a page's icon from another site, so icons can't be used to reach trackers your blocking settings would stop. See [privacy](../privacy.md).
+- **Fixes:**
+  - Addresses on your local network, such as 192.168.1.1 or nas.local, open over http, as routers and other local devices expect, instead of failing over https.
+  - Pages that take a while to load are now recorded in History.
+  - Clearing website data while Oriv is still clearing earlier data now waits and clears it, instead of doing nothing.
+  - If Strict blocking can't prepare its list of disguised trackers, it tries again later instead of staying without it until you restart Oriv.
+  - On iPhone, files left from private downloads are removed when Oriv next opens.
+
 ## 0.30.7 — public beta (2026-12-03)
 
 - **Failed downloads can be resumed or retried.** A download that stops partway shows Resume in Downloads, even after you close the tab it came from. If the server can't continue it, Retry starts it again and saves it to the same place.
