@@ -299,5 +299,24 @@ class HarnessChangesTest(unittest.TestCase):
             self.assertIn(f"ORIV_BENCH_PRIVACY_RULES={target}", calls[0])
             self.assertEqual(browsers.make("Oriv+discard3m").env, {"ORIV_BENCH_IDLE_DISCARD": "180"})
 
+    def test_stale_uses_the_executable_and_rule_lists(self):
+        import os
+        from . import __main__ as cli
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            app = tmp / "App.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/Info.plist").write_text("")
+            (app / "Contents/MacOS/App").write_text("")
+            src = tmp / "src"
+            src.mkdir()
+            (src / "a.swift").write_text("")
+            os.utime(app / "Contents/Info.plist", (100, 100))
+            os.utime(src / "a.swift", (200, 200))
+            os.utime(app / "Contents/MacOS/App", (300, 300))
+            self.assertFalse(cli.stale(app, src))  # relinked after the source changed
+            (src / "network-0.orivrules").write_text("")
+            self.assertTrue(cli.stale(app, src))  # a newer rule list needs a rebuild
+
 if __name__ == "__main__":
     unittest.main()

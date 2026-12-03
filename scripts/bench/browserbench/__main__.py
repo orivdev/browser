@@ -59,10 +59,12 @@ def stale(app, *sources):
     info = app / "Contents/Info.plist"
     if not info.exists():
         return True
-    built = info.stat().st_mtime
+    # An incremental build relinks the executable but may leave Info.plist untouched.
+    built = max([info.stat().st_mtime] + [p.stat().st_mtime for p in (app / "Contents/MacOS").glob("*")])
     for src in sources:
         for path in (config.ROOT / src).rglob("*"):
-            if path.is_file() and path.suffix in (".swift", ".js", ".json", ".yml", ".plist", ".entitlements") \
+            if path.is_file() and path.suffix in (".swift", ".js", ".json", ".yml", ".plist", ".entitlements",
+                                                  ".orivrules") \
                     and path.stat().st_mtime > built:
                 return True
     return False
