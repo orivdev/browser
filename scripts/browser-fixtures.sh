@@ -4,7 +4,8 @@ fixture_pids=()
 
 stop_browser_fixtures() {
   local pid
-  for pid in "${fixture_pids[@]}"; do
+  # bash 3.2 treats an empty array as unset under set -u, as when a check stops before the fixtures start.
+  for pid in ${fixture_pids[@]+"${fixture_pids[@]}"}; do
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
