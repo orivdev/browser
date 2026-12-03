@@ -3,7 +3,12 @@ import Foundation
 /// A conservative allowlist. Private interaction state is never exported to disk.
 /// Keep private pages resident until ephemeral restoration has separate acceptance.
 struct TabDiscardPolicy {
-    static let idleInterval: TimeInterval = 10 * 60
+    static let idleInterval: TimeInterval = {
+        #if os(macOS) && ORIV_BENCH
+        if let seconds = BenchmarkOptions.idleDiscardInterval { return seconds }
+        #endif
+        return 10 * 60
+    }()
     static let recentUseInterval: TimeInterval = 60
     var isSelected = false
     var isPinned = false

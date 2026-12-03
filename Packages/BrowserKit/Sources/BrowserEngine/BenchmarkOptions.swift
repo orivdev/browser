@@ -15,6 +15,17 @@ public enum BenchmarkOptions {
         return limit
     }()
     static let keepNetworkExceptions = ProcessInfo.processInfo.environment["ORIV_BENCH_NETWORK_EXCEPTIONS"] != "off"
+    /// A directory laid out like the bundled `Privacy` resources (manifest plus lists), used in their
+    /// place so one session can compare two list builds.
+    /// `ORIV_BENCH_IDLE_DISCARD=<seconds>` replaces the 10-minute idle age for discarding background tabs.
+    static let idleDiscardInterval = ProcessInfo.processInfo.environment["ORIV_BENCH_IDLE_DISCARD"]
+        .flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
+    static let privacyRulesDirectory = ProcessInfo.processInfo.environment["ORIV_BENCH_PRIVACY_RULES"]
+        .map { URL(fileURLWithPath: $0, isDirectory: true) }
+
+    static func trace(_ line: String) {
+        FileHandle.standardOutput.write(Data((line + "\n").utf8))
+    }
 
     @MainActor private static var didReportNetworkRules = false
 

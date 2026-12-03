@@ -1,5 +1,5 @@
 {
-  "converterVersion": 3,
+  "converterVersion": 4,
   "copyright": "The EasyList authors (https://easylist.to/)",
   "counts": {
     "cname": {
@@ -69,11 +69,11 @@
     ],
     "cookies-network": [
       {
-        "bundledBytes": 61295,
-        "bytes": 646271,
+        "bundledBytes": 58227,
+        "bytes": 538745,
         "file": "cookies-network-0.orivrules",
-        "rules": 2470,
-        "sha256": "570e0af7c010014cbc4ea233e2b41245247cc85bc7fec6a2d6d75a7e5892007b"
+        "rules": 2108,
+        "sha256": "61a59299294db3dea8ce37f1531bcc58d9c220ede27da2932e2c4d9cb0936889"
       }
     ],
     "cosmetics-light": [
@@ -96,18 +96,11 @@
     ],
     "network": [
       {
-        "bundledBytes": 1365289,
-        "bytes": 34134157,
+        "bundledBytes": 1347409,
+        "bytes": 26260310,
         "file": "network-0.orivrules",
-        "rules": 140000,
-        "sha256": "eba123920af50bdd297a9c8e6ece7dfbb85f7d0f4043f3950a06868cbf3196ab"
-      },
-      {
-        "bundledBytes": 559857,
-        "bytes": 14544908,
-        "file": "network-1.orivrules",
-        "rules": 58462,
-        "sha256": "0ae0e5123186d0ffa84266e3af2b982d572c7b850491709934127cd5520105e9"
+        "rules": 104766,
+        "sha256": "dc5fec343b95fd7d685e8cd80f40ccf588c84c062da07fe0a4cc43a51dfbf679"
       }
     ],
     "network-cname": [

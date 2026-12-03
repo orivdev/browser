@@ -150,6 +150,32 @@ import AppKit
         }
     }
 
+    func testMediaRefusalWaitsAnIdleIntervalBeforeWakingThePageAgain() async throws {
+        let session = session(); defer { session.shutdown() }
+        let tab = session.addTab(select: false, load: false), view = fixture(tab)
+        view.playbackState = .paused
+        var now: TimeInterval = 1000
+        tab.recoveryClock = { now }; tab.lastSelectedTime = 0
+        func attempt(_ minimumIdle: TimeInterval) async throws -> Bool? {
+            var result: Bool?
+            tab.discardBackgroundWebView(minimumIdle: minimumIdle) { result = $0 }
+            for _ in 0..<50 where result == nil { try await Task.sleep(for: .milliseconds(10)) }
+            return result
+        }
+        let idle = TabDiscardPolicy.idleInterval
+        let r1 = try await attempt(idle); XCTAssertEqual(r1, false)
+        XCTAssertEqual(view.mediaRequests, 1)
+        now += 60
+        let r2 = try await attempt(idle); XCTAssertEqual(r2, false)
+        XCTAssertEqual(view.mediaRequests, 1, "a refused page is not woken again on the next poll")
+        let r3 = try await attempt(TabDiscardPolicy.recentUseInterval); XCTAssertEqual(r3, false)
+        XCTAssertEqual(view.mediaRequests, 2, "memory pressure still asks")
+        now += idle
+        view.playbackState = .none
+        let r4 = try await attempt(idle); XCTAssertEqual(r4, true)
+        XCTAssertFalse(tab.isInstantiated)
+    }
+
     func testRecentUseDownloadEditAndNavigationAreRecheckedAfterIPC() async throws {
         let session = session(); defer { session.shutdown() }
         for change in ["recent", "download", "edit", "navigation", "display"] {
@@ -213,6 +239,7 @@ import AppKit
     let fixtureURL = URL(string: "https://fixture.invalid/reclamation")!
     var reloadCount = 0
     var deferMediaReply = false
+    var mediaRequests = 0
     var playbackState: WKMediaPlaybackState = .none
     var mediaReply: (@MainActor @Sendable (WKMediaPlaybackState) -> Void)?
     override var url: URL? { fixtureURL }
@@ -220,6 +247,7 @@ import AppKit
     override func reload() -> WKNavigation? { reloadCount += 1; return nil }
     override func load(_ request: URLRequest) -> WKNavigation? { nil }
     override func requestMediaPlaybackState(completionHandler: @escaping @MainActor @Sendable (WKMediaPlaybackState) -> Void) {
+        mediaRequests += 1
         if deferMediaReply { mediaReply = completionHandler } else { completionHandler(playbackState) }
     }
 }
