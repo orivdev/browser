@@ -174,6 +174,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         configuration.userContentController = contentController
         BrowserWebConfiguration.apply(to: configuration)
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(developerToolsChanged),
+                                               name: DeveloperTools.didChange, object: developerTools)
         #if os(macOS)
         passwordFields.install(in: contentController)
         #endif
@@ -281,6 +283,15 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// The live web view, without creating one for a discarded tab.
     var webViewIfLoaded: WKWebView? { isClosed ? nil : backingWebView }
 
+    /// The device's developer settings: the session's, or the shared ones for a tab without settings.
+    var developerTools: DeveloperTools { settings?.developerTools ?? .shared }
+
+    /// Applies a change to Allow Web Inspector to this tab's open page, so turning it off
+    /// stops new inspection of pages already open, not only of tabs opened next.
+    @objc private func developerToolsChanged() {
+        backingWebView?.isInspectable = developerTools.allowsInspection(isPrivate: isPrivate)
+    }
+
     public var webView: WKWebView {
         if let backingWebView { return backingWebView }
         guard let configuration else {
@@ -305,9 +316,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         view.scrollView.refreshControl = refresh
         view.scrollView.alwaysBounceVertical = true
         #endif
-        #if DEBUG
-        view.isInspectable = true
-        #endif
+        view.isInspectable = developerTools.allowsInspection(isPrivate: isPrivate)
         #if os(macOS)
         passwordFields.reset()
         #endif

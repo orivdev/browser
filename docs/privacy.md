@@ -66,6 +66,16 @@ macOS names every website process "Oriv Web Content", so a performance monitor c
 - macOS lets apps from the same developer read the file without asking. Other apps need your permission (or Full Disk Access), as for any app's container. Nothing is sent over the network.
 - Each tab's process comes from WebKit's `_webProcessIdentifier`. If a WebKit update removes it, Oriv lists nothing and browsing is unaffected.
 
+## Developer tools
+
+**Allow Web Inspector** (Mac: Settings → General → Developer; iPhone: Settings → Developer) lets Safari's Develop menu inspect pages open in Oriv: on the same Mac, or on a Mac the iPhone is connected to. It's off in release builds.
+
+- An attached inspector can see everything in a page: its content and scripts, network requests and responses, cookies (including HttpOnly ones) and stored website data. It can also run scripts in the page.
+- Private tabs are never inspectable, whatever the setting.
+- The setting applies to every profile on the device, is stored only on that device and is never synced. Turning it off applies to open pages at once.
+- On iPhone, Safari can attach only with Web Inspector turned on in iOS Settings → Apps → Safari → Advanced and the iPhone unlocked and connected to a Mac it trusts. On Mac, Safari attaches as the signed-in user.
+- Oriv adds no scripts to pages for this and sends nothing anywhere; the inspector is Safari's own.
+
 ## Forget This Site
 
 Use Browser Actions or a Library history row on Mac, or the page menu on iPhone. The confirmation names the registrable domain using the bundled Mozilla Public Suffix List. Oriv removes WebKit website data and cookies, history, history-derived suggestions and frequent tiles, and site icon and tab snapshot caches in the current profile. Open tabs keep their identity and restart with a fresh browsing context. Bookmarks are preserved. The command is unavailable in private page menus.
