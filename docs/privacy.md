@@ -76,6 +76,15 @@ macOS names every website process "Oriv Web Content", so a performance monitor c
 - On iPhone, Safari can attach only with Web Inspector turned on in iOS Settings → Apps → Safari → Advanced and the iPhone unlocked and connected to a Mac it trusts. On Mac, Safari attaches as the signed-in user.
 - Oriv adds no scripts to pages for this and sends nothing anywhere; the inspector is Safari's own.
 
+While the setting is on, the Mac shows a **Develop** menu. Its tools act on the selected tab only, last until the tab closes, and are never saved or synced:
+
+- **Show Page Source** reads the page's current markup in Oriv's own isolated script world, so the page can't detect it. The source stays in memory while the viewer is open. On iPhone it's **View Page Source** in the page menu.
+- **Empty Caches** removes the profile's cached website files and keeps cookies and other website data.
+- **Disable JavaScript** stops the page's own scripts. Oriv's protections keep running in their isolated worlds.
+- **User Agent** makes the tab identify itself as another browser, to sites and to the page's scripts. That also changes how Oriv appears to trackers, so it's per tab and resets when the tab closes.
+
+**Request Desktop Website** on iPhone is always in the page menu. It asks sites for their desktop layout for that tab until you turn it off or close the tab.
+
 ## Forget This Site
 
 Use Browser Actions or a Library history row on Mac, or the page menu on iPhone. The confirmation names the registrable domain using the bundled Mozilla Public Suffix List. Oriv removes WebKit website data and cookies, history, history-derived suggestions and frequent tiles, and site icon and tab snapshot caches in the current profile. Open tabs keep their identity and restart with a fresh browsing context. Bookmarks are preserved. The command is unavailable in private page menus.

@@ -172,6 +172,8 @@ final class BrowserController {
     var isExportingPage = false
     var readerCapture: PageCapture?
     var isPreparingReader = false
+    var pageSource: PageSource?
+    var isPreparingSource = false
     @ObservationIgnored private var bookmarkMigration: Task<Void, Never>?
     @ObservationIgnored private var privacyMenus: [UUID: MacPrivacyLinkMenu] = [:]
     @ObservationIgnored private var adapters: [UUID: MacWebUIDelegate] = [:]

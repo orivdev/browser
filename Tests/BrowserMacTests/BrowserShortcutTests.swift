@@ -183,6 +183,27 @@ import XCTest
         let reader = try XCTUnwrap(all.first { $0.title == "Read Page Text" })
         XCTAssertTrue(reader.keyEquivalent.isEmpty)
     }
+    func testDevelopMenuFollowsAllowWebInspectorAndItsShortcutsAreUnique() async throws {
+        func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+        func hasDevelop() -> Bool { NSApp.mainMenu?.items.contains { $0.title == "Develop" } == true }
+        let tools = DeveloperTools.shared
+        let original = tools.allowsWebInspector
+        defer { tools.allowsWebInspector = original }
+        tools.allowsWebInspector = true
+        try await waitForFixtureCondition("Develop menu shown", timeout: 5) { hasDevelop() }
+        let all = items(try XCTUnwrap(NSApp.mainMenu))
+        for (title, key) in [("Show Page Source", "u"), ("Empty Caches", "e")] {
+            let matches = all.filter {
+                $0.keyEquivalent.lowercased() == key
+                    && $0.keyEquivalentModifierMask.intersection([.command, .shift, .option, .control]) == [.command, .option]
+            }
+            XCTAssertEqual(matches.map(\.title), [title])
+        }
+        XCTAssertTrue(all.contains { $0.title == "Disable JavaScript" })
+        XCTAssertTrue(all.contains { $0.title == "User Agent" })
+        tools.allowsWebInspector = false
+        try await waitForFixtureCondition("Develop menu hidden", timeout: 5) { !hasDevelop() }
+    }
     func testTabSearchMenuHasOneNonconflictingShiftCommandA() throws {
         func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
         let matches = items(try XCTUnwrap(NSApp.mainMenu)).filter {

@@ -1,3 +1,4 @@
+import BrowserEngine
 import SwiftUI
 
 struct BrowserCommands: Commands {
@@ -105,6 +106,9 @@ struct BrowserCommands: Commands {
             Button("Zoom Out") { controller.session.selectedTab?.zoomOut() }.keyboardShortcut("-")
             Button("Actual Size") { controller.session.selectedTab?.resetZoom() }.keyboardShortcut("0")
         }
+        if controller.session.settings.developerTools.allowsWebInspector {
+            CommandMenu("Develop") { DevelopMenu(controller: controller) }
+        }
         CommandMenu("Library") {
             Button("Toggle Bookmark") { controller.saveCurrentPage() }.keyboardShortcut("d")
                 .disabled(controller.session.selectedTab?.url == nil || controller.session.selectedTab?.isPrivate == true)
@@ -122,6 +126,36 @@ struct BrowserCommands: Commands {
             Button("Manage Website Data…") { controller.showWebsiteData = true }
             Button("Clear Browsing Data…") { controller.showClearBrowsingData = true }.keyboardShortcut(.delete, modifiers: [.command, .shift])
         }
+    }
+}
+
+/// Shown only while Allow Web Inspector is on, as Safari shows its Develop menu.
+/// Every change here applies to the selected tab alone and lasts until it closes.
+private struct DevelopMenu: View {
+    let controller: BrowserController
+    private var tab: BrowserTab? { controller.session.selectedTab }
+
+    var body: some View {
+        Button("Show Page Source") { controller.showPageSource() }
+            .keyboardShortcut("u", modifiers: [.command, .option])
+            .disabled(tab?.url == nil || tab?.isLoading == true || controller.isPreparingSource)
+        Divider()
+        Button("Empty Caches") { controller.emptyCaches() }
+            .keyboardShortcut("e", modifiers: [.command, .option])
+        Divider()
+        Toggle("Disable JavaScript", isOn: Binding(
+            get: { tab?.allowsJavaScript == false },
+            set: { tab?.setAllowsJavaScript(!$0) }
+        )).disabled(tab == nil)
+        Picker("User Agent", selection: Binding(
+            get: { tab?.userAgent ?? .standard },
+            set: { tab?.setUserAgent($0) }
+        )) {
+            ForEach(DeveloperUserAgent.allCases) { agent in
+                Text(agent.title).tag(agent)
+                if agent == .standard { Divider() }
+            }
+        }.disabled(tab == nil)
     }
 }
 

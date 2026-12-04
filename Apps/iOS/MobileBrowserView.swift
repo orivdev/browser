@@ -270,6 +270,7 @@ struct MobileBrowserView: View {
                     case .settings: NavigationStack { MobileSettingsView(controller: controller, profiles: profiles) }
                     case .site: if let tab { NavigationStack { MobileSiteSettings(session: controller.session, tab: tab) } }
                     case .share: if let tab, let url = tab.url { MobilePageShare(webView: tab.webView, url: URLCleaner.clean(url)) }
+                    case .source: if let source = controller.pageSource { NavigationStack { MobilePageSource(source: source) } }
                     }
                 }.browserAppearance(controller.appearance)
                     .environment(\.siteIcons, controller.session.siteIcons)
@@ -920,6 +921,14 @@ struct MobileBrowserView: View {
                         Button("Actual Size") { tab.resetZoom() }
                     }
                     Button("Images on This Page", systemImage: "photo") { controller.showPageImages() }
+                    Button(tab.prefersDesktopSite ? "Request Mobile Website" : "Request Desktop Website",
+                           systemImage: tab.prefersDesktopSite ? "iphone" : "desktopcomputer") {
+                        tab.setPrefersDesktopSite(!tab.prefersDesktopSite)
+                    }
+                    if controller.session.settings.developerTools.allowsWebInspector {
+                        Button("View Page Source", systemImage: "chevron.left.forwardslash.chevron.right") { controller.showPageSource() }
+                            .disabled(tab.isLoading)
+                    }
                 }
                 Section {
                     Button(OrivStrings.sitePrivacy, systemImage: "shield.lefthalf.filled") { controller.sheet = .site }

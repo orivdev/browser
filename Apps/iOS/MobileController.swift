@@ -11,6 +11,7 @@ import WebKit
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
     var sheet: MobileSheet?
+    var pageSource: PageSource?
     var addressFocusRequest = 0
     var message: String?
     let tabPresentation = MobileTabPresentation()
@@ -217,7 +218,7 @@ import WebKit
 }
 
 enum MobileSheet: String, Identifiable {
-    case library, bookmarks, history, tabs, settings, site, share
+    case library, bookmarks, history, tabs, settings, site, share, source
     var id: String { rawValue }
 }
 
