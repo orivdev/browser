@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.10 — public beta (2026-12-04)
+
+- **Links open next to their page.** A tab you open from a page, with Open in New Tab, Open in Background, ⌘-click, a link that opens a new window, or Duplicate, now goes right after that page instead of at the end. Links opened one after another stay in the order you opened them. New Tab still adds a tab at the end.
+- **Fewer close confirmations on Mac.** Oriv now asks before closing a tab only while the page holds text you typed and haven't sent, such as a comment, an email or a filled-in form. Search boxes, filters, passwords, checkboxes and menus no longer trigger it, and once the text is sent, deleted or cleared by the site, the tab closes without asking. Quitting Oriv follows the same rule.
+
 ## 0.30.9 — public beta (2026-12-04)
 
 - **Inspect Oriv's pages with Safari's Web Inspector.** Turn on **Allow Web Inspector** in Settings → General → Developer on Mac, or Settings → Developer on iPhone, and Safari's Develop menu can inspect pages open in Oriv: on the same Mac, or on a Mac your iPhone is connected to. It's off by default, applies to every profile on the device and is never synced. Private tabs are never inspectable. See [privacy](../privacy.md#developer-tools).
