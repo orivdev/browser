@@ -17,6 +17,12 @@ enum OrivStrings {
     static let setupSyncInSettings = "Set Up Sync in Settings"
     static let otherDevices = "Other devices"
     static let black = "Black"
+    static let allowWebInspector = "Allow Web Inspector"
+    #if os(macOS)
+    static let allowWebInspectorDetailMac = "Lets Safari’s Develop menu inspect pages open in Oriv on this Mac. An inspector can see everything in a page, including its cookies. Private tabs are never inspectable."
+    #else
+    static let allowWebInspectorDetailIOS = "Lets Safari on a Mac inspect pages open in Oriv. Also turn on Web Inspector in iOS Settings > Apps > Safari > Advanced, connect this iPhone to the Mac, then choose it in Safari’s Develop menu. An inspector can see everything in a page, including its cookies. Private tabs are never inspectable."
+    #endif
     static let appearanceSummary = "System follows your device appearance. Black uses a black canvas. Websites keep their own colors."
     static let profileColor = "Profile color"
     static let openLinksPrivately = "Open links from other apps privately"

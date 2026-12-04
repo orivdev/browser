@@ -35,7 +35,8 @@ The probe uses an off-screen window and prohibits app activation. The selected p
 4. Open `http://127.0.0.1:8768/quality`. Exercise navigation, find, zoom, reader text, PDF/webarchive export, HTTP authentication, uploads, downloads, pause/resume and edited-field protection.
 5. Inspect per-origin permissions, private exceptions, data removal and protection modes. Use disposable website data when testing deletion. Actual OS permission grants/default-browser changes are separate user-controlled checks.
 6. Exercise visible video/audio/fullscreen, conferencing, keyboard-only navigation, VoiceOver, large text and narrow layouts on supported devices.
-7. With a synthetic pre-upgrade database, verify active saved links appear as bookmarks, archived/trashed links stay excluded, other records remain intact and deleted bookmarks do not return on later launches. Keep a backup before any real upgrade.
+7. Developer tools (attaching an inspector can't be automated). In a release build, with **Allow Web Inspector** off, Safari → Develop lists no Oriv pages. Turn it on (Mac: Settings → General → Developer; iPhone: Settings → Developer, plus Web Inspector in iOS Settings → Apps → Safari → Advanced and a cable or network connection to the Mac). Each regular tab is listed and inspectable without reloading, and private tabs are never listed. Turn it off and confirm open pages leave the list.
+8. With a synthetic pre-upgrade database, verify active saved links appear as bookmarks, archived/trashed links stay excluded, other records remain intact and deleted bookmarks do not return on later launches. Keep a backup before any real upgrade.
 
 No live account, shopping purchase, submitted form, cloud operation or external message is part of the automated checks. Current local builds are not a distribution or standards-conformance certification.
 

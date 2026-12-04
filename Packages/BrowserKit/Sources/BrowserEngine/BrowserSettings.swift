@@ -20,6 +20,7 @@ public final class PrivateTabIsolation {
 public final class BrowserSettings {
     public let privacy: BrowserPrivacy
     public let privateTabIsolation: PrivateTabIsolation
+    public let developerTools: DeveloperTools
     public var searchEngine: SearchEngine { didSet { defaults?.set(searchEngine.rawValue, forKey: "browser.searchEngine") } }
     public var restoreTabs: Bool { didSet { defaults?.set(restoreTabs, forKey: "browser.restoreTabs") } }
     public var defaultZoom: Double { didSet { defaults?.set(defaultZoom, forKey: "browser.defaultZoom") } }
@@ -28,9 +29,11 @@ public final class BrowserSettings {
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored public var onRulesChanged: (() -> Void)?
 
-    public init(defaults: UserDefaults? = .standard, privateTabIsolation: PrivateTabIsolation? = nil) {
+    public init(defaults: UserDefaults? = .standard, privateTabIsolation: PrivateTabIsolation? = nil,
+                developerTools: DeveloperTools? = nil) {
         self.defaults = defaults
         self.privateTabIsolation = privateTabIsolation ?? PrivateTabIsolation(defaults: defaults)
+        self.developerTools = developerTools ?? .shared
         privacy = BrowserPrivacy(defaults: defaults)
         searchEngine = defaults?.string(forKey: "browser.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .duckDuckGo
         restoreTabs = defaults?.object(forKey: "browser.restoreTabs") as? Bool ?? true

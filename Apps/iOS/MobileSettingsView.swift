@@ -66,6 +66,12 @@ struct MobileSettingsView: View {
                 Text("Passwords come from iOS AutoFill. Tap the key above the keyboard, then choose the account. iOS fills the field. Oriv never reads, stores or sends your saved passwords. Camera, microphone and location always ask for your permission.")
             }.listRowBackground(theme.surfaceRaised)
             Section {
+                Toggle(OrivStrings.allowWebInspector, isOn: Binding(
+                    get: { settings.developerTools.allowsWebInspector },
+                    set: { settings.developerTools.allowsWebInspector = $0 }
+                )).tint(theme.accent)
+            } header: { Text("Developer") } footer: { Text(OrivStrings.allowWebInspectorDetailIOS) }.listRowBackground(theme.surfaceRaised)
+            Section {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 LabeledContent("Protection list version", value: AdBlocker.rulesVersion)
             } header: { Text("About") } footer: { Text("WebKit is supplied by iOS. Install system updates for engine and media fixes.") }.listRowBackground(theme.surfaceRaised)

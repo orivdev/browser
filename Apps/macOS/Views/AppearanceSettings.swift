@@ -185,6 +185,14 @@ struct AppearanceSettings: View {
                     }
                 }
             }
+            SettingsGroup("Developer", scope: "All profiles on this Mac") {
+                SettingRow(detail: OrivStrings.allowWebInspectorDetailMac) {
+                    Toggle(OrivStrings.allowWebInspector, isOn: Binding(
+                        get: { settings.developerTools.allowsWebInspector },
+                        set: { settings.developerTools.allowsWebInspector = $0 }
+                    ))
+                }
+            }
         }
     }
     private var isDefaultBrowser: Bool {
