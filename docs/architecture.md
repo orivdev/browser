@@ -18,6 +18,12 @@ Private tabs use separate ephemeral stores by default. WebKit popups share the o
 
 `BrowserSession` owns URL/title bookmarks independently of any saved-content database. Snapshots are atomic, bounded and protected by a last-valid backup. Unknown future versions pause writes rather than silently rolling back. Bookmarks remain scoped to their profile and can optionally sync. Website login data always remains local to the device and profile.
 
+## Tab order and closing
+
+New Tab adds a tab at the end. A tab opened from a page (a link opened in a new or background tab, a page that opens a window, or Duplicate) goes right after that page and after the tabs it already opened, so links opened one after another keep their order. Moving a tab away or closing it ends its place in that run. Tabs opened from a pinned tab, or into the other privacy group, go at the end of their group. Which tab opened which is kept in memory only.
+
+A page counts as edited only while it holds text you typed and haven't sent: text in a text area or rich editor, or in two or more single-line fields. Search and filter boxes, passwords, checkboxes, menus and sliders never count, and neither does text that was submitted, deleted, emptied by the site after sending, or removed with its form. Each frame reports separately, and only real typing counts, so page scripts can't mark a page edited. On Mac, ⌘W and the tab close button ask before closing an edited page; quitting Oriv asks too. iPhone closes regular tabs without asking, and Recently Closed can reopen them. Edited pages are also kept loaded in the background and aren't reloaded automatically after a crash.
+
 ## Upgrade and data preservation
 
 Session format 3 removes old Workspace/dashboard/conversation destinations during restoration, preserving regular tabs, pinning, history and bookmarks. Formats 1 and 2 remain readable. Older builds cannot safely edit format 3 sessions and should preserve them as unsupported.

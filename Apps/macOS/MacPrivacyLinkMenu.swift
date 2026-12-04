@@ -52,9 +52,9 @@ import WebKit
     }
     private var current: URL? { tab?.documentRevision == revision && session?.isProfileActive == true && session?.selectedTabID == tab?.id ? destination : nil }
     @objc private func openLink() { if let url = current { tab?.navigate(to: url) } }
-    @objc private func openTab() { if let url = current { session?.addTab(url: url, isPrivate: tab?.isPrivate ?? false) } }
-    @objc private func openBackground() { if let url = current { session?.addTab(url: url, isPrivate: tab?.isPrivate ?? false, select: false).activate() } }
-    @objc private func openPrivate() { if let url = current { session?.addTab(url: url, isPrivate: true) } }
+    @objc private func openTab() { if let url = current { session?.addTab(url: url, isPrivate: tab?.isPrivate ?? false, from: tab) } }
+    @objc private func openBackground() { if let url = current { session?.addTab(url: url, isPrivate: tab?.isPrivate ?? false, select: false, from: tab).activate() } }
+    @objc private func openPrivate() { if let url = current { session?.addTab(url: url, isPrivate: true, from: tab) } }
     @objc private func downloadLink() {
         if let url = current, let tab { tab.webView.startDownload(using: URLRequest(url: url)) { [weak tab] download in tab?.onDownload?(download) } }
     }

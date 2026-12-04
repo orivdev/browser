@@ -70,7 +70,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public private(set) var isCapturingCamera = false
     public private(set) var isCapturingMicrophone = false
     public private(set) var hasOnlySecureContent = false
+    /// True while the page holds text the person typed and hasn't sent; see `editedTextScript`.
     public private(set) var hasEditedFields = false
+    @ObservationIgnored private var editedFrames: Set<String> = []
     public private(set) var hasRequestedDisplayCapture = false
     public private(set) var httpWarningURL: URL?
     private struct HTTPUpgradeAttempt {
@@ -201,24 +203,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                     forMainFrameOnly: true, in: world))
             }
         }
-        let editedFieldScript = WKUserScript(source: """
-            (() => {
-            if (window.orivEditTracking) return;
-            window.orivEditTracking = true;
-            let reported = false;
-            function notifyEdited() { window.webkit.messageHandlers.editedField.postMessage(true); }
-            function reportEdit(event) {
-                const target = event.target;
-                if (!reported && event.isTrusted && target instanceof Element &&
-                    (target.matches('input,textarea,select') || target.isContentEditable)) {
-                    reported = true; notifyEdited();
-                }
-            }
-            document.addEventListener('input', reportEdit, true);
-            document.addEventListener('change', reportEdit, true);
-            window.addEventListener('pageshow', () => { if (reported) notifyEdited(); });
-            })();
-            """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
+        let editedFieldScript = WKUserScript(source: Self.editedTextScript, injectionTime: .atDocumentStart,
+                                             forMainFrameOnly: false, in: world)
         if installEditTracker {
             contentController.add(EditedFieldHandler(tab: self), contentWorld: world, name: "editedField")
             if !contentController.userScripts.contains(where: { $0.source == editedFieldScript.source }) {
@@ -959,6 +945,107 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         onChange?()
     }
 
+    /// Reports whether a frame holds text the person typed and would have to type again: text in a
+    /// text area or rich editor, or in two or more single-line fields. Search and filter boxes,
+    /// passwords, checkboxes, menus and sliders never count, and neither does text that was sent
+    /// (a submitted form, or a chat box the site emptied), deleted, or removed with its form.
+    /// Each frame reports under its own token so one frame can't clear another's text.
+    static let editedTextScript = """
+        (() => {
+        if (window.orivEditTracking) return;
+        window.orivEditTracking = true;
+        const frame = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        const lineTypes = new Set(['text', 'email', 'tel', 'url', 'number']);
+        const searchWords = /search|query|filter|find/i;
+        const before = new WeakMap();
+        const touched = new Set();
+        let edited = false, timer = 0, observer = null;
+        function post(value) { window.webkit.messageHandlers.editedField.postMessage({frame, edited: value}); }
+        function host(node) {
+            let element = node instanceof Element ? node : node && node.parentElement;
+            if (!element || !element.isContentEditable) return element;
+            while (element.parentElement && element.parentElement.isContentEditable) element = element.parentElement;
+            return element;
+        }
+        function kind(element) {
+            if (!(element instanceof Element) || element.closest('[role=search],search')) return null;
+            const role = (element.getAttribute('role') || '').toLowerCase();
+            if (role === 'searchbox' || role === 'combobox' || element.getAttribute('name') === 'q') return null;
+            const label = [element.getAttribute('name'), element.id, element.getAttribute('placeholder'),
+                           element.getAttribute('aria-label')].join(' ');
+            if (searchWords.test(label)) return null;
+            if (element.isContentEditable) return 'text';
+            if (element.readOnly || element.disabled) return null;
+            if (element instanceof HTMLTextAreaElement) return 'text';
+            if (element instanceof HTMLInputElement && lineTypes.has(element.type)) return 'line';
+            return null;
+        }
+        function read(element) { return (element.isContentEditable ? element.textContent : element.value) || ''; }
+        function remember(event) {
+            const element = host(event.target);
+            if (element && !before.has(element) && kind(element)) before.set(element, read(element));
+        }
+        function changed(element) {
+            const now = read(element).trim();
+            const start = before.has(element) ? before.get(element) : (element.defaultValue || '');
+            return now !== '' && now !== String(start).trim();
+        }
+        function measure() {
+            clearTimeout(timer); timer = 0;
+            let lines = 0, text = false;
+            for (const element of touched) {
+                if (!element.isConnected) { touched.delete(element); continue; }
+                const type = kind(element);
+                if (!type || !changed(element)) continue;
+                if (type === 'text') { text = true; break; }
+                lines += 1;
+            }
+            update(text || lines >= 2);
+        }
+        function update(value) {
+            if (value === edited) return;
+            edited = value;
+            post(value);
+            // Only a page with unsent text is watched, so a site that empties or removes it is noticed.
+            if (value && !observer) {
+                observer = new MutationObserver(() => schedule());
+                observer.observe(document, {childList: true, subtree: true, characterData: true});
+            } else if (!value && observer) {
+                observer.disconnect(); observer = null;
+            }
+        }
+        function schedule() { if (!timer) timer = setTimeout(measure, 250); }
+        function recheck() { if (edited) { schedule(); setTimeout(schedule, 1500); } }
+        function track(event) {
+            if (!event.isTrusted) return;
+            const element = host(event.target);
+            if (!element || !kind(element)) return;
+            touched.add(element);
+            measure();
+        }
+        function sent(event) {
+            const form = event.target;
+            for (const field of form && form.elements ? Array.from(form.elements) : []) {
+                if (touched.has(field)) before.set(field, read(field));
+            }
+            measure();
+        }
+        document.addEventListener('focusin', remember, true);
+        document.addEventListener('beforeinput', remember, true);
+        document.addEventListener('input', track, true);
+        document.addEventListener('change', track, true);
+        document.addEventListener('submit', sent, true);
+        document.addEventListener('reset', () => setTimeout(measure, 0), true);
+        document.addEventListener('focusout', recheck, true);
+        document.addEventListener('click', recheck, true);
+        document.addEventListener('keydown', event => { if (event.key === 'Enter') recheck(); }, true);
+        window.addEventListener('popstate', recheck);
+        window.addEventListener('hashchange', recheck);
+        window.addEventListener('pageshow', () => { if (edited) post(true); });
+        window.addEventListener('pagehide', () => { if (edited) post(false); });
+        })();
+        """
+
     private static let paintScript = """
         (() => {
             if (window.orivTabPaint) return;
@@ -1277,6 +1364,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         pendingNavigationHasBody = false
         pendingNavigationMethod = nil
         contentProcessTerminated = false
+        editedFrames.removeAll()
         hasEditedFields = false
         hasRequestedDisplayCapture = false
         #if os(macOS)
@@ -1296,7 +1384,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         typedURL = nil
         applySiteSettings()
     }
-    func recordFieldEdit() { if !isClosed { hasEditedFields = true } }
+    /// Records whether one frame holds unsent typed text. The tab has edited fields while any frame does.
+    func recordFieldEdit(_ edited: Bool = true, frame: String = "") {
+        guard !isClosed else { return }
+        if edited { editedFrames.insert(frame) } else { editedFrames.remove(frame) }
+        if hasEditedFields == editedFrames.isEmpty { hasEditedFields = !editedFrames.isEmpty }
+    }
     func recordDisplayCaptureRequest() {
         guard !isClosed else { return }
         hasRequestedDisplayCapture = true
@@ -1601,7 +1694,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     weak var tab: BrowserTab?
     init(tab: BrowserTab) { self.tab = tab }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if tab?.ownsMessage(from: message.webView) == true, message.body as? Bool == true { tab?.recordFieldEdit() }
+        guard tab?.ownsMessage(from: message.webView) == true else { return }
+        if let body = message.body as? [String: Any], let frame = body["frame"] as? String, let edited = body["edited"] as? Bool {
+            tab?.recordFieldEdit(edited, frame: frame)
+        } else if let edited = message.body as? Bool {
+            tab?.recordFieldEdit(edited)
+        }
     }
 }
 

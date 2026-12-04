@@ -55,6 +55,8 @@ public final class BrowserSession {
     public var canReopenTab: Bool { !recentlyClosed.isEmpty }
     public var canUndoBookmarkRemoval: Bool { removedBookmark != nil }
     private var removedBookmark: (bookmark: Bookmark, index: Int)?
+    /// Which tab each tab was opened from, for placing the next one. Memory only.
+    @ObservationIgnored private var openers: [UUID: UUID] = [:]
     public var orderedTabs: [BrowserTab] {
         let pinned = tabs.filter { $0.isPinned && !$0.isPrivate }
         let regular = tabs.filter { !$0.isPinned && !$0.isPrivate }
@@ -338,10 +340,11 @@ public final class BrowserSession {
             .prefix(Self.recentLiveTabCount).map(\.id))
     }
 
+    /// Adds a tab at the end, or next to `opener` when it opens from another tab's page.
     @discardableResult public func addTab(url: URL? = nil, isPrivate: Bool = false,
                                           configuration: WKWebViewConfiguration? = nil,
-                                          select: Bool = true, load: Bool = true) -> BrowserTab {
-        insertTab(url: url, isPrivate: isPrivate, configuration: configuration, dataStore: nil, select: select, load: load)
+                                          select: Bool = true, load: Bool = true, from opener: BrowserTab? = nil) -> BrowserTab {
+        insertTab(url: url, isPrivate: isPrivate, configuration: configuration, dataStore: nil, select: select, load: load, opener: opener)
     }
 
     /// Use WebKit's related configuration and the opener's store, including
@@ -355,18 +358,43 @@ public final class BrowserSession {
         configuration.preferences = WKPreferences()
         #endif
         return insertTab(url: url, isPrivate: opener.isPrivate, configuration: configuration,
-                         dataStore: dataStore, select: true, load: false).webView
+                         dataStore: dataStore, select: true, load: false, opener: opener).webView
     }
 
     private func insertTab(url: URL?, isPrivate: Bool, configuration: WKWebViewConfiguration?,
-                           dataStore: WKWebsiteDataStore?, select: Bool, load: Bool) -> BrowserTab {
+                           dataStore: WKWebsiteDataStore?, select: Bool, load: Bool, opener: BrowserTab? = nil) -> BrowserTab {
         let tab = makeTab(record: TabRecord(title: url?.host ?? "New tab", url: url),
                           isPrivate: isPrivate, configuration: configuration, openerStore: dataStore)
-        tabs.append(tab)
+        tabs.insert(tab, at: insertionIndex(for: tab, after: opener))
+        if let opener { openers[tab.id] = opener.id }
         if select { selectedTabID = tab.id; didSelectTab?(tab) }
         if load && select { tab.activate() }
         scheduleSave()
         return tab
+    }
+
+    /// A tab opened from a page goes right after it, and after the tabs that page already opened
+    /// (and theirs), so links opened one after another keep their order. A tab opened from a pinned
+    /// tab, or into the other privacy group, goes at the end of its group.
+    private func insertionIndex(for tab: BrowserTab, after opener: BrowserTab?) -> Int {
+        guard let opener, !opener.isPinned, !tab.isPinned, opener.isPrivate == tab.isPrivate,
+              var index = tabs.firstIndex(where: { $0 === opener }) else { return tabs.endIndex }
+        while index + 1 < tabs.count {
+            let next = tabs[index + 1]
+            let peer = next.isPrivate == tab.isPrivate && !next.isPinned
+            guard !peer || descends(next.id, from: opener.id) else { break }
+            index += 1
+        }
+        return index + 1
+    }
+    private func descends(_ id: UUID, from ancestor: UUID) -> Bool {
+        var id = id
+        for _ in 0..<openers.count {
+            guard let parent = openers[id] else { return false }
+            if parent == ancestor { return true }
+            id = parent
+        }
+        return false
     }
 
     public func selectTab(_ id: UUID) {
@@ -423,6 +451,7 @@ public final class BrowserSession {
         if !tab.isPrivate { recentlyClosed.append(tab.record); recentlyClosed = Array(recentlyClosed.suffix(20)) }
         tab.close()
         tabs.remove(at: index)
+        openers[id] = nil
         didCloseTab?(id)
         if let privateDataStore, !tabs.contains(where: { $0.isPrivate && $0.websiteDataStore === privateDataStore }) {
             self.privateDataStore = nil
@@ -445,7 +474,7 @@ public final class BrowserSession {
 
     public func duplicateTab(_ id: UUID) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
-        addTab(url: tab.url, isPrivate: tab.isPrivate)
+        addTab(url: tab.url, isPrivate: tab.isPrivate, from: tab)
     }
 
     public func togglePinned(_ id: UUID) {
@@ -900,7 +929,7 @@ public final class BrowserSession {
         tab.onExternalURL = { [weak self] url in self?.handleExternalURL?(url) }
         tab.onOpenLink = { [weak self, weak tab] url, select in
             guard let tab else { return }
-            self?.addTab(url: url, isPrivate: tab.isPrivate, select: select)
+            self?.addTab(url: url, isPrivate: tab.isPrivate, select: select, from: tab)
         }
         return tab
     }
