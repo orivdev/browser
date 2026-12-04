@@ -2,6 +2,12 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.9 — public beta (2026-12-04)
+
+- **Inspect Oriv's pages with Safari's Web Inspector.** Turn on **Allow Web Inspector** in Settings → General → Developer on Mac, or Settings → Developer on iPhone, and Safari's Develop menu can inspect pages open in Oriv: on the same Mac, or on a Mac your iPhone is connected to. It's off by default, applies to every profile on the device and is never synced. Private tabs are never inspectable. See [privacy](../privacy.md#developer-tools).
+- **A Develop menu on Mac.** While Allow Web Inspector is on, the Develop menu offers Show Page Source (⌥⌘U), Empty Caches (⌥⌘E), Disable JavaScript and User Agent. Each applies to the selected tab until you close it.
+- **On iPhone,** the page menu adds Request Desktop Website, and View Page Source while Allow Web Inspector is on.
+
 ## 0.30.8 — public beta (2026-12-03)
 
 - **Handoff works between your devices.** Pages you open on your Mac or iPhone now appear on your other devices in released builds, and a page handed off while Oriv is still confirming your iCloud account opens as soon as it's confirmed.
