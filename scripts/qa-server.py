@@ -307,6 +307,15 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path == '/develop':
+            # Develop menu fixture: the user agent the server received, and a script-made change.
+            agent = html.escape(self.headers.get('User-Agent', ''))
+            body = (f'<p id="agent">{agent}</p><p id="static">Written by the server</p>'
+                    '<script>document.documentElement.dataset.ran = "yes";'
+                    'const p = document.createElement("p"); p.id = "added"; p.textContent = "Added by script";'
+                    'document.body.append(p);</script>')
+            self.send_bytes(PAGE.format(title='Develop fixture', body=body).encode(), 'text/html; charset=utf-8', no_store=True)
+            return
         if path == '/quality':
             self.page('Browser quality fixture', '<article><h2>Quiet browser testing</h2><p>Alpha beta Alpha. Search, read and save this synthetic page.</p><p>No personal information is used.</p><input id="draft" aria-label="Test draft"><a href="/two" target="_blank" id="new-tab">Open second tab</a><a href="/large-download">Download test data</a></article>')
             return

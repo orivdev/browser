@@ -124,6 +124,20 @@ struct MobileHistoryMenu: View {
 }
 
 extension MobileController {
+    /// View Page Source: the selected page's current markup, read on this iPhone and kept in memory.
+    func showPageSource() {
+        guard let tab = session.selectedTab else { return }
+        Task { @MainActor [weak self, weak tab] in
+            guard let self, let tab else { return }
+            do {
+                let source = try await PageSourceService.source(of: tab)
+                guard session.selectedTabID == tab.id, session.isProfileActive else { return }
+                pageSource = source
+                sheet = .source
+            } catch { message = error.localizedDescription }
+        }
+    }
+
     /// A button route to the image commands for people who do not use a hold gesture.
     func showPageImages() {
         guard let tab = session.selectedTab, let adapter = tab.webView.uiDelegate as? MobileWebDelegate else { return }

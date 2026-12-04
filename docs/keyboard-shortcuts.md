@@ -14,6 +14,11 @@
 | AutoFill Password… (focused login field) | ⌥⇧⌘P |
 | Select profile 1–9 in Profiles menu order | ⌃1…9 |
 | Previous / next profile, wrapping | ⌥⌘← / ⌥⌘→ |
+| Show Page Source (Develop menu) | ⌥⌘U |
+| Empty Caches (Develop menu) | ⌥⌘E |
+
+The **Develop** menu appears only while **Allow Web Inspector** is on in
+Settings → General → Developer, as Safari's does. Its shortcuts match Safari's.
 
 Each **New Private Window** opens a separate window with its own sidebar and private
 tabs. Use ⌘T there to open another private tab. Closing the window discards its

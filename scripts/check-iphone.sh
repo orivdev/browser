@@ -52,6 +52,7 @@ suites=(
   PrivacyIntegrationTests
   SiteIconAndSuggestionTests
   WebPlatformTests
+  DeveloperToolsIntegrationTests
   MobileSuggestionTests
   MobileDownloadRecoveryTests
   TabGestureTests

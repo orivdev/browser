@@ -24,6 +24,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public private(set) var canGoBack = false
     public private(set) var canGoForward = false
     public private(set) var errorMessage: String?
+    /// Develop overrides for this tab only. They last until the tab closes and are never saved or synced.
+    public private(set) var allowsJavaScript = true
+    public private(set) var userAgent = DeveloperUserAgent.standard
+    /// Asks sites for their desktop layout, as iPhone Safari's Request Desktop Website does.
+    public private(set) var prefersDesktopSite = false
     private static let refusedAddressMessage = "Oriv couldn't open this address."
     @ObservationIgnored private var requestedNavigation: (navigation: WKNavigation, url: URL)?
     @ObservationIgnored private var failedAddress: URL?
@@ -292,6 +297,31 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         backingWebView?.isInspectable = developerTools.allowsInspection(isPrivate: isPrivate)
     }
 
+    /// Turns page scripts on or off for this tab and reloads it. Oriv's own isolated scripts keep running.
+    public func setAllowsJavaScript(_ allowed: Bool) {
+        guard allowsJavaScript != allowed else { return }
+        allowsJavaScript = allowed
+        reloadAfterDeveloperChange()
+    }
+
+    public func setUserAgent(_ agent: DeveloperUserAgent) {
+        guard userAgent != agent else { return }
+        userAgent = agent
+        backingWebView?.customUserAgent = agent.value
+        reloadAfterDeveloperChange()
+    }
+
+    public func setPrefersDesktopSite(_ desktop: Bool) {
+        guard prefersDesktopSite != desktop else { return }
+        prefersDesktopSite = desktop
+        reloadAfterDeveloperChange()
+    }
+
+    private func reloadAfterDeveloperChange() {
+        guard url != nil, backingWebView != nil else { return }
+        reloadFromOrigin()
+    }
+
     public var webView: WKWebView {
         if let backingWebView { return backingWebView }
         guard let configuration else {
@@ -317,6 +347,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         view.scrollView.alwaysBounceVertical = true
         #endif
         view.isInspectable = developerTools.allowsInspection(isPrivate: isPrivate)
+        view.customUserAgent = userAgent.value
         #if os(macOS)
         passwordFields.reset()
         #endif
@@ -1418,6 +1449,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         let mainFrame = navigationAction.targetFrame?.isMainFrame == true
         let kind: PrivacyNavigationKind = navigationAction.navigationType == .backForward ? .backForward : navigationAction.navigationType == .reload ? .reload : .newNavigation
+        if !allowsJavaScript { preferences.allowsContentJavaScript = false }
+        if prefersDesktopSite { preferences.preferredContentMode = .desktop }
         if mainFrame {
             settings?.privacy.apply(to: preferences, request: navigationAction.request, isPrivate: isPrivate)
             let enabled = (settings?.privacy.isEnabled(.linkCleaning, for: url, isPrivate: isPrivate) ?? true) && (settings?.privacy.isEnabled(.linkCleaning, for: webView.url, isPrivate: isPrivate) ?? true)

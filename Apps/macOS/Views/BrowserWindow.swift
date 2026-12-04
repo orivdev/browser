@@ -1086,6 +1086,7 @@ struct BrowserWindow: View {
             Button("OK") { profiles?.error = nil }
         } message: { Text(profiles?.error ?? "") }
         .sheet(item: $controller.readerCapture) { capture in ReaderTextView(capture: capture) }
+        .sheet(item: $controller.pageSource) { source in PageSourceView(source: source) }
         .sheet(isPresented: $controller.showWebsiteData) { WebsiteDataView(manager: session.websiteData) }
         .sheet(isPresented: $controller.showClearBrowsingData) { ClearBrowsingDataView(session: session) }
         .alert(controller.browserError?.title ?? "", isPresented: Binding(
