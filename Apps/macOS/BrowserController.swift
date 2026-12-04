@@ -300,8 +300,8 @@ final class BrowserController {
         // Closing never deletes a pin; unpin it first. ⌘W leaves it for the last normal tab.
         if tab.isPinned { session.leavePinnedTab(id); return }
         if session.requiresCloseConfirmation(id) {
-            let alert = NSAlert(); alert.messageText = "Close a page with edited fields?"
-            alert.informativeText = "\(tab.displayTitle) contains fields you edited. Oriv cannot determine whether the website saved them."
+            let alert = NSAlert(); alert.messageText = "Close a page with unsent text?"
+            alert.informativeText = "You typed text on \(tab.displayTitle) that hasn’t been sent. Closing the tab may lose it."
             alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
             guard alert.runModal() == .alertSecondButtonReturn else { return }
         }

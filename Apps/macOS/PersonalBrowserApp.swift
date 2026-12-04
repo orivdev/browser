@@ -166,7 +166,7 @@ struct PersonalBrowserApp: App {
         let downloadNote = privateDownloads
             ? "Downloads will pause and continue when you next open Oriv. Private downloads will stop. "
             : "Downloads will pause and continue when you next open Oriv. "
-        alert.informativeText = (downloads ? downloadNote : "") + (edited ? "Some pages have edited fields. Oriv cannot determine whether the websites saved them." : "")
+        alert.informativeText = (downloads ? downloadNote : "") + (edited ? "Some pages have text you typed that hasn’t been sent." : "")
         alert.addButton(withTitle: "Keep browsing"); alert.addButton(withTitle: "Quit")
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         guard downloads else { return .terminateNow }

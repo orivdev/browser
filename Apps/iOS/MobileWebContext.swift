@@ -158,11 +158,11 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
                 preview.loadViewIfNeeded(); preview.loadPreview()
             },
             action("Open", "arrow.up.right") { tab.navigate(to: url) },
-            action("Open in New Tab", "plus.square") { session.addTab(url: url, isPrivate: tab.isPrivate) },
+            action("Open in New Tab", "plus.square") { session.addTab(url: url, isPrivate: tab.isPrivate, from: tab) },
             action("Open in Background", "square.on.square") {
-                session.addTab(url: url, isPrivate: tab.isPrivate, select: false).activate()
+                session.addTab(url: url, isPrivate: tab.isPrivate, select: false, from: tab).activate()
             },
-            action("Open in Private Tab", "eyeglasses") { session.addTab(url: url, isPrivate: true) }
+            action("Open in Private Tab", "eyeglasses") { session.addTab(url: url, isPrivate: true, from: tab) }
         ]
         let profiles = controller.profiles
         items.append(UIMenu(title: "Open in Another Profile", image: UIImage(systemName: "person.crop.circle"), children:
