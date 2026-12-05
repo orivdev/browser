@@ -2,6 +2,12 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.11 — public beta (2026-12-05)
+
+- **Closing a tab goes back to the page it came from.** If you open a link in a new tab, or switch straight to a tab a page opened in the background, closing it returns you to that page, and on up through a chain of links. If you visited another tab first, Oriv selects the neighbouring tab as before.
+- **Close Other Tabs and Close Tabs to the Right ask less on Mac.** They close straight away unless something couldn't be reopened: a page with text you typed and haven't sent, more than one private tab, or more tabs than Recently Closed keeps (20). The items are dimmed when there's nothing to close.
+- **Closing a private tab on iPhone no longer asks,** unless it holds text you typed and haven't sent. Closing several private tabs at once, and Close All, still ask.
+
 ## 0.30.10 — public beta (2026-12-04)
 
 - **Links open next to their page.** A tab you open from a page, with Open in New Tab, Open in Background, ⌘-click, a link that opens a new window, or Duplicate, now goes right after that page instead of at the end. Links opened one after another stay in the order you opened them. New Tab still adds a tab at the end.
