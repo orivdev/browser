@@ -83,6 +83,10 @@ import BrowserEngine
         fixture.controller.session.addTab(isPrivate:true,select:false,load:false)
         try await fixture.ready()
         let tab = try XCTUnwrap(fixture.controller.session.tabs.first(where:\.isPrivate))
+        // A private tab asks only when it holds text the person typed and hasn't sent.
+        _ = try await tab.webView.callAsyncJavaScript("window.webkit.messageHandlers.editedField.postMessage(true)",arguments:[:],in:nil,contentWorld:.world(name:"OrivTabState"))
+        for _ in 0..<200 where !fixture.controller.session.requiresCloseConfirmation(tab.id) { try await Task.sleep(for:.milliseconds(25)) }
+        XCTAssertTrue(fixture.controller.closeNeedsConfirmation([tab.id]))
         let cell = try XCTUnwrap(fixture.grid.collectionView.cellForItem(at:IndexPath(item:0,section:1)) as? MobileTabCell)
         let frames = GridSwipeFrames(fixture:fixture,closing:cell,id:tab.id)
         frames.start(); defer { frames.stop() }
@@ -93,7 +97,7 @@ import BrowserEngine
             try await Task.sleep(for:.milliseconds(500))
             XCTAssertTrue(fixture.controller.session.tabs.contains { $0.id == tab.id })
             let alert = try XCTUnwrap(fixture.controller.closeConfirmation)
-            XCTAssertEqual(alert.title,"Close Private Tabs?")
+            XCTAssertEqual(alert.title,"Close a page with unsent text?")
             XCTAssertEqual(cell.swipeSurface.transform.tx,0,accuracy:0.01)
             // Same one-shot resolution as the actual alert buttons. UIKit owns
             // the button dismissal; the hosted regression dismisses explicitly.

@@ -216,9 +216,9 @@ struct BrowserSidebar: View {
                 controller.dismissTabSearch()
             }
         }
-        .confirmationDialog(controller.profileUI.closeToRight ? "Close tabs to the right?" : "Close other tabs?", isPresented: Binding(get: { controller.profileUI.closeOthers != nil }, set: { if !$0 { controller.profileUI.closeOthers = nil } })) {
+        .confirmationDialog(controller.profileUI.closeOthersRisk?.title ?? "Close tabs?", isPresented: Binding(get: { controller.profileUI.closeOthers != nil }, set: { if !$0 { controller.profileUI.closeOthers = nil } })) {
             Button("Close Tabs", role: .destructive) { if let id = controller.profileUI.closeOthers { session.closeOtherTabs(id, toRight: controller.profileUI.closeToRight) }; controller.profileUI.closeOthers = nil }
-        } message: { Text("Pinned tabs and tabs in the other privacy group stay open. Unsaved website forms in closed tabs may be lost.") }
+        } message: { Text(controller.profileUI.closeOthersRisk?.message ?? "") }
     }
 
     private func tabArea(tabs: [BrowserTab], request: ProfileScoped<SidebarTabQuery>?) -> some View {
@@ -236,7 +236,12 @@ struct BrowserSidebar: View {
                                   duplicateTitles: SidebarTabs.duplicateTitles(in: tabs), rail: compact, peek: peeking,
                                   expandedWidth: controller.sidebar.expandedWidth, overflowing: overflowing,
                                   searchRequest: request, style: chromaticStyle) { id, right in
+                    // Asks only when something would be lost that can't be reopened.
+                    guard let risk = session.closeRisk(session.otherTabIDs(id, toRight: right)) else {
+                        return session.closeOtherTabs(id, toRight: right)
+                    }
                     controller.profileUI.closeToRight = right
+                    controller.profileUI.closeOthersRisk = risk
                     controller.profileUI.closeOthers = id
                 }
                 .frame(height: listHeight)
