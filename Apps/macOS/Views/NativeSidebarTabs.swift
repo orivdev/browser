@@ -969,7 +969,9 @@ private struct SidebarSection {
         menu.addItem(.separator())
         if !tab.isPinned { add("Close Tab", .close) }
         for (label, right) in [("Close Other Tabs", false), ("Close Tabs to the Right", true)] {
-            menu.addItem(SidebarMenuItem(label) { [weak self] in self?.configuration?.confirmClose(tab.id, right) })
+            let item = SidebarMenuItem(label) { [weak self] in self?.configuration?.confirmClose(tab.id, right) }
+            item.allowed = controller?.session.otherTabIDs(tab.id, toRight: right).isEmpty == false
+            menu.addItem(item)
         }
         menu.addItem(.separator())
         add("New Private Tab", .newPrivate)
@@ -1795,8 +1797,9 @@ extension SidebarCollectionData {
     }
 }
 
-private final class SidebarMenuItem: NSMenuItem {
+private final class SidebarMenuItem: NSMenuItem, NSMenuItemValidation {
     private let invoke: () -> Void
+    var allowed = true
     init(_ title: String, invoke: @escaping () -> Void) {
         self.invoke = invoke
         super.init(title: title, action: #selector(performItem), keyEquivalent: "")
@@ -1804,6 +1807,7 @@ private final class SidebarMenuItem: NSMenuItem {
     }
     required init(coder: NSCoder) { fatalError("Sidebar menus are created in code") }
     @objc private func performItem() { invoke() }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { allowed }
 }
 
 private final class SidebarInsertionMarker: NSView {

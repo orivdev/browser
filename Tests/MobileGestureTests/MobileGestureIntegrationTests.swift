@@ -114,9 +114,8 @@ import WebKit
         let source = try XCTUnwrap(profiles.externalPrivate)
         let tab = try XCTUnwrap(source.session.selectedTab)
         let originalStore = tab.webView.configuration.websiteDataStore
-        // Exercise the transfer after the user-approved private close; the UI
-        // route gates this through MobileController.closeNeedsConfirmation.
-        XCTAssertTrue(source.closeNeedsConfirmation([tab.id]))
+        // One private tab without typed text closes without asking.
+        XCTAssertFalse(source.closeNeedsConfirmation([tab.id]))
         source.session.closeTab(tab.id)
         profiles.move(tab, from: source, to: .personal)
         XCTAssertNil(profiles.externalPrivate)
@@ -172,7 +171,7 @@ import WebKit
         try await wait { delegate.touchedImageURL != nil }
         XCTAssertEqual(delegate.touchedImageRevision, tab.documentRevision)
     }
-    func testNormalEditedCloseIsImmediateAndRecoverableButPrivateAndBulkRequireConfirmation() async throws {
+    func testNormalEditedCloseIsImmediateAndRecoverableButSeveralPrivateAndBulkRequireConfirmation() async throws {
         let c = MobileController(); defer { c.session.shutdown() }
         let tab = try XCTUnwrap(c.session.selectedTab)
         let detach = try mountWebFixture(tab)
@@ -190,8 +189,11 @@ import WebKit
         c.session.reopenClosedTab(closed.id)
         XCTAssertEqual(c.session.selectedTab?.url,URL(string:"http://127.0.0.1:8768/quality"))
         let privateTab = c.session.addTab(url:URL(string:"https://example.test/private"),isPrivate:true,load:false)
-        XCTAssertTrue(c.closeNeedsConfirmation([privateTab.id]))
+        XCTAssertFalse(c.closeNeedsConfirmation([privateTab.id]), "One private tab closes like a regular one")
         XCTAssertTrue(c.closeNeedsConfirmation([privateTab.id],confirmAll:true))
+        let secondPrivate = c.session.addTab(url:URL(string:"https://example.test/private-2"),isPrivate:true,load:false)
+        XCTAssertTrue(c.closeNeedsConfirmation([privateTab.id,secondPrivate.id]))
+        XCTAssertFalse(c.closeNeedsConfirmation([tab.id,privateTab.id]), "Regular tabs never count")
         XCTAssertFalse(c.session.recentlyClosedTabs.contains { $0.id == privateTab.id })
     }
     func testSwipeVelocityThresholdAndPrivateSnapshotRemoval() async throws {

@@ -57,6 +57,10 @@ public final class BrowserSession {
     private var removedBookmark: (bookmark: Bookmark, index: Int)?
     /// Which tab each tab was opened from, for placing the next one. Memory only.
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
+    /// The selected tab was reached straight from the page that opened it, so closing it goes back there.
+    @ObservationIgnored private var returnToOpener: (tab: UUID, opener: UUID)?
+    /// Recently Closed keeps this many regular tabs.
+    public nonisolated static let recentlyClosedLimit = 20
     public var orderedTabs: [BrowserTab] {
         let pinned = tabs.filter { $0.isPinned && !$0.isPrivate }
         let regular = tabs.filter { !$0.isPinned && !$0.isPrivate }
@@ -367,7 +371,10 @@ public final class BrowserSession {
                           isPrivate: isPrivate, configuration: configuration, openerStore: dataStore)
         tabs.insert(tab, at: insertionIndex(for: tab, after: opener))
         if let opener { openers[tab.id] = opener.id }
-        if select { selectedTabID = tab.id; didSelectTab?(tab) }
+        if select {
+            returnToOpener = opener.map { (tab.id, $0.id) }
+            selectedTabID = tab.id; didSelectTab?(tab)
+        }
         if load && select { tab.activate() }
         scheduleSave()
         return tab
@@ -399,6 +406,10 @@ public final class BrowserSession {
 
     public func selectTab(_ id: UUID) {
         guard let target = tabs.first(where: { $0.id == id }), shouldSelectTab?(target) != false else { return }
+        if id != selectedTabID {
+            let previous = selectedTabID
+            returnToOpener = previous != nil && openers[id] == previous ? (id, previous!) : nil
+        }
         selectedTabID = id
         didSelectTab?(target)
         selectedTab?.activate()
@@ -448,7 +459,7 @@ public final class BrowserSession {
     public func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
-        if !tab.isPrivate { recentlyClosed.append(tab.record); recentlyClosed = Array(recentlyClosed.suffix(20)) }
+        if !tab.isPrivate { recentlyClosed.append(tab.record); recentlyClosed = Array(recentlyClosed.suffix(Self.recentlyClosedLimit)) }
         tab.close()
         tabs.remove(at: index)
         openers[id] = nil
@@ -466,7 +477,11 @@ public final class BrowserSession {
             if !isExternalPrivate { addTab() }
         }
         else if selectedTabID == id {
-            selectTab(tabs[min(index, tabs.count - 1)].id)
+            // Back to the page it was opened from, as long as the person went straight from there to here.
+            let back = returnToOpener?.tab == id
+                ? tabs.first { $0.id == returnToOpener?.opener && $0.isPrivate == tab.isPrivate } : nil
+            selectTab(back?.id ?? tabs[min(index, tabs.count - 1)].id)
+            if let back, selectedTabID == back.id, let parent = openers[back.id] { returnToOpener = (back.id, parent) }
             if selectedTabID == id { addTab() }
         }
         scheduleSave()
@@ -536,11 +551,14 @@ public final class BrowserSession {
         moveTab(id, offset: end - source)
     }
     public func closeOtherTabs(_ id: UUID, toRight: Bool = false) {
+        otherTabIDs(id, toRight: toRight).forEach { closeTab($0) }
+    }
+    /// The unpinned tabs in the same privacy group that Close Other Tabs (or Close Tabs to the Right) closes.
+    public func otherTabIDs(_ id: UUID, toRight: Bool = false) -> [UUID] {
         let ordered = orderedTabs
-        guard let selected = ordered.firstIndex(where: { $0.id == id }) else { return }
+        guard let selected = ordered.firstIndex(where: { $0.id == id }) else { return [] }
         let privateGroup = ordered[selected].isPrivate
-        let ids = ordered.enumerated().filter { $0.element.id != id && !$0.element.isPinned && $0.element.isPrivate == privateGroup && (!toRight || $0.offset > selected) }.map { $0.element.id }
-        ids.forEach { closeTab($0) }
+        return ordered.enumerated().filter { $0.element.id != id && !$0.element.isPinned && $0.element.isPrivate == privateGroup && (!toRight || $0.offset > selected) }.map { $0.element.id }
     }
     public func selectNumberedTab(_ number: Int) {
         let ordered = orderedTabs
@@ -581,8 +599,18 @@ public final class BrowserSession {
         } else { addTab(url: url) }
     }
 
-    public func requiresCloseConfirmation(_ id: UUID) -> Bool {
-        tabs.first { $0.id == id }?.hasEditedFields == true
+    public func requiresCloseConfirmation(_ id: UUID) -> Bool { closeRisk([id]) != nil }
+
+    /// What closing these tabs would lose that the person can't get back, or nil when nothing would be.
+    public func closeRisk(_ ids: [UUID]) -> CloseRisk? {
+        let closing = tabs.filter { ids.contains($0.id) }
+        let edited = closing.filter(\.hasEditedFields)
+        if !edited.isEmpty { return .unsentText(pages: edited.map(\.displayTitle)) }
+        let privateCount = closing.count { $0.isPrivate }
+        if privateCount > 1 { return .privatePages(privateCount) }
+        let regularCount = closing.count - privateCount
+        if regularCount > Self.recentlyClosedLimit { return .beyondRecentlyClosed(regularCount) }
+        return nil
     }
 
     /// Compatibility snapshot for noninteractive callers. Address editors use
@@ -937,4 +965,32 @@ public final class BrowserSession {
 
 public enum TabSwipeTarget: Equatable, Sendable {
     case tab(UUID), newTab, boundary
+}
+
+/// Why closing tabs asks first: something would be lost that the person can't get back.
+public enum CloseRisk: Equatable, Sendable {
+    /// Titles of the pages holding text the person typed and hasn't sent.
+    case unsentText(pages: [String])
+    /// Private tabs can't be reopened. One at a time closes without asking, like a regular tab.
+    case privatePages(Int)
+    /// More regular tabs than Recently Closed keeps.
+    case beyondRecentlyClosed(Int)
+
+    public var isUnsentText: Bool { if case .unsentText = self { true } else { false } }
+    public var title: String {
+        switch self {
+        case .unsentText(let pages): pages.count == 1 ? "Close a page with unsent text?" : "Close pages with unsent text?"
+        case .privatePages(let count): "Close \(count) private tabs?"
+        case .beyondRecentlyClosed(let count): "Close \(count) tabs?"
+        }
+    }
+    public var message: String {
+        switch self {
+        case .unsentText(let pages):
+            pages.count == 1 ? "You typed text on \(pages[0]) that hasn’t been sent. Closing the tab may lose it."
+                : "You typed text on \(pages.count) pages that hasn’t been sent. Closing the tabs may lose it."
+        case .privatePages: "Private tabs can’t be reopened from History or Recently Closed."
+        case .beyondRecentlyClosed: "Recently Closed keeps the last \(BrowserSession.recentlyClosedLimit) tabs, so some of these can’t be reopened."
+        }
+    }
 }

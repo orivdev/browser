@@ -149,12 +149,13 @@ extension RealDeviceTests {
         try launchPage(); newTab(privateMode: true); navigate(fixture + "/two"); wait(web.staticTexts["Second page"])
         XCTAssertEqual(address.value as? String, "Private browsing")
         grid(); app.buttons["Done"].tap(); wait(address)
-        grid(); app.collectionViews.cells.firstMatch.swipeLeft()
-        let alert = app.alerts["Close Private Tabs?"]; wait(alert)
+        // One private tab without typed text closes without asking; Close All still asks.
+        grid(); app.buttons["Tab actions"].tap(); app.buttons["Close All Tabs"].tap()
+        let alert = app.alerts["Close All Private Tabs?"]; wait(alert)
         alert.buttons["Cancel"].tap(); XCTAssertEqual(app.collectionViews.cells.count, 1)
-        app.collectionViews.cells.firstMatch.swipeLeft(); wait(alert); alert.buttons["Close Tab"].tap()
+        app.collectionViews.cells.firstMatch.swipeLeft()
         attachTree("Last private tab closed")
-        XCTAssertFalse(alert.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
     }
     func test06CloseAllConfirmation() throws {
         try launchPage(); grid(); app.buttons["Tab actions"].tap(); app.buttons["Close All Tabs"].tap()
@@ -518,9 +519,9 @@ extension RealDeviceTests {
     func test35PrivateCloseConfirmationHitches() throws {
         try launchPage(); newTab(privateMode: true); navigate(fixture + "/two"); wait(web.staticTexts["Second page"]); grid()
         measureGesture(iterations: 1) {
-            self.app.collectionViews.cells.firstMatch.swipeLeft()
-            self.wait(self.app.alerts["Close Private Tabs?"])
-            self.app.alerts["Close Private Tabs?"].buttons["Cancel"].tap()
+            self.app.buttons["Tab actions"].tap(); self.app.buttons["Close All Tabs"].tap()
+            self.wait(self.app.alerts["Close All Private Tabs?"])
+            self.app.alerts["Close All Private Tabs?"].buttons["Cancel"].tap()
         }
     }
     func test36CloseAllConfirmationHitches() throws {

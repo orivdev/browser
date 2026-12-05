@@ -5,10 +5,14 @@ import BrowserEngine
 import WebKit
 
 extension MobileController {
-    /// Normal single closes are recoverable through Recently Closed. Private
-    /// closes are irreversible; normal Close All remains a confirmed bulk action.
+    /// Regular tabs close without asking; Recently Closed reopens them. Private tabs can't be
+    /// reopened, so closing asks for several at once, or for one holding text you typed and
+    /// haven't sent. Close All remains a confirmed bulk action.
     func closeNeedsConfirmation(_ ids: [UUID], confirmAll: Bool = false) -> Bool {
-        confirmAll || session.tabs.contains { ids.contains($0.id) && $0.isPrivate }
+        confirmAll || closeRisk(ids) != nil
+    }
+    private func closeRisk(_ ids: [UUID]) -> CloseRisk? {
+        session.closeRisk(session.tabs.filter { $0.isPrivate && ids.contains($0.id) }.map(\.id))
     }
     func close(_ ids: [UUID], confirmAll: Bool = false, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
@@ -16,6 +20,7 @@ extension MobileController {
         let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
         guard !ids.isEmpty else { completion?(); return }
         let privateTabs = session.tabs.contains { ids.contains($0.id) && $0.isPrivate }
+        let risk = closeRisk(ids)
         let operation = { [weak self] in
             guard let self else { return }
             let finish = { [weak self] in
@@ -28,8 +33,11 @@ extension MobileController {
         guard closeNeedsConfirmation(ids, confirmAll: confirmAll) else { operation(); return }
         guard closeConfirmation == nil, let presenter = MobileWebDelegate.presenter,
               !(presenter is UIAlertController) else { cancelled?(); return }
-        let alert = UIAlertController(title: privateTabs ? (confirmAll ? "Close All Private Tabs?" : "Close Private Tabs?") : "Close All Tabs?",
-            message: privateTabs ? "Private tabs cannot be recovered from History or Recently Closed." : "This closes \(ids.count) tabs. You can reopen them from Recently Closed Tabs.", preferredStyle: .alert)
+        let title = confirmAll ? (privateTabs ? "Close All Private Tabs?" : "Close All Tabs?") : risk?.title ?? "Close Tabs?"
+        let message = if let risk, !confirmAll || risk.isUnsentText { risk.message }
+            else if privateTabs { "Private tabs can’t be reopened from History or Recently Closed." }
+            else { "This closes \(ids.count) tabs. You can reopen them from Recently Closed Tabs." }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         closeConfirmation = alert
         pendingTabClose = MobileTabCloseConfirmation(confirm:operation,cancel:cancelled ?? {})
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.resolveTabClose(confirm:false) })

@@ -17,6 +17,7 @@ import WebKit
     let pageChrome = PageChrome()
     var closeOthers: UUID?
     var closeToRight = false
+    var closeOthersRisk: CloseRisk?
 
     func dismissPresentations() {
         showProtection = false
@@ -25,6 +26,7 @@ import WebKit
         showSiteInfo = false
         closeOthers = nil
         closeToRight = false
+        closeOthersRisk = nil
     }
 }
 
@@ -299,9 +301,9 @@ final class BrowserController {
         guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
         // Closing never deletes a pin; unpin it first. ⌘W leaves it for the last normal tab.
         if tab.isPinned { session.leavePinnedTab(id); return }
-        if session.requiresCloseConfirmation(id) {
-            let alert = NSAlert(); alert.messageText = "Close a page with unsent text?"
-            alert.informativeText = "You typed text on \(tab.displayTitle) that hasn’t been sent. Closing the tab may lose it."
+        if let risk = session.closeRisk([id]) {
+            let alert = NSAlert(); alert.messageText = risk.title
+            alert.informativeText = risk.message
             alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
             guard alert.runModal() == .alertSecondButtonReturn else { return }
         }
