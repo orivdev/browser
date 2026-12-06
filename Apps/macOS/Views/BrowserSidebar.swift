@@ -1114,10 +1114,16 @@ extension EnvironmentValues {
 
 enum SidebarColor: String, CaseIterable {
     case graphite, profile, rose, peach, butter, mint, sage, sky, lavender
+    case mulberry, ocean, fern, amber, slate, custom
 
     static let preferenceKey = "SidebarColor"
 
-    var title: String { self == .profile ? OrivStrings.profileColor : rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .profile: OrivStrings.profileColor
+        default: rawValue.capitalized
+        }
+    }
 
     static func saved(_ value: String?) -> Self {
         value.flatMap(Self.init(rawValue:)) ?? .graphite
@@ -1127,10 +1133,123 @@ enum SidebarColor: String, CaseIterable {
         profileColor == nil || isT3Code ? .graphite : self
     }
 
-    func swatch(profile: ProfileColor, dark: Bool) -> Color {
-        let tokens = Theme.SidebarChromaticTokens.resolve(self, profile: profile, dark: dark, black: false)
+    func swatch(profile: ProfileColor, dark: Bool, custom: UInt32? = nil) -> Color {
+        let tokens = Theme.SidebarChromaticTokens.resolve(self, profile: profile, dark: dark, black: false, custom: custom)
         return Theme.hex(tokens.top)
     }
+}
+
+/// A profile's saved appearance and look, readable without loading the profile.
+struct ProfileChrome: Equatable {
+    var appearance: BrowserAppearance
+    var look: SidebarLook
+    var sidebarColor: SidebarColor { look.color }
+}
+
+/// A profile's look on this Mac: glass or flat, its color, an optional second color for the
+/// window, and how much of the desktop shows through.
+struct SidebarLook: Equatable {
+    enum Style: String, CaseIterable { case glass = "Glass", flat = "Flat" }
+
+    var style: Style = .glass
+    var color: SidebarColor = .graphite
+    /// The color chosen for `.custom`, kept when another color is picked so it can be picked again.
+    var customColor: UInt32?
+    /// Blends the window backdrop from the color to this one.
+    var secondColor: UInt32?
+    /// 0 to 1. Up to `balancedThreshold` it only lightens the sidebar glass; above it the window
+    /// backdrop lets the desktop show through too.
+    var seeThrough: Double = SidebarLook.balancedThreshold
+
+    static let balancedThreshold = 0.2
+    /// The least of the window backdrop that stays at full see-through.
+    static let minimumBackdropOpacity = 0.25
+    /// The start page draws text on the backdrop, so it never lets more than this much through.
+    static let startPageMinimumBackdropOpacity = 0.85
+
+    static let styleKey = "SidebarStyle"
+    static let customColorKey = "SidebarCustomColor"
+    static let secondColorKey = "WindowSecondColor"
+    static let seeThroughKey = "SidebarSeeThrough"
+
+    /// The sidebar glass level this look uses.
+    var level: SidebarGlassOpacity {
+        style == .flat ? .solid : seeThrough < Self.balancedThreshold ? .high : .balanced
+    }
+    /// The custom color, only while `.custom` is chosen.
+    var activeCustomColor: UInt32? { color == .custom ? customColor : nil }
+    /// How opaque the window backdrop is: 1 unless glass lets the desktop through.
+    /// Below `balancedThreshold`, how far (0 to 1) the High glass lightens toward Balanced, so the
+    /// whole slider has a visible effect.
+    var glassLightening: Double {
+        style == .glass && seeThrough < Self.balancedThreshold ? seeThrough / Self.balancedThreshold : 0
+    }
+
+    /// The sidebar glass for this look at `level`, lightened along the first part of the slider.
+    func sidebarRecipe(profile: ProfileColor?, mode: OrivMacV3.AppearanceMode,
+                       level: SidebarGlassOpacity) -> OrivMacV3.GlassRecipe {
+        let recipe = OrivMacV3.Sidebar.chromaticSwatches(color: color, profile: profile, mode: mode,
+                                                         level: level, custom: activeCustomColor)
+        guard level == .high, level == self.level, glassLightening > 0 else { return recipe }
+        let balanced = OrivMacV3.Sidebar.chromaticSwatches(color: color, profile: profile, mode: mode,
+                                                           level: .balanced, custom: activeCustomColor)
+        return recipe.blendingOpacity(toward: balanced, amount: glassLightening)
+    }
+
+    var backdropOpacity: Double {
+        guard style == .glass, seeThrough > Self.balancedThreshold else { return 1 }
+        let amount = (seeThrough - Self.balancedThreshold) / (1 - Self.balancedThreshold)
+        return 1 - amount * (1 - Self.minimumBackdropOpacity)
+    }
+
+    /// Reads a profile's look. Profiles from before looks existed take their style and
+    /// see-through from the old Mac-wide glass opacity.
+    static func saved(_ defaults: UserDefaults?, legacyGlass: SidebarGlassOpacity?) -> Self {
+        var look = Self()
+        look.color = SidebarColor.saved(defaults?.string(forKey: SidebarColor.preferenceKey))
+        look.customColor = hex(defaults?.string(forKey: customColorKey))
+        look.secondColor = hex(defaults?.string(forKey: secondColorKey))
+        if let style = defaults?.string(forKey: styleKey).flatMap(Style.init(rawValue:)) {
+            look.style = style
+            if let value = defaults?.object(forKey: seeThroughKey) as? Double { look.seeThrough = min(1, max(0, value)) }
+        } else {
+            switch legacyGlass ?? .balanced {
+            case .solid: look.style = .flat
+            case .high: look.seeThrough = 0
+            case .balanced: look.seeThrough = balancedThreshold
+            }
+        }
+        if look.color == .custom && look.customColor == nil { look.color = .graphite }
+        return look
+    }
+
+    func save(to defaults: UserDefaults?) {
+        guard let defaults else { return }
+        defaults.set(color.rawValue, forKey: SidebarColor.preferenceKey)
+        defaults.set(style.rawValue, forKey: Self.styleKey)
+        defaults.set(seeThrough, forKey: Self.seeThroughKey)
+        if let customColor { defaults.set(Self.string(customColor), forKey: Self.customColorKey) }
+        else { defaults.removeObject(forKey: Self.customColorKey) }
+        if let secondColor { defaults.set(Self.string(secondColor), forKey: Self.secondColorKey) }
+        else { defaults.removeObject(forKey: Self.secondColorKey) }
+    }
+
+    /// The window backdrop's colors, or nil to keep the default backdrop.
+    func backdropTint(profile: ProfileColor?, dark: Bool) -> OrivMacV3.Backdrop.Tint? {
+        let effective = color.effective(profileColor: profile, isT3Code: false)
+        let neutral = effective == .graphite || (effective == .profile && profile == nil) || activeCustomColor == nil && effective == .custom
+        guard !neutral || secondColor != nil else { return nil }
+        let first = Theme.SidebarChromaticTokens.resolve(color, profile: profile, dark: dark, black: false,
+                                                          custom: activeCustomColor)
+        let second = secondColor.map { Theme.SidebarChromaticTokens.custom($0, dark: dark) } ?? first
+        return OrivMacV3.Backdrop.Tint(first: first, second: second)
+    }
+
+    static func hex(_ string: String?) -> UInt32? {
+        guard let string, string.count == 6, let value = UInt32(string, radix: 16) else { return nil }
+        return value
+    }
+    static func string(_ hex: UInt32) -> String { String(format: "%06X", hex & 0xFFFFFF) }
 }
 
 enum SidebarGlassOpacity: String, CaseIterable {
@@ -1139,25 +1258,37 @@ enum SidebarGlassOpacity: String, CaseIterable {
     case solid = "Solid"
 
     static let preferenceKey = "SidebarGlassOpacity"
+
+    /// The Mac-wide setting from before each profile had its own look, if it was ever set.
+    static var legacy: Self? {
+        UserDefaults.standard.string(forKey: preferenceKey).flatMap(Self.init(rawValue:))
+    }
 }
 
 struct MacSidebarGlass: ViewModifier {
-    var color: SidebarColor = .graphite
+    var look = SidebarLook()
     var profileColor: ProfileColor? = nil
     var isPrivateWindow = false
 
     @Environment(\.self) private var environment
-    @AppStorage(SidebarGlassOpacity.preferenceKey) private var opacity: SidebarGlassOpacity = .balanced
     #if DEBUG
     @Environment(\.sidebarCaptureOpacity) private var captureOpacity
     @Environment(\.sidebarCaptureBackdrop) private var captureBackdrop
     #endif
 
+    init(look: SidebarLook = SidebarLook(), profileColor: ProfileColor? = nil, isPrivateWindow: Bool = false) {
+        self.look = look; self.profileColor = profileColor; self.isPrivateWindow = isPrivateWindow
+    }
+    init(color: SidebarColor, profileColor: ProfileColor? = nil, isPrivateWindow: Bool = false) {
+        self.init(look: SidebarLook(color: color), profileColor: profileColor, isPrivateWindow: isPrivateWindow)
+    }
+
+    private var color: SidebarColor { look.color }
     private var effectiveOpacity: SidebarGlassOpacity {
         #if DEBUG
-        captureOpacity ?? opacity
+        captureOpacity ?? look.level
         #else
-        opacity
+        look.level
         #endif
     }
 
@@ -1166,9 +1297,8 @@ struct MacSidebarGlass: ViewModifier {
                                                     colorScheme: environment.colorScheme,
                                                     isPrivateWindow: isPrivateWindow)
         let style = SidebarChromaticStyle(color: color, profile: profileColor, level: effectiveOpacity,
-                                          environment: environment)
-        let recipe = OrivMacV3.Sidebar.chromaticSwatches(color: color, profile: profileColor,
-                                                         mode: mode, level: effectiveOpacity)
+                                          custom: look.activeCustomColor, environment: environment)
+        let recipe = look.sidebarRecipe(profile: profileColor, mode: mode, level: effectiveOpacity)
         let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.sidebar, style: .continuous)
         surface(content.environment(\.sidebarChromaticStyle, style).clipShape(shape),
                 recipe: recipe, shape: shape, style: style)

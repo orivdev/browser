@@ -223,6 +223,8 @@ struct ProfilesView: View {
     @State private var name = ""
     @State private var color: ProfileColor = .mulberry
     @State private var icon = ProfileIcon(.person)
+    @State private var chrome = ProfileChrome(appearance: .system, look: SidebarLook())
+    @State private var savedChrome: ProfileChrome?
     @State private var message: String?
     @State private var archiveID: UUID?
     @State private var deleting: BrowserProfile?
@@ -230,7 +232,8 @@ struct ProfilesView: View {
     /// A new profile, or an edit that differs from the saved profile.
     private var editorChanged: Bool {
         guard !creating, let selected else { return true }
-        return name.trimmingCharacters(in: .whitespacesAndNewlines) != selected.name || color != selected.color || icon != selected.displayIcon
+        return name.trimmingCharacters(in: .whitespacesAndNewlines) != selected.name || color != selected.color
+            || icon != selected.displayIcon || chrome != savedChrome
     }
     var body: some View {
         HStack(spacing: OrivSpacing.medium) {
@@ -277,6 +280,8 @@ struct ProfilesView: View {
             Button("Add Profile", systemImage: "plus") {
                 selectedID = nil; creating = true; name = ""; color = .ocean; message = nil
                 icon = ProfileIcon.unusedSuggestion(avoiding: (profiles.available + profiles.archived).map(\.displayIcon))
+                chrome = ProfileChrome(appearance: profiles.controller.appearance, look: SidebarLook(color: .profile))
+                savedChrome = nil
             }.orivButton(.secondary).disabled(!profiles.canModify)
         }
         .frame(width: 175)
@@ -297,6 +302,9 @@ struct ProfilesView: View {
             Picker("Color", selection: $color) {
                 ForEach(ProfileColor.allCases, id: \.self) { Text($0.title).tag($0) }
             }
+            ProfileLookEditor(look: $chrome.look, appearance: $chrome.appearance, profileColor: color,
+                              showsAppearancePicker: true)
+                .padding(.vertical, OrivSpacing.xs)
             SettingRow(detail: profiles.notice) {
                 Button(creating ? "Create Profile" : "Save Changes", action: saveProfile)
                     .orivButton(.primary)
@@ -349,9 +357,13 @@ struct ProfilesView: View {
     private func saveProfile() {
         perform {
             if creating {
-                choose(try profiles.create(name: name, color: color, icon: icon))
+                let created = try profiles.create(name: name, color: color, icon: icon)
+                profiles.setChrome(chrome, for: created)
+                choose(created)
             } else if let selected {
                 try profiles.update(selected.id, name: name, color: color, icon: icon)
+                profiles.setChrome(chrome, for: selected)
+                savedChrome = chrome
             }
         }
     }
@@ -379,6 +391,7 @@ struct ProfilesView: View {
     }
     private func choose(_ profile: BrowserProfile) {
         selectedID = profile.id; creating = false; name = profile.name; color = profile.color; icon = profile.displayIcon; message = nil
+        chrome = profiles.savedChrome(for: profile); savedChrome = chrome
     }
     private func perform(_ body: () throws -> Void) { do { try body(); message = nil } catch { message = error.localizedDescription } }
 }
@@ -388,7 +401,7 @@ struct ProfilesSheet: View {
     let profiles: BrowserProfiles
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        OrivSheet(title: "Your browsing profiles", size: .large, height: 560) {
+        OrivSheet(title: "Your browsing profiles", size: .large, height: OrivMacV3.LookEditor.profilesSheetHeight) {
             ProfilesView(profiles: profiles)
         } actions: {
             Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)

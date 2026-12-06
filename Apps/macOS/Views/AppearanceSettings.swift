@@ -65,7 +65,6 @@ struct AppearanceSettings: View {
     private var solidBackdrop: Bool { appearance == .t3Code || reduceTransparency || contrast == .increased }
     private var theme: Theme { appearance.theme.respecting(contrast) }
     @Binding var appearance: BrowserAppearance
-    @AppStorage(SidebarGlassOpacity.preferenceKey) private var sidebarGlassOpacity: SidebarGlassOpacity = .balanced
     let controller: BrowserController
     var profiles: BrowserProfiles? = nil
     private var adBlocker: AdBlocker { controller.session.adBlocker }
@@ -229,16 +228,11 @@ struct AppearanceSettings: View {
                 }
             }
             if let profileColor = controller.sidebarProfileColor(in: profiles) {
-                SettingsGroup("Sidebar color", scope: profileScope,
-                              detail: appearance == .t3Code ? "Sidebar color is available in System, Light and Dark." : nil) {
-                    // oriv:raw-metric Five equal columns balance the nine swatches across two rows.
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: OrivSpacing.small), count: 5),
-                              spacing: OrivSpacing.small) {
-                        ForEach(SidebarColor.allCases, id: \.self) { choice in
-                            sidebarSwatch(choice, profileColor: profileColor)
-                        }
-                    }
-                    .disabled(appearance == .t3Code)
+                SettingsGroup("Look", scope: profileScope,
+                              detail: "Style, color and see-through for this profile's windows on this Mac.",
+                              marker: "settingsLookHeader") {
+                    ProfileLookEditor(look: Binding(get: { controller.sidebarLook }, set: { controller.sidebarLook = $0 }),
+                                      appearance: $appearance, profileColor: profileColor)
                 }
             }
             SettingsGroup("Sidebar and gestures", scope: "All profiles on this Mac") {
@@ -251,19 +245,6 @@ struct AppearanceSettings: View {
                         }.labelsHidden()
                     }
                 }
-                SettingRow(detail: reduceTransparency || contrast == .increased
-                           ? "macOS uses a solid sidebar with your accessibility settings."
-                           : appearance == .t3Code ? "Black always uses a solid sidebar. Glass opacity applies in System, Light and Dark."
-                           : "Controls the sidebar in browser windows.") {
-                    LabeledContent("Glass opacity") {
-                        Picker("Glass opacity", selection: $sidebarGlassOpacity) {
-                            ForEach(SidebarGlassOpacity.allCases, id: \.self) { choice in
-                                Text(choice.rawValue).tag(choice)
-                            }
-                        }.labelsHidden().pickerStyle(.segmented)
-                            .disabled(appearance == .t3Code || reduceTransparency || contrast == .increased)
-                    }
-                }
             }
             SettingsGroup("Collapsed sidebar", scope: profileScope) {
                 SettingRow(detail: "Off by default. Hover reveals titles over the page. Use ⌥⌘S to expand or collapse with the keyboard. Hover reveal is suspended while VoiceOver is running.") {
@@ -271,31 +252,6 @@ struct AppearanceSettings: View {
                 }
             }
         }
-    }
-
-    private func sidebarSwatch(_ choice: SidebarColor, profileColor: ProfileColor) -> some View {
-        let selected = appearance != .t3Code && controller.sidebarColor == choice
-        return Button {
-            controller.sidebarColor = choice
-        } label: {
-            VStack(spacing: OrivSpacing.xs) {
-                Rectangle().fill(.clear).frame(height: OrivTarget.macMinimum.height)
-                    .modifier(Tile(kind: .swatch(choice.swatch(profile: profileColor, dark: sidebarSwatchScheme == .dark)), selected: selected))
-                    .opacity(appearance == .t3Code ? 0.45 : 1)
-                    .overlay {
-                        if selected {
-                            Image(systemName: "checkmark").font(OrivType.caption.weight(.semibold))
-                                .foregroundStyle(Theme.graphite.text)
-                        }
-                    }
-                Text(choice.title).font(OrivType.caption.weight(selected ? .semibold : .regular))
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .orivButton(.quiet)
-        .accessibilityLabel(choice.title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private var privacyPanel: some View {
