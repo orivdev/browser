@@ -124,6 +124,10 @@ import XCTest
         list.keyDown(with: try keyEvent(125, "\u{f701}", in: w))
         XCTAssertFalse(row.focusRingMaskBounds.isEmpty)
         NSApp.sendEvent(try keyEvent(48, "\t", modifiers: .control, in: w))
+        // ⌃Tab switches to the previous tab once Control is let go; with two tabs that's the first.
+        NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 59)))
         XCTAssertEqual(c.session.selectedTabID, list.sidebar?.tab(at: firstPath)?.id)
         XCTAssertTrue(firstRow.focusRingMaskBounds.isEmpty)
         XCTAssertTrue(row.focusRingMaskBounds.isEmpty)

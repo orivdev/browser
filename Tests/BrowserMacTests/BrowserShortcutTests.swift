@@ -8,11 +8,11 @@ import XCTest
 
 @MainActor final class BrowserShortcutTests: BackgroundUITestCase {
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
-    private func window(_ controller: BrowserController) -> NSWindow {
+    private func window(_ controller: BrowserController, profiles: BrowserProfiles? = nil) -> NSWindow {
         let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: BrowserWindow(controller: controller).browserAppearance(.t3Code))
+        window.contentViewController = NSHostingController(rootView: BrowserWindow(controller: controller, profiles: profiles).browserAppearance(.t3Code))
         BackgroundUIMode.show(window)
         return window
     }
@@ -36,14 +36,16 @@ import XCTest
     }
 
     func testControlTabRealEventsWithWebContentAndAddressEditorFocusWrapInSidebarOrder() async throws {
-        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        profiles.controlTabOrder = .sidebar
+        let controller = profiles.controller
         let session = controller.session
         let first = try XCTUnwrap(session.selectedTab)
         first.webView.loadHTMLString("<input id='edit' autofocus value='Page editor'>", baseURL: URL(string: "https://shortcut.test"))
         let second = session.addTab(load: false), third = session.addTab(load: false)
         session.togglePinned(third.id)
         session.selectTab(first.id)
-        let window = window(controller); defer { window.close() }
+        let window = window(controller, profiles: profiles); defer { window.close() }
         for _ in 0..<200 {
             if (try? await first.webView.evaluateJavaScript("document.querySelector('#edit') !== null")) as? Bool == true { break }
             try await Task.sleep(for: .milliseconds(25))

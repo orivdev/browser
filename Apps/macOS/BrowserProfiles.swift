@@ -41,6 +41,9 @@ import Observation
     var profileSwipePreference: ProfileSwipePreference {
         didSet { linkDefaults?.set(profileSwipePreference.rawValue, forKey: ProfileSwipePreference.key) }
     }
+    var controlTabOrder: ControlTabOrder {
+        didSet { linkDefaults?.set(controlTabOrder.rawValue, forKey: ControlTabOrder.key) }
+    }
     var active: BrowserProfile { registry.profiles.first { $0.id == registry.activeID } ?? .personal }
     var available: [BrowserProfile] { registry.profiles.filter { $0.archivedAt == nil && !continuity.state.isProfileDeleted($0.id) } }
     var archived: [BrowserProfile] { registry.profiles.filter { $0.archivedAt != nil && !continuity.state.isProfileDeleted($0.id) } }
@@ -55,6 +58,7 @@ import Observation
         linkDefaults = isTesting ? nil : .standard
         profileSwipePreference = linkDefaults?.string(forKey: ProfileSwipePreference.key)
             .flatMap(ProfileSwipePreference.init(rawValue:)) ?? .system
+        controlTabOrder = linkDefaults?.string(forKey: ControlTabOrder.key).flatMap(ControlTabOrder.init(rawValue:)) ?? .recent
         openExternalLinksPrivately = ExternalLinkRouting.opensPrivately(defaults: isTesting ? nil : .standard)
         root = rootDirectory ?? (isTesting ? nil : URL.applicationSupportDirectory.appendingPathComponent("PersonalBrowser", isDirectory: true))
         continuity = BrowserContinuity(root: root, deviceName: "Mac")

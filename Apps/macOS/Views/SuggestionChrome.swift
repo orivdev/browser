@@ -106,3 +106,32 @@ struct SuggestionSymbolTile: View {
         .accessibilityHidden(true)
     }
 }
+
+/// A key and what it does, in a floating panel's footer: the command bar and the ⌃Tab switcher.
+struct PanelFooterHint: View {
+    let key: String
+    let label: String
+    let mode: OrivMacV3.AppearanceMode
+    let solid: Bool
+    let increasedContrast: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.tabHint, style: .continuous)
+        HStack(spacing: OrivMacV3.StartLayout.keycapTrailingMargin) {
+            Text(key)
+                .font(OrivMacV3.Typography.startKeycap)
+                .foregroundStyle(OrivMacV3.StartPage.keycapInk(mode, increasedContrast: increasedContrast))
+                .padding(.horizontal, OrivMacV3.CommandBar.footerKeycapPaddingHorizontal)
+                .padding(.vertical, OrivMacV3.CommandBar.footerKeycapPaddingVertical)
+                .background(OrivMacV3.StartPage.keycapFill(mode, solid: solid), in: shape)
+                .overlay {
+                    shape.strokeBorder(OrivMacV3.Address.tabHintBorder(mode, increasedContrast: increasedContrast),
+                                       lineWidth: increasedContrast ? OrivOutline.enhanced : OrivOutline.hairline)
+                }
+            Text(label)
+                .font(OrivMacV3.Typography.startFooter)
+                .foregroundStyle(OrivMacV3.StartPage.footerInk(mode, increasedContrast: increasedContrast))
+        }
+        .fixedSize()
+    }
+}

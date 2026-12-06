@@ -132,6 +132,16 @@ final class BrowserController {
         return session.selectedTabID == id
     }
     var tabSearchFocusRequest = 0
+    /// ⌃Tab's switcher, stepping through tabs most recently used first while Control is held.
+    let tabSwitcher = TabSwitcherModel()
+    /// Starts a ⌃Tab switch, closing the command bar and tab search first so keys reach the switcher.
+    @discardableResult func beginTabSwitch(backward: Bool) -> Bool {
+        guard tabSwitcher.begin(in: session, backward: backward) else { return false }
+        if commandBarPresented { dismissCommandBar(restoreFocus: false) }
+        if tabSearchPanel { dismissTabSearch() }
+        sidebarTooltip.dismiss()
+        return true
+    }
     /// The ⌘T command bar. While it's open no tab is created; Esc closes it without one.
     var commandBarPresented = false
     /// What the bar shows. It starts empty each time the bar opens.

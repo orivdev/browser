@@ -3455,6 +3455,37 @@ enum OrivMacV3 {
         }
     }
 
+    /// The ⌃Tab switcher: a list of the window's tabs, most recently used first, centred while Control is held.
+    enum TabSwitcher {
+        static let idealWidth: CGFloat = 440
+        static let minWidth: CGFloat = 320
+        static let horizontalMargin: CGFloat = OrivSpacing.large
+        static let verticalMargin: CGFloat = 32
+        static let maxHeight: CGFloat = 436
+        /// Below this panel width the footer drops its Next hint.
+        static let compactWidth: CGFloat = 380
+        static let cornerRadius: CGFloat = Radius.startCard
+        static let rowHeight: CGFloat = CommandBar.pageRowHeight
+        static let headerHeight: CGFloat = 30
+        static let headerPaddingTop: CGFloat = 10
+        static let headerPaddingBottom: CGFloat = 6
+        static let footerHeight: CGFloat = CommandBar.footerHeight
+        static let pinSymbolFont: Font = .system(size: 11, weight: .medium)
+        static let badgeSymbolFont: Font = .system(size: 12, weight: .medium)
+        static let currentPillPaddingHorizontal: CGFloat = 6
+        static let currentPillPaddingVertical: CGFloat = 2
+        static let openScale: CGFloat = 0.97
+        static let closeDuration: TimeInterval = 0.08
+        static let close = Animation.easeOut(duration: closeDuration)
+
+        static func width(window: CGFloat) -> CGFloat {
+            let available = window - horizontalMargin * 2
+            return available < minWidth ? max(1, available) : min(idealWidth, available)
+        }
+
+        static func height(window: CGFloat) -> CGFloat { max(rowHeight, min(maxHeight, window - verticalMargin * 2)) }
+    }
+
     // MARK: - 3.1 Radius Ladder
     enum Radius {
         static let sidebarFavicon: CGFloat = 5

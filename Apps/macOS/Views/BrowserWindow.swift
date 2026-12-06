@@ -139,7 +139,8 @@ struct BrowserWindow: View {
 
     private var sceneContent: some View {
         routedContent
-            .background(BrowserKeyRouter(session: session, fillPassword: fillPassword))
+            .background(BrowserKeyRouter(session: session, fillPassword: fillPassword, controller: controller,
+                                         controlTabOrder: profiles?.controlTabOrder ?? .recent))
             .environment(\.siteIcons, session.siteIcons)
             .focusedSceneValue(\.browserController, controller)
     }
@@ -554,6 +555,7 @@ struct BrowserWindow: View {
             }
         }
         .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: controller.commandBarPresented)
+        .overlay { tabSwitcherOverlay }
         .overlayPreferenceValue(MacAddressBounds.self) { anchor in
             GeometryReader { geometry in
                 if let anchor, showsAddressSuggestions {
@@ -571,6 +573,32 @@ struct BrowserWindow: View {
             }
             .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: showsAddressSuggestions)
         }
+    }
+
+    /// The ⌃Tab switcher, centred over the window while Control is held.
+    private var tabSwitcherOverlay: some View {
+        // Like the command bar, a private tab's switcher wears private chrome.
+        let switcherMode: OrivMacV3.AppearanceMode = isPrivateTab || isPrivateWindow ? .private : v3Mode
+        let opening: AnyTransition = reduceMotion ? .opacity
+            : .opacity.combined(with: .scale(scale: OrivMacV3.TabSwitcher.openScale, anchor: .center))
+        return GeometryReader { geometry in
+            if controller.tabSwitcher.isPresented {
+                ZStack {
+                    // No visible scrim: the page stays readable during a short hold. A click outside cancels.
+                    AddressScrimHitArea { controller.tabSwitcher.cancel() }
+                    TabSwitcherPanel(controller: controller, mode: switcherMode,
+                                     width: OrivMacV3.TabSwitcher.width(window: geometry.size.width),
+                                     maxHeight: OrivMacV3.TabSwitcher.height(window: geometry.size.height))
+                        .environment(\.colorScheme, switcherMode.isDark ? .dark : colorScheme)
+                        .browserGeometryMarker("tabSwitcherGeometry")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.asymmetric(insertion: opening, removal: .opacity))
+            }
+        }
+        .ignoresSafeArea()
+        .animation(controller.tabSwitcher.isPresented ? OrivMacV3.Motion.quick : OrivMacV3.TabSwitcher.close,
+                   value: controller.tabSwitcher.isPresented)
     }
 
     private var sidebarPanel: some View {
