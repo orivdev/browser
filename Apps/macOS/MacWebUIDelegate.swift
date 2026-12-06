@@ -10,6 +10,12 @@ import WebKit
 
     init(session: BrowserSession, tab: BrowserTab) { self.session = session; self.tab = tab }
 
+    /// WebKit's private delegate call when Web Inspector docks into the page. Oriv keeps it in its own window.
+    @objc(_webView:didAttachLocalInspector:)
+    func webView(_ webView: WKWebView, didAttachLocalInspector inspector: NSObject) {
+        WebInspector.keepInOwnWindow(inspector)
+    }
+
     func authenticate(_ challenge: URLAuthenticationChallenge,
                       completion: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard let tab, session?.isProfileActive == true, session?.selectedTabID == tab.id, challenge.previousFailureCount < 3,

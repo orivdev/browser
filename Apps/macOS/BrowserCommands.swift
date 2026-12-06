@@ -136,6 +136,19 @@ private struct DevelopMenu: View {
     private var tab: BrowserTab? { controller.session.selectedTab }
 
     var body: some View {
+        // Hidden when this version of macOS no longer has WebKit's private inspector.
+        if WebInspector.isAvailable {
+            Button("Show Web Inspector") { tab?.showWebInspector() }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .disabled(tab?.canUseWebInspector != true)
+            Button("Show JavaScript Console") { tab?.showJavaScriptConsole() }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(tab?.canUseWebInspector != true)
+            Button("Start Element Selection") { tab?.toggleElementSelection() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(tab?.canUseWebInspector != true)
+            Divider()
+        }
         Button("Show Page Source") { controller.showPageSource() }
             .keyboardShortcut("u", modifiers: [.command, .option])
             .disabled(tab?.url == nil || tab?.isLoading == true || controller.isPreparingSource)

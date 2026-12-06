@@ -78,6 +78,8 @@ macOS names every website process "Oriv Web Content", so a performance monitor c
 
 While the setting is on, the Mac shows a **Develop** menu. Its tools act on the selected tab only, last until the tab closes, and are never saved or synced:
 
+- **Show Web Inspector**, **Show JavaScript Console**, **Start Element Selection** and the page's **Inspect Element** item open WebKit's Web Inspector inside Oriv, in its own window. It can see and change the same things as Safari's, and stays on this Mac. It's never available for private tabs, closes when you turn the setting off or close the tab, and isn't in the iPhone app. It uses WebKit interfaces Apple doesn't publish, so a macOS update can remove it; Oriv then hides these items, and Safari's Develop menu still works.
+
 - **Show Page Source** reads the page's current markup in Oriv's own isolated script world, so the page can't detect it. The source stays in memory while the viewer is open. On iPhone it's **View Page Source** in the page menu.
 - **Empty Caches** removes the profile's cached website files and keeps cookies and other website data.
 - **Disable JavaScript** stops the page's own scripts. Oriv's protections keep running in their isolated worlds.

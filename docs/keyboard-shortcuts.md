@@ -14,6 +14,9 @@
 | AutoFill Password… (focused login field) | ⌥⇧⌘P |
 | Select profile 1–9 in Profiles menu order | ⌃1…9 |
 | Previous / next profile, wrapping | ⌥⌘← / ⌥⌘→ |
+| Show Web Inspector (Develop menu) | ⌥⌘I |
+| Show JavaScript Console (Develop menu) | ⌥⌘C |
+| Start Element Selection (Develop menu) | ⇧⌘C |
 | Show Page Source (Develop menu) | ⌥⌘U |
 | Empty Caches (Develop menu) | ⌥⌘E |
 

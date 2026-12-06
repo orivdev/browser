@@ -192,10 +192,16 @@ import XCTest
         tools.allowsWebInspector = true
         try await waitForFixtureCondition("Develop menu shown", timeout: 5) { hasDevelop() }
         let all = items(try XCTUnwrap(NSApp.mainMenu))
-        for (title, key) in [("Show Page Source", "u"), ("Empty Caches", "e")] {
+        var shortcuts: [(String, String, NSEvent.ModifierFlags)] = [("Show Page Source", "u", [.command, .option]),
+                                                                    ("Empty Caches", "e", [.command, .option])]
+        if WebInspector.isAvailable {
+            shortcuts += [("Show Web Inspector", "i", [.command, .option]), ("Show JavaScript Console", "c", [.command, .option]),
+                          ("Start Element Selection", "c", [.command, .shift])]
+        }
+        for (title, key, modifiers) in shortcuts {
             let matches = all.filter {
                 $0.keyEquivalent.lowercased() == key
-                    && $0.keyEquivalentModifierMask.intersection([.command, .shift, .option, .control]) == [.command, .option]
+                    && $0.keyEquivalentModifierMask.intersection([.command, .shift, .option, .control]) == modifiers
             }
             XCTAssertEqual(matches.map(\.title), [title])
         }

@@ -281,6 +281,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// stops new inspection of pages already open, not only of tabs opened next.
     @objc private func developerToolsChanged() {
         backingWebView?.isInspectable = developerTools.allowsInspection(isPrivate: isPrivate)
+        #if os(macOS)
+        if let backingWebView { applyWebInspectorAccess(to: backingWebView) }
+        #endif
     }
 
     /// Turns page scripts on or off for this tab and reloads it. Oriv's own isolated scripts keep running.
@@ -335,6 +338,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         view.isInspectable = developerTools.allowsInspection(isPrivate: isPrivate)
         view.customUserAgent = userAgent.value
         #if os(macOS)
+        applyWebInspectorAccess(to: view)
         passwordFields.reset()
         #endif
         backingWebView = view
@@ -513,7 +517,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     private func canDiscard(_ view:WKWebView, minimumIdle: TimeInterval) -> Bool {
         #if os(macOS)
         let protectsSelection = isSelected && isProfileActive
-        guard !isPlayingAudio, presentingFrames.isEmpty, view.fullscreenState == .notInFullscreen else { return false }
+        guard !isPlayingAudio, presentingFrames.isEmpty, view.fullscreenState == .notInFullscreen,
+              !WebInspector.isConnected(view) else { return false }
         #else
         let protectsSelection = isSelected
         #endif
@@ -1150,6 +1155,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     private func releaseWebView(_ view: WKWebView) {
         #if os(macOS)
+        // The page can outlive the tab; its inspector window goes with the tab.
+        WebInspector.close(in: view)
         passwordFields.reset()
         #endif
         // Unregister adapters while the outgoing view is still available.

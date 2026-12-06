@@ -62,4 +62,46 @@ import XCTest
         DeveloperTools(defaults: nil, defaultValue: false).allowsWebInspector = true
         XCTAssertFalse(tab.webView.isInspectable)
     }
+
+    #if os(macOS)
+    /// Fails when a macOS update removes a private inspector call Oriv uses. The app then hides
+    /// Develop's Web Inspector items instead of calling it; update `WebInspector` before release.
+    func testThisMacOSStillHasEveryWebInspectorCall() {
+        XCTAssertEqual(WebInspector.missingCalls, [])
+        XCTAssertTrue(WebInspector.isAvailable)
+    }
+
+    func testOnlyRegularTabsWithTheSettingGetTheInspector() {
+        let tools = DeveloperTools(defaults: nil, defaultValue: false)
+        let settings = BrowserSettings(defaults: nil, developerTools: tools)
+        let regular = BrowserTab(dataStore: .nonPersistent(), settings: settings)
+        let incognito = BrowserTab(isPrivate: true, dataStore: .nonPersistent(), settings: settings)
+        defer { regular.close(); incognito.close() }
+        XCTAssertFalse(WebInspector.isEnabled(for: regular.webView))
+        XCTAssertFalse(regular.canUseWebInspector)
+
+        tools.allowsWebInspector = true
+        XCTAssertTrue(WebInspector.isEnabled(for: regular.webView), "Turning it on reaches a page already open")
+        XCTAssertTrue(regular.canUseWebInspector)
+        XCTAssertFalse(WebInspector.isEnabled(for: incognito.webView))
+        XCTAssertFalse(incognito.canUseWebInspector)
+        incognito.showWebInspector(); incognito.toggleElementSelection()
+        XCTAssertFalse(incognito.isWebInspectorOpen)
+
+        tools.allowsWebInspector = false
+        XCTAssertFalse(WebInspector.isEnabled(for: regular.webView))
+        XCTAssertFalse(regular.canUseWebInspector)
+    }
+
+    func testEachTabHasItsOwnInspectorSetting() {
+        let tools = DeveloperTools(defaults: nil, defaultValue: true)
+        let settings = BrowserSettings(defaults: nil, developerTools: tools)
+        let regular = BrowserTab(dataStore: .nonPersistent(), settings: settings)
+        let incognito = BrowserTab(isPrivate: true, dataStore: .nonPersistent(), settings: settings)
+        defer { regular.close(); incognito.close() }
+        XCTAssertFalse(regular.webView.configuration.preferences === incognito.webView.configuration.preferences)
+        XCTAssertTrue(WebInspector.isEnabled(for: regular.webView))
+        XCTAssertFalse(WebInspector.isEnabled(for: incognito.webView))
+    }
+    #endif
 }
