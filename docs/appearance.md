@@ -29,15 +29,38 @@ An explicit choice syncs for the same profile when Sync is available and enabled
 
 All appearances use the platform accent for interactive controls. macOS reads `NSColor.controlAccentColor` and iPhone uses SwiftUI’s system accent and tint. The active row marker uses that hue and adjusts its lightness when needed for contrast on the selection surface. Native controls manage their own focus, disabled state, and tint rendering.
 
-## Mac sidebar color
+## Mac profile look
 
-In **Settings → Appearance → Sidebar color**, choose **Graphite**, **Profile color**,
-or **Rose**, **Peach**, **Butter**, **Mint**, **Sage**, **Sky** or **Lavender**. The selected
-swatch has a checkmark and a selected accessibility state. Profile color follows
-changes to the profile’s own color. Oriv saves this preference for each profile on
-this Mac. An unset or unrecognized value uses Graphite. Standalone private windows
-and private windows opened by external links also use Graphite. A private tab
-inside a profile uses that profile’s backing and keeps its glasses and private labels.
+Each profile has its own look on this Mac, set in **Settings → Appearance → Look**
+for the current profile, or in **Manage Profiles** for any profile (which also sets
+its appearance). The editor shows a small preview of the window.
+
+- **Style:** **Glass** (Liquid Glass sidebar) or **Flat** (opaque sidebar and window).
+- **Color:** **Graphite**, **Profile color**, the seven pastels (**Rose**, **Peach**,
+  **Butter**, **Mint**, **Sage**, **Sky**, **Lavender**), the five profile colors
+  (**Mulberry**, **Ocean**, **Fern**, **Amber**, **Slate**) as fixed choices, or
+  **Custom**, any color from the macOS color picker. The color tints the sidebar and
+  the window around the page; Graphite keeps the default window.
+- **Second color:** optional. The window blends diagonally from the color to it.
+- **See-through:** 0–100%, Glass only. Up to 20% it only lightens the sidebar glass,
+  blending the tint and contrast-guard opacities from the old **High** glass at 0% to
+  the old **Balanced** at 20%. Text and selection colors keep High's, so contrast never
+  drops below Balanced's. Above 20% the
+  window around the page also lets the blurred desktop show through, down to 25% of
+  the window color at 100%. The start page keeps at least 85% so its text stays readable.
+
+The selected swatch has a checkmark and a selected accessibility state. Profile color
+follows changes to the profile’s own color. A custom color takes each sidebar role’s
+luminance from **Sky** in the chosen hue, so text, selection and rim contrast match
+Sky’s for any color; a unit test sweeps every 15° of hue. Oriv saves the look for each
+profile on this Mac, and it doesn't sync. Profiles from before 0.30.15 take their style
+and see-through from the old Mac-wide **Glass opacity** (Solid → Flat, High → 0%,
+Balanced → 20%). An unset or unrecognized color uses Graphite. Standalone private windows
+and private windows opened by external links use their own private chrome. A private
+tab inside a profile uses that profile’s look and keeps its glasses and private labels.
+Black, Reduce Transparency and Increase Contrast always use an opaque window; Black
+also keeps the near-black sidebar and disables the look controls. A note under the Appearance picker says so, and the dimmed controls keep
+the saved look.
 
 | Sidebar color | Light panel, top → bottom | Dark panel, top → bottom |
 | --- | --- | --- |
@@ -60,22 +83,21 @@ Graphite stays cool and uses a cobalt selection. Other colors use the same
 translucent selection in Light and Dark, with deep matching ink in Light and
 bright ink in Dark. Active pins have a soft rim and a small glow.
 
-**Glass opacity** under **All profiles** offers **Balanced** (65% backing in
-Light and Dark), **High** (86%), and **Solid** (100%). A hue-matched contrast
-guard uses the same opacity in both Light and Dark. Solid, Reduce Transparency
-and Increase Contrast use the opaque gradient and active fill. Increase
-Contrast strengthens secondary ink, the panel edge and the active outline.
-The separate inset focus ring follows keyboard navigation.
+The sidebar glass levels behind See-through are **Balanced** (65% backing in Light and
+Dark), **High** (86%), and **Flat** (100%). A hue-matched contrast guard uses the same
+opacity in both Light and Dark. Flat, Reduce Transparency and Increase Contrast use the
+opaque gradient and active fill. Increase Contrast strengthens secondary ink, the panel
+edge and the active outline. The separate inset focus ring follows keyboard navigation.
 
 Black uses a near-black `#0A0A0A` panel and a restrained slate selection.
-Its Balanced and High backing opacities are 86% and 94%. Settings shows
-“Sidebar color is available in System, Light and Dark.” The saved swatch
-applies again when the profile returns to one of those appearances.
+Its Balanced and High backing opacities are 86% and 94%. The look editor explains
+that Black uses an opaque window. The saved look applies again when the profile
+returns to System, Light or Dark.
 
 The contrast gate checks text, focus rings and favicon cushions across all
 13 sidebar colors in Light and Dark, all glass levels and the opaque
 accessibility variants. The Mac appearance preference can sync through Sync.
-The separate sidebar color preference is device-local. Drag the panel edge to
+The profile look is device-local. Drag the panel edge to
 adjust its width. New windows use the last width saved on this Mac. A private
 tab displays a purple **Private** pill in the Mac address capsule.
 See [design system](design-system.md).

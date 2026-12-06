@@ -96,7 +96,7 @@ enum OrivElevation: ViewModifier {
 
 enum OrivMaterial: ViewModifier {
     #if os(macOS)
-    case navigation(color: SidebarColor = .graphite, profileColor: ProfileColor? = nil, isPrivateWindow: Bool = false)
+    case navigation(look: SidebarLook = SidebarLook(), profileColor: ProfileColor? = nil, isPrivateWindow: Bool = false)
     #endif
     case control(radius: CGFloat? = nil)
     case overlay(radius: CGFloat = OrivRadius.panel)
@@ -105,8 +105,8 @@ enum OrivMaterial: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         switch self {
         #if os(macOS)
-        case let .navigation(color, profileColor, isPrivateWindow):
-            content.modifier(MacSidebarGlass(color: color, profileColor: profileColor, isPrivateWindow: isPrivateWindow))
+        case let .navigation(look, profileColor, isPrivateWindow):
+            content.modifier(MacSidebarGlass(look: look, profileColor: profileColor, isPrivateWindow: isPrivateWindow))
         #endif
         case let .control(radius):
             content.modifier(BrowserGlass(radius: radius))
@@ -212,10 +212,19 @@ struct Theme {
         let rim: UInt32
         let opaqueActive: UInt32
 
-        static func resolve(_ color: SidebarColor, profile: ProfileColor?, dark: Bool, black: Bool) -> Self {
+        static func resolve(_ color: SidebarColor, profile: ProfileColor?, dark: Bool, black: Bool,
+                            custom: UInt32? = nil) -> Self {
             if black { return self.black }
             switch color.effective(profileColor: profile, isT3Code: false) {
             case .graphite: return dark ? graphiteDark : graphiteLight
+            case .custom:
+                guard let custom else { return dark ? graphiteDark : graphiteLight }
+                return Self.custom(custom, dark: dark)
+            case .mulberry: return dark ? mulberryDark : mulberryLight
+            case .ocean: return dark ? oceanDark : oceanLight
+            case .fern: return dark ? fernDark : fernLight
+            case .amber: return dark ? amberDark : amberLight
+            case .slate: return dark ? slateDark : slateLight
             case .sky: return dark ? skyDark : skyLight
             case .rose: return dark ? roseDark : roseLight
             case .lavender: return dark ? lavenderDark : lavenderLight
@@ -291,6 +300,107 @@ struct Theme {
             active: 0x4C6B91, ink: 0xFFFFFF, rim: 0xC3D9F2, opaqueActive: 0x405D81)
         private static let black = Self(top: 0x0A0A0A, bottom: 0x0A0A0A, bloom: 0x242830, guardColor: 0x000000,
             active: 0x292E37, ink: 0xF5F5F5, rim: 0xA3AFC0, opaqueActive: 0x252A32)
+
+        /// The preset whose lightness every custom color follows, role by role.
+        static func customReference(dark: Bool) -> Self { dark ? skyDark : skyLight }
+        /// Below this saturation a custom color reads as grey, so its tokens keep a faint tint.
+        static let customFullSaturation = 0.55
+        static let customMinimumStrength = 0.15
+
+        /// Tokens for any color: each role takes the color's hue and the reference preset's
+        /// saturation and luminance, so text and selection contrast match the reference.
+        /// In Dark, a custom color's panels sit darker and more saturated than the reference, so
+        /// warm hues read as ember rather than brown. White ink only gains contrast from this.
+        static let customDarkPanelLuminance = 0.65
+        static let customDarkSaturationBoost = 1.45
+        static let customDarkSaturationLimit = 0.82
+        /// Warm hues in this range turn slightly toward red in Dark, away from brown.
+        static let customWarmHues = 8.0...48.0
+        static let customWarmTurn = -6.0
+
+        static func custom(_ hex: UInt32, dark: Bool) -> Self {
+            let reference = customReference(dark: dark)
+            let source = ChromaticColor(hex: hex)
+            let strength = min(1, max(customMinimumStrength, source.saturation / customFullSaturation))
+            let warm = dark && customWarmHues.contains(source.hue) && source.saturation > customMinimumStrength
+            func shade(_ role: UInt32, panel: Bool = false, surface: Bool = false) -> UInt32 {
+                let model = ChromaticColor(hex: role)
+                var saturation = model.saturation * strength
+                var luminance = model.luminance
+                var hue = source.hue
+                if dark && (panel || surface) {
+                    saturation = min(customDarkSaturationLimit, saturation * customDarkSaturationBoost)
+                }
+                if dark && panel {
+                    luminance *= customDarkPanelLuminance
+                    if warm { hue = (hue + customWarmTurn + 360).truncatingRemainder(dividingBy: 360) }
+                }
+                return ChromaticColor.matching(luminance: luminance, hue: hue, saturation: saturation)
+            }
+            return Self(top: shade(reference.top, panel: true), bottom: shade(reference.bottom, panel: true),
+                        bloom: shade(reference.bloom), guardColor: shade(reference.guardColor),
+                        active: shade(reference.active, surface: true),
+                        ink: dark ? reference.ink : shade(reference.ink), rim: shade(reference.rim),
+                        opaqueActive: shade(reference.opaqueActive, surface: true))
+        }
+    }
+
+    /// An sRGB color in hue, saturation and lightness, with its WCAG relative luminance.
+    struct ChromaticColor {
+        let hue: Double
+        let saturation: Double
+        let lightness: Double
+
+        init(hex: UInt32) {
+            let r = Double((hex >> 16) & 255) / 255, g = Double((hex >> 8) & 255) / 255, b = Double(hex & 255) / 255
+            let high = max(r, g, b), low = min(r, g, b), delta = high - low
+            lightness = (high + low) / 2
+            saturation = delta == 0 ? 0 : delta / (1 - abs(2 * lightness - 1))
+            var h: Double = 0
+            if delta > 0 {
+                if high == r { h = ((g - b) / delta).truncatingRemainder(dividingBy: 6) }
+                else if high == g { h = (b - r) / delta + 2 }
+                else { h = (r - g) / delta + 4 }
+            }
+            hue = (h * 60 + 360).truncatingRemainder(dividingBy: 360)
+        }
+
+        var luminance: Double { Self.luminance(Self.hex(hue: hue, saturation: saturation, lightness: lightness)) }
+
+        static func luminance(_ hex: UInt32) -> Double {
+            func linear(_ value: UInt32) -> Double {
+                let c = Double(value & 255) / 255
+                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(hex >> 16) + 0.7152 * linear(hex >> 8) + 0.0722 * linear(hex)
+        }
+
+        static func hex(hue: Double, saturation: Double, lightness: Double) -> UInt32 {
+            let c = (1 - abs(2 * lightness - 1)) * saturation
+            let x = c * (1 - abs((hue / 60).truncatingRemainder(dividingBy: 2) - 1))
+            let m = lightness - c / 2
+            let (r, g, b): (Double, Double, Double)
+            switch hue {
+            case ..<60: (r, g, b) = (c, x, 0)
+            case ..<120: (r, g, b) = (x, c, 0)
+            case ..<180: (r, g, b) = (0, c, x)
+            case ..<240: (r, g, b) = (0, x, c)
+            case ..<300: (r, g, b) = (x, 0, c)
+            default: (r, g, b) = (c, 0, x)
+            }
+            func channel(_ value: Double) -> UInt32 { UInt32((min(1, max(0, value + m)) * 255).rounded()) }
+            return channel(r) << 16 | channel(g) << 8 | channel(b)
+        }
+
+        /// The lightest color of this hue and saturation whose luminance doesn't exceed `luminance`.
+        static func matching(luminance target: Double, hue: Double, saturation: Double) -> UInt32 {
+            var low = 0.0, high = 1.0
+            for _ in 0..<24 {
+                let middle = (low + high) / 2
+                if luminance(hex(hue: hue, saturation: saturation, lightness: middle)) <= target { low = middle } else { high = middle }
+            }
+            return hex(hue: hue, saturation: saturation, lightness: low)
+        }
     }
 
     enum SidebarTone {
@@ -509,15 +619,16 @@ struct SidebarChromaticStyle: Equatable {
     }
 
     init(color: SidebarColor = .graphite, profile: ProfileColor? = nil, level: SidebarGlassOpacity = .balanced,
-         environment: EnvironmentValues, overlay: Bool = false) {
+         custom: UInt32? = nil, environment: EnvironmentValues, overlay: Bool = false) {
         let black = environment.browserTheme.isT3Code
         let dark = black || environment.colorScheme == .dark
         let increased = environment.sidebarContrast == .increased
         let opaque = environment.sidebarNeedsOpaqueChrome || level == .solid
-        let tokens = Theme.SidebarChromaticTokens.resolve(color, profile: profile, dark: dark, black: black)
+        let tokens = Theme.SidebarChromaticTokens.resolve(color, profile: profile, dark: dark, black: black, custom: custom)
         let effective = color.effective(profileColor: profile, isT3Code: black)
         self.tokens = tokens
         self.isGraphite = black || effective == .graphite || (effective == .profile && profile == nil)
+            || (effective == .custom && custom == nil)
         self.level = level
         self.dark = dark
         self.black = black
@@ -972,6 +1083,19 @@ enum OrivMacV3 {
             self.increasedBorderColor = increasedBorderColor
         }
 
+        /// This recipe with its tint and guard opacities moved `amount` (0 to 1) toward `other`'s.
+        /// Colors, borders and ink stay this recipe's, so blending from High toward Balanced never
+        /// drops below Balanced contrast.
+        func blendingOpacity(toward other: GlassRecipe, amount: Double) -> GlassRecipe {
+            let t = min(1, max(0, amount))
+            return GlassRecipe(tintHex: tintHex, tintOpacity: tintOpacity + (other.tintOpacity - tintOpacity) * t,
+                               guardHex: guardHex, guardOpacity: guardOpacity + (other.guardOpacity - guardOpacity) * t,
+                               solidTopHex: solidTopHex, solidBottomHex: solidBottomHex,
+                               interactive: interactive, clearGlass: clearGlass,
+                               borderColor: borderColor, borderWidth: borderWidth,
+                               specularTop: specularTop, increasedBorderColor: increasedBorderColor)
+        }
+
         var tintColor: Color { Theme.hex(tintHex) }
         var guardColor: Color? { guardHex.map(Theme.hex) }
         var solidColor: Color { Theme.hex(solidTopHex) }
@@ -1242,20 +1366,56 @@ enum OrivMacV3 {
             }
         }
 
+        /// How strongly a profile's color washes over the window backdrop.
+        static let tintMix = (light: 0.50, dark: 0.34)
+        /// A profile color's glows replace the ambient ones at this share of their opacity.
+        static let tintGlowShare = (light: 0.7, dark: 0.55)
+        /// The base under a tinted Dark backdrop, without the default's blue.
+        static let neutralDarkHex: UInt32 = 0x121316
+
+        /// The colors a profile's look paints the window backdrop with.
+        struct Tint: Equatable {
+            let first: Theme.SidebarChromaticTokens
+            let second: Theme.SidebarChromaticTokens
+        }
+
         struct BackdropView: View {
             let mode: AppearanceMode
             var startPage = false
             var profileColor: ProfileColor = .mulberry
             var reduced = false
+            /// Paints the backdrop in a profile's color, or keeps the default when nil.
+            var tint: Tint? = nil
 
             var body: some View {
                 GeometryReader { proxy in
                     let maxDim = max(proxy.size.width, proxy.size.height)
+                    let tint = mode == .light || mode == .dark ? self.tint : nil
+                    let mix = mode == .dark ? Backdrop.tintMix.dark : Backdrop.tintMix.light
                     ZStack {
                         if mode == .black {
                             Backdrop.black
                         } else if reduced {
                             startPage ? Card.fillStartPageSolid(mode) : Backdrop.reduced(mode)
+                            if let tint {
+                                LinearGradient(colors: [Theme.hex(tint.first.top), Theme.hex(tint.second.bottom)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    .opacity(mix)
+                            }
+                        } else if let tint {
+                            if mode == .dark { Theme.hex(Backdrop.neutralDarkHex) } else { baseLayer }
+                            LinearGradient(colors: [Theme.hex(tint.first.top), Theme.hex(tint.second.bottom)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                                .opacity(mix)
+                            let share = mode == .dark ? Backdrop.tintGlowShare.dark : Backdrop.tintGlowShare.light
+                            ForEach(Array(glows.enumerated()), id: \.offset) { _, glow in
+                                // Each glow takes the color of the corner it sits nearest.
+                                let first = glow.center.x + glow.center.y < 1
+                                let color = Theme.hex(first ? tint.first.bloom : tint.second.bloom)
+                                    .opacity(glow.opacity * share)
+                                RadialGradient(colors: [color, color.opacity(0)], center: glow.center, startRadius: 0,
+                                               endRadius: max(1, maxDim * glow.radiusFraction))
+                            }
                         } else {
                             baseLayer
                             ForEach(Array(glows.enumerated()), id: \.offset) { _, glow in
@@ -1402,6 +1562,10 @@ enum OrivMacV3 {
         static let v3TintOpacity = (balanced: 0.30, high: 0.35)
         static let v3HighGuardOpacity: Double = 0.20
         static let v3ChromaticSolidMix: Double = 0.65
+        /// A custom color's balanced guard: the strongest any preset needs in that mode.
+        static func v3CustomGuard(dark: Bool) -> Double {
+            v3BalancedGuardByTint.filter { $0.key.hasSuffix(dark ? "Dark" : "Light") }.values.max() ?? v3HighGuardOpacity
+        }
 
         // Balanced per-tint guards (0.00 where raw glass already clears 4.5:1 over all backdrop stops & glows).
         static let v3BalancedGuardByTint: [String: Double] = [
@@ -1451,7 +1615,7 @@ enum OrivMacV3 {
         )
 
         static func chromaticSwatches(color: SidebarColor, profile: ProfileColor?, mode: AppearanceMode,
-                                      level: SidebarGlassOpacity = .balanced) -> GlassRecipe {
+                                      level: SidebarGlassOpacity = .balanced, custom: UInt32? = nil) -> GlassRecipe {
             if mode == .black { return blackTint }
             if mode == .private {
                 let tintAlpha = level == .high ? v3TintOpacity.high : v3TintOpacity.balanced
@@ -1471,15 +1635,21 @@ enum OrivMacV3 {
             case .graphite: key = dark ? "graphiteDark" : "graphiteLight"
             case .profile:
                 key = (profile?.rawValue ?? "graphite") + (dark ? "Dark" : "Light")
+            case .custom:
+                key = custom == nil ? (dark ? "graphiteDark" : "graphiteLight") : (dark ? "customDark" : "customLight")
             default:
                 key = effective.rawValue + (dark ? "Dark" : "Light")
             }
-            let tokens = Theme.SidebarChromaticTokens.resolve(color, profile: profile, dark: dark, black: false)
+            let tokens = Theme.SidebarChromaticTokens.resolve(color, profile: profile, dark: dark, black: false, custom: custom)
             let tintAlpha = level == .high ? v3TintOpacity.high : v3TintOpacity.balanced
-            let guardAlpha = level == .high ? v3HighGuardOpacity : (v3BalancedGuardByTint[key] ?? 0.0)
+            let guardAlpha = level == .high ? v3HighGuardOpacity
+                : (v3BalancedGuardByTint[key] ?? (key.hasPrefix("custom") ? v3CustomGuard(dark: dark) : 0.0))
             let isGraphite = effective == .graphite || (effective == .profile && profile == nil)
+                || (effective == .custom && custom == nil)
             let tintHex: UInt32 = isGraphite ? (dark ? 0x242A3A : 0xF7F9FE) : tokens.top
-            let backdropHex: UInt32 = dark ? Backdrop.reducedDarkHex : Backdrop.reducedLightHex
+            // Custom colors blend over a neutral dark, so warm hues don't mix with the blue backdrop.
+            let backdropHex: UInt32 = dark ? (key.hasPrefix("custom") ? Backdrop.neutralDarkHex : Backdrop.reducedDarkHex)
+                : Backdrop.reducedLightHex
             let solidTop: UInt32 = isGraphite ? (dark ? 0x242A3A : 0xF2F4FA) : blendHex(tokens.top, over: backdropHex, opacity: v3ChromaticSolidMix)
             let solidBottom: UInt32 = isGraphite ? (dark ? 0x191E2A : 0xE6EAF3) : blendHex(tokens.bottom, over: backdropHex, opacity: v3ChromaticSolidMix)
             return GlassRecipe(
@@ -3131,6 +3301,67 @@ enum OrivMacV3 {
 
         static func addressRingWidth(increasedContrast: Bool = false) -> CGFloat {
             increasedContrast ? OrivOutline.focus : 1.5
+        }
+    }
+
+    // MARK: - Profile look editor
+    enum LookEditor {
+        static let swatchDiameter: CGFloat = 26
+        /// The gap between a swatch and its selection ring.
+        static let swatchRingGap = OrivSpacing.xs
+        static let swatchColumns = 8
+        static let swatchBorderLight = rgba(0x0F172A, 0.14)
+        static let swatchBorderDark = rgba(0xFFFFFF, 0.18)
+        static let disabledOpacity = 0.45
+        /// Dark swatches stay a little stronger when dimmed, so they don't vanish in Black.
+        static let disabledSwatchOpacityDark = 0.55
+        static let customWheel = AngularGradient(colors: [0xFF5E7E, 0xFFAD5C, 0xF7E36D, 0x5FD49A, 0x5CA8FF, 0xB77CFF, 0xFF5E7E]
+            .map(Theme.hex), center: .center)
+        static let percentLabelWidth: CGFloat = 36
+        static let previewHeight: CGFloat = 88
+        static let previewInactiveOpacity = 0.22
+        static let previewInkBarHeight: CGFloat = 3
+        static let previewAddressWidthShare: CGFloat = 0.52
+        static let previewAddressHeight: CGFloat = 14
+        /// Graphite's Dark swatch: a neutral charcoal, since its Dark selection is the system blue.
+        static let graphiteDarkSwatchHex: UInt32 = 0x4B515E
+        static let previewRimOpacity = 0.35
+        /// Manage Profiles grows to fit the look editor.
+        static let profilesSheetHeight: CGFloat = 720
+        static let previewSidebarWidth: CGFloat = 68
+        static let previewDot: CGFloat = 5
+        static let previewRowHeight: CGFloat = 10
+        static let previewBarHeight: CGFloat = 6
+        static let previewWallpaperBlur: CGFloat = 6
+        static let previewWallpaperLight = LinearGradient(colors: [0xF6C28B, 0x9AD0F5, 0x6C7BD9].map(Theme.hex),
+                                                          startPoint: .topLeading, endPoint: .bottomTrailing)
+        static let previewWallpaperDark = LinearGradient(colors: [0x3B2A5C, 0x1F4D6B, 0x0E1A2E].map(Theme.hex),
+                                                         startPoint: .topLeading, endPoint: .bottomTrailing)
+        /// Hue turn from the first color to the suggested second color.
+        static let secondHueOffset = 35.0
+        /// A custom color starts here until one is picked.
+        static let defaultCustomHex: UInt32 = 0xFF6B4A
+        static let profileGlyphSize: CGFloat = 10
+        static let darkCheck = Theme.hex(0x141822)
+        static let lightCheck = Theme.hex(0xFFFFFF)
+
+        /// A checkmark that reads on a swatch of this color.
+        static func checkInk(on hex: UInt32) -> Color {
+            Theme.ChromaticColor.luminance(hex) > 0.35 ? darkCheck : lightCheck
+        }
+
+        /// A second color a little further round the hue circle from the first.
+        static func suggestedSecond(after hex: UInt32) -> UInt32 {
+            let color = Theme.ChromaticColor(hex: hex)
+            return Theme.ChromaticColor.hex(hue: (color.hue + secondHueOffset).truncatingRemainder(dividingBy: 360),
+                                            saturation: max(color.saturation, 0.45), lightness: color.lightness)
+        }
+
+        /// The sRGB hex of a color from a color picker.
+        static func hex(of color: Color) -> UInt32 {
+            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return defaultCustomHex }
+            func channel(_ value: CGFloat) -> UInt32 { UInt32((min(1, max(0, value)) * 255).rounded()) }
+            return channel(rgb.redComponent) << 16 | channel(rgb.greenComponent) << 8 | channel(rgb.blueComponent)
         }
     }
 

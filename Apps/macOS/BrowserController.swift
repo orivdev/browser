@@ -40,14 +40,19 @@ final class BrowserController {
     let profile: BrowserProfile?
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
-    private var storedSidebarColor: SidebarColor
-    var sidebarColor: SidebarColor {
-        get { storedSidebarColor }
+    private var storedSidebarLook: SidebarLook
+    /// This profile's look on this Mac. Private windows always use the default.
+    var sidebarLook: SidebarLook {
+        get { storedSidebarLook }
         set {
-            guard profile != nil, storedSidebarColor != newValue else { return }
-            storedSidebarColor = newValue
-            profileDefaults?.set(newValue.rawValue, forKey: SidebarColor.preferenceKey)
+            guard profile != nil, storedSidebarLook != newValue else { return }
+            storedSidebarLook = newValue
+            newValue.save(to: profileDefaults)
         }
+    }
+    var sidebarColor: SidebarColor {
+        get { storedSidebarLook.color }
+        set { sidebarLook.color = newValue }
     }
 
     func sidebarProfileColor(in profiles: BrowserProfiles?) -> ProfileColor? {
@@ -196,7 +201,7 @@ final class BrowserController {
         let defaults = factory.defaults
         profileDefaults = defaults
         downloads = DownloadManager(storageDirectory: factory.downloadsDirectory)
-        storedSidebarColor = SidebarColor.saved(defaults?.string(forKey: SidebarColor.preferenceKey))
+        storedSidebarLook = SidebarLook.saved(defaults, legacyGlass: isTesting ? nil : SidebarGlassOpacity.legacy)
         sidebar.preferredRail = defaults?.bool(forKey: "compactSidebar") ?? false
         sidebar.hoverEnabled = defaults?.bool(forKey: "hoverSidebar") ?? false
         appearance = BrowserAppearance.saved(defaults?.string(forKey: "browserAppearance"))

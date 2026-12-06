@@ -249,12 +249,30 @@ import Observation
 
     /// A profile's own appearance and sidebar color, read without loading its session, so a
     /// profile switch previews the destination in its theme rather than the system default.
-    func savedChrome(for profile: BrowserProfile) -> (appearance: BrowserAppearance, sidebarColor: SidebarColor) {
-        if let controller = loadedController(profile.id) { return (controller.appearance, controller.sidebarColor) }
-        let defaults = savedPreferencesOverride.map { $0(profile) }
+    func savedChrome(for profile: BrowserProfile) -> ProfileChrome {
+        if let controller = loadedController(profile.id) {
+            return ProfileChrome(appearance: controller.appearance, look: controller.sidebarLook)
+        }
+        let defaults = savedPreferences(for: profile)
+        return ProfileChrome(appearance: BrowserAppearance.saved(defaults?.string(forKey: "browserAppearance")),
+                             look: SidebarLook.saved(defaults, legacyGlass: testing ? nil : SidebarGlassOpacity.legacy))
+    }
+
+    /// Saves a profile's look and appearance, through its controller when it's loaded.
+    func setChrome(_ chrome: ProfileChrome, for profile: BrowserProfile) {
+        if let controller = loadedController(profile.id) {
+            controller.sidebarLook = chrome.look
+            if controller.appearance != chrome.appearance { controller.appearance = chrome.appearance }
+            return
+        }
+        guard let defaults = savedPreferences(for: profile) else { return }
+        chrome.look.save(to: defaults)
+        defaults.set(chrome.appearance.rawValue, forKey: "browserAppearance")
+    }
+
+    private func savedPreferences(for profile: BrowserProfile) -> UserDefaults? {
+        savedPreferencesOverride.map { $0(profile) }
             ?? (testing ? nil : SessionFactory.profileDefaults(for: profile, bundleID: Bundle.main.bundleIdentifier ?? "local.personalbrowser.mac"))
-        return (BrowserAppearance.saved(defaults?.string(forKey: "browserAppearance")),
-                SidebarColor.saved(defaults?.string(forKey: SidebarColor.preferenceKey)))
     }
 
     func preview(for profile: BrowserProfile) -> ProfileSidebarPreview {

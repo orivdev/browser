@@ -201,7 +201,7 @@ class ProfileSidebarScrollView: NSScrollView {
         let preview: ProfileSidebarPreview
         let query: String
         let appearance: BrowserAppearance
-        let color: SidebarColor
+        let look: SidebarLook
         let image: CGImage?
     }
     @ObservationIgnored private var mountInterval: OSSignpostIntervalState?
@@ -501,10 +501,11 @@ class ProfileSidebarScrollView: NSScrollView {
                 let controller = profiles.loadedController(profile.id)
                 let preview = profiles.preview(for: profile)
                 // An unloaded profile still previews in its own saved theme and sidebar color.
-                let (appearance, color) = profiles.savedChrome(for: profile)
+                let chrome = profiles.savedChrome(for: profile)
+                let appearance = chrome.appearance, look = chrome.look
                 let query = current ? controller?.tabSearch ?? "" : ""
                 if let cached = previous[profile.id], cached.profile == profile,
-                   cached.query == query, cached.appearance == appearance, cached.color == color,
+                   cached.query == query, cached.appearance == appearance, cached.look == look,
                    cached.preview.matches(preview) {
                     return (profile.id, cached)
                 }
@@ -514,14 +515,15 @@ class ProfileSidebarScrollView: NSScrollView {
                     environment.colorScheme = appearance.colorScheme ?? anchor.window?.effectiveAppearance
                         .bestMatch(from: [.aqua, .darkAqua]).map { $0 == .darkAqua ? .dark : .light } ?? geometry.scheme
                 }
-                environment.sidebarChromaticStyle = SidebarChromaticStyle(color: color, profile: profile.color,
-                    level: geometry.glassLevel, environment: environment)
+                environment.sidebarChromaticStyle = SidebarChromaticStyle(color: look.color, profile: profile.color,
+                    level: current ? geometry.glassLevel : look.level, custom: look.activeCustomColor,
+                    environment: environment)
                 let artwork = ProfileSidebarPreviewArtwork(profile: profile, preview: preview,
                     size: geometry.size, query: query, profileTrailingInset: geometry.inset)
                 let renderer = ImageRenderer(content: artwork.environment(\.self, environment))
                 renderer.scale = geometry.scale
                 return (profile.id, CachedArtwork(profile: profile, preview: preview, query: query,
-                    appearance: appearance, color: color, image: renderer.cgImage))
+                    appearance: appearance, look: look, image: renderer.cgImage))
             })
         } onChange: { [weak self] in
             Task { @MainActor in

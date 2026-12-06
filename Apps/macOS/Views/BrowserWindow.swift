@@ -126,6 +126,11 @@ struct BrowserWindow: View {
         PageChrome.resolveCanvas(OrivMacV3.Card.fill(v3Mode), scheme: isPrivateWindow ? .dark : colorScheme)
     }
     private var contentUnderChrome: Bool { pageChrome.showsContentUnderChrome && !reduceTransparency && !captureReduceTransparency && contrast != .increased }
+    /// Glass looks can let the blurred desktop show through the window backdrop, unless
+    /// accessibility settings, Black or a private window call for an opaque window.
+    private var showsDesktopThrough: Bool {
+        usesWindowMaterial && !usesReducedBackdrop && !isPrivateWindow
+    }
     private var usesWindowMaterial: Bool {
         !fullscreen && !theme.isT3Code && !reduceTransparency && !captureReduceTransparency
             && contrast != .increased && !BackgroundUIMode.isEnabled
@@ -318,12 +323,25 @@ struct BrowserWindow: View {
         let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
         return ZStack(alignment: .topLeading) {
             if !webpageFullscreen {
+                // The start page draws its text on the backdrop, so it keeps most of it.
+                let backdropOpacity = !showsDesktopThrough ? 1 : isStartPage
+                    ? max(controller.sidebarLook.backdropOpacity, SidebarLook.startPageMinimumBackdropOpacity)
+                    : controller.sidebarLook.backdropOpacity
+                if backdropOpacity < 1 {
+                    WindowBackdropMaterial(material: .underWindowBackground)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 OrivMacV3.Backdrop.BackdropView(
                     mode: v3Mode,
                     startPage: isStartPage && !usesEmbeddedPrivateStartCard,
                     profileColor: activeProfileColor,
-                    reduced: usesReducedBackdrop
+                    reduced: usesReducedBackdrop,
+                    tint: isPrivateWindow ? nil : controller.sidebarLook.backdropTint(
+                        profile: controller.sidebarProfileColor(in: profiles), dark: v3Mode == .dark)
                 )
+                .opacity(backdropOpacity)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -557,7 +575,7 @@ struct BrowserWindow: View {
         .background {
             Color.clear.accessibilityHidden(true).browserGeometryMarker("sidebarSurfaceGeometry")
         }
-        .modifier(OrivMaterial.navigation(color: controller.sidebarColor,
+        .modifier(OrivMaterial.navigation(look: controller.sidebarLook,
                                           profileColor: controller.sidebarProfileColor(in: profiles),
                                           isPrivateWindow: isPrivateWindow))
         .onHover { inside in controller.sidebar.panelInside = inside }

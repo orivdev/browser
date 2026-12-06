@@ -138,15 +138,16 @@ The sidebar and rail share one floating `MacSidebarGlass` surface (with solid
 fallbacks for Black, Reduce Transparency and Increase Contrast). The toolbar
 floats inside the top of the page card over `.scrollEdgeEffectStyle(.soft, for: .top)`
 using grouped `GlassEffectContainer` capsules and a centered glass address capsule
-(solid fallbacks under Black, Reduce Transparency or Increase Contrast). Per-profile
-**Sidebar color** offers Graphite, Profile color and seven pastels. Black keeps
-its near-black backing while retaining the saved color choice. Standalone private
-windows use full-window Amethyst Dusk chrome. The Mac-wide
-**Glass opacity** applies a contrast guard below the selected backing. White
+(solid fallbacks under Black, Reduce Transparency or Increase Contrast). Each profile's
+**Look** sets Glass or Flat, one of 15 colors (Graphite, Profile color, twelve presets
+or a custom color), an optional second color for the window, and see-through. Black
+keeps its near-black backing while retaining the saved look. Standalone private
+windows use full-window Amethyst Dusk chrome. The look's glass level
+applies a contrast guard below the selected backing. White
 or black tonal fills above the backing let its tint show through hover and
 search. Reduce Transparency and Increase Contrast use an opaque
 backing and solid control fills. Increase Contrast strengthens outlines.
-[Sidebar backing tokens](appearance.md#mac-sidebar-color)
+[Sidebar backing tokens](appearance.md#mac-profile-look)
 
 The profile picker shows the current profile’s icon and color in both
 layouts. Expanded mode also shows the profile name (without a redundant tab count)
@@ -267,8 +268,8 @@ iPhone uses three flexible columns at standard text sizes and one column at
 accessibility text sizes. iPhone uses
 solid tiles and secondary section labels. Library counts appear beside their
 section names on the surface, with list content on the canvas. Find in Page
-uses the shared search field and toolbar controls. Glass opacity applies to all
-profiles.
+uses the shared search field and toolbar controls. Each profile's look sets its
+glass level.
 
 
 ## Mac Settings
