@@ -294,7 +294,8 @@ print("App-owned colors checked. Native system accent and compositor output depe
 # Live glass relies on system Liquid Glass legibility (Q6); solid paths
 # (Reduce Transparency, Increase Contrast, Black, off-screen fallback) use
 # OrivMacV3 toolbar/address tokens and PageChrome polarity on solid page bands.
-mac = (ROOT / "Apps/macOS/Views/BrowserWindow.swift").read_text()
+# Suggestion rows share their selected and hover surfaces with the command bar.
+mac = (ROOT / "Apps/macOS/Views/BrowserWindow.swift").read_text() + (ROOT / "Apps/macOS/Views/SuggestionChrome.swift").read_text()
 assert "foregroundThreshold = sqrt(1.05 * 0.05) - 0.05" in chrome
 assert "GlassEffectContainer(" in mac
 assert "OrivMacV3.Toolbar.groupTint(" in mac

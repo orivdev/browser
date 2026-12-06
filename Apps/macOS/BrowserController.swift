@@ -132,6 +132,46 @@ final class BrowserController {
         return session.selectedTabID == id
     }
     var tabSearchFocusRequest = 0
+    /// The ⌘T command bar. While it's open no tab is created; Esc closes it without one.
+    var commandBarPresented = false
+    /// What the bar shows. It starts empty each time the bar opens.
+    let commandBar = CommandBarModel()
+    /// Whether the bar finds and opens private pages: the selected tab's privacy when it opened.
+    private(set) var commandBarIsPrivate = false
+    @ObservationIgnored weak var commandBarReturnFocus: NSResponder?
+    func showCommandBar(isPrivate: Bool? = nil) {
+        sidebarTooltip.dismiss()
+        if tabSearchPanel { dismissTabSearch() }
+        if !commandBarPresented {
+            let responder = sidebarWindow?.firstResponder
+            commandBarReturnFocus = (responder as? NSTextView)?.delegate as? NSView ?? responder
+        }
+        commandBarIsPrivate = isPrivate ?? session.selectedTab?.isPrivate ?? session.isExternalPrivate
+        if !commandBarPresented { commandBar.reset() }
+        commandBarPresented = true
+    }
+    /// Closes the bar. Focus goes back where it was unless a result moved it.
+    func dismissCommandBar(restoreFocus: Bool = true) {
+        guard commandBarPresented else { return }
+        commandBarPresented = false
+        if restoreFocus, let responder = commandBarReturnFocus, let window = responder as? NSWindow ?? (responder as? NSView)?.window {
+            window.makeFirstResponder(responder)
+        }
+        commandBarReturnFocus = nil
+    }
+    /// Opens a command bar result in a new tab, or behind the current one.
+    func openFromCommandBar(_ url: URL, background: Bool, typed: Bool) {
+        let isPrivate = commandBarIsPrivate
+        dismissCommandBar(restoreFocus: background)
+        if background {
+            let cleaned = session.settings.privacy.cleanedNavigationURL(url, isPrivate: isPrivate)
+            session.addTab(url: cleaned, isPrivate: isPrivate, select: false).activate()
+        } else {
+            // The new page takes focus once it's in the window, as after Return in the address field.
+            sidebarWindow?.makeFirstResponder(nil)
+            session.addTab(isPrivate: isPrivate).navigate(to: url, typed: typed)
+        }
+    }
     let sidebarDragID = UUID()
     func searchTabs() {
         sidebarTooltip.dismiss()

@@ -10,7 +10,8 @@ struct BrowserCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Tab") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.newTab() }.keyboardShortcut("t")
+            // ⌘T opens the command bar; a tab is made only when a result opens.
+            Button("New Tab") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.showCommandBar() }.keyboardShortcut("t")
             Button("New Private Window") {
                 guard let profiles else { return }
                 openWindow(id: "private-browser", value: profiles.createPrivateWindow())

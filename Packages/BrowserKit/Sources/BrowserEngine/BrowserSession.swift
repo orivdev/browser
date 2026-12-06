@@ -344,6 +344,12 @@ public final class BrowserSession {
             .prefix(Self.recentLiveTabCount).map(\.id))
     }
 
+    /// Tabs in the order they were last selected, newest first, leaving out `excluding`.
+    public func recentlySelectedTabs(isPrivate: Bool, excluding id: UUID? = nil, limit: Int) -> [BrowserTab] {
+        Array(tabs.filter { $0.isPrivate == isPrivate && $0.id != id }
+            .sorted { $0.lastSelectedTime > $1.lastSelectedTime }.prefix(max(0, limit)))
+    }
+
     /// Adds a tab at the end, or next to `opener` when it opens from another tab's page.
     @discardableResult public func addTab(url: URL? = nil, isPrivate: Bool = false,
                                           configuration: WKWebViewConfiguration? = nil,

@@ -1,0 +1,386 @@
+import AppKit
+import BrowserCore
+import BrowserEngine
+import Observation
+import SwiftUI
+
+/// One action the ⌘T command bar can run. Add a command by adding it to `OrivCommandRegistry`.
+struct OrivCommand: Identifiable {
+    enum Icon { case symbol(String), profile(BrowserProfile) }
+
+    let id: String
+    let title: String
+    var subtitle: String? = nil
+    /// Other words people type for it, such as "incognito".
+    var keywords: [String] = []
+    let icon: Icon
+    /// The menu shortcut, as shown, such as "⇧⌘N".
+    var shortcut: String? = nil
+    /// Draws the symbol with the private accent.
+    var isPrivate = false
+    /// Listed when the bar opens with nothing typed.
+    var suggested = false
+    let run: @MainActor () -> Void
+}
+
+/// What commands act on: the window's controller, its profiles and the app's window actions.
+@MainActor struct OrivCommandContext {
+    let controller: BrowserController
+    let profiles: BrowserProfiles?
+    let openPrivateWindow: () -> Void
+    let openSettings: () -> Void
+}
+
+/// Every command the bar can find. Each one appears only while it can run.
+@MainActor enum OrivCommandRegistry {
+    static func commands(_ context: OrivCommandContext) -> [OrivCommand] {
+        let controller = context.controller
+        let session = controller.session
+        let tab = session.selectedTab
+        let hasPage = tab?.url != nil
+        let external = session.isExternalPrivate
+        var list: [OrivCommand] = []
+        func add(_ command: OrivCommand, when available: Bool = true) { if available { list.append(command) } }
+
+        // Tabs and windows
+        add(OrivCommand(id: "new-private-tab", title: "New Private Tab", keywords: ["incognito", "private"],
+                        icon: .symbol("eyeglasses"), shortcut: "⇧⌘N", isPrivate: true, suggested: true) {
+            controller.newTab(isPrivate: true)
+        })
+        add(OrivCommand(id: "new-private-window", title: "New Private Window", keywords: ["incognito"],
+                        icon: .symbol("macwindow.badge.plus"), shortcut: "⌥⇧⌘N", isPrivate: true) {
+            context.openPrivateWindow()
+        }, when: context.profiles != nil)
+        add(OrivCommand(id: "start-page", title: "Open Start Page", subtitle: "A new tab with the start page",
+                        keywords: ["new tab", "blank", "empty"], icon: .symbol("plus.square.on.square")) {
+            controller.newTab()
+        })
+        add(OrivCommand(id: "reopen-tab", title: "Reopen Closed Tab", keywords: ["undo", "restore"],
+                        icon: .symbol("arrow.uturn.backward"), shortcut: "⇧⌘T") {
+            session.reopenClosedTab()
+        }, when: session.canReopenTab)
+        if let tab {
+            add(OrivCommand(id: "close-tab", title: "Close Tab", icon: .symbol("xmark.square"), shortcut: "⌘W") {
+                controller.requestCloseTab(tab.id)
+            })
+            add(OrivCommand(id: "duplicate-tab", title: "Duplicate Tab", keywords: ["copy"],
+                            icon: .symbol("plus.square.on.square")) { session.duplicateTab(tab.id) }, when: hasPage)
+            add(OrivCommand(id: "pin-tab", title: tab.isPinned ? "Unpin Tab" : "Pin Tab",
+                            icon: .symbol(tab.isPinned ? "pin.slash" : "pin")) { session.togglePinned(tab.id) },
+                when: hasPage && !tab.isPrivate)
+            add(OrivCommand(id: "mute-tab", title: tab.isAudioMuted ? "Unmute Tab" : "Mute Tab", keywords: ["sound", "audio"],
+                            icon: .symbol(tab.isAudioMuted ? "speaker.wave.2" : "speaker.slash"), shortcut: "⌃⌘M") {
+                tab.toggleAudioMute()
+            }, when: hasPage)
+        }
+        add(OrivCommand(id: "search-tabs", title: "Search Tabs", keywords: ["find tab"],
+                        icon: .symbol("rectangle.and.text.magnifyingglass"), shortcut: "⇧⌘A") {
+            controller.searchTabs()
+        })
+
+        // The page
+        if let tab, hasPage {
+            add(OrivCommand(id: "reload", title: "Reload Page", keywords: ["refresh"],
+                            icon: .symbol("arrow.clockwise"), shortcut: "⌘R") { tab.reload() })
+            add(OrivCommand(id: "back", title: "Back", icon: .symbol("chevron.backward"), shortcut: "⌘[") { tab.goBack() },
+                when: tab.canGoBack)
+            add(OrivCommand(id: "forward", title: "Forward", icon: .symbol("chevron.forward"), shortcut: "⌘]") { tab.goForward() },
+                when: tab.canGoForward)
+            add(OrivCommand(id: "find", title: "Find in Page", keywords: ["search page"],
+                            icon: .symbol("text.magnifyingglass"), shortcut: "⌘F") { controller.findRequest += 1 })
+            add(OrivCommand(id: "reader", title: "Read Page Text", keywords: ["reader", "article"],
+                            icon: .symbol("doc.plaintext"), suggested: true) { controller.openReader() },
+                when: !tab.isLoading && !controller.isPreparingReader)
+            add(OrivCommand(id: "bookmark", title: session.isBookmarked(tab.url) ? "Remove Bookmark" : "Bookmark This Page",
+                            keywords: ["save", "favorite"],
+                            icon: .symbol(session.isBookmarked(tab.url) ? "bookmark.slash" : "bookmark"), shortcut: "⌘D") {
+                controller.saveCurrentPage()
+            }, when: !tab.isPrivate)
+            if let url = tab.url, AddressResolver.isWebURL(url) {
+                add(OrivCommand(id: "copy-link", title: "Copy Link", subtitle: "Without tracking parameters",
+                                keywords: ["url", "address", "share"], icon: .symbol("link")) { PrivacyPasteboard.copy(url) })
+            }
+            add(OrivCommand(id: "print", title: "Print…", icon: .symbol("printer"), shortcut: "⌘P") { controller.printPage() },
+                when: !tab.isLoading)
+            add(OrivCommand(id: "zoom-in", title: "Zoom In", keywords: ["bigger", "larger"],
+                            icon: .symbol("plus.magnifyingglass"), shortcut: "⌘+") { tab.zoomIn() })
+            add(OrivCommand(id: "zoom-out", title: "Zoom Out", keywords: ["smaller"],
+                            icon: .symbol("minus.magnifyingglass"), shortcut: "⌘−") { tab.zoomOut() })
+            add(OrivCommand(id: "actual-size", title: "Actual Size", keywords: ["reset zoom", "100%"],
+                            icon: .symbol("1.magnifyingglass"), shortcut: "⌘0") { tab.resetZoom() })
+            if session.settings.developerTools.allowsWebInspector {
+                add(OrivCommand(id: "page-source", title: "Show Page Source", keywords: ["html", "developer", "view source"],
+                                icon: .symbol("chevron.left.forwardslash.chevron.right"), shortcut: "⌥⌘U") {
+                    controller.showPageSource()
+                })
+            }
+        }
+
+        // Window and library
+        add(OrivCommand(id: "sidebar", title: controller.sidebar.rail ? "Expand Sidebar" : "Collapse Sidebar",
+                        keywords: ["toggle sidebar", "hide", "show"], icon: .symbol("sidebar.left"), shortcut: "⌥⌘S",
+                        suggested: true) { controller.sidebarToggleRequest += 1 })
+        add(OrivCommand(id: "history", title: "History", keywords: ["show history", "visited"],
+                        icon: .symbol("clock.arrow.circlepath"), shortcut: "⌘Y", suggested: true) { controller.library = .history },
+            when: !external)
+        add(OrivCommand(id: "bookmarks", title: "Bookmarks", keywords: ["show bookmarks", "saved"],
+                        icon: .symbol("bookmark"), shortcut: "⇧⌘B") { controller.library = .bookmarks }, when: !external)
+        add(OrivCommand(id: "downloads", title: "Downloads", icon: .symbol("arrow.down.circle"), shortcut: "⌥⌘J") {
+            controller.library = .downloads
+        }, when: !external)
+        add(OrivCommand(id: "devices", title: OrivStrings.otherDevices, keywords: ["continuity", "iphone", "sync"],
+                        icon: .symbol("laptopcomputer.and.iphone")) { controller.library = .devices }, when: !external)
+        add(OrivCommand(id: "settings", title: "Settings", keywords: ["preferences", "options"],
+                        icon: .symbol("gearshape"), shortcut: "⌘,", suggested: true) { context.openSettings() })
+        add(OrivCommand(id: "clear-data", title: "Clear Browsing Data…", keywords: ["history", "cookies", "cache", "delete"],
+                        icon: .symbol("trash"), shortcut: "⇧⌘⌫") { controller.showClearBrowsingData = true })
+        add(OrivCommand(id: "website-data", title: "Manage Website Data…", keywords: ["cookies", "storage"],
+                        icon: .symbol("externaldrive")) { controller.showWebsiteData = true })
+        add(OrivCommand(id: "passwords", title: "Open Apple Passwords", keywords: ["keychain", "logins"],
+                        icon: .symbol("key")) { ApplePasswords.open() })
+
+        // Appearance: one command per choice, so "dark" finds it.
+        if !external {
+            for appearance in BrowserAppearance.allCases where appearance != controller.appearance {
+                add(OrivCommand(id: "appearance-\(appearance.rawValue)", title: "Appearance: \(appearance.displayName)",
+                                subtitle: "Current: \(controller.appearance.displayName)",
+                                keywords: ["theme", "mode", appearance.displayName.lowercased()],
+                                icon: .symbol(appearanceSymbol(appearance))) { controller.appearance = appearance })
+            }
+        }
+
+        // Profiles
+        if let profiles = context.profiles, !external {
+            let canSwitch = profiles.canSwitchProfiles(from: controller)
+            for (index, profile) in profiles.available.enumerated() where profile.id != profiles.active.id && canSwitch {
+                add(OrivCommand(id: "profile-\(profile.id)", title: "Switch to \(profile.name)", subtitle: "Profile",
+                                keywords: ["profile", "space"], icon: .profile(profile),
+                                shortcut: index < 9 ? "⌃\(index + 1)" : nil) {
+                    profiles.switchFromSidebar(profile.id, source: controller)
+                })
+            }
+            add(OrivCommand(id: "manage-profiles", title: "Manage Profiles…", keywords: ["profile", "spaces"],
+                            icon: .symbol("person.2")) { profiles.showManager = true },
+                when: controller.profile != nil)
+        }
+        return list
+    }
+
+    private static func appearanceSymbol(_ appearance: BrowserAppearance) -> String {
+        switch appearance {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon"
+        case .t3Code: "moon.fill"
+        }
+    }
+}
+
+/// A result in the command bar.
+struct CommandBarRow: Identifiable {
+    enum Group: String {
+        case topHit = "Top hit", recentTabs = "Recent tabs", tabs = "Switch to Tab", commands = "Commands"
+        case suggested = "Suggested commands", bookmarks = "Bookmarks", history = "History", search = "Search"
+        /// Search rows sit under a divider without a header.
+        var showsHeader: Bool { self != .search }
+    }
+    enum Kind {
+        case open(URL)
+        case tab(UUID, URL)
+        case page(URL)
+        case command(OrivCommand)
+        case search(URL, provider: String, site: SiteSearch?)
+    }
+
+    let id: String
+    let group: Group
+    let title: String
+    var subtitle: String? = nil
+    let kind: Kind
+
+    /// The footer's verb for Return.
+    var verb: String {
+        switch kind {
+        case .tab: "Switch"
+        case .command: "Run"
+        case .search: "Search"
+        case .open, .page: "Open"
+        }
+    }
+    /// Command-Return opens it in a background tab.
+    var opensInBackground: Bool {
+        switch kind {
+        case .open, .page, .search: true
+        case .tab, .command: false
+        }
+    }
+    var url: URL? {
+        switch kind {
+        case .open(let url), .tab(_, let url), .page(let url), .search(let url, _, _): url
+        case .command: nil
+        }
+    }
+}
+
+/// What the command bar shows for the typed text. Commands and the typed address are found at once;
+/// tabs, bookmarks and history come from the same on-device index as address suggestions.
+@MainActor @Observable final class CommandBarModel {
+    var query = ""
+    /// The site being searched after Tab, shown as a pill.
+    var scope: SiteSearch?
+    private(set) var rows: [CommandBarRow] = []
+    var selected = 0
+    private var pageRows: [CommandBarRow] = []
+    private var pageRowsQuery = ""
+    private var generation = 0
+
+    /// The site Tab would search for the typed text.
+    var siteMatch: SiteSearch? { scope == nil ? SiteSearch.match(query) : nil }
+    var selectedRow: CommandBarRow? { rows.indices.contains(selected) ? rows[selected] : nil }
+
+    /// Clears the text, site and results for a fresh start.
+    func reset() {
+        generation += 1
+        query = ""; scope = nil; rows = []; pageRows = []; pageRowsQuery = ""; selected = 0
+    }
+
+    func enterScope() -> Bool {
+        guard let site = siteMatch else { return false }
+        scope = site; query = ""
+        return true
+    }
+
+    func leaveScope() { scope = nil }
+
+    func move(_ offset: Int) {
+        guard !rows.isEmpty else { return }
+        selected = min(rows.count - 1, max(0, selected + offset))
+    }
+
+    func update(session: BrowserSession, commands: [OrivCommand], isPrivate: Bool) async {
+        generation += 1; let generation = generation
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let engine = session.settings.searchEngine
+
+        if let scope {
+            pageRows = []
+            rows = scope.url(for: text).map {
+                [CommandBarRow(id: "search", group: .search, title: "Search \(scope.name) for ‘\(text)’",
+                               kind: .search($0, provider: scope.name, site: scope))]
+            } ?? []
+            selected = 0
+            return
+        }
+
+        if text.isEmpty {
+            pageRows = []
+            let recent = session.recentlySelectedTabs(isPrivate: isPrivate, excluding: session.selectedTabID,
+                                                      limit: OrivMacV3.CommandBar.recentTabsLimit)
+                .compactMap { tab -> CommandBarRow? in
+                    guard let url = tab.url, AddressResolver.isWebURL(url) else { return nil }
+                    return CommandBarRow(id: "recent-\(tab.id)", group: .recentTabs, title: tab.displayTitle,
+                                         subtitle: Self.displayAddress(url), kind: .tab(tab.id, url))
+                }
+            rows = recent + commands.filter(\.suggested).map { Self.row($0, group: .suggested) }
+            selected = 0
+            return
+        }
+
+        // Found at once: the typed address, commands and the search row.
+        var top: CommandBarRow?
+        if let url = try? AddressResolver.resolve(text, searchEngine: engine), url != engine.searchURL(text),
+           AddressResolver.isWebURL(url) {
+            top = CommandBarRow(id: "open", group: .topHit, title: "Open \(Self.displayAddress(url))", kind: .open(url))
+        }
+        let scored = commands.compactMap { command -> (OrivCommand, Int)? in
+            CommandMatcher.score(text, title: command.title, keywords: command.keywords).map { (command, $0) }
+        }.sorted { $0.1 > $1.1 }
+        var commandRows = scored.map { Self.row($0.0, group: .commands) }
+        if top == nil, let best = scored.first, CommandMatcher.isStrong(best.1, query: text) {
+            top = Self.row(best.0, group: .topHit)
+            commandRows.removeFirst()
+        }
+        commandRows = Array(commandRows.prefix(OrivMacV3.CommandBar.commandLimit))
+        let search = CommandBarRow(id: "search", group: .search, title: "Search \(engine.rawValue) for ‘\(text)’",
+                                   kind: .search(engine.searchURL(text), provider: engine.rawValue, site: nil))
+
+        // Keep the last page matches on screen while this query's arrive, so rows don't flicker.
+        let stalePages = pageRowsQuery.isEmpty || !text.lowercased().hasPrefix(pageRowsQuery.lowercased()) ? [] : pageRows
+        rows = Self.assemble(top: top, commands: commandRows, pages: stalePages, search: search)
+        selected = 0
+
+        let matches = await session.indexedSuggestions(for: text, isPrivate: isPrivate)
+        guard !Task.isCancelled, generation == self.generation else { return }
+        var pages: [CommandBarRow] = []
+        func add(_ source: BrowserSuggestion.Source, group: CommandBarRow.Group, limit: Int) {
+            for match in matches.filter({ $0.source == source }).prefix(limit) {
+                let title = match.title.isEmpty ? (URLDisplay.site(match.url) ?? "Page") : match.title
+                let kind: CommandBarRow.Kind = match.tabID.map { .tab($0, match.url) } ?? .page(match.url)
+                pages.append(CommandBarRow(id: "\(group.rawValue)-\(match.tabID?.uuidString ?? match.url.absoluteString)",
+                                           group: group, title: title, subtitle: Self.displayAddress(match.url), kind: kind))
+            }
+        }
+        add(.tab, group: .tabs, limit: OrivMacV3.CommandBar.tabLimit)
+        add(.bookmark, group: .bookmarks, limit: OrivMacV3.CommandBar.bookmarkLimit)
+        add(.history, group: .history, limit: OrivMacV3.CommandBar.historyLimit)
+        // A page whose host completes the typed text is what Return should open, as in the address bar.
+        if top == nil, let completion = LocalSuggestionIndex.completion(for: text, matches: matches),
+           let index = pages.firstIndex(where: { Self.host($0.url).hasPrefix(completion.lowercased()) }) {
+            let page = pages.remove(at: index)
+            top = CommandBarRow(id: "top-\(page.id)", group: .topHit, title: page.title, subtitle: page.subtitle, kind: page.kind)
+        }
+        pageRows = pages; pageRowsQuery = text
+        let previous = selectedRow?.id
+        rows = Self.assemble(top: top, commands: commandRows, pages: pages, search: search)
+        // Keep a row picked with the arrow keys while results arrive; otherwise pick the first.
+        selected = previous.flatMap { id in selected > 0 ? rows.firstIndex { $0.id == id } : nil } ?? 0
+    }
+
+    /// The best result first: a typed address, a strong command or a completed host. Without one,
+    /// searching what was typed comes first, so Return never opens an unrelated page.
+    private static func assemble(top: CommandBarRow?, commands: [CommandBarRow], pages: [CommandBarRow],
+                                 search: CommandBarRow) -> [CommandBarRow] {
+        let tabs = pages.filter { $0.group == .tabs }
+        let rest = pages.filter { $0.group != .tabs }
+        if let top { return [top] + tabs + commands + rest + [search] }
+        return [search] + tabs + commands + rest
+    }
+
+    private static func row(_ command: OrivCommand, group: CommandBarRow.Group) -> CommandBarRow {
+        CommandBarRow(id: "command-\(command.id)", group: group, title: command.title, subtitle: command.subtitle,
+                      kind: .command(command))
+    }
+
+    private static func host(_ url: URL?) -> String {
+        guard var host = url?.host?.lowercased() else { return "" }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        if let url, let port = url.port, port != (url.scheme == "https" ? 443 : 80) { host += ":\(port)" }
+        return host
+    }
+
+    static func displayAddress(_ url: URL) -> String {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.user = nil; components?.password = nil
+        let value = components?.string ?? url.absoluteString
+        return value.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression)
+    }
+}
+
+extension BrowserController {
+    /// Runs a command bar result. Pages open in a new tab, or behind the current one with ⌘Return.
+    func runCommandBarRow(_ row: CommandBarRow, background: Bool) {
+        switch row.kind {
+        case .open(let url):
+            openFromCommandBar(url, background: background, typed: true)
+        case .page(let url), .search(let url, _, _):
+            openFromCommandBar(url, background: background, typed: false)
+        case .tab(let id, _):
+            dismissCommandBar(restoreFocus: false)
+            session.selectTab(id)
+        case .command(let command):
+            dismissCommandBar()
+            // After the bar closes, so a command that moves focus, such as Find, keeps it.
+            DispatchQueue.main.async { command.run() }
+        }
+    }
+}

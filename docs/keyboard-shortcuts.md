@@ -2,7 +2,7 @@
 
 | Action | Mac shortcut |
 | --- | --- |
-| New Tab | ⌘T |
+| Command bar: open a tab, run a command or search | ⌘T |
 | New Private Tab in the current window | ⌘⇧N |
 | New Private Window | ⌥⇧⌘N |
 | Reopen Closed Tab | ⌘⇧T |
@@ -26,6 +26,35 @@
 
 The **Develop** menu appears only while **Allow Web Inspector** is on in
 Settings → General → Developer, as Safari's does. Its shortcuts match Safari's.
+
+## Command bar (Mac)
+
+⌘T, and **New Tab** at the bottom of the sidebar, open the command bar over the window.
+No tab is made until you open something, so Escape, or clicking outside the bar, closes
+it without leaving an empty tab.
+
+- **Type** an address, search terms, a tab's title, or a command such as "private",
+  "history", "dark" or a profile's name. Results come from open tabs, bookmarks, history
+  and Oriv's commands, all searched on your Mac. Nothing you type is sent anywhere until
+  you open a result.
+- **Return** opens the selected result in a new tab, switches to an open tab or runs a
+  command. **⌘Return** opens a page or search in a background tab. **↑ / ↓** choose a
+  result.
+- **The first result** is an address you typed, a command that matches what you typed, or
+  a site whose address starts with it. Otherwise it's a search for what you typed, so
+  Return never opens an unrelated page.
+- **Tab searches a site.** Type a site's name or keyword, such as "youtube", "yt", "gh"
+  or "wiki", and press Tab, then type what to search for on that site. Backspace in the
+  empty field goes back to a normal search. Built-in sites: YouTube, Wikipedia, GitHub,
+  Google, DuckDuckGo, Bing, Brave Search, Google Maps, Amazon, Reddit, Stack Overflow,
+  MDN, Apple Developer, Hacker News, npm and IMDb.
+- **With nothing typed** the bar lists your most recent tabs, newest first, and a few
+  common commands.
+- **In a private tab** the bar is private: it opens private tabs and doesn't search
+  history or bookmarks.
+
+**Open Start Page** in the command bar opens a new tab with the start page, as ⌘T did
+before 0.30.16.
 
 Each **New Private Window** opens a separate window with its own sidebar and private
 tabs. Use ⌘T there to open another private tab. Closing the window discards its
