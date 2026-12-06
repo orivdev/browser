@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.15 — public beta (2026-12-06)
+
+- **Each Mac profile has its own look.** Settings → Appearance → Look, and the Profiles editor, now set each profile's window style (Glass or Flat), its color (13 colors, the profile's own color, or any color you pick), an optional second color the window blends into, and how see-through it is. Low see-through settings lighten the sidebar glass; higher ones let your blurred desktop show through the window. A live preview shows the result. Custom colors keep text as readable as the built-in ones. Your old Glass opacity setting carries over, and Black, Reduce Transparency and Increase Contrast still use an opaque window. See [appearance](../appearance.md#mac-profile-look).
+
 ## 0.30.14 — public beta (2026-12-06)
 
 - **Profiles show as emoji tiles on Mac.** The row of profiles at the bottom of the sidebar now shows each profile's emoji in full colour, in a larger tile, with the current profile on a rounded square. Click one to switch. The profile icon picker opens on a grid of emoji, with Oriv's symbols below, and a new profile starts with an emoji no other profile uses. See [profiles](../profiles.md).
