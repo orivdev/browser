@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.13 — public beta (2026-12-06)
+
+- **Find in Page on Mac works like Safari and Chrome.** Every match is highlighted as you type, the current one stands out, and the find bar shows where you are, as in "3 of 12". Typing more of a word stays on the match you're at. Return and Shift-Return, or ⌘G and ⇧⌘G, go to the next and previous match, and ⌘E finds the text you've selected. Escape closes the find bar and removes the highlights, from the find field or from the page (unless the page uses Escape itself), and ⌘F brings back your last search with its text selected. See [keyboard shortcuts](../keyboard-shortcuts.md).
+
 ## 0.30.12 — public beta (2026-12-06)
 
 - **Web Inspector inside Oriv on Mac.** While **Allow Web Inspector** is on (Settings → General → Developer), the Develop menu adds Show Web Inspector (⌥⌘I), Show JavaScript Console (⌥⌘C) and Start Element Selection (⇧⌘C), and right-clicking a page offers Inspect Element. The inspector opens in its own window for the selected tab and closes with it. Private tabs are never inspectable. It uses WebKit interfaces Apple doesn't publish, so if a macOS update removes them, Oriv hides these items and Safari's Develop menu still works. See [privacy](../privacy.md#developer-tools).
