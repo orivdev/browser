@@ -150,8 +150,11 @@ backing and solid control fills. Increase Contrast strengthens outlines.
 
 The profile picker shows the current profile’s icon and color in both
 layouts. Expanded mode also shows the profile name (without a redundant tab count)
-and each profile’s icon, small and in its color, above the footer for direct
-switching; the current one sits on a tinted circle. Keyboard focus
+and a row of profile tiles above the footer for direct switching. Emoji
+show in their own colors and symbols in the profile's color, both at full
+strength, and the current profile sits on a rounded square with the selected-row
+fill. The icon picker offers 30 emoji first, then Oriv's symbols, and a new
+profile starts with the first emoji no other profile uses. Keyboard focus
 receives a visible outline. Expanded rows are 34 pt high at standard text sizes
 in v3 (see [the Mac design v3 spec](design/spec-mac-v3.md)) and show audio or
 close accessories only when needed so quiet rows use the full title width. The

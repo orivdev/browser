@@ -56,6 +56,20 @@ public struct ProfileIcon: Codable, Hashable, Sendable {
         "banknote", "chart.line.uptrend.xyaxis", "stethoscope", "lock", "flag",
     ]
 
+    /// Emoji offered first in the icon picker, in picker order. Any other single emoji works too.
+    public static let suggestedEmoji: [String] = [
+        "🍉", "🚀", "💼", "🎨", "🧪", "📚", "🛠️", "🌍", "🔬", "🎯",
+        "⚡", "🌙", "🔥", "🧠", "📦", "🎵", "🐙", "🌸", "💡", "🏠",
+        "☕", "🎮", "✈️", "🛰️", "🌿", "🐶", "💰", "🏃", "🍕", "❤️",
+    ]
+
+    /// The first suggested emoji no profile in `used` has, for a new profile.
+    public static func unusedSuggestion(avoiding used: [ProfileIcon]) -> ProfileIcon {
+        let taken = Set(used.map(\.rawValue))
+        let value = suggestedEmoji.first { !taken.contains($0) } ?? suggestedEmoji[0]
+        return ProfileIcon(rawValue: value)!
+    }
+
     /// One character drawn as emoji: a single grapheme that has emoji presentation, by default
     /// or through a variation selector, keycap or joiner sequence.
     public static func isSingleEmoji(_ value: String) -> Bool {

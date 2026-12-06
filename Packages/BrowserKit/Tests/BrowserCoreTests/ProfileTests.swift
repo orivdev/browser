@@ -51,6 +51,18 @@ struct ProfileTests {
         }
         #expect(ProfileIcon.emoji(" 🦊\n") == ProfileIcon(rawValue: "🦊"))
     }
+    @Test func suggestedEmojiAreSingleEmojiAndNewProfilesGetAnUnusedOne() throws {
+        #expect(ProfileIcon.suggestedEmoji.count == Set(ProfileIcon.suggestedEmoji).count)
+        for emoji in ProfileIcon.suggestedEmoji {
+            #expect(ProfileIcon(rawValue: emoji)?.kind == .emoji(emoji), "\(emoji)")
+        }
+        let first = try #require(ProfileIcon(rawValue: ProfileIcon.suggestedEmoji[0]))
+        let second = try #require(ProfileIcon(rawValue: ProfileIcon.suggestedEmoji[1]))
+        #expect(ProfileIcon.unusedSuggestion(avoiding: [ProfileIcon(.person)]) == first)
+        #expect(ProfileIcon.unusedSuggestion(avoiding: [first, ProfileIcon(.work)]) == second)
+        let all = ProfileIcon.suggestedEmoji.compactMap(ProfileIcon.init(rawValue:))
+        #expect(ProfileIcon.unusedSuggestion(avoiding: all) == first)
+    }
     @Test func newIconsKeepAnOriginalSymbolForOlderVersions() throws {
         var profile = BrowserProfile(name: "Travel", symbol: .travel)
         profile.setIcon(try #require(ProfileIcon.emoji("🦊")))
