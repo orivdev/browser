@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.12 — public beta (2026-12-06)
+
+- **Web Inspector inside Oriv on Mac.** While **Allow Web Inspector** is on (Settings → General → Developer), the Develop menu adds Show Web Inspector (⌥⌘I), Show JavaScript Console (⌥⌘C) and Start Element Selection (⇧⌘C), and right-clicking a page offers Inspect Element. The inspector opens in its own window for the selected tab and closes with it. Private tabs are never inspectable. It uses WebKit interfaces Apple doesn't publish, so if a macOS update removes them, Oriv hides these items and Safari's Develop menu still works. See [privacy](../privacy.md#developer-tools).
+
 ## 0.30.11 — public beta (2026-12-05)
 
 - **Closing a tab goes back to the page it came from.** If you open a link in a new tab, or switch straight to a tab a page opened in the background, closing it returns you to that page, and on up through a chain of links. If you visited another tab first, Oriv selects the neighbouring tab as before.
