@@ -2746,7 +2746,20 @@ enum OrivMacV3 {
         static let enginePillSolidPrivateHex: UInt32 = 0x3B2955
         static let enginePillInkLightHex: UInt32 = 0x5A5F6B
 
-        static func enginePillFill(_ mode: AppearanceMode, solid: Bool = false) -> Color {
+        static func enginePillFill(_ mode: AppearanceMode, selected: Bool = false, solid: Bool = false) -> Color {
+            // On the selected row the pill takes a tint of the selection instead of a grey lozenge.
+            if selected {
+                switch (mode, solid) {
+                case (.light, false): return rgba(0x007AFF, 0.10)
+                case (.light, true): return Theme.hex(0xC2DFFF)
+                case (.dark, false): return rgba(0xFFFFFF, 0.12)
+                case (.dark, true): return Theme.hex(0x3A5078)
+                case (.black, false): return rgba(0xFFFFFF, 0.10)
+                case (.black, true): return Theme.hex(0x343946)
+                case (.private, false): return rgba(0xD8B4FE, 0.14)
+                case (.private, true): return Theme.hex(0x633B8F)
+                }
+            }
             if solid {
                 switch mode {
                 case .light: return Theme.hex(enginePillSolidLightHex)
@@ -3362,6 +3375,83 @@ enum OrivMacV3 {
             guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return defaultCustomHex }
             func channel(_ value: CGFloat) -> UInt32 { UInt32((min(1, max(0, value)) * 255).rounded()) }
             return channel(rgb.redComponent) << 16 | channel(rgb.greenComponent) << 8 | channel(rgb.blueComponent)
+        }
+    }
+
+    // MARK: - ⌘T command bar
+    /// The floating command bar: a sibling of the address suggestions popover, centered in the window.
+    enum CommandBar {
+        static let idealWidth: CGFloat = 620
+        static let minWidth: CGFloat = 380
+        static let horizontalMargin: CGFloat = OrivSpacing.large
+        static let topOffsetFraction: CGFloat = 0.14
+        static let topOffsetRange: ClosedRange<CGFloat> = 72...132
+        static let bottomMargin: CGFloat = OrivSpacing.xl
+        static let maxHeight: CGFloat = 468
+        static let cornerRadius: CGFloat = Radius.startCard
+        /// Below this panel width, hints shorten and the footer drops its Background hint.
+        static let compactWidth: CGFloat = 460
+
+        static let inputHeight: CGFloat = 52
+        static let inputGap: CGFloat = 10
+        static let inputIconSize: CGFloat = 20
+        static let inputIconFont: Font = .system(size: 16, weight: .medium)
+        static let scopePillHeight: CGFloat = 28
+        static let scopePillGap: CGFloat = 6
+        static let scopePillCloseFont: Font = .system(size: 10, weight: .semibold)
+        static let scopePillSymbolFont: Font = .system(size: 12, weight: .semibold)
+        static let scopePillTrailingPadding: CGFloat = 2
+        /// Pulls the clear button's 24-pt target past the edge so its 14-pt glyph lines up with it.
+        static let clearButtonOverhang: CGFloat = -4
+        static let keycapPaddingHorizontal: CGFloat = 6
+        static let keycapPaddingVertical: CGFloat = 2
+
+        static let listPadding: CGFloat = 6
+        static let pageRowHeight: CGFloat = 44
+        static let commandRowHeight: CGFloat = 36
+        static let groupDividerPaddingVertical: CGFloat = 4
+        static let scopedEmptyHeight: CGFloat = 76
+        static let footerHeight: CGFloat = 34
+        static let footerKeycapPaddingHorizontal: CGFloat = 5
+        static let footerKeycapPaddingVertical: CGFloat = 1
+        static let recentTabsLimit = 5
+        static let tabLimit = 3
+        static let commandLimit = 4
+        static let bookmarkLimit = 3
+        static let historyLimit = 3
+
+        static let openScale: CGFloat = 0.97
+        static let openOffsetY: CGFloat = -6
+
+        static func width(window: CGFloat) -> CGFloat {
+            let available = window - horizontalMargin * 2
+            return available < minWidth ? max(1, available) : min(idealWidth, available)
+        }
+
+        static func topOffset(window: CGFloat) -> CGFloat {
+            min(topOffsetRange.upperBound, max(topOffsetRange.lowerBound, window * topOffsetFraction))
+        }
+
+        static func scrim(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
+            if increasedContrast { return .clear }
+            switch mode {
+            case .light: return rgba(0x0F1420, 0.14)
+            case .dark: return rgba(0x000000, 0.30)
+            case .black: return rgba(0x000000, 0.48)
+            case .private: return rgba(0x080410, 0.34)
+            }
+        }
+
+        static func footerFill(_ mode: AppearanceMode, solid: Bool = false) -> Color {
+            switch (mode, solid) {
+            case (.light, false): return rgba(0x0F172A, 0.025)
+            case (.light, true): return Theme.hex(0xF3F5F9)
+            case (.dark, false): return rgba(0xFFFFFF, 0.03)
+            case (.dark, true): return Theme.hex(0x1C1F27)
+            case (.black, _): return Theme.hex(0x0E0E10)
+            case (.private, false): return rgba(0xD8B4FE, 0.04)
+            case (.private, true): return Theme.hex(0x231538)
+            }
         }
     }
 

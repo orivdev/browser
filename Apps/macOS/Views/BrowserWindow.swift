@@ -526,6 +526,34 @@ struct BrowserWindow: View {
             }
         }
         .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: controller.tabSearchPanel)
+        .overlay {
+            if controller.commandBarPresented {
+                GeometryReader { geometry in
+                    let top = OrivMacV3.CommandBar.topOffset(window: geometry.size.height)
+                    // A private tab's bar wears private chrome, even in a regular window.
+                    let barMode: OrivMacV3.AppearanceMode = controller.commandBarIsPrivate ? .private : v3Mode
+                    ZStack(alignment: .top) {
+                        OrivMacV3.CommandBar.scrim(barMode, increasedContrast: increasedContrast)
+                            .overlay { AddressScrimHitArea { controller.dismissCommandBar() } }
+                            .transition(.opacity.animation(OrivMacV3.Motion.quick))
+                        CommandBarPanel(controller: controller, profiles: profiles, mode: barMode,
+                                        width: OrivMacV3.CommandBar.width(window: geometry.size.width),
+                                        maxHeight: min(OrivMacV3.CommandBar.maxHeight,
+                                                       geometry.size.height - top - OrivMacV3.CommandBar.bottomMargin))
+                            .environment(\.colorScheme, barMode.isDark ? .dark : colorScheme)
+                            .browserGeometryMarker("commandBarGeometry")
+                            .padding(.top, top)
+                            .transition(reduceMotion ? .opacity
+                                        : .asymmetric(insertion: .opacity.combined(with: .scale(scale: OrivMacV3.CommandBar.openScale, anchor: .top))
+                                                        .combined(with: .offset(y: OrivMacV3.CommandBar.openOffsetY)),
+                                                      removal: .opacity))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+                .ignoresSafeArea()
+            }
+        }
+        .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: controller.commandBarPresented)
         .overlayPreferenceValue(MacAddressBounds.self) { anchor in
             GeometryReader { geometry in
                 if let anchor, showsAddressSuggestions {
@@ -1555,7 +1583,6 @@ struct AddressSuggestionList: View {
     private func rowContent(for match: BrowserSuggestion, selected: Bool, hovered: Bool) -> some View {
         let isSearch = match.source == .search
         let rowRadius = isSearch ? OrivMacV3.Radius.sidebarSearch : OrivMacV3.Radius.row
-        let rowShape = RoundedRectangle(cornerRadius: rowRadius, style: .continuous)
         let targetHeight = isSearch ? OrivMacV3.ToolbarLayout.suggestionSearchRowHeight : OrivMacV3.ToolbarLayout.suggestionRowHeight
         Group {
             if isSearch {
@@ -1567,29 +1594,8 @@ struct AddressSuggestionList: View {
         .padding(.horizontal, OrivMacV3.ToolbarLayout.suggestionRowPaddingHorizontal)
         .frame(minHeight: targetHeight, maxHeight: typeSize.isAccessibilitySize ? nil : targetHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if selected {
-                rowShape.fill(OrivMacV3.Suggestions.selectedFill(mode, solid: usesSolid))
-                    .overlay {
-                        if !increasedContrast, let highlight = OrivMacV3.Suggestions.selectedTopHighlight(mode) {
-                            rowShape.inset(by: OrivOutline.hairline)
-                                .stroke(
-                                    LinearGradient(colors: [highlight, .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.14)),
-                                    lineWidth: OrivOutline.hairline
-                                )
-                        }
-                    }
-                    .overlay {
-                        rowShape.strokeBorder(
-                            OrivMacV3.Suggestions.selectedBorder(mode, increasedContrast: increasedContrast),
-                            lineWidth: increasedContrast ? OrivOutline.focus : OrivOutline.hairline
-                        )
-                    }
-            } else if hovered {
-                rowShape.fill(OrivMacV3.Suggestions.rowHover(mode, solid: usesSolid))
-            }
-        }
-        .contentShape(rowShape)
+        .modifier(SuggestionRowBackground(mode: mode, selected: selected, hovered: hovered, solid: usesSolid,
+                                          increasedContrast: increasedContrast, radius: rowRadius))
     }
 
     private func matchRowBody(_ match: BrowserSuggestion, selected: Bool) -> some View {
@@ -1622,19 +1628,10 @@ struct AddressSuggestionList: View {
     }
 
     private func searchRowBody(_ match: BrowserSuggestion, selected: Bool) -> some View {
-        let iconShape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.profileAvatar, style: .continuous)
         let titleInk = selected ? OrivMacV3.Suggestions.selectedTitleInk(mode) : OrivMacV3.Ink.primary(mode)
-        let symbolInk = selected ? OrivMacV3.Suggestions.selectedTitleInk(mode) : OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast)
         let engineInk = selected ? OrivMacV3.Suggestions.selectedURLInk(mode) : OrivMacV3.Suggestions.enginePillInk(mode, increasedContrast: increasedContrast)
         return HStack(spacing: OrivMacV3.ToolbarLayout.suggestionRowGap) {
-            ZStack {
-                iconShape.fill(OrivMacV3.Suggestions.searchIconFill(mode, selected: selected))
-                Image(systemName: "magnifyingglass")
-                    .font(OrivMacV3.Typography.suggestionSearchSymbol)
-                    .foregroundStyle(symbolInk)
-            }
-            .frame(width: OrivMacV3.ToolbarLayout.suggestionIconSize, height: OrivMacV3.ToolbarLayout.suggestionIconSize)
-            .accessibilityHidden(true)
+            SuggestionSymbolTile(symbol: "magnifyingglass", mode: mode, selected: selected, increasedContrast: increasedContrast)
 
             suggestionText(match.title, query: address)
                 .font(OrivMacV3.Typography.sidebarRow)
@@ -1649,7 +1646,7 @@ struct AddressSuggestionList: View {
                     .foregroundStyle(engineInk)
                     .padding(.horizontal, OrivMacV3.ToolbarLayout.suggestionEnginePillPaddingHorizontal)
                     .padding(.vertical, OrivMacV3.ToolbarLayout.suggestionEnginePillPaddingVertical)
-                    .background(OrivMacV3.Suggestions.enginePillFill(mode, solid: usesSolid), in: Capsule())
+                    .background(OrivMacV3.Suggestions.enginePillFill(mode, selected: selected, solid: usesSolid), in: Capsule())
                     .fixedSize()
                 if selected {
                     returnKeyChip
@@ -1659,43 +1656,11 @@ struct AddressSuggestionList: View {
     }
 
     private var alreadyOpenPill: some View {
-        HStack(spacing: OrivSpacing.xs) {
-            Image(systemName: "arrow.right")
-                .font(OrivMacV3.Typography.suggestionAlreadyOpenArrow)
-                .accessibilityHidden(true)
-            Text(OrivStrings.alreadyOpen)
-                .font(OrivMacV3.Typography.shortcutHintBold)
-        }
-        .foregroundStyle(OrivMacV3.Suggestions.alreadyOpenPillInk(mode))
-        .padding(.horizontal, OrivMacV3.ToolbarLayout.suggestionAlreadyOpenPaddingHorizontal)
-        .padding(.vertical, OrivMacV3.ToolbarLayout.suggestionAlreadyOpenPaddingVertical)
-        .background(OrivMacV3.Suggestions.alreadyOpenPillFill(mode, solid: usesSolid), in: Capsule())
-        .overlay {
-            OrivMacV3.CapsuleBorder(
-                color: OrivMacV3.Suggestions.alreadyOpenPillBorder(mode, increasedContrast: increasedContrast),
-                lineWidth: increasedContrast ? OrivOutline.enhanced : OrivOutline.hairline
-            )
-        }
-        .fixedSize()
+        SuggestionAlreadyOpenPill(mode: mode, solid: usesSolid, increasedContrast: increasedContrast)
     }
 
     private var returnKeyChip: some View {
-        let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.accessory, style: .continuous)
-        return Text("↵")
-            .font(OrivMacV3.Typography.sectionLabel)
-            .foregroundStyle(OrivMacV3.Suggestions.returnKeyChipInk(mode))
-            .padding(.horizontal, OrivMacV3.ToolbarLayout.suggestionReturnChipPaddingHorizontal)
-            .padding(.vertical, OrivMacV3.ToolbarLayout.suggestionReturnChipPaddingVertical)
-            .background(OrivMacV3.Suggestions.returnKeyChipFill(mode, solid: usesSolid), in: shape)
-            .overlay {
-                shape.strokeBorder(
-                    OrivMacV3.Suggestions.returnKeyChipBorder(mode, increasedContrast: increasedContrast),
-                    lineWidth: increasedContrast ? OrivOutline.enhanced : OrivOutline.hairline
-                )
-            }
-            .orivV3Shadow(OrivMacV3.Suggestions.returnKeyChipShadow(mode))
-            .fixedSize()
-            .accessibilityHidden(true)
+        SuggestionReturnKeyChip(mode: mode, solid: usesSolid, increasedContrast: increasedContrast)
     }
 
     private func displayAddress(for url: URL) -> String {

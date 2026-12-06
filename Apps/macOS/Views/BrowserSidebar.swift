@@ -376,7 +376,7 @@ struct BrowserSidebar: View {
         let title = isPrivate ? "New Private Tab" : "New Tab"
         let secondary = OrivMacV3.Ink.secondary(mode, increasedContrast: contrast == .increased)
         let tertiary = OrivMacV3.Ink.tertiary(mode, onSidebar: true, increasedContrast: contrast == .increased)
-        return Button { controller.newTab(isPrivate: isPrivate) } label: {
+        return Button { controller.showCommandBar(isPrivate: isPrivate) } label: {
             HStack(spacing: railLayout ? OrivSpacing.small : OrivMacV3.SidebarLayout.tabRowInnerGap) {
                 Image(systemName: "plus")
                     .font(railLayout ? OrivType.body : OrivMacV3.Typography.detailSemibold)

@@ -39,6 +39,9 @@
     "raw color": 5,
     "spacing": 3
   },
+  "Apps/macOS/Views/CommandBarPanel.swift": {
+    "focus state": 1
+  },
   "Apps/macOS/Views/LibraryView.swift": {
     "spacing": 2
   },
