@@ -53,8 +53,21 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public private(set) var isPinned: Bool
     public private(set) var pageZoom: Double = 1
     public private(set) var findResult: Bool?
+    /// How many matches the last search found and which one is current (from 0), on Mac.
+    /// Nil when unknown: WebKit's public find, used on iPhone, reports neither.
+    public private(set) var findMatchCount: Int?
+    public private(set) var findMatchIndex: Int?
     /// The last query WebKit matched. WebKit marks a match by selecting it in the page.
     @ObservationIgnored private var findMatchText: String?
+    #if os(macOS)
+    /// The search being shown, so a late result for an older one is ignored.
+    @ObservationIgnored private var findQuery: (text: String, caseSensitive: Bool)?
+    @ObservationIgnored private lazy var findDelegate: PageFind.Delegate = {
+        let delegate = PageFind.Delegate()
+        delegate.onResult = { [weak self] text, count, index in self?.finishFind(text, count: count, index: index) }
+        return delegate
+    }()
+    #endif
     public private(set) var mediaSuspended = false
     /// Mac sidebar metadata, updated by media events without a row polling loop.
     public private(set) var isPlayingAudio = false
@@ -272,7 +285,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public var isSecure: Bool { url?.scheme == "https" && hasOnlySecureContent && !isLoading && errorMessage == nil }
     public var isInstantiated: Bool { backingWebView != nil }
     /// The live web view, without creating one for a discarded tab.
-    var webViewIfLoaded: WKWebView? { isClosed ? nil : backingWebView }
+    public var webViewIfLoaded: WKWebView? { isClosed ? nil : backingWebView }
 
     /// The device's developer settings: the session's, or the shared ones for a tab without settings.
     var developerTools: DeveloperTools { settings?.developerTools ?? .shared }
@@ -654,6 +667,26 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     public func find(_ text: String, backwards: Bool = false, caseSensitive: Bool = false) {
         guard !text.isEmpty else { clearFind(); return }
+        #if os(macOS)
+        if PageFind.isAvailable, let view = backingWebView {
+            // A changed query or Match Case starts at the current match, so typing more of a
+            // word stays on it instead of jumping ahead, as in other browsers. WebKit searches
+            // from the end of the selection that marks the match, so move it to the start first.
+            let restarts = findQuery.map { $0.text != text || $0.caseSensitive != caseSensitive } ?? false
+            findQuery = (text, caseSensitive)
+            let search = { [weak self, weak view] in
+                guard let self, let view, self.findQuery?.text == text, self.findQuery?.caseSensitive == caseSensitive else { return }
+                PageFind.find(text, backwards: backwards, caseSensitive: caseSensitive, in: view, reporting: self.findDelegate)
+            }
+            guard restarts, let match = findMatchText else { search(); return }
+            view.callAsyncJavaScript("""
+                const fold = value => value.toLowerCase().replace(/\\s+/g, ' ').trim();
+                const selection = getSelection();
+                if (selection && selection.rangeCount && fold(selection.toString()) === fold(text)) selection.collapseToStart();
+                """, arguments: ["text": match], in: nil, in: .defaultClient) { _ in search() }
+            return
+        }
+        #endif
         let options = WKFindConfiguration(); options.backwards = backwards; options.caseSensitive = caseSensitive; options.wraps = true
         backingWebView?.find(text, configuration: options) { [weak self] result in
             guard let self else { return }
@@ -662,21 +695,76 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             if result.matchFound { findMatchText = text } else { clearFindSelection() }
         }
     }
-    /// Ends a search: forgets the result and removes the selection that marked the last match.
+    /// The text selected in the page or in its focused text field, for Use Selection for Find.
+    /// Read in an isolated world, so page scripts can't see the request.
+    public func selectedText() async -> String? {
+        guard let view = backingWebView else { return nil }
+        let value = try? await view.callAsyncJavaScript("""
+            const field = document.activeElement;
+            if (field && typeof field.selectionStart === 'number' && field.type !== 'password') {
+                try { return field.value.slice(field.selectionStart, field.selectionEnd); } catch (error) {}
+            }
+            return String(getSelection() || '');
+            """, contentWorld: .defaultClient)
+        let text = (value as? String)?.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return text.map { String($0.prefix(200)) }
+    }
+    #if os(macOS)
+    private func finishFind(_ text: String, count: Int, index: Int?) {
+        guard let query = findQuery, query.text == text else { return }
+        // WebKit shows the current match by selecting it, and clears the selection on a miss.
+        guard count > 0, count <= PageFind.maxCount, let view = backingWebView else {
+            showFindResult(count: count, index: count > 0 ? index : nil)
+            if count > 0 { findMatchText = text } else { clearFindSelection() }
+            return
+        }
+        findMatchText = text
+        // This macOS's WebKit restarts its "current match" number at 1 whenever the query
+        // changes, even when the match is further down the page. Count the matches before the
+        // current one instead, and use that only when the total agrees with WebKit's.
+        view.callAsyncJavaScript(PageFind.matchPositionScript,
+                                 arguments: ["text": text, "caseSensitive": query.caseSensitive],
+                                 in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, self.findQuery?.text == text, self.findQuery?.caseSensitive == query.caseSensitive else { return }
+            let position = (try? result.get()) as? [Int]
+            let agreed = position.flatMap { $0.count == 2 && $0[1] == count && $0[0] < count ? $0[0] : nil }
+            self.showFindResult(count: count, index: agreed)
+        }
+    }
+    private func showFindResult(count: Int, index: Int?) {
+        findResult = count > 0
+        findMatchCount = count
+        findMatchIndex = index
+    }
+    #endif
+    /// Ends a search: forgets the result and removes the highlights and the selection that
+    /// marked the last match.
     public func clearFind() {
         findResult = nil
-        clearFindSelection()
+        findMatchCount = nil
+        findMatchIndex = nil
+        #if os(macOS)
+        let pending = findQuery?.text
+        findQuery = nil
+        if let view = backingWebView { PageFind.hide(in: view) }
+        #else
+        let pending: String? = nil
+        #endif
+        clearFindSelection(pending: pending)
     }
-    private func clearFindSelection() {
-        guard let text = findMatchText else { return }
+    /// `pending` is a search whose result hasn't arrived; WebKit may already have selected its match.
+    private func clearFindSelection(pending: String? = nil) {
+        let texts = [findMatchText, pending].compactMap { $0 }
+        guard !texts.isEmpty else { return }
         findMatchText = nil
         // Remove the selection only while it is still the match, never one the user made since.
         // An isolated world shares the DOM selection without exposing anything to page scripts.
         backingWebView?.callAsyncJavaScript("""
             const fold = value => value.toLowerCase().replace(/\\s+/g, ' ').trim();
             const selection = getSelection();
-            if (selection && fold(selection.toString()) === fold(text)) selection.removeAllRanges();
-            """, arguments: ["text": text], in: nil, in: .defaultClient) { _ in }
+            if (selection && texts.some(text => fold(selection.toString()) === fold(text))) selection.removeAllRanges();
+            """, arguments: ["texts": texts], in: nil, in: .defaultClient) { _ in }
     }
     public func toggleMediaSuspension() { mediaSuspended.toggle(); backingWebView?.setAllMediaPlaybackSuspended(mediaSuspended || !isProfileActive, completionHandler: nil) }
     #if os(macOS)
@@ -1330,7 +1418,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         documentRevision += 1
         dismissError()
         hasLoaded = true
-        findResult = nil; findMatchText = nil
+        findResult = nil; findMatchCount = nil; findMatchIndex = nil; findMatchText = nil
+        #if os(macOS)
+        findQuery = nil
+        #endif
         refresh(from: webView)
     }
     #if DEBUG

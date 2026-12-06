@@ -31,6 +31,8 @@ struct BrowserCommands: Commands {
                 .disabled(controller.session.selectedTab?.url == nil)
             Button("Find Next") { controller.findBackwards = false; controller.findNextRequest += 1 }.keyboardShortcut("g")
             Button("Find Previous") { controller.findBackwards = true; controller.findNextRequest += 1 }.keyboardShortcut("g", modifiers: [.command, .shift])
+            Button("Use Selection for Find") { controller.findSelectionRequest += 1 }.keyboardShortcut("e")
+                .disabled(controller.session.selectedTab?.url == nil)
         }
         CommandGroup(after: .undoRedo) {
             Button("Undo Remove Bookmark") { controller.session.undoBookmarkRemoval() }.disabled(!controller.session.canUndoBookmarkRemoval)

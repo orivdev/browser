@@ -198,8 +198,21 @@ struct BrowserWindow: View {
         windowLifecycle
             .onChange(of: controller.scoped(controller.findRequest)) { old, new in
                 guard old.owner == new.owner else { return }
+                // Reopening shows the last query's matches again, as other browsers do. Focusing
+                // the field selects its text, so typing replaces the query.
+                if !ui.showFind, !ui.findText.isEmpty { searchPage() }
                 ui.showFind = true
+                if findFocused, let editor = windowContext.window?.firstResponder as? NSTextView, editor.isFieldEditor {
+                    editor.selectAll(nil)
+                }
                 findFocused = true
+            }
+            .onChange(of: controller.scoped(controller.findSelectionRequest)) { old, new in
+                guard old.owner == new.owner, let tab else { return }
+                Task {
+                    guard let text = await tab.selectedText(), !text.isEmpty else { return }
+                    ui.findText = text
+                }
             }
             .onChange(of: controller.scoped(controller.findNextRequest)) { old, new in
                 guard old.owner == new.owner else { return }
@@ -1173,21 +1186,30 @@ struct BrowserWindow: View {
                 TextField("Find in page", text: $ui.findText)
                     .foregroundStyle(theme.text)
                     .focused($findFocused)
-                    .onSubmit { tab?.find(ui.findText, caseSensitive: ui.findCaseSensitive) }
+                    // Return finds the next match and Shift-Return the previous one.
+                    .onKeyPress(.return, phases: .down) { press in
+                        searchPage(backwards: press.modifiers.contains(.shift))
+                        return .handled
+                    }
+                    .onSubmit { searchPage() }
                     .onExitCommand(perform: closeFindBar)
             }
-            if tab?.findResult == false, !ui.findText.isEmpty {
-                Text("No match").font(OrivType.caption).foregroundStyle(theme.textSecondary)
+            if let status = findStatus {
+                Text(status.text).font(OrivType.caption).monospacedDigit()
+                    .foregroundStyle(theme.textSecondary).fixedSize()
+                    .accessibilityLabel(status.spoken)
+                    .browserGeometryMarker("browserFindStatus")
             }
             Toggle("Match case", isOn: $ui.findCaseSensitive).toggleStyle(.checkbox)
-            ToolbarButton(label: "Find previous", symbol: "chevron.up") {
-                tab?.find(ui.findText, backwards: true, caseSensitive: ui.findCaseSensitive)
-            }.disabled(ui.findText.isEmpty)
-            ToolbarButton(label: "Find next", symbol: "chevron.down") {
-                tab?.find(ui.findText, caseSensitive: ui.findCaseSensitive)
-            }.disabled(ui.findText.isEmpty)
+            ToolbarButton(label: "Find previous", symbol: "chevron.up") { searchPage(backwards: true) }
+                .disabled(ui.findText.isEmpty)
+            ToolbarButton(label: "Find next", symbol: "chevron.down") { searchPage() }
+                .disabled(ui.findText.isEmpty)
             ToolbarButton(label: "Close find bar", symbol: "xmark", action: closeFindBar)
         }
+        // Matches update as you type, as in Safari, Chrome and Firefox.
+        .onChange(of: ui.findText) { _, _ in if ui.showFind { searchPage() } }
+        .onChange(of: ui.findCaseSensitive) { _, _ in if ui.showFind { searchPage() } }
         .padding(.leading, OrivSpacing.small)
         .padding(.trailing, OrivSpacing.xs)
         .padding(.vertical, OrivSpacing.xs)
@@ -1197,10 +1219,36 @@ struct BrowserWindow: View {
         .browserGeometryMarker("browserFindBarGeometry")
     }
 
+    /// "3 of 12" once the page has been searched; "No matches" when nothing matched.
+    private var findStatus: (text: String, spoken: String)? {
+        guard !ui.findText.isEmpty, let tab, let found = tab.findResult else { return nil }
+        guard found else { return ("No matches", "No matches") }
+        guard let count = tab.findMatchCount else { return nil }
+        let total = count > PageFind.maxCount ? "\(PageFind.maxCount)+" : "\(count)"
+        guard let index = tab.findMatchIndex else { return (total, "\(total) matches") }
+        return ("\(index + 1) of \(total)", "Match \(index + 1) of \(total)")
+    }
+
+    private func searchPage(backwards: Bool = false) {
+        tab?.find(ui.findText, backwards: backwards, caseSensitive: ui.findCaseSensitive)
+    }
+
+    /// Closes the bar and removes its highlights. Keys go back to the page when they were in
+    /// the bar, as in other browsers; focus elsewhere, such as the address bar, stays put.
     private func closeFindBar() {
+        let refocusPage = findFocused
         ui.showFind = false
         findFocused = false
         tab?.clearFind()
+        guard refocusPage, let page = tab?.webViewIfLoaded, let window = page.window else { return }
+        window.makeFirstResponder(page)
+    }
+
+    /// Escape the page didn't use closes the find bar, so it works after clicking into the page.
+    private func pageEscape() -> Bool {
+        guard ui.showFind else { return false }
+        closeFindBar()
+        return true
     }
 
     @ViewBuilder private func tabContent(_ tab: BrowserTab) -> some View {
@@ -1208,7 +1256,7 @@ struct BrowserWindow: View {
         if tab.isResettingSiteData {
             Color.clear
         } else if tab.url != nil || tab.hasLoaded {
-            WebPageView(tab: tab, chrome: pageChrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) })
+            WebPageView(tab: tab, chrome: pageChrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: pageEscape)
                 .scrollEdgeEffectStyle(.soft, for: .top)
         }
         else {

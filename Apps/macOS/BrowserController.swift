@@ -158,6 +158,7 @@ final class BrowserController {
     }
     var findRequest = 0
     var findNextRequest = 0
+    var findSelectionRequest = 0
     var findBackwards = false
     var passwordsGuideRequest = 0
     var passwordFillRequest = 0
