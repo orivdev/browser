@@ -244,6 +244,15 @@ struct AppearanceSettings: View {
                             ForEach(ProfileSwipePreference.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.labelsHidden()
                     }
+                    SettingRow(detail: "Recently used: hold Control and press Tab to step through tabs, most recent first, then let go to switch. A quick Control-Tab goes back to the previous tab.") {
+                        LabeledContent("Control-Tab order") {
+                            Picker("Control-Tab order", selection: Binding(
+                                get: { profiles.controlTabOrder }, set: { profiles.controlTabOrder = $0 }
+                            )) {
+                                ForEach(ControlTabOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }.labelsHidden()
+                        }
+                    }
                 }
             }
             SettingsGroup("Collapsed sidebar", scope: profileScope) {

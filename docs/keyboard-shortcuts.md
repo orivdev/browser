@@ -6,7 +6,7 @@
 | New Private Tab in the current window | ⌘⇧N |
 | New Private Window | ⌥⇧⌘N |
 | Reopen Closed Tab | ⌘⇧T |
-| Next / previous tab in sidebar order, wrapping | Ctrl+Tab / Ctrl+Shift+Tab |
+| Switch tabs, most recently used first (see below) | Ctrl+Tab / Ctrl+Shift+Tab |
 | Next / previous tab (existing alternatives) | ⌘⇧] / ⌘⇧[ |
 | Reload | ⌘R |
 | Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
@@ -65,6 +65,22 @@ bar shows which one is current ("3 of 12"). Reopening it shows the last search a
 its text selected, so typing replaces it. Escape closes the bar and removes the highlights,
 both from the find field and after clicking into the page, unless the page uses Escape
 itself (closing its own dialog, for example). Keys then go back to the page.
+
+## Ctrl+Tab (Mac)
+
+Ctrl+Tab goes through the window's tabs in the order you last used them, as ⌘Tab does with apps:
+
+- **A quick Ctrl+Tab** goes straight back to the previous tab, so pressing it again returns.
+  Nothing appears on screen.
+- **Hold Ctrl** and press Tab again, or keep holding for a moment, and a list of your tabs
+  appears, most recent first. Each Tab moves down and Shift+Tab moves up, as do the arrow keys.
+  Let go of Ctrl to switch to the highlighted tab, or click a tab in the list.
+- **Escape** cancels and stays on the current tab. Switching to another window cancels too.
+- Ctrl+Shift+Tab starts at the tab you used longest ago.
+- Tabs you haven't opened since Oriv started come after the others, in sidebar order.
+
+To step through tabs in sidebar order instead, choose **Sidebar order** in Settings → General →
+Sidebar and gestures → Control-Tab order. ⌘⇧] and ⌘⇧[ always follow sidebar order.
 
 Ctrl+Tab works in web content and the address field. Other windows, Settings,
 and sheets retain their own keyboard handling. Oriv leaves ⇧⌘\ unassigned.

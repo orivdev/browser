@@ -344,6 +344,14 @@ public final class BrowserSession {
             .prefix(Self.recentLiveTabCount).map(\.id))
     }
 
+    /// Every tab, the selected one first, then the rest most recently used first. Tabs not yet
+    /// selected since launch follow in sidebar order, so a fresh window doesn't jump to the last restored tab.
+    public var tabsInRecentOrder: [BrowserTab] {
+        let ordered = orderedTabs.filter { $0.id != selectedTabID }
+        let used = ordered.filter(\.wasSelected).sorted { $0.lastSelectedTime > $1.lastSelectedTime }
+        return (selectedTab.map { [$0] } ?? []) + used + ordered.filter { !$0.wasSelected }
+    }
+
     /// Tabs in the order they were last selected, newest first, leaving out `excluding`.
     public func recentlySelectedTabs(isPrivate: Bool, excluding id: UUID? = nil, limit: Int) -> [BrowserTab] {
         Array(tabs.filter { $0.isPrivate == isPrivate && $0.id != id }

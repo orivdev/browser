@@ -372,23 +372,7 @@ struct CommandBarPanel: View {
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.tabHint, style: .continuous)
-        return HStack(spacing: OrivMacV3.StartLayout.keycapTrailingMargin) {
-            Text(key)
-                .font(OrivMacV3.Typography.startKeycap)
-                .foregroundStyle(OrivMacV3.StartPage.keycapInk(mode, increasedContrast: increasedContrast))
-                .padding(.horizontal, Tokens.footerKeycapPaddingHorizontal)
-                .padding(.vertical, Tokens.footerKeycapPaddingVertical)
-                .background(OrivMacV3.StartPage.keycapFill(mode, solid: solid), in: shape)
-                .overlay {
-                    shape.strokeBorder(OrivMacV3.Address.tabHintBorder(mode, increasedContrast: increasedContrast),
-                                       lineWidth: increasedContrast ? OrivOutline.enhanced : OrivOutline.hairline)
-                }
-            Text(label)
-                .font(OrivMacV3.Typography.startFooter)
-                .foregroundStyle(OrivMacV3.StartPage.footerInk(mode, increasedContrast: increasedContrast))
-        }
-        .fixedSize()
+        PanelFooterHint(key: key, label: label, mode: mode, solid: solid, increasedContrast: increasedContrast)
     }
 
     // MARK: Keys

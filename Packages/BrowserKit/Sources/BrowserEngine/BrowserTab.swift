@@ -110,6 +110,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public var onAuthentication: ((URLAuthenticationChallenge, @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) -> Void)?
     @ObservationIgnored var discardTimeout:Duration = .seconds(8)
     @ObservationIgnored var lastSelectedTime = ProcessInfo.processInfo.systemUptime
+    /// Whether this tab has been selected since it was created or restored.
+    @ObservationIgnored var wasSelected = false
     /// The platform download owner includes active and resumable downloads.
     @ObservationIgnored public var hasActiveDownloads: (() -> Bool)? {
         didSet {
@@ -982,6 +984,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     func setSelected(_ selected: Bool) {
         if isSelected && !selected { captureSwitchSnapshot() }
         if selected || isSelected { lastSelectedTime = recoveryClock() }
+        if selected { wasSelected = true }
         #if os(iOS)
         if !selected {
             backingWebView?.findInteraction?.searchText = nil
