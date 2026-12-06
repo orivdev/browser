@@ -1813,19 +1813,6 @@ enum OrivMacV3 {
             return profileDotColor(profile)
         }
 
-        static func profileDotInactiveOpacity(_ mode: AppearanceMode) -> Double {
-            mode.isDark ? 0.52 : 0.55
-        }
-
-        static func profileIconSelectedFillOpacity(_ mode: AppearanceMode) -> Double {
-            mode.isDark ? 0.22 : 0.16
-        }
-
-        static func profileDotHalo(_ profile: ProfileColor, mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
-            if increasedContrast { return Ink.primary(mode) }
-            return profileDotFill(profile, mode: mode).opacity(mode.isDark ? 0.78 : 0.58)
-        }
-
         static func profileAvatarBg(_ mode: AppearanceMode, profile: ProfileColor = .mulberry) -> LinearGradient {
             if mode == .private {
                 return LinearGradient(colors: [rgba(0xC084FC, 0.24), rgba(0xC084FC, 0.24)],
@@ -3153,6 +3140,7 @@ enum OrivMacV3 {
         static let tabHint: CGFloat = 5
         static let accessory: CGFloat = 6
         static let profileAvatar: CGFloat = 7
+        static let profileTile: CGFloat = 8
         static let control: CGFloat = 8
         static let sidebarSearch: CGFloat = 9
         static let row: CGFloat = 10
@@ -3229,15 +3217,17 @@ enum OrivMacV3 {
         static let newTabTopMargin: CGFloat = 6
         static let newTabLeadingPadding: CGFloat = 8
         static let profileDotSize: CGFloat = 7
-        /// The circle behind the current profile's icon in the sidebar footer.
-        static let profileDotHaloSize: CGFloat = 18
-        /// Each profile's icon in the sidebar footer.
-        static let profileIconSize: CGFloat = 10
+        /// The rounded square behind each profile in the sidebar switcher.
+        static let profileTileSize: CGFloat = 28
+        /// A profile's symbol in the sidebar switcher.
+        static let profileIconSize: CGFloat = 14
+        /// A profile's emoji in the sidebar switcher and the icon picker.
+        static let profileTileEmojiSize: CGFloat = 17
         static let profileDotGap: CGFloat = 10
-        static let profileDotItemWidth: CGFloat = 22
+        static let profileDotItemWidth: CGFloat = 32
         static let profileDotsPaddingTop: CGFloat = 6
         static let profileDotsPaddingBottom: CGFloat = 8
-        static let profileDotHitTarget: CGFloat = 24
+        static let profileDotHitTarget: CGFloat = 32
         static let footerHeight: CGFloat = 40
         static let footerPaddingTop: CGFloat = 6
         static let footerGap: CGFloat = 4

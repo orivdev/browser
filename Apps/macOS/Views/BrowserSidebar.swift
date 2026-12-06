@@ -413,36 +413,14 @@ struct BrowserSidebar: View {
         let available = profiles.available
         let centeredID = utilityFocus.flatMap(UUID.init(uuidString:)) ?? profiles.active.id
         let indexToCenter = available.firstIndex { $0.id == centeredID } ?? 0
-        let increased = contrast == .increased
         return ProfileDotsScroll(profiles: profiles, count: available.count, indexToCenter: indexToCenter) {
             HStack(spacing: .zero) {
                 ForEach(Array(available.enumerated()), id: \.element.id) { index, profile in
                     let selected = profile.id == profiles.active.id
-                    let dotColor = OrivMacV3.Sidebar.profileDotFill(profile.color, mode: mode)
                     Button {
                         profiles.switchFromSidebar(profile.id, source: controller)
                     } label: {
-                        ZStack {
-                            if selected {
-                                Circle()
-                                    .fill(dotColor.opacity(OrivMacV3.Sidebar.profileIconSelectedFillOpacity(mode)))
-                                    .frame(width: OrivMacV3.SidebarLayout.profileDotHaloSize,
-                                           height: OrivMacV3.SidebarLayout.profileDotHaloSize)
-                            }
-                            if selected || increased {
-                                Circle()
-                                    .strokeBorder(OrivMacV3.Sidebar.profileDotHalo(profile.color, mode: mode, increasedContrast: increased),
-                                                  lineWidth: increased ? OrivOutline.enhanced : OrivOutline.hairline)
-                                    .frame(width: OrivMacV3.SidebarLayout.profileDotHaloSize,
-                                           height: OrivMacV3.SidebarLayout.profileDotHaloSize)
-                            }
-                            ProfileIconView(icon: profile.displayIcon)
-                                .font(.system(size: OrivMacV3.SidebarLayout.profileIconSize, weight: .semibold))
-                                .foregroundStyle(dotColor)
-                                .opacity(selected || increased ? 1 : OrivMacV3.Sidebar.profileDotInactiveOpacity(mode))
-                        }
-                        .frame(width: ProfileDotsScrollMetrics.itemWidth, height: OrivMacV3.SidebarLayout.profileDotHitTarget)
-                        .contentShape(Rectangle())
+                        SidebarProfileTile(profile: profile, selected: selected, mode: mode)
                     }
                     .buttonStyle(.plain).focusable().focused($utilityFocus, equals: profile.id.uuidString)
                     .help(profile.name)
@@ -560,6 +538,34 @@ struct BrowserSidebar: View {
         .contentShape(Rectangle())
     }
 
+}
+
+/// One profile in the sidebar switcher: its emoji in full colour, or its symbol in the profile's
+/// colour, on a rounded square when it's the current profile or under the pointer.
+private struct SidebarProfileTile: View {
+    let profile: BrowserProfile
+    let selected: Bool
+    let mode: OrivMacV3.AppearanceMode
+    @State private var hovered = false
+
+    var body: some View {
+        let tile = OrivMacV3.SidebarLayout.profileTileSize
+        Group {
+            if profile.displayIcon.isEmoji {
+                ProfileIconView(icon: profile.displayIcon)
+                    .font(.system(size: OrivMacV3.SidebarLayout.profileTileEmojiSize))
+            } else {
+                ProfileIconView(icon: profile.displayIcon)
+                    .font(.system(size: OrivMacV3.SidebarLayout.profileIconSize, weight: .semibold))
+                    .foregroundStyle(OrivMacV3.Sidebar.profileDotFill(profile.color, mode: mode))
+            }
+        }
+        .frame(width: tile, height: tile)
+        .modifier(SidebarToneSurface(tone: selected ? .selection : hovered ? .hover : nil, radius: OrivMacV3.Radius.profileTile))
+        .frame(width: ProfileDotsScrollMetrics.itemWidth, height: OrivMacV3.SidebarLayout.profileDotHitTarget)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
 }
 
 private enum ProfileDotsScrollMetrics {

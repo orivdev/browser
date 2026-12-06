@@ -45,7 +45,7 @@ struct ProfileIconPicker: View {
     @State private var emoji = ""
     @FocusState private var emojiFocused: Bool
     private static let cell = OrivTarget.macToolbar.height
-    private static let columns = Array(repeating: GridItem(.fixed(cell), spacing: OrivSpacing.xs), count: 9)
+    private static let columns = Array(repeating: GridItem(.fixed(cell), spacing: OrivSpacing.xs), count: 10)
 
     var body: some View {
         Button { showing.toggle() } label: {
@@ -62,20 +62,23 @@ struct ProfileIconPicker: View {
 
     private var grid: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.medium) {
+            SectionHeader(title: "Emoji", kind: .content, ink: theme.textSecondary)
+            LazyVGrid(columns: Self.columns, spacing: OrivSpacing.xs) {
+                ForEach(ProfileIcon.suggestedEmoji, id: \.self) { value in
+                    cell(ProfileIcon(rawValue: value)!) {
+                        Text(verbatim: value).font(.system(size: OrivMacV3.SidebarLayout.profileTileEmojiSize))
+                    }
+                }
+            }
+            .accessibilityIdentifier("profileEmojiGrid")
+            SectionHeader(title: "Symbols", kind: .content, ink: theme.textSecondary)
             LazyVGrid(columns: Self.columns, spacing: OrivSpacing.xs) {
                 ForEach(ProfileIcon.symbols, id: \.self) { name in
                     let icon = ProfileIcon(rawValue: name)!
-                    Button { selection = icon; showing = false } label: {
+                    cell(icon) {
                         Image(systemName: name).font(OrivIcon.toolbarFont)
-                            .frame(width: Self.cell, height: Self.cell)
                             .foregroundStyle(selection == icon ? tint : theme.text)
-                            .background(selection == icon ? tint.opacity(0.16) : .clear, in: .rect(cornerRadius: OrivRadius.badge))
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .help(icon.title)
-                    .accessibilityLabel(icon.title)
-                    .accessibilityAddTraits(selection == icon ? [.isSelected] : [])
                 }
             }
             Divider()
@@ -96,6 +99,20 @@ struct ProfileIconPicker: View {
         }
         .padding(OrivSpacing.medium)
         .onAppear { emoji = "" }
+    }
+
+    private func cell(_ icon: ProfileIcon, @ViewBuilder label: () -> some View) -> some View {
+        let selected = selection == icon
+        return Button { selection = icon; showing = false } label: {
+            label()
+                .frame(width: Self.cell, height: Self.cell)
+                .background(selected ? tint.opacity(0.16) : .clear, in: .rect(cornerRadius: OrivRadius.badge))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(icon.title)
+        .accessibilityLabel(icon.title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     /// Uses the last emoji typed or picked, so pasting over an earlier one replaces it.
@@ -258,7 +275,8 @@ struct ProfilesView: View {
                 }
             }
             Button("Add Profile", systemImage: "plus") {
-                selectedID = nil; creating = true; name = ""; color = .ocean; icon = ProfileIcon(.work); message = nil
+                selectedID = nil; creating = true; name = ""; color = .ocean; message = nil
+                icon = ProfileIcon.unusedSuggestion(avoiding: (profiles.available + profiles.archived).map(\.displayIcon))
             }.orivButton(.secondary).disabled(!profiles.canModify)
         }
         .frame(width: 175)

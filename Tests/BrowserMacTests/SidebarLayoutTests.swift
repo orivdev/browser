@@ -51,7 +51,8 @@ import XCTest
         for name in ["Work", "Reading"] { try profiles.create(name: name, color: .ocean, symbol: .work) }
         try await eventually("three profile dots") { self.marker("sidebarProfileDot-2", in: window) != nil }
         let dots = try frame("sidebarProfileDotsGeometry", in: window)
-        XCTAssertEqual(dots.height, OrivTarget.macMinimum.height, accuracy: 1)
+        XCTAssertEqual(dots.height, OrivMacV3.SidebarLayout.profileDotHitTarget, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(dots.height, OrivTarget.macMinimum.height)
         XCTAssertEqual(dots.minY, try frame("sidebarFooterGeometry", in: window).maxY, accuracy: 1)
         for (name, old) in zip(footer, baseline) {
             let new = try frame(name, in: window)
