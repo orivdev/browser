@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.17 — public beta (2026-12-07)
+
+- **⌃Tab switches tabs in the order you last used them on Mac.** A quick Control-Tab goes back to the previous tab, and pressing it again returns. Hold Control and press Tab again, or keep holding for a moment, to see your tabs most recent first: Tab, Shift-Tab and the arrow keys move, letting go of Control switches, and Escape cancels. Tabs you haven't opened since Oriv started follow in sidebar order. To keep the old behaviour, choose Sidebar order in Settings → General → Sidebar and gestures → Control-Tab order. ⌘⇧] and ⌘⇧[ still follow sidebar order. See [keyboard shortcuts](../keyboard-shortcuts.md#ctrltab-mac).
+
 ## 0.30.16 — public beta (2026-12-07)
 
 - **⌘T opens a command bar on Mac.** ⌘T, and the sidebar's new-tab button, now open a floating bar instead of a blank tab, and Esc closes it without leaving a tab behind. It lists your recent tabs straight away. Type to find open tabs, bookmarks, history and Oriv's own commands, such as Reopen Closed Tab, Read Page Text, Copy Link, Downloads, Clear Browsing Data or switching profile, to go to an address, or to search. Press Tab after a site keyword, such as yt, wiki, gh or maps, to search that site. Return opens the selected item, and ⌘Return opens it in a background tab. In a private window the bar stays private and shows no history or bookmarks. Open Start Page is a command in the bar. See [keyboard shortcuts](../keyboard-shortcuts.md#command-bar-mac).
