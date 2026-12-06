@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.14 — public beta (2026-12-06)
+
+- **Profiles show as emoji tiles on Mac.** The row of profiles at the bottom of the sidebar now shows each profile's emoji in full colour, in a larger tile, with the current profile on a rounded square. Click one to switch. The profile icon picker opens on a grid of emoji, with Oriv's symbols below, and a new profile starts with an emoji no other profile uses. See [profiles](../profiles.md).
+
 ## 0.30.13 — public beta (2026-12-06)
 
 - **Find in Page on Mac works like Safari and Chrome.** Every match is highlighted as you type, the current one stands out, and the find bar shows where you are, as in "3 of 12". Typing more of a word stays on the match you're at. Return and Shift-Return, or ⌘G and ⇧⌘G, go to the next and previous match, and ⌘E finds the text you've selected. Escape closes the find bar and removes the highlights, from the find field or from the page (unless the page uses Escape itself), and ⌘F brings back your last search with its text selected. See [keyboard shortcuts](../keyboard-shortcuts.md).
