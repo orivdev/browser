@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.16 — public beta (2026-12-07)
+
+- **⌘T opens a command bar on Mac.** ⌘T, and the sidebar's new-tab button, now open a floating bar instead of a blank tab, and Esc closes it without leaving a tab behind. It lists your recent tabs straight away. Type to find open tabs, bookmarks, history and Oriv's own commands, such as Reopen Closed Tab, Read Page Text, Copy Link, Downloads, Clear Browsing Data or switching profile, to go to an address, or to search. Press Tab after a site keyword, such as yt, wiki, gh or maps, to search that site. Return opens the selected item, and ⌘Return opens it in a background tab. In a private window the bar stays private and shows no history or bookmarks. Open Start Page is a command in the bar. See [keyboard shortcuts](../keyboard-shortcuts.md#command-bar-mac).
+
 ## 0.30.15 — public beta (2026-12-06)
 
 - **Each Mac profile has its own look.** Settings → Appearance → Look, and the Profiles editor, now set each profile's window style (Glass or Flat), its color (13 colors, the profile's own color, or any color you pick), an optional second color the window blends into, and how see-through it is. Low see-through settings lighten the sidebar glass; higher ones let your blurred desktop show through the window. A live preview shows the result. Custom colors keep text as readable as the built-in ones. Your old Glass opacity setting carries over, and Black, Reduce Transparency and Increase Contrast still use an opaque window. See [appearance](../appearance.md#mac-profile-look).
