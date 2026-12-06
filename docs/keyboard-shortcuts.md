@@ -12,6 +12,10 @@
 | Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
 | Open Location | ⌘L |
 | AutoFill Password… (focused login field) | ⌥⇧⌘P |
+| Find in Page | ⌘F |
+| Find Next / Find Previous | ⌘G / ⇧⌘G, or Return / Shift-Return in the find field |
+| Use Selection for Find | ⌘E |
+| Close the find bar and its highlights | Escape |
 | Select profile 1–9 in Profiles menu order | ⌃1…9 |
 | Previous / next profile, wrapping | ⌥⌘← / ⌥⌘→ |
 | Show Web Inspector (Develop menu) | ⌥⌘I |
@@ -26,6 +30,12 @@ Settings → General → Developer, as Safari's does. Its shortcuts match Safari
 Each **New Private Window** opens a separate window with its own sidebar and private
 tabs. Use ⌘T there to open another private tab. Closing the window discards its
 tabs and their browsing data. External private links keep their own window.
+
+Find in Page works as in Safari and Chrome. Matches are highlighted as you type, and the
+bar shows which one is current ("3 of 12"). Reopening it shows the last search again with
+its text selected, so typing replaces it. Escape closes the bar and removes the highlights,
+both from the find field and after clicking into the page, unless the page uses Escape
+itself (closing its own dialog, for example). Keys then go back to the page.
 
 Ctrl+Tab works in web content and the address field. Other windows, Settings,
 and sheets retain their own keyboard handling. Oriv leaves ⇧⌘\ unassigned.

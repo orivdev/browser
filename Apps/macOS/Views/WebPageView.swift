@@ -10,12 +10,15 @@ struct WebPageView: NSViewRepresentable {
     var profileTransition = false
     var profileEpoch: UUID? = nil
     var fullscreenChanged: ((Bool) -> Void)? = nil
+    /// Escape the page didn't use. Returns whether it was handled.
+    var onEscape: (() -> Bool)? = nil
     @Environment(\.browserReduceMotion) private var reduceMotion
 
     func makeNSView(context: Context) -> WebViewHost { WebViewHost(webView: tab.webView, tab: tab, profileTransition: profileTransition, profileEpoch: profileEpoch) }
     static func dismantleNSView(_ host: WebViewHost, coordinator: ()) { host.switchCover.cancel() }
     func updateNSView(_ host: WebViewHost, context: Context) {
         host.fullscreenChanged = fullscreenChanged
+        host.onEscape = onEscape
         host.switchCover.reduceMotion = reduceMotion
         host.setTab(tab, profileEpoch: profileEpoch)
         host.headerInset = headerInset; host.onGeometryChange = { chrome?.requestSample() }
@@ -31,6 +34,7 @@ final class WebViewHost: NSView {
     var headerInset: CGFloat = 0
     var onGeometryChange: (() -> Void)?
     var fullscreenChanged: ((Bool) -> Void)?
+    var onEscape: (() -> Bool)?
     private var fullscreenObservation: NSKeyValueObservation?
     private weak var pendingTab: BrowserTab?
     private var pendingProfileEpoch: UUID?
@@ -135,9 +139,11 @@ final class WebViewHost: NSView {
     /// WebKit passes a key press back up the responder chain when the page saw it but did
     /// not cancel it, for example YouTube's seek keys while its player is not focused. Left
     /// unclaimed, AppKit plays the alert sound. Absorb plain keys here, as browsers do; Escape,
-    /// Tab and modified keys still continue to the window and its commands.
+    /// Tab and modified keys still continue to the window and its commands. Escape first closes
+    /// the find bar when it is open.
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
+        if modifiers.isEmpty, event.keyCode == 53, onEscape?() == true { return }
         if modifiers.isEmpty, event.keyCode != 53, event.keyCode != 48 { return }
         super.keyDown(with: event)
     }
