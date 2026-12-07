@@ -48,7 +48,15 @@ struct BrowserWindow: View {
     private var v3Mode: OrivMacV3.AppearanceMode {
         OrivMacV3.AppearanceMode.resolve(theme: theme, colorScheme: colorScheme, isPrivateWindow: isPrivateWindow)
     }
-    private var isStartPage: Bool { tab?.url == nil && tab?.hasLoaded != true }
+    /// In split view the address stays in the toolbar, so neither pane takes the start-page look.
+    private var isStartPage: Bool { tab?.url == nil && tab?.hasLoaded != true && displayedSplit == nil }
+    /// The split on screen and the tab beside the selected one, while both panes fit the window.
+    private var displayedSplit: (split: TabSplit, partner: BrowserTab)? {
+        guard let split = session.visibleSplit, let partner = session.splitPartner else { return nil }
+        let pageWidth = windowWidth - controller.sidebar.reservation - cardInset
+        guard OrivMacV3.SplitView.fraction(split.fraction, width: pageWidth) != nil else { return nil }
+        return (split, partner)
+    }
     private var startPageMode: OrivMacV3.AppearanceMode { isPrivateTab ? .private : v3Mode }
     private var effectiveAddressMode: OrivMacV3.AppearanceMode { (isStartPage && isPrivateTab) ? .private : v3Mode }
     private var usesEmbeddedPrivateStartCard: Bool { isStartPage && isPrivateTab && !isPrivateWindow }
@@ -1125,6 +1133,10 @@ struct BrowserWindow: View {
                 .browserGeometryMarker("browserShareGeometry")
             }
             toolbarGroupDivider
+            if let split = displayedSplit?.split {
+                splitMenu(split)
+                toolbarGroupDivider
+            }
             toolbarMenu
         }
         .padding(OrivMacV3.ToolbarLayout.groupPadding)
@@ -1133,6 +1145,26 @@ struct BrowserWindow: View {
         .orivV3Glass(OrivMacV3.Toolbar.groupTint(v3Mode), in: Capsule())
         .orivV3Shadow(OrivMacV3.Toolbar.groupShadow(v3Mode))
         .browserGeometryMarker("browserActionsGroupGeometry")
+    }
+
+    /// Split view actions, shown only while a split is on screen.
+    private func splitMenu(_ split: TabSplit) -> some View {
+        Menu {
+            Button("Swap Panes") { controller.swapSplit() }
+            Button("Equalize Panes") { controller.equalizeSplit() }
+                .disabled(abs(split.fraction - TabSplit.defaultFraction) < 0.01)
+            Divider()
+            Button("Separate Split View") { controller.separateSplit() }
+            Button("Close Left Pane") { controller.closeSplitPane(leading: true) }
+            Button("Close Right Pane") { controller.closeSplitPane(leading: false) }
+        } label: {
+            Image(systemName: "rectangle.split.2x1").font(OrivIcon.toolbarFont)
+                .frame(width: MacBrowserLayout.pageMenuTarget.width, height: MacBrowserLayout.pageMenuTarget.height)
+        }
+        .menuStyle(.button).menuIndicator(.hidden).menuOrder(.fixed)
+        .buttonStyle(ToolbarButtonStyle())
+        .help("Split View").accessibilityLabel("Split View").accessibilityHint("Shows Split View actions")
+        .accessibilityIdentifier("splitViewMenu")
     }
 
     private var toolbarMenu: some View {
@@ -1222,30 +1254,11 @@ struct BrowserWindow: View {
                 .padding(.top, hasPageTopBars ? topInset : .zero)
                 .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: showsExternalPrivateBar)
                 if let tab {
-                    ZStack(alignment: .top) {
-                        tabContent(tab)
-                        if tab.httpWarningURL != nil {
-                            HTTPFallbackView(tab: tab)
-                                .padding(.top, hasPageTopBars ? 0 : topInset)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(theme.canvas)
-                        }
-                        if let error = tab.errorMessage {
-                            PageErrorState(message: error, host: tab.url?.host, retry: tab.reload)
-                                .padding(.top, hasPageTopBars ? 0 : topInset)
-                        }
+                    if let displayed = displayedSplit {
+                        splitPanes(displayed.split, focused: tab, partner: displayed.partner, topInset: topInset)
+                    } else {
+                        pane(tab, focused: true, topInset: topInset)
                     }
-                    // The find bar floats over the page, so opening and closing it never
-                    // resizes the web view or moves the page under the reader.
-                    .overlay(alignment: .topTrailing) {
-                        if ui.showFind {
-                            findBar
-                                .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
-                                .padding(.horizontal, OrivSpacing.medium)
-                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
-                        }
-                    }
-                    .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: ui.showFind)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1325,13 +1338,104 @@ struct BrowserWindow: View {
         return true
     }
 
-    @ViewBuilder private func tabContent(_ tab: BrowserTab) -> some View {
+    /// One tab's page with its error states. The find bar sits over the focused pane.
+    private func pane(_ tab: BrowserTab, focused: Bool, inSplit: Bool = false, topInset: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            tabContent(tab, focused: focused, inSplit: inSplit)
+            if tab.httpWarningURL != nil {
+                HTTPFallbackView(tab: tab)
+                    .padding(.top, hasPageTopBars ? 0 : topInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.canvas)
+            }
+            if let error = tab.errorMessage {
+                PageErrorState(message: error, host: tab.url?.host, retry: tab.reload)
+                    .padding(.top, hasPageTopBars ? 0 : topInset)
+            }
+        }
+        // The find bar floats over the page, so opening and closing it never
+        // resizes the web view or moves the page under the reader.
+        .overlay(alignment: .topTrailing) {
+            if focused && ui.showFind {
+                findBar
+                    .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
+                    .padding(.horizontal, OrivSpacing.medium)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+            }
+        }
+        .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: ui.showFind)
+    }
+
+    /// Two panes in the page card. Widths change in one update, never interpolated, so each
+    /// page reflows once; the divider and the focused pane's bar fade.
+    private func splitPanes(_ split: TabSplit, focused: BrowserTab, partner: BrowserTab, topInset: CGFloat) -> some View {
+        let barTop = hasPageTopBars ? 0 : topInset
+        return GeometryReader { proxy in
+            let width = proxy.size.width
+            let fraction = OrivMacV3.SplitView.fraction(split.fraction, width: width) ?? split.fraction
+            let leadingWidth = (width * fraction).rounded()
+            let tabs = split.leading == focused.id ? (focused, partner) : (partner, focused)
+            let focusLeading = split.leading == focused.id
+            HStack(spacing: .zero) {
+                splitPane(tabs.0, focused: focusLeading, side: "Left", topInset: topInset)
+                    .frame(width: leadingWidth)
+                splitPane(tabs.1, focused: !focusLeading, side: "Right", topInset: topInset)
+                    .frame(maxWidth: .infinity)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .overlay(alignment: .topLeading) {
+                SplitDivider(fraction: fraction, width: width, topInset: barTop, increasedContrast: increasedContrast) { value in
+                    var instant = Transaction(); instant.animation = nil
+                    withTransaction(instant) { session.setSplitFraction(value, containing: focused.id) }
+                }
+                .offset(x: leadingWidth - OrivMacV3.SplitView.dividerHitWidth / 2)
+            }
+            .overlay(alignment: .topLeading) {
+                let outer = OrivMacV3.SplitView.focusBarOuterInset, inner = OrivMacV3.SplitView.focusBarInnerInset
+                let barWidth = max(0, (focusLeading ? leadingWidth : width - leadingWidth) - outer - inner)
+                Capsule()
+                    .fill(OrivMacV3.SplitView.focusBar(v3Mode, increasedContrast: increasedContrast))
+                    .frame(width: barWidth, height: OrivMacV3.SplitView.focusBarHeight(increasedContrast: increasedContrast))
+                    .offset(x: focusLeading ? outer : leadingWidth + inner, y: barTop)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: focusLeading)
+            }
+            .transaction(value: leadingWidth) { $0.animation = nil }
+        }
+    }
+
+    private func splitPane(_ tab: BrowserTab, focused: Bool, side: String, topInset: CGFloat) -> some View {
+        pane(tab, focused: focused, inSplit: true, topInset: topInset)
+            .environment(\.layoutDirection, layoutDirection)
+            .background {
+                SplitPaneClickFocus(isActive: !focused && !splitOverlayShown, topInset: hasPageTopBars ? 0 : topInset) {
+                    session.selectTab(tab.id)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(side) pane, \(tab.title)")
+            .accessibilityValue(focused ? "Focused" : "")
+    }
+
+    /// Panels that float across both panes: a click on them belongs to the focused tab.
+    private var splitOverlayShown: Bool {
+        showsAddressSuggestions || controller.commandBarPresented || controller.tabSwitcher.isPresented
+    }
+
+    @ViewBuilder private func tabContent(_ tab: BrowserTab, focused: Bool = true, inSplit: Bool = false) -> some View {
         let webHeaderInset = (webpageFullscreen || hasPageTopBars) ? 0 : MacBrowserLayout.headerHeight
+        let chrome: PageChrome? = focused ? pageChrome : nil
+        let escape: (() -> Bool)? = focused ? { pageEscape() } : nil
         if tab.isResettingSiteData {
             Color.clear
         } else if tab.url != nil || tab.hasLoaded {
-            WebPageView(tab: tab, chrome: pageChrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: pageEscape)
+            WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape)
                 .scrollEdgeEffectStyle(.soft, for: .top)
+        }
+        else if inSplit {
+            StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars,
+                      reservesAddressSlot: false, openLibrary: { controller.library = $0 })
         }
         else {
             StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in

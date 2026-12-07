@@ -45,7 +45,7 @@ import WebKit
               let url = URL(string: raw), AddressResolver.isWebURL(url) else { return }
         destination = url; revision = tab.documentRevision
         let menu = NSMenu(title: url.host ?? "Link")
-        for (title, selector) in [("Open Link", #selector(openLink)), ("Open in New Tab", #selector(openTab)), ("Open in Background", #selector(openBackground)), ("Open in Private Tab", #selector(openPrivate)), ("Download Linked File", #selector(downloadLink)), ("Copy Link", #selector(copyLink)), ("Copy Original Link", #selector(copyOriginal)), ("Share Link", #selector(shareLink))] {
+        for (title, selector) in [("Open Link", #selector(openLink)), ("Open in New Tab", #selector(openTab)), ("Open in Background", #selector(openBackground)), ("Open Link in Split View", #selector(openSplit)), ("Open in Private Tab", #selector(openPrivate)), ("Download Linked File", #selector(downloadLink)), ("Copy Link", #selector(copyLink)), ("Copy Original Link", #selector(copyOriginal)), ("Share Link", #selector(shareLink))] {
             let item = NSMenuItem(title: title, action: selector, keyEquivalent: ""); item.target = self; menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: view.convert(view.window!.mouseLocationOutsideOfEventStream, from: nil), in: view)
@@ -54,6 +54,10 @@ import WebKit
     @objc private func openLink() { if let url = current { tab?.navigate(to: url) } }
     @objc private func openTab() { if let url = current { session?.addTab(url: url, isPrivate: tab?.isPrivate ?? false, from: tab) } }
     @objc private func openBackground() { if let url = current { session?.addTab(url: url, isPrivate: tab?.isPrivate ?? false, select: false, from: tab).activate() } }
+    /// Opens the link beside this page. In a split, it takes the other pane's place; that tab stays open.
+    @objc private func openSplit() {
+        if let url = current, let tab { session?.splitTabWithNewTab(tab.id, url: url) }
+    }
     @objc private func openPrivate() { if let url = current { session?.addTab(url: url, isPrivate: true, from: tab) } }
     @objc private func downloadLink() {
         if let url = current, let tab { tab.webView.startDownload(using: URLRequest(url: url)) { [weak tab] download in tab?.onDownload?(download) } }

@@ -80,7 +80,8 @@ final class WebViewHost: NSView {
             pendingTab = nil; closingPresentation = false
             fullscreenObservation = nil
             let keepsPageFocus = pageHasKeyboardFocus
-            webView.removeFromSuperview()
+            // In split view the outgoing page may already sit in the other pane's host.
+            if webView.superview === self { webView.removeFromSuperview() }
             webView = view; self.tab = tab
             switchCover.fadesWhenReady = self.profileEpoch != profileEpoch
             self.profileEpoch = profileEpoch

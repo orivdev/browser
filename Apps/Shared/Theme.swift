@@ -3487,6 +3487,63 @@ enum OrivMacV3 {
         static func height(window: CGFloat) -> CGFloat { max(rowHeight, min(maxHeight, window - verticalMargin * 2)) }
     }
 
+    /// Two tabs side by side in one page card, split by a hairline. A short bar on the
+    /// card's top edge marks the pane the toolbar acts on.
+    enum SplitView {
+        /// Below two of these the window shows only the focused pane.
+        static let minPaneWidth: CGFloat = 320
+        static let snapTolerance: CGFloat = 6
+        static let keyboardStep: Double = 0.05
+        static let dividerLineWidth: CGFloat = OrivOutline.hairline * 2
+        static let dividerLineWidthIncreasedContrast: CGFloat = OrivOutline.enhanced
+        static let dividerHitWidth: CGFloat = Frame.sidebarCardGap
+        static let dividerHandleWidth: CGFloat = 3
+        static let dividerHandleHeight: CGFloat = 32
+        static let dividerHandleDragHeight: CGFloat = 36
+        static let focusBarHeight: CGFloat = 2
+        static let focusBarHeightIncreasedContrast: CGFloat = 3
+        /// The bar clears the card's corner on the outer side, and the divider on the inner side.
+        static let focusBarOuterInset: CGFloat = Radius.pageCard
+        static let focusBarInnerInset: CGFloat = OrivSpacing.small
+        static let paneSymbolFont: Font = .system(size: 12, weight: .medium)
+        static let sidebarSymbolFont: Font = .system(size: 11, weight: .medium)
+        static let sidebarPartnerBorderOpacity: Double = 0.5
+
+        static func focusBarHeight(increasedContrast: Bool) -> CGFloat {
+            increasedContrast ? focusBarHeightIncreasedContrast : focusBarHeight
+        }
+        static func dividerWidth(increasedContrast: Bool) -> CGFloat {
+            increasedContrast ? dividerLineWidthIncreasedContrast : dividerLineWidth
+        }
+        static func focusBar(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
+            Focus.addressRing(mode, increasedContrast: increasedContrast)
+        }
+        static func divider(_ mode: AppearanceMode, hovering: Bool = false, dragging: Bool = false,
+                            increasedContrast: Bool = false) -> Color {
+            if dragging { return Focus.addressRing(mode, increasedContrast: increasedContrast) }
+            if hovering { return Toolbar.divider(mode, increasedContrast: increasedContrast) }
+            return Suggestions.divider(mode, increasedContrast: increasedContrast)
+        }
+        static func dividerHandle(_ mode: AppearanceMode, dragging: Bool = false, increasedContrast: Bool = false) -> Color {
+            if dragging { return Focus.addressRing(mode, increasedContrast: increasedContrast) }
+            return increasedContrast ? Card.rimIncreasedContrast(mode) : Ink.tertiary(mode)
+        }
+        /// The sidebar row of the tab on screen beside the selected one.
+        static func sidebarPartnerFill(_ mode: AppearanceMode, solid: Bool = false) -> Color {
+            Sidebar.rowHover(mode, solid: solid)
+        }
+        static func sidebarPartnerBorder(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
+            increasedContrast ? Card.rimIncreasedContrast(mode) : Sidebar.activeBorder(mode).opacity(sidebarPartnerBorderOpacity)
+        }
+
+        /// The leading pane's width share once both panes keep `minPaneWidth`, or nil when they can't.
+        static func fraction(_ fraction: Double, width: CGFloat) -> Double? {
+            guard width >= minPaneWidth * 2 + dividerHitWidth else { return nil }
+            let least = Double(minPaneWidth / width)
+            return min(max(fraction, least), 1 - least)
+        }
+    }
+
     // MARK: - 3.1 Radius Ladder
     enum Radius {
         static let sidebarFavicon: CGFloat = 5

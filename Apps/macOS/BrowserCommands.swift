@@ -1,3 +1,4 @@
+import BrowserCore
 import BrowserEngine
 import SwiftUI
 
@@ -105,6 +106,9 @@ struct BrowserCommands: Commands {
             Button("Search Tabs…") { controller.searchTabs() }.keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Read Page Text") { controller.openReader() }
                 .disabled(controller.session.selectedTab?.url == nil || controller.session.selectedTab?.isLoading == true || controller.isPreparingReader)
+            Divider()
+            SplitViewMenuItems(controller: controller)
+            Divider()
             Button("Zoom In") { controller.session.selectedTab?.zoomIn() }.keyboardShortcut("+")
             Button("Zoom Out") { controller.session.selectedTab?.zoomOut() }.keyboardShortcut("-")
             Button("Actual Size") { controller.session.selectedTab?.resetZoom() }.keyboardShortcut("0")
@@ -180,5 +184,24 @@ extension FocusedValues {
     var browserController: BrowserController? {
         get { self[BrowserControllerFocusKey.self] }
         set { self[BrowserControllerFocusKey.self] = newValue }
+    }
+}
+
+/// View menu items for split view. ⇧⌘\ opens a split with a new tab, or separates the split on screen.
+struct SplitViewMenuItems: View {
+    let controller: BrowserController
+
+    var body: some View {
+        if let split = controller.session.visibleSplit {
+            Button("Separate Split View") { controller.separateSplit() }.keyboardShortcut("\\", modifiers: [.command, .shift])
+            Button("Swap Split Panes") { controller.swapSplit() }
+            Button("Equalize Split Panes") { controller.equalizeSplit() }
+                .disabled(abs(split.fraction - TabSplit.defaultFraction) < 0.01)
+            Button("Focus Other Split Pane") { controller.focusSplitPartner() }
+        } else {
+            Button("Split View with New Tab") { controller.splitWithNewTab() }
+                .keyboardShortcut("\\", modifiers: [.command, .shift])
+                .disabled(controller.session.selectedTab == nil)
+        }
     }
 }

@@ -18,6 +18,8 @@ struct StartPage: View {
     let isPrivate: Bool
     var profile: BrowserProfile? = nil
     var hasTopBars: Bool = false
+    /// False in a split pane, where the address field stays in the toolbar and the shortcut hints are left out.
+    var reservesAddressSlot = true
     let openLibrary: (LibrarySection) -> Void
     var onAddressSlotChange: (CGRect) -> Void = { _ in }
     /// The coordinate space the slot is reported in. The window passes its page-card
@@ -100,14 +102,16 @@ struct StartPage: View {
                 .accessibilityAddTraits(.isHeader)
             // Reserved slot: the window's single AddressField capsule is
             // positioned over this rect, so the text field is never re-created.
-            OrivMacV3.Card.fillStartPage
-                .frame(width: columnWidth, height: OrivMacV3.StartLayout.bigFieldSize.height)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(addressSlotSpace ?? Self.viewportSpace)) } action: { rect in
-                    guard rect.width > 0, rect.height > 0 else { return }
-                    onAddressSlotChange(rect)
-                }
-                .padding(.top, OrivMacV3.StartLayout.bigFieldTopMargin)
-                .accessibilityHidden(true)
+            if reservesAddressSlot {
+                OrivMacV3.Card.fillStartPage
+                    .frame(width: columnWidth, height: OrivMacV3.StartLayout.bigFieldSize.height)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(addressSlotSpace ?? Self.viewportSpace)) } action: { rect in
+                        guard rect.width > 0, rect.height > 0 else { return }
+                        onAddressSlotChange(rect)
+                    }
+                    .padding(.top, OrivMacV3.StartLayout.bigFieldTopMargin)
+                    .accessibilityHidden(true)
+            }
             if isPrivate {
                 privateInfoCard(cardWidth: cardWidth, columnWidth: columnWidth)
                     .padding(.top, OrivMacV3.StartLayout.privateCardTopGap)
@@ -126,8 +130,11 @@ struct StartPage: View {
                 )
             }
             Spacer(minLength: OrivSpacing.xl)
-            shortcutHintsFooter(cardWidth: cardWidth)
-                .padding(.bottom, OrivMacV3.StartLayout.footerBottomInset)
+            // A split shows two start pages; the hints would only repeat.
+            if reservesAddressSlot {
+                shortcutHintsFooter(cardWidth: cardWidth)
+                    .padding(.bottom, OrivMacV3.StartLayout.footerBottomInset)
+            }
         }
         .padding(.top, topMargin)
     }
