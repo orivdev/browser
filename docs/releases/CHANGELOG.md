@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.20 — public beta (2026-12-07)
+
+- **Drag a tab onto the page to open Split View on Mac.** Drag a tab from the sidebar over the page and the half it would open in lights up; drop it to show it on that side of the current tab. With a split on screen, dropping on a side replaces that pane, and dragging one pane's tab to the other side swaps them. Private and regular tabs can't share a split, and a window too narrow for two panes says so. See [tab switching](../tab-switching.md#split-view-mac).
+- **Smaller profile tiles that fit the sidebar.** The profiles at the bottom of the sidebar are smaller, the current one sits on a light square, and the others are slightly dimmed until you point at them. A few profiles sit spaced apart; with more, the gaps shrink to fit the sidebar's width, and when they don't fit the row scrolls, with its edge fading while more profiles are out of view.
+
 ## 0.30.19 — public beta (2026-12-07)
 
 - **Split view shows two tabs side by side on Mac.** Press ⌥⌘\\ (View → Split View with New Tab) to open a new tab beside the one you're on, choose Open in Split View on a tab in the sidebar, or Open Link in Split View on a link. Click a pane to work in it: the address bar, Back and Forward, Find in Page and the page menu follow the focused pane, marked by a short bar along its top edge. Drag the divider to resize, or double-click it for equal widths. Selecting either tab shows both, and the sidebar marks which side each is on. The toolbar's Split View menu swaps panes, equalizes them, closes either side or separates them, as does ⌥⌘\\ again. In a narrow window only the focused pane shows. Pairs of regular tabs are saved with your session on this Mac. See [tab switching](../tab-switching.md#split-view-mac).
