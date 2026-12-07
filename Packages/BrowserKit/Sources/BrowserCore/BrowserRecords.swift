@@ -97,6 +97,8 @@ public struct BrowserSnapshot: Codable, Equatable, Sendable {
     public var tabLastActive: [String: Date]?
     /// Tabs closed by auto-archive, newest first. Local to this device.
     public var archivedTabs: [ArchivedTab]?
+    /// Pairs of tabs shown side by side. Local to this device.
+    public var splits: [TabSplit]?
 
     public init(tabs: [TabRecord] = [], selectedTabID: UUID? = nil,
                 bookmarks: [Bookmark] = [], history: [HistoryEntry] = [], legacyBookmarksImported: Bool = false, appliedOpenRequests: Set<UUID> = []) {
@@ -124,11 +126,48 @@ public struct BrowserSnapshot: Codable, Equatable, Sendable {
         result.archivedTabs = archivedTabs.map { archived in
             Array(archived.filter { $0.record.url.map(AddressResolver.isWebURL) == true }.prefix(ArchivedTab.limit))
         }
+        if let splits {
+            var used = Set<UUID>()
+            let ids = Set(result.tabs.map(\.id))
+            result.splits = splits.filter {
+                $0.leading != $0.trailing && ids.contains($0.leading) && ids.contains($0.trailing)
+                    && used.insert($0.leading).inserted && used.insert($0.trailing).inserted
+            }.map { var split = $0; split.fraction = TabSplit.clamp(split.fraction); return split }
+            if result.splits?.isEmpty == true { result.splits = nil }
+        }
         if let activity = tabLastActive {
             let ids = Set(result.tabs.map(\.id.uuidString))
             result.tabLastActive = activity.filter { ids.contains($0.key) }
         }
         return result
+    }
+}
+
+/// Two tabs shown side by side in one window. `fraction` is the leading pane's share of the width.
+public struct TabSplit: Codable, Identifiable, Equatable, Sendable {
+    public static let defaultFraction = 0.5
+    /// Neither pane may take less than this share of the width.
+    public static let minimumFraction = 0.2
+    public var id: UUID
+    public var leading: UUID
+    public var trailing: UUID
+    public var fraction: Double
+
+    public init(id: UUID = UUID(), leading: UUID, trailing: UUID, fraction: Double = TabSplit.defaultFraction) {
+        self.id = id
+        self.leading = leading
+        self.trailing = trailing
+        self.fraction = Self.clamp(fraction)
+    }
+
+    public var tabIDs: [UUID] { [leading, trailing] }
+    public func contains(_ tabID: UUID?) -> Bool { tabID == leading || tabID == trailing }
+    public func partner(of tabID: UUID?) -> UUID? {
+        tabID == leading ? trailing : tabID == trailing ? leading : nil
+    }
+    public static func clamp(_ fraction: Double) -> Double {
+        guard fraction.isFinite else { return defaultFraction }
+        return min(max(fraction, minimumFraction), 1 - minimumFraction)
     }
 }
 

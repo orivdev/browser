@@ -1,4 +1,5 @@
 import AppKit
+import BrowserCore
 import BrowserEngine
 import SwiftUI
 import os.signpost
@@ -41,6 +42,9 @@ struct NativeSidebarTabs: NSViewRepresentable {
     /// reliably re-run `updateNSView`, so after a profile swipe the rebound rows kept the
     /// previous profile's highlight until some unrelated update repainted them.
     var style: SidebarChromaticStyle? = nil
+    /// Passed in so a split change alone redraws the rows.
+    var splits: [TabSplit] = []
+    var splitPanesShown = false
     var searching: Bool { searchRequest != nil }
     let confirmClose: (UUID, Bool) -> Void
 
@@ -820,10 +824,12 @@ private struct SidebarSection {
         let active = activeID == tab.id
         let icons = configuration.rail || configuration.peek
         let tooltip = grid ? tab.displayTitle : nil
+        let split = SidebarSplitRole(tab, in: configuration.controller.session, panesShown: configuration.splitPanesShown)
         if item.view.toolTip != tooltip { item.view.toolTip = tooltip }
-        if keepArtwork, item.tab === tab, item.active == active, item.isPinTile == grid, item.iconOnly == icons { return }
+        if keepArtwork, item.tab === tab, item.active == active, item.isPinTile == grid, item.iconOnly == icons, item.split == split { return }
         item.tab = tab
         item.active = active
+        item.split = split
         item.isPinTile = grid
         item.iconOnly = icons
         item.command = { [weak controller = configuration.controller, weak tab] command in
@@ -866,6 +872,7 @@ private struct SidebarSection {
         let peek = configuration.peek
         let capturedStyle = cachedStyle
         let capturedMode = cachedMode
+        let split = SidebarSplitRole(tab, in: configuration.controller.session, panesShown: configuration.splitPanesShown)
         return { [weak self] selected, preview in
             // Read the profile's current style when drawing: a selection change can redraw
             // a row from this closure after a profile rebind, before it is configured again.
@@ -876,6 +883,7 @@ private struct SidebarSection {
                                             rail: icons, peek: peek, hovered: hovered,
                                             hoveredAccessory: accessory, subtitle: subtitle,
                                             resolvedStyle: style, resolvedMode: mode)
+            content.split = split
             content.drawsSelectionGlow = preview
             if preview {
                 // ImageRenderer only needs the current profile's in-memory favicon.
@@ -957,6 +965,21 @@ private struct SidebarSection {
         }
         add(tab.isPinned ? "Unpin Tab" : "Pin Tab", .pin)
         add("Duplicate Tab", .duplicate)
+        if let controller {
+            let session = controller.session
+            if let split = session.split(containing: tab.id) {
+                if session.visibleSplit?.id == split.id {
+                    menu.addItem(SidebarMenuItem("Swap Split Panes") { [weak controller] in controller?.swapSplit() })
+                }
+                menu.addItem(SidebarMenuItem("Separate Split View") { [weak controller, weak tab] in
+                    if let tab { controller?.session.separateSplit(containing: tab.id) }
+                })
+            } else if let current = session.selectedTabID, session.canSplit(current, with: tab.id) {
+                menu.addItem(SidebarMenuItem("Open in Split View") { [weak controller, weak tab] in
+                    if let tab { controller?.openInSplit(tab.id) }
+                })
+            }
+        }
         add("Move Up", .moveUp)
         add("Move Down", .moveDown)
         if tab.url != nil {
@@ -1918,6 +1941,7 @@ private final class SidebarCollectionItem: NSCollectionViewItem {
 
     var tab: BrowserTab?
     var active = false
+    var split: SidebarSplitRole?
     var isPinTile = false
     var pinPosition: String? {
         guard let tab, let data = (collectionView as? SidebarTabCollection)?.sidebar,
@@ -2075,7 +2099,7 @@ private final class SidebarAccessibleRow: SidebarReflowView {
     override func accessibilityChildren() -> [Any]? { [] }
     override func accessibilityLabel() -> String? {
         guard let item, let tab = item.tab else { return nil }
-        return SidebarTabs.label(tab, selected: item.active)
+        return SidebarTabs.label(tab, selected: item.active, split: item.split)
     }
     override func accessibilityValue() -> Any? { item?.pinPosition }
     override func isAccessibilitySelected() -> Bool { item?.isSelected == true }

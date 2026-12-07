@@ -116,6 +116,8 @@ public final class BrowserSession {
     private var recentlyClosed: [TabRecord] = []
     /// Tabs auto-archive closed, newest first. Saved with the session on this device only.
     public private(set) var archivedTabs: [ArchivedTab] = []
+    /// Pairs of tabs shown side by side. Regular pairs are saved with the session on this device only.
+    public private(set) var splits: [TabSplit] = []
     @ObservationIgnored private let regularDataStore: WKWebsiteDataStore
     @ObservationIgnored private var privateDataStore: WKWebsiteDataStore?
     #if os(macOS)
@@ -155,6 +157,8 @@ public final class BrowserSession {
                     let activity = snapshot.tabLastActive ?? [:]
                     for tab in tabs { if let date = activity[tab.id.uuidString] { tab.lastActiveAt = date } }
                     archivedTabs = snapshot.archivedTabs ?? []
+                    let restored = Set(tabs.map(\.id))
+                    splits = (snapshot.splits ?? []).filter { $0.tabIDs.allSatisfy(restored.contains) }
                     selectedTabID = snapshot.selectedTabID
                     if !tabs.contains(where: { $0.id == selectedTabID }) { selectedTabID = tabs.first?.id }
                 }
@@ -212,7 +216,11 @@ public final class BrowserSession {
         #endif
     }
 
-    private func updateTabSelection() { tabs.forEach { $0.setSelected($0.id == selectedTabID) } }
+    /// The selected tab and, in a split, the tab beside it: both are on screen.
+    private func updateTabSelection() {
+        let partner = split(containing: selectedTabID)?.partner(of: selectedTabID)
+        tabs.forEach { $0.setSelected($0.id == selectedTabID || $0.id == partner) }
+    }
 
     public func activateSelectedTab() {
         adBlocker.warmUp()
@@ -223,6 +231,7 @@ public final class BrowserSession {
             }
             didSelectTab?(selectedTab)
             selectedTab.activate()
+            splitPartner?.activate()
         }
     }
 
@@ -440,6 +449,7 @@ public final class BrowserSession {
         selectedTabID = id
         didSelectTab?(target)
         selectedTab?.activate()
+        splitPartner?.activate()
         scheduleSave()
     }
 
@@ -488,7 +498,7 @@ public final class BrowserSession {
     /// Whether auto-archive may close this tab: a regular, unpinned page in the background with
     /// nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
-        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.url != nil
+        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id && tab.url != nil
             && !tab.hasEditedFields && !tab.isPlayingAudio && !tab.isCapturingCamera && !tab.isCapturingMicrophone
             && !tab.hasRequestedDisplayCapture && tab.hasActiveDownloads?() != true
     }
@@ -533,6 +543,9 @@ public final class BrowserSession {
     private func removeTab(_ id: UUID, rememberInRecentlyClosed: Bool) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
+        // Closing one side of a split leaves the other on screen.
+        let partner = split(containing: id)?.partner(of: id)
+        splits.removeAll { $0.contains(id) }
         if rememberInRecentlyClosed, !tab.isPrivate {
             recentlyClosed.append(tab.record); recentlyClosed = Array(recentlyClosed.suffix(Self.recentlyClosedLimit))
         }
@@ -552,6 +565,9 @@ public final class BrowserSession {
             selectedTabID = nil
             if !isExternalPrivate { addTab() }
         }
+        else if selectedTabID == id, let partner, tabs.contains(where: { $0.id == partner }) {
+            selectTab(partner)
+        }
         else if selectedTabID == id {
             // Back to the page it was opened from, as long as the person went straight from there to here.
             let back = returnToOpener?.tab == id
@@ -561,6 +577,83 @@ public final class BrowserSession {
             if selectedTabID == id { addTab() }
         }
         scheduleSave()
+    }
+
+    // MARK: Split view
+
+    public func split(containing tabID: UUID?) -> TabSplit? {
+        guard let tabID else { return nil }
+        return splits.first { $0.contains(tabID) }
+    }
+    /// The split on screen: the one holding the selected tab.
+    public var visibleSplit: TabSplit? { split(containing: selectedTabID) }
+    /// The tab shown beside the selected one.
+    public var splitPartner: BrowserTab? {
+        guard let id = visibleSplit?.partner(of: selectedTabID) else { return nil }
+        return tabs.first { $0.id == id }
+    }
+    public func canSplit(_ id: UUID, with other: UUID) -> Bool {
+        guard id != other, let tab = tabs.first(where: { $0.id == id }),
+              let partner = tabs.first(where: { $0.id == other }) else { return false }
+        return tab.isPrivate == partner.isPrivate
+    }
+
+    /// Shows `id` and `other` side by side, `other` on the trailing side, and selects `focus`.
+    /// Either tab leaves any split it was in. `other` moves next to `id` in the sidebar
+    /// when they share a section.
+    @discardableResult
+    public func splitTab(_ id: UUID, with other: UUID, focus: UUID? = nil) -> TabSplit? {
+        guard canSplit(id, with: other) else { return nil }
+        splits.removeAll { $0.contains(id) || $0.contains(other) }
+        let split = TabSplit(leading: id, trailing: other)
+        splits.append(split)
+        place(other, after: id)
+        let target = focus.flatMap { split.contains($0) ? $0 : nil } ?? id
+        if selectedTabID == target { updateTabSelection(); splitPartner?.activate(); scheduleSave(notifyContinuity: false) }
+        else { selectTab(target) }
+        return split
+    }
+
+    /// Opens a new tab, or `url`, beside `id` and selects it.
+    @discardableResult
+    public func splitTabWithNewTab(_ id: UUID, url: URL? = nil) -> BrowserTab? {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return nil }
+        let opened = addTab(url: url, isPrivate: tab.isPrivate, select: false, load: false, from: tab)
+        splitTab(id, with: opened.id, focus: opened.id)
+        return opened
+    }
+
+    /// Ends the split holding `id`. Both tabs stay open, and the selected one stays selected.
+    public func separateSplit(containing id: UUID) {
+        guard split(containing: id) != nil else { return }
+        splits.removeAll { $0.contains(id) }
+        updateTabSelection()
+        scheduleSave(notifyContinuity: false)
+    }
+
+    public func swapSplit(containing id: UUID) {
+        guard let index = splits.firstIndex(where: { $0.contains(id) }) else { return }
+        let split = splits[index]
+        splits[index] = TabSplit(id: split.id, leading: split.trailing, trailing: split.leading, fraction: 1 - split.fraction)
+        scheduleSave(notifyContinuity: false)
+    }
+
+    public func setSplitFraction(_ fraction: Double, containing id: UUID) {
+        guard let index = splits.firstIndex(where: { $0.contains(id) }) else { return }
+        let clamped = TabSplit.clamp(fraction)
+        guard splits[index].fraction != clamped else { return }
+        splits[index].fraction = clamped
+        scheduleSave(notifyContinuity: false)
+    }
+
+    /// Moves `id` right after `anchor` when both are in the same sidebar section.
+    private func place(_ id: UUID, after anchor: UUID) {
+        guard let tab = tabs.first(where: { $0.id == id }), let anchorTab = tabs.first(where: { $0.id == anchor }),
+              tab.isPrivate == anchorTab.isPrivate, tab.isPinned == anchorTab.isPinned else { return }
+        var reordered = tabs.filter { $0 !== tab }
+        guard let index = reordered.firstIndex(where: { $0 === anchorTab }) else { return }
+        reordered.insert(tab, at: index + 1)
+        if !zip(reordered, tabs).allSatisfy({ $0 === $1 }) { tabs = reordered; if !tab.isPrivate { scheduleSave() } }
     }
 
     public func duplicateTab(_ id: UUID) {
@@ -836,6 +929,9 @@ public final class BrowserSession {
             snapshot.tabLastActive = Dictionary(uniqueKeysWithValues: regular.map { ($0.id.uuidString, $0.lastActiveAt) })
         }
         if !archivedTabs.isEmpty { snapshot.archivedTabs = archivedTabs }
+        let saved = Set(records.map(\.id))
+        let savedSplits = splits.filter { $0.tabIDs.allSatisfy(saved.contains) }
+        if !savedSplits.isEmpty { snapshot.splits = savedSplits }
         return snapshot
     }
 
@@ -844,6 +940,7 @@ public final class BrowserSession {
         // Idle times and the archive stay on this device.
         snapshot.tabLastActive = nil
         snapshot.archivedTabs = nil
+        snapshot.splits = nil
         snapshot.history = sharedHistory
         return snapshot
     }

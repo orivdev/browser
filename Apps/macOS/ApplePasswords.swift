@@ -25,6 +25,11 @@ import WebKit
 
     private var pendingMenu: MenuRequest?
     private weak var openedMenu: NSMenu?
+    /// Split view moves the toolbar to this page before the page handles a click in it.
+    var willReceiveClick: (() -> Void)?
+    override func mouseDown(with event: NSEvent) { willReceiveClick?(); super.mouseDown(with: event) }
+    override func rightMouseDown(with event: NSEvent) { willReceiveClick?(); super.rightMouseDown(with: event) }
+    override func otherMouseDown(with event: NSEvent) { willReceiveClick?(); super.otherMouseDown(with: event) }
     private var openedMenuID: UUID?
 
     func requestFocusedFieldMenu() async -> Bool {

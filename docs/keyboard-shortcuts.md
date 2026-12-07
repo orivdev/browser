@@ -8,6 +8,7 @@
 | Reopen Closed Tab | ⌘⇧T |
 | Switch tabs, most recently used first (see below) | Ctrl+Tab / Ctrl+Shift+Tab |
 | Next / previous tab (existing alternatives) | ⌘⇧] / ⌘⇧[ |
+| Split View with New Tab, or separate the split on screen | ⌥⌘\ |
 | Reload | ⌘R |
 | Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
 | Open Location | ⌘L |
