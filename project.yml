@@ -116,8 +116,8 @@ targets:
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoadsInWebContent: true
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/PersonalBrowser.entitlements
         ENABLE_HARDENED_RUNTIME: true
-        MARKETING_VERSION: 0.30.17
-        CURRENT_PROJECT_VERSION: '68'
+        MARKETING_VERSION: 0.30.18
+        CURRENT_PROJECT_VERSION: '69'
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.qa
@@ -193,8 +193,8 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         # iPhone only for the public beta.
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: 0.30.17
-        CURRENT_PROJECT_VERSION: '68'
+        MARKETING_VERSION: 0.30.18
+        CURRENT_PROJECT_VERSION: '69'
         INFOPLIST_KEY_CFBundleDisplayName: Oriv-Dev
       configs:
         BrowserDevelopment:
