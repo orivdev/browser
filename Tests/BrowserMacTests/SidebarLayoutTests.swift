@@ -53,7 +53,8 @@ import XCTest
         let dots = try frame("sidebarProfileDotsGeometry", in: window)
         XCTAssertEqual(dots.height, OrivMacV3.SidebarLayout.profileDotHitTarget, accuracy: 1)
         XCTAssertGreaterThanOrEqual(dots.height, OrivTarget.macMinimum.height)
-        XCTAssertEqual(dots.minY, try frame("sidebarFooterGeometry", in: window).maxY, accuracy: 1)
+        XCTAssertEqual(dots.minY, try frame("sidebarFooterGeometry", in: window).maxY + OrivMacV3.SidebarLayout.profileDotsPaddingBottom,
+                       accuracy: 1, "The tiles keep clear of the footer's divider")
         for (name, old) in zip(footer, baseline) {
             let new = try frame(name, in: window)
             XCTAssertEqual(new.minX, old.minX, accuracy: 1, name)

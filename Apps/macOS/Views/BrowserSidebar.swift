@@ -414,25 +414,31 @@ struct BrowserSidebar: View {
         let available = profiles.available
         let centeredID = utilityFocus.flatMap(UUID.init(uuidString:)) ?? profiles.active.id
         let indexToCenter = available.firstIndex { $0.id == centeredID } ?? 0
-        return ProfileDotsScroll(profiles: profiles, count: available.count, indexToCenter: indexToCenter) {
-            HStack(spacing: .zero) {
-                ForEach(Array(available.enumerated()), id: \.element.id) { index, profile in
-                    let selected = profile.id == profiles.active.id
-                    Button {
-                        profiles.switchFromSidebar(profile.id, source: controller)
-                    } label: {
-                        SidebarProfileTile(profile: profile, selected: selected, mode: mode)
+        return GeometryReader { proxy in
+            let layout = ProfileTileLayout(count: available.count, width: proxy.size.width)
+            ProfileDotsScroll(profiles: profiles, layout: layout, indexToCenter: indexToCenter) {
+                HStack(spacing: layout.gap) {
+                    ForEach(Array(available.enumerated()), id: \.element.id) { index, profile in
+                        let selected = profile.id == profiles.active.id
+                        Button {
+                            profiles.switchFromSidebar(profile.id, source: controller)
+                        } label: {
+                            SidebarProfileTile(profile: profile, selected: selected, mode: mode)
+                        }
+                        .buttonStyle(.plain).focusable().focused($utilityFocus, equals: profile.id.uuidString)
+                        .help(profile.name)
+                        .accessibilityLabel("Profile \(index + 1) of \(available.count): \(profile.name)")
+                        .accessibilityAddTraits(selected ? [.isSelected] : [])
+                        .browserGeometryMarker("sidebarProfileDot-\(index)")
                     }
-                    .buttonStyle(.plain).focusable().focused($utilityFocus, equals: profile.id.uuidString)
-                    .help(profile.name)
-                    .accessibilityLabel("Profile \(index + 1) of \(available.count): \(profile.name)")
-                    .accessibilityAddTraits(selected ? [.isSelected] : [])
-                    .browserGeometryMarker("sidebarProfileDot-\(index)")
                 }
-            }.frame(maxWidth: .infinity)
+                .padding(.horizontal, layout.overflows ? OrivMacV3.SidebarLayout.profileTileOverflowInset : .zero)
+                .frame(maxWidth: .infinity)
+            }
         }
         .frame(height: OrivMacV3.SidebarLayout.profileDotHitTarget)
         .browserGeometryMarker("sidebarProfileDotsGeometry")
+        .padding(.bottom, OrivMacV3.SidebarLayout.profileDotsPaddingBottom)
     }
 
     /// Shown once Sparkle has downloaded an update: installs it and reopens Oriv with every tab.
@@ -542,42 +548,95 @@ struct BrowserSidebar: View {
 }
 
 /// One profile in the sidebar switcher: its emoji in full colour, or its symbol in the profile's
-/// colour, on a rounded square when it's the current profile or under the pointer.
+/// colour. The current profile sits on a light rounded square; the others rest quieter and
+/// brighten under the pointer.
 private struct SidebarProfileTile: View {
     let profile: BrowserProfile
     let selected: Bool
     let mode: OrivMacV3.AppearanceMode
+    @Environment(\.sidebarContrast) private var contrast
+    @Environment(\.browserReduceMotion) private var reduceMotion
+    @Environment(\.self) private var environment
     @State private var hovered = false
 
     var body: some View {
         let tile = OrivMacV3.SidebarLayout.profileTileSize
+        let increased = contrast == .increased
+        let solid = increased || (environment.sidebarChromaticStyle?.opaque ?? environment.sidebarNeedsOpaqueChrome)
+        let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.profileTile, style: .continuous)
         Group {
             if profile.displayIcon.isEmoji {
                 ProfileIconView(icon: profile.displayIcon)
-                    .font(.system(size: OrivMacV3.SidebarLayout.profileTileEmojiSize))
+                    .font(.system(size: OrivMacV3.SidebarLayout.profileSwitcherEmojiSize))
             } else {
                 ProfileIconView(icon: profile.displayIcon)
                     .font(.system(size: OrivMacV3.SidebarLayout.profileIconSize, weight: .semibold))
                     .foregroundStyle(OrivMacV3.Sidebar.profileDotFill(profile.color, mode: mode))
             }
         }
+        .opacity(selected ? 1 : hovered ? OrivMacV3.Sidebar.profileTileHoverOpacity(increasedContrast: increased)
+                 : OrivMacV3.Sidebar.profileTileInactiveOpacity(mode, increasedContrast: increased))
         .frame(width: tile, height: tile)
-        .modifier(SidebarToneSurface(tone: selected ? .selection : hovered ? .hover : nil, radius: OrivMacV3.Radius.profileTile))
-        .frame(width: ProfileDotsScrollMetrics.itemWidth, height: OrivMacV3.SidebarLayout.profileDotHitTarget)
+        .background {
+            if selected {
+                shape.fill(OrivMacV3.Sidebar.profileTileSelectedFill(mode, solid: solid))
+                    .overlay {
+                        shape.strokeBorder(OrivMacV3.Sidebar.profileTileSelectedBorder(mode, increasedContrast: increased),
+                                           lineWidth: OrivMacV3.Sidebar.profileTileSelectedBorderWidth(increasedContrast: increased))
+                    }
+            }
+        }
+        .modifier(SidebarToneSurface(tone: !selected && hovered ? .hover : nil, radius: OrivMacV3.Radius.profileTile))
+        .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: hovered)
+        .frame(width: OrivMacV3.SidebarLayout.profileDotItemWidth, height: OrivMacV3.SidebarLayout.profileDotHitTarget)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
     }
 }
 
-private enum ProfileDotsScrollMetrics {
-    static let itemWidth = OrivMacV3.SidebarLayout.profileDotItemWidth
+/// How the profile tiles share the row: the gap between them grows with the room available,
+/// keeping equal margins at either end, and the row scrolls once even the smallest gap won't fit.
+struct ProfileTileLayout: Equatable {
+    let count: Int
+    let gap: CGFloat
+    let overflows: Bool
+    /// The width of the scrolling content.
+    let contentWidth: CGFloat
+    private let leadingPad: CGFloat
+
+    init(count: Int, width: CGFloat) {
+        let slot = OrivMacV3.SidebarLayout.profileDotItemWidth
+        let minGap = OrivMacV3.SidebarLayout.profileTileMinGap
+        let maxGap = OrivMacV3.SidebarLayout.profileTileMaxGap
+        let tiles = CGFloat(count)
+        let minContent = tiles * slot + CGFloat(max(0, count - 1)) * minGap
+        self.count = count
+        if minContent > width {
+            let inset = OrivMacV3.SidebarLayout.profileTileOverflowInset
+            gap = minGap
+            overflows = true
+            contentWidth = minContent + inset * 2
+            leadingPad = inset
+        } else {
+            gap = count <= 1 ? 0 : min(maxGap, max(minGap, ((width - tiles * slot) / (tiles + 1)).rounded(.down)))
+            overflows = false
+            contentWidth = width
+            leadingPad = ((width - tiles * slot - CGFloat(max(0, count - 1)) * gap) / 2).rounded(.down)
+        }
+    }
+
+    /// The horizontal centre of the tile at `index`, from the leading edge of the content.
+    func center(of index: Int) -> CGFloat {
+        let slot = OrivMacV3.SidebarLayout.profileDotItemWidth
+        return leadingPad + CGFloat(index) * (slot + gap) + slot / 2
+    }
 }
 
 /// Hosts the existing dot buttons in a scroll view with the same gesture
 /// delivery as the tab list, while keeping horizontal overflow scrollable.
 private struct ProfileDotsScroll<Content: View>: NSViewRepresentable {
     let profiles: BrowserProfiles
-    let count: Int
+    let layout: ProfileTileLayout
     let indexToCenter: Int
     @ViewBuilder let content: Content
 
@@ -597,19 +656,19 @@ private struct ProfileDotsScroll<Content: View>: NSViewRepresentable {
         scroll.profiles = profiles
         let hosted = scroll.documentView as? NSHostingView<AnyView>
         hosted?.rootView = AnyView(content.environment(\.self, context.environment))
-        let visualIndex = context.environment.layoutDirection == .rightToLeft ? count - 1 - indexToCenter : indexToCenter
-        scroll.configure(count: count, visualIndex: visualIndex)
+        let visualIndex = context.environment.layoutDirection == .rightToLeft ? layout.count - 1 - indexToCenter : indexToCenter
+        scroll.configure(layout: layout, visualIndex: visualIndex)
     }
 
     final class DotScrollView: ProfileSidebarScrollView {
-        private var count = 0
+        private var tileLayout = ProfileTileLayout(count: 0, width: 0)
         private var visualIndex = 0
         private var viewportWidth: CGFloat = 0
         private var recenter = true
 
-        func configure(count: Int, visualIndex: Int) {
-            guard self.count != count || self.visualIndex != visualIndex else { return }
-            self.count = count
+        func configure(layout: ProfileTileLayout, visualIndex: Int) {
+            guard tileLayout != layout || self.visualIndex != visualIndex else { return }
+            tileLayout = layout
             self.visualIndex = visualIndex
             recenter = true
             needsLayout = true
@@ -619,17 +678,47 @@ private struct ProfileDotsScroll<Content: View>: NSViewRepresentable {
             super.layout()
             let visible = contentView.bounds.size
             guard visible.width > 0, let documentView else { return }
-            let itemWidth = ProfileDotsScrollMetrics.itemWidth
-            let width = max(visible.width, CGFloat(count) * itemWidth)
+            let width = max(visible.width, tileLayout.contentWidth)
             documentView.setFrameSize(NSSize(width: width, height: visible.height))
             if recenter || viewportWidth != visible.width {
                 recenter = false
                 viewportWidth = visible.width
-                let center = (CGFloat(visualIndex) + 0.5) * itemWidth
+                let center = tileLayout.center(of: visualIndex)
                 let offset = min(max(0, center - visible.width / 2), width - visible.width)
                 contentView.scroll(to: NSPoint(x: offset, y: 0))
                 reflectScrolledClipView(contentView)
             }
+            updateEdgeFade()
+        }
+
+        override func reflectScrolledClipView(_ clipView: NSClipView) {
+            super.reflectScrolledClipView(clipView)
+            updateEdgeFade()
+        }
+
+        /// Fades an edge while more profiles are scrolled past it, so a row that scrolls never
+        /// looks like it ends at the last tile showing.
+        private func updateEdgeFade() {
+            let visible = contentView.bounds
+            let maxOffset = (documentView?.frame.width ?? 0) - visible.width
+            let fadesLeading = visible.minX > 0.5
+            let fadesTrailing = visible.minX < maxOffset - 0.5
+            guard visible.width > 0, fadesLeading || fadesTrailing else {
+                layer?.mask = nil
+                return
+            }
+            wantsLayer = true
+            let mask = (layer?.mask as? CAGradientLayer) ?? CAGradientLayer()
+            let fade = Double(min(OrivMacV3.SidebarLayout.profileTileOverflowFadeWidth / visible.width, 0.5))
+            let clear = CGColor(gray: 0, alpha: 0), opaque = CGColor(gray: 0, alpha: 1)
+            mask.startPoint = CGPoint(x: 0, y: 0.5)
+            mask.endPoint = CGPoint(x: 1, y: 0.5)
+            mask.colors = [fadesLeading ? clear : opaque, opaque, opaque, fadesTrailing ? clear : opaque]
+            mask.locations = [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1]
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            mask.frame = bounds
+            layer?.mask = mask
+            CATransaction.commit()
         }
     }
 }
