@@ -3507,7 +3507,9 @@ enum OrivMacV3 {
         static let focusBarInnerInset: CGFloat = OrivSpacing.small
         static let paneSymbolFont: Font = .system(size: 12, weight: .medium)
         static let sidebarSymbolFont: Font = .system(size: 11, weight: .medium)
-        static let sidebarPartnerBorderOpacity: Double = 0.5
+        /// The tab beside the selected one wears the selection, faded; more when hovered.
+        static let sidebarPartnerOpacity: Double = 0.45
+        static let sidebarPartnerHoverOpacity: Double = 0.7
 
         static func focusBarHeight(increasedContrast: Bool) -> CGFloat {
             increasedContrast ? focusBarHeightIncreasedContrast : focusBarHeight
@@ -3521,19 +3523,17 @@ enum OrivMacV3 {
         static func divider(_ mode: AppearanceMode, hovering: Bool = false, dragging: Bool = false,
                             increasedContrast: Bool = false) -> Color {
             if dragging { return Focus.addressRing(mode, increasedContrast: increasedContrast) }
-            if hovering { return Toolbar.divider(mode, increasedContrast: increasedContrast) }
-            return Suggestions.divider(mode, increasedContrast: increasedContrast)
+            // Strong enough to read between two pages of either brightness.
+            if hovering { return Ink.tertiary(mode, increasedContrast: increasedContrast) }
+            return Toolbar.divider(mode, increasedContrast: increasedContrast)
         }
         static func dividerHandle(_ mode: AppearanceMode, dragging: Bool = false, increasedContrast: Bool = false) -> Color {
             if dragging { return Focus.addressRing(mode, increasedContrast: increasedContrast) }
             return increasedContrast ? Card.rimIncreasedContrast(mode) : Ink.tertiary(mode)
         }
-        /// The sidebar row of the tab on screen beside the selected one.
-        static func sidebarPartnerFill(_ mode: AppearanceMode, solid: Bool = false) -> Color {
-            Sidebar.rowHover(mode, solid: solid)
-        }
+        static func sidebarPartnerOpacity(hovered: Bool) -> Double { hovered ? sidebarPartnerHoverOpacity : sidebarPartnerOpacity }
         static func sidebarPartnerBorder(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
-            increasedContrast ? Card.rimIncreasedContrast(mode) : Sidebar.activeBorder(mode).opacity(sidebarPartnerBorderOpacity)
+            increasedContrast ? Card.rimIncreasedContrast(mode) : Sidebar.activeBorder(mode)
         }
 
         /// The leading pane's width share once both panes keep `minPaneWidth`, or nil when they can't.

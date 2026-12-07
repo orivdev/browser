@@ -63,3 +63,23 @@ Restored background tabs remain lazy, and an image is never a reason to instanti
 Run `./scripts/check-browser.sh` and the iPhone gate. See [the off-screen tab-memory benchmark](testing.md#off-screen-tab-memory-benchmark) for the fixture, policy controls and recorded metrics.
 
 Offscreen Mac snapshots and app-owned Simulator captures do not certify WindowServer compositing, physical-device frame pacing, foreground media, system fullscreen or energy usage. Retain those acceptance boundaries when reporting results.
+
+## Split view (Mac)
+
+Split view shows two tabs side by side in one window. Press **⇧⌘\\** (View → Split View
+with New Tab) to open a new tab beside the current one, right-click another tab in the
+sidebar and choose **Open in Split View**, or right-click a link and choose **Open Link in
+Split View**.
+
+- **Focus:** click either pane to work in it. The address bar, Back and Forward, Find in
+  Page and the page menu act on the focused pane, marked by a short bar along its top edge.
+- **Resize:** drag the divider; double-click it to return to equal widths. Each pane is at
+  least 320 points wide; in a narrower window only the focused pane shows until there is room.
+- **The pair stays together:** selecting either tab, from the sidebar, ⌃Tab, ⌘1–9 or ⌘T,
+  shows both. In the sidebar the tab beside the selected one has a lighter highlight, and
+  paired tabs show which side they're on.
+- **Separate or close:** ⇧⌘\\ or **Separate Split View** keeps both tabs open as ordinary
+  tabs. The toolbar's Split View menu also swaps the panes, equalizes their widths, and
+  closes either side; closing one tab leaves the other selected.
+- Both tabs must be regular, or both private. Pairs of regular tabs are saved with the
+  session on this Mac and aren't synced. A tab on screen in a split is never auto-archived.

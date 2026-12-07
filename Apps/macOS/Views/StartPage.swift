@@ -20,6 +20,8 @@ struct StartPage: View {
     var hasTopBars: Bool = false
     /// False in a split pane, where the address field stays in the toolbar and the shortcut hints are left out.
     var reservesAddressSlot = true
+    /// Runs before a site opens from this page: a split pane selects its tab first.
+    var willOpen: () -> Void = {}
     let openLibrary: (LibrarySection) -> Void
     var onAddressSlotChange: (CGRect) -> Void = { _ in }
     /// The coordinate space the slot is reported in. The window passes its page-card
@@ -124,7 +126,7 @@ struct StartPage: View {
                     columnWidth: columnWidth,
                     usesSolid: usesSolid,
                     increasedContrast: increasedContrast,
-                    open: { session.openSavedPage($0) },
+                    open: { willOpen(); session.openSavedPage($0) },
                     showBookmarks: { openLibrary(.bookmarks) },
                     showHistory: { openLibrary(.history) }
                 )

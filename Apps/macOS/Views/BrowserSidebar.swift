@@ -235,7 +235,8 @@ struct BrowserSidebar: View {
                 NativeSidebarTabs(controller: controller, profiles: profiles, handle: tabList, tabs: tabs,
                                   duplicateTitles: SidebarTabs.duplicateTitles(in: tabs), rail: compact, peek: peeking,
                                   expandedWidth: controller.sidebar.expandedWidth, overflowing: overflowing,
-                                  searchRequest: request, style: chromaticStyle, splits: session.splits) { id, right in
+                                  searchRequest: request, style: chromaticStyle, splits: session.splits,
+                                  splitPanesShown: controller.splitPanesShown) { id, right in
                     // Asks only when something would be lost that can't be reopened.
                     guard let risk = session.closeRisk(session.otherTabIDs(id, toRight: right)) else {
                         return session.closeOtherTabs(id, toRight: right)
@@ -949,7 +950,7 @@ struct SidebarTabArtwork: View {
             } else if tile {
                 pinTileSurface(mode: mode, style: style)
             } else if split?.visible == true {
-                splitPartnerSurface(mode: mode, style: style)
+                splitPartnerSurface(style: style)
             } else if hovered {
                 Rectangle().opacity(0)
                     .modifier(SidebarToneSurface(tone: !tile && !active && hovered ? .hover : nil, radius: radius))
@@ -957,26 +958,24 @@ struct SidebarTabArtwork: View {
         }
         .browserGeometryMarker("sidebarSelection-\(id)", when: active && previewIcons == nil)
         .overlay {
-            if tile && !active && split?.visible == true {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(OrivMacV3.SplitView.sidebarPartnerBorder(resolvedMode ?? environment.v3AppearanceMode,
-                                                                         increasedContrast: contrast == .increased),
-                                  lineWidth: contrast == .increased ? OrivOutline.enhanced : OrivOutline.hairline)
-            } else if tile && !active && hovered && contrast == .increased {
+            if tile && !active && hovered && contrast == .increased {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(theme.text, lineWidth: OrivOutline.focus)
+            } else if tile && !active && split?.visible == true {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(OrivMacV3.SplitView.sidebarPartnerBorder(mode, increasedContrast: style.increased),
+                                  lineWidth: style.increased ? OrivOutline.enhanced : OrivOutline.hairline)
             }
         }
     }
 
-    /// The tab on screen beside the selected one: a quiet pill, lighter than the selection.
-    private func splitPartnerSurface(mode: OrivMacV3.AppearanceMode, style: SidebarChromaticStyle) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return shape.fill(OrivMacV3.SplitView.sidebarPartnerFill(mode, solid: style.opaque))
-            .overlay {
-                shape.strokeBorder(OrivMacV3.SplitView.sidebarPartnerBorder(mode, increasedContrast: style.increased),
-                                   lineWidth: style.increased ? OrivOutline.enhanced : OrivOutline.hairline)
-            }
+    /// The tab on screen beside the selected one wears the selection, faded, so it reads as
+    /// "on screen" rather than hovered; hovering it strengthens it.
+    private func splitPartnerSurface(style: SidebarChromaticStyle) -> some View {
+        Rectangle().opacity(0)
+            .modifier(SidebarSelectionSurface(active: true, radius: radius, drawsGlow: false))
+            .environment(\.sidebarChromaticStyle, style)
+            .opacity(OrivMacV3.SplitView.sidebarPartnerOpacity(hovered: hovered))
             .browserGeometryMarker("sidebarSplitPartner-\(id)", when: previewIcons == nil)
     }
 
@@ -1373,10 +1372,11 @@ struct SidebarSplitRole: Equatable {
     var leading: Bool
     var visible: Bool
 
-    @MainActor init?(_ tab: BrowserTab, in session: BrowserSession) {
+    /// `panesShown` is false while the window is too narrow for both panes.
+    @MainActor init?(_ tab: BrowserTab, in session: BrowserSession, panesShown: Bool) {
         guard let split = session.split(containing: tab.id) else { return nil }
         leading = split.leading == tab.id
-        visible = session.splitPartner?.id == tab.id
+        visible = panesShown && session.splitPartner?.id == tab.id
     }
 
     var symbol: String { leading ? "rectangle.lefthalf.filled" : "rectangle.righthalf.filled" }

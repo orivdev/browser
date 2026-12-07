@@ -1,6 +1,7 @@
 import AppKit
 import BrowserCore
 import SwiftUI
+import WebKit
 
 /// The line between two split panes. It drags to resize, double-clicks back to equal widths,
 /// and is a VoiceOver splitter that steps in 5% increments.
@@ -42,7 +43,7 @@ struct SplitDivider: View {
     }
 }
 
-private struct SplitDividerHandle: NSViewRepresentable {
+struct SplitDividerHandle: NSViewRepresentable {
     let fraction: Double
     let width: CGFloat
     let topInset: CGFloat
@@ -112,6 +113,10 @@ private struct SplitDividerHandle: NSViewRepresentable {
         }
 
         override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityFrame() -> NSRect {
+            guard let window else { return super.accessibilityFrame() }
+            return window.convertToScreen(convert(activeRect, to: nil))
+        }
         override func accessibilityRole() -> NSAccessibility.Role? { .splitter }
         override func accessibilityLabel() -> String? { "Split View divider" }
         override func accessibilityValue() -> Any? { "\(Int((fraction * 100).rounded())) percent" }
@@ -171,7 +176,13 @@ struct SplitPaneClickFocus: NSViewRepresentable {
             guard let focus, let window, event.window === window, !isHiddenOrHasHiddenAncestor else { return }
             let point = convert(event.locationInWindow, from: nil)
             let content = NSRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
-            if content.contains(point) { focus() }
+            guard content.contains(point) else { return }
+            // The divider and web pages handle their own clicks; a web page reports its own focus.
+            if let hit = window.contentView?.superview?.hitTest(event.locationInWindow),
+               sequence(first: hit, next: \.superview).contains(where: { $0 is WKWebView || $0 is SplitDividerHandle.Handle }) {
+                return
+            }
+            focus()
         }
     }
 }

@@ -12,6 +12,8 @@ struct WebPageView: NSViewRepresentable {
     var fullscreenChanged: ((Bool) -> Void)? = nil
     /// Escape the page didn't use. Returns whether it was handled.
     var onEscape: (() -> Bool)? = nil
+    /// Runs as a click reaches the page, before the page handles it.
+    var onPageClick: (() -> Void)? = nil
     @Environment(\.browserReduceMotion) private var reduceMotion
 
     func makeNSView(context: Context) -> WebViewHost { WebViewHost(webView: tab.webView, tab: tab, profileTransition: profileTransition, profileEpoch: profileEpoch) }
@@ -21,6 +23,7 @@ struct WebPageView: NSViewRepresentable {
         host.onEscape = onEscape
         host.switchCover.reduceMotion = reduceMotion
         host.setTab(tab, profileEpoch: profileEpoch)
+        (host.webView as? PasswordContextWebView)?.willReceiveClick = onPageClick
         host.headerInset = headerInset; host.onGeometryChange = { chrome?.requestSample() }
         host.clipsToBounds = headerInset > 0 || !contentUnderChrome; host.attachIfWindowed(); host.needsLayout = true
     }

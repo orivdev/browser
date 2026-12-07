@@ -99,7 +99,7 @@ struct BrowserWindow: View {
         controller.canAutoFillPassword && tab?.passwordFields.showsGlyph == false
     }
     private var trailingToolbarButtonCount: Int {
-        2 + (reservesToolbarPasswordKey ? 1 : 0)
+        2 + (reservesToolbarPasswordKey ? 1 : 0) + (displayedSplit != nil ? 1 : 0)
             + (showsExpandedToolbarActions && tab?.url != nil ? 1 : 0)
             + (showsExpandedToolbarActions && showsToolbarDownloads ? 1 : 0)
     }
@@ -179,7 +179,9 @@ struct BrowserWindow: View {
                 // The find bar belongs to the page it searched; leave no match selected there.
                 if let previous = old.value { session.tabs.first { $0.id == previous }?.clearFind() }
                 ui.showFind = false; ui.showSiteInfo = false; ui.showProtection = false
+                moveKeysToFocusedPane(from: old.value)
             }
+            .onChange(of: displayedSplit != nil, initial: true) { _, shown in controller.splitPanesShown = shown }
             .onChange(of: controller.scoped(tab?.url)) { old, new in
                 if old.owner == new.owner, !addressFocused { syncAddress() }
             }
@@ -366,6 +368,7 @@ struct BrowserWindow: View {
                     .opacity(webpageFullscreen ? 0 : 1)
                     .allowsHitTesting(!webpageFullscreen)
                     .accessibilityHidden(webpageFullscreen)
+                splitFocusBars.zIndex(2)
             }
             // The start page reports its address slot in this space, which is the
             // overlay's own origin, so top bars above the start page are included.
@@ -1338,6 +1341,18 @@ struct BrowserWindow: View {
         return true
     }
 
+    /// Moving between the two panes of a split takes the keyboard along when it was in the page
+    /// left behind, so typing never goes to the pane the toolbar no longer acts on.
+    private func moveKeysToFocusedPane(from previous: UUID?) {
+        guard let previous, let window = windowContext.window, let tab,
+              session.split(containing: tab.id)?.contains(previous) == true,
+              let left = session.tabs.first(where: { $0.id == previous })?.webViewIfLoaded,
+              let responder = window.firstResponder as? NSView,
+              responder === left || responder.isDescendant(of: left) else { return }
+        if let page = tab.webViewIfLoaded, page.window === window { window.makeFirstResponder(page) }
+        else { window.makeFirstResponder(nil) }
+    }
+
     /// One tab's page with its error states. The find bar sits over the focused pane.
     private func pane(_ tab: BrowserTab, focused: Bool, inSplit: Bool = false, topInset: CGFloat) -> some View {
         ZStack(alignment: .top) {
@@ -1367,60 +1382,93 @@ struct BrowserWindow: View {
     }
 
     /// Two panes in the page card. Widths change in one update, never interpolated, so each
-    /// page reflows once; the divider and the focused pane's bar fade.
+    /// page reflows once. Panes are keyed by tab, so swapping sides moves each page with its
+    /// host instead of re-hosting both.
     private func splitPanes(_ split: TabSplit, focused: BrowserTab, partner: BrowserTab, topInset: CGFloat) -> some View {
         let barTop = hasPageTopBars ? 0 : topInset
+        let ordered = split.leading == focused.id ? [focused, partner] : [partner, focused]
         return GeometryReader { proxy in
             let width = proxy.size.width
             let fraction = OrivMacV3.SplitView.fraction(split.fraction, width: width) ?? split.fraction
             let leadingWidth = (width * fraction).rounded()
-            let tabs = split.leading == focused.id ? (focused, partner) : (partner, focused)
-            let focusLeading = split.leading == focused.id
             HStack(spacing: .zero) {
-                splitPane(tabs.0, focused: focusLeading, side: "Left", topInset: topInset)
-                    .frame(width: leadingWidth)
-                splitPane(tabs.1, focused: !focusLeading, side: "Right", topInset: topInset)
-                    .frame(maxWidth: .infinity)
+                ForEach(Array(ordered.enumerated()), id: \.element.id) { index, paneTab in
+                    splitPane(paneTab, focused: paneTab === focused, leading: index == 0, topInset: topInset)
+                        .frame(width: index == 0 ? leadingWidth : max(0, width - leadingWidth))
+                }
             }
-            .environment(\.layoutDirection, .leftToRight)
             .overlay(alignment: .topLeading) {
                 SplitDivider(fraction: fraction, width: width, topInset: barTop, increasedContrast: increasedContrast) { value in
                     var instant = Transaction(); instant.animation = nil
-                    withTransaction(instant) { session.setSplitFraction(value, containing: focused.id) }
+                    let clamped = OrivMacV3.SplitView.fraction(value, width: width) ?? value
+                    withTransaction(instant) { session.setSplitFraction(clamped, containing: focused.id) }
                 }
                 .offset(x: leadingWidth - OrivMacV3.SplitView.dividerHitWidth / 2)
             }
-            .overlay(alignment: .topLeading) {
-                let outer = OrivMacV3.SplitView.focusBarOuterInset, inner = OrivMacV3.SplitView.focusBarInnerInset
-                let barWidth = max(0, (focusLeading ? leadingWidth : width - leadingWidth) - outer - inner)
-                Capsule()
-                    .fill(OrivMacV3.SplitView.focusBar(v3Mode, increasedContrast: increasedContrast))
-                    .frame(width: barWidth, height: OrivMacV3.SplitView.focusBarHeight(increasedContrast: increasedContrast))
-                    .offset(x: focusLeading ? outer : leadingWidth + inner, y: barTop)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: focusLeading)
-            }
+            // The panes keep left and right in every language; each pane's content follows the window.
+            .environment(\.layoutDirection, .leftToRight)
             .transaction(value: leadingWidth) { $0.animation = nil }
         }
     }
 
-    private func splitPane(_ tab: BrowserTab, focused: Bool, side: String, topInset: CGFloat) -> some View {
-        pane(tab, focused: focused, inSplit: true, topInset: topInset)
+    private func splitPane(_ tab: BrowserTab, focused: Bool, leading: Bool, topInset: CGFloat) -> some View {
+        let isStart = !(tab.url != nil || tab.hasLoaded)
+        return pane(tab, focused: focused, inSplit: true, topInset: topInset)
             .environment(\.layoutDirection, layoutDirection)
+            // Nothing drawn for one pane, such as the find bar, can reach into the other.
+            .clipped()
             .background {
-                SplitPaneClickFocus(isActive: !focused && !splitOverlayShown, topInset: hasPageTopBars ? 0 : topInset) {
+                // A web page reports its own clicks; a start page needs a watcher.
+                SplitPaneClickFocus(isActive: isStart && !focused && !splitOverlayShown,
+                                    topInset: hasPageTopBars ? 0 : topInset) {
                     session.selectTab(tab.id)
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(side) pane, \(tab.title)")
+            .accessibilityLabel("\(leading ? "Left" : "Right") pane, \(tab.displayTitle)")
             .accessibilityValue(focused ? "Focused" : "")
+    }
+
+    /// A short bar on the card's top edge over the pane the toolbar acts on. It's drawn above the
+    /// toolbar band so a scrolled page's edge fade never dims it, and fades between panes.
+    @ViewBuilder private var splitFocusBars: some View {
+        if let displayed = displayedSplit, let tab, !webpageFullscreen {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let split = displayed.split
+                let fraction = OrivMacV3.SplitView.fraction(split.fraction, width: width) ?? split.fraction
+                let leadingWidth = (width * fraction).rounded()
+                let outer = OrivMacV3.SplitView.focusBarOuterInset, inner = OrivMacV3.SplitView.focusBarInnerInset
+                ForEach([true, false], id: \.self) { leading in
+                    let paneID = leading ? split.leading : split.trailing
+                    let paneTab = paneID == tab.id ? tab : displayed.partner
+                    let paneWidth = leading ? leadingWidth : width - leadingWidth
+                    Capsule()
+                        .fill(OrivMacV3.SplitView.focusBar(paneTab.isPrivate ? .private : v3Mode, increasedContrast: increasedContrast))
+                        .frame(width: max(0, paneWidth - outer - inner),
+                               height: OrivMacV3.SplitView.focusBarHeight(increasedContrast: increasedContrast))
+                        .offset(x: leading ? outer : leadingWidth + inner)
+                        .opacity(paneID == tab.id ? 1 : 0)
+                }
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: tab.id)
+            .browserGeometryMarker("splitFocusBarGeometry")
+        }
     }
 
     /// Panels that float across both panes: a click on them belongs to the focused tab.
     private var splitOverlayShown: Bool {
         showsAddressSuggestions || controller.commandBarPresented || controller.tabSwitcher.isPresented
+            || controller.sidebar.peeking || controller.tabSearchPanel
+    }
+
+    /// A click into the unfocused split pane moves the toolbar there before the page sees it.
+    private func focusOnClick(_ tab: BrowserTab, focused: Bool, inSplit: Bool) -> (() -> Void)? {
+        guard inSplit, !focused else { return nil }
+        return { [weak session, weak tab] in if let tab { session?.selectTab(tab.id) } }
     }
 
     @ViewBuilder private func tabContent(_ tab: BrowserTab, focused: Bool = true, inSplit: Bool = false) -> some View {
@@ -1430,12 +1478,19 @@ struct BrowserWindow: View {
         if tab.isResettingSiteData {
             Color.clear
         } else if tab.url != nil || tab.hasLoaded {
-            WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape)
+            WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape, onPageClick: focusOnClick(tab, focused: focused, inSplit: inSplit))
                 .scrollEdgeEffectStyle(.soft, for: .top)
         }
         else if inSplit {
+            // Opening a site from a pane's start page opens it in that pane, however it was chosen.
             StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars,
-                      reservesAddressSlot: false, openLibrary: { controller.library = $0 })
+                      reservesAddressSlot: false, willOpen: { session.selectTab(tab.id) }, openLibrary: { controller.library = $0 })
+                .background {
+                    // A private start page draws light text on its own backdrop, even in a light window.
+                    if tab.isPrivate && !isPrivateWindow {
+                        OrivMacV3.Backdrop.BackdropView(mode: .private, startPage: true, reduced: usesReducedBackdrop)
+                    }
+                }
         }
         else {
             StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in

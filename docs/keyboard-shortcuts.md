@@ -8,6 +8,7 @@
 | Reopen Closed Tab | ⌘⇧T |
 | Switch tabs, most recently used first (see below) | Ctrl+Tab / Ctrl+Shift+Tab |
 | Next / previous tab (existing alternatives) | ⌘⇧] / ⌘⇧[ |
+| Split View with New Tab, or separate the split on screen | ⇧⌘\ |
 | Reload | ⌘R |
 | Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
 | Open Location | ⌘L |
@@ -83,7 +84,7 @@ To step through tabs in sidebar order instead, choose **Sidebar order** in Setti
 Tabs → Control-Tab order. ⌘⇧] and ⌘⇧[ always follow sidebar order.
 
 Ctrl+Tab works in web content and the address field. Other windows, Settings,
-and sheets retain their own keyboard handling. Oriv leaves ⇧⌘\ unassigned.
+and sheets retain their own keyboard handling.
 Reader / Read Page Text remains available in the menus without a shortcut.
 No Reader menu owns ⌘⇧R.
 

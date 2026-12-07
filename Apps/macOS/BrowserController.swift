@@ -332,6 +332,8 @@ final class BrowserController {
     func focusAddress() { addressFocusRequest += 1 }
 
     // MARK: Split view
+    /// Whether the window has room for both panes of the split on screen.
+    var splitPanesShown = false
     /// Opens a new tab beside the selected one and puts the cursor in its address field.
     func splitWithNewTab() {
         guard let id = session.selectedTabID else { return }

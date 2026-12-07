@@ -194,9 +194,9 @@ struct SplitViewMenuItems: View {
     var body: some View {
         if let split = controller.session.visibleSplit {
             Button("Separate Split View") { controller.separateSplit() }.keyboardShortcut("\\", modifiers: [.command, .shift])
-            Button("Swap Split Panes") { controller.swapSplit() }
+            Button("Swap Split Panes") { controller.swapSplit() }.disabled(!controller.splitPanesShown)
             Button("Equalize Split Panes") { controller.equalizeSplit() }
-                .disabled(abs(split.fraction - TabSplit.defaultFraction) < 0.01)
+                .disabled(!controller.splitPanesShown || abs(split.fraction - TabSplit.defaultFraction) < 0.01)
             Button("Focus Other Split Pane") { controller.focusSplitPartner() }
         } else {
             Button("Split View with New Tab") { controller.splitWithNewTab() }

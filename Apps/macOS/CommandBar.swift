@@ -76,11 +76,13 @@ struct OrivCommand: Identifiable {
                 add(OrivCommand(id: "separate-split", title: "Separate Split View", subtitle: "Keep both tabs open",
                                 keywords: ["unsplit", "close split", "exit split", "single"],
                                 icon: .symbol("rectangle"), shortcut: "⇧⌘\\") { controller.separateSplit() })
+                add(OrivCommand(id: "focus-split-partner", title: "Focus Other Split Pane", keywords: ["split", "pane", "other side"],
+                                icon: .symbol("arrow.left.and.right.square")) { controller.focusSplitPartner() })
                 add(OrivCommand(id: "swap-split", title: "Swap Split Panes", keywords: ["split", "switch", "flip", "left", "right"],
-                                icon: .symbol("arrow.left.arrow.right")) { controller.swapSplit() })
+                                icon: .symbol("arrow.left.arrow.right")) { controller.swapSplit() }, when: controller.splitPanesShown)
                 add(OrivCommand(id: "equalize-split", title: "Equalize Split Panes", keywords: ["split", "reset", "50", "half"],
                                 icon: .symbol("rectangle.split.2x1")) { controller.equalizeSplit() },
-                    when: abs(split.fraction - TabSplit.defaultFraction) >= 0.01)
+                    when: controller.splitPanesShown && abs(split.fraction - TabSplit.defaultFraction) >= 0.01)
             } else {
                 add(OrivCommand(id: "split-view", title: "Split View with New Tab", subtitle: "Open a new tab beside this one",
                                 keywords: ["split", "side by side", "tile", "pane"],

@@ -44,6 +44,7 @@ struct NativeSidebarTabs: NSViewRepresentable {
     var style: SidebarChromaticStyle? = nil
     /// Passed in so a split change alone redraws the rows.
     var splits: [TabSplit] = []
+    var splitPanesShown = false
     var searching: Bool { searchRequest != nil }
     let confirmClose: (UUID, Bool) -> Void
 
@@ -823,7 +824,7 @@ private struct SidebarSection {
         let active = activeID == tab.id
         let icons = configuration.rail || configuration.peek
         let tooltip = grid ? tab.displayTitle : nil
-        let split = SidebarSplitRole(tab, in: configuration.controller.session)
+        let split = SidebarSplitRole(tab, in: configuration.controller.session, panesShown: configuration.splitPanesShown)
         if item.view.toolTip != tooltip { item.view.toolTip = tooltip }
         if keepArtwork, item.tab === tab, item.active == active, item.isPinTile == grid, item.iconOnly == icons, item.split == split { return }
         item.tab = tab
@@ -871,7 +872,7 @@ private struct SidebarSection {
         let peek = configuration.peek
         let capturedStyle = cachedStyle
         let capturedMode = cachedMode
-        let split = SidebarSplitRole(tab, in: configuration.controller.session)
+        let split = SidebarSplitRole(tab, in: configuration.controller.session, panesShown: configuration.splitPanesShown)
         return { [weak self] selected, preview in
             // Read the profile's current style when drawing: a selection change can redraw
             // a row from this closure after a profile rebind, before it is configured again.
