@@ -186,3 +186,177 @@ struct SplitPaneClickFocus: NSViewRepresentable {
         }
     }
 }
+
+/// Where a sidebar tab dragged over the page would land: the left or right half.
+struct SplitDropHover: Equatable {
+    let tab: UUID
+    let leading: Bool
+}
+
+/// Accepts a tab dragged from this window's sidebar onto the page, reporting which half the
+/// pointer is over and opening the tab there on drop. Mounted only while a sidebar drag is under
+/// way, so it never takes ordinary clicks from the page.
+struct SplitDropZone: NSViewRepresentable {
+    let owner: UUID
+    let topInset: CGFloat
+    /// Where the left half ends, as a fraction of the width.
+    let boundary: Double
+    let allows: (SplitDropHover) -> Bool
+    let hover: (SplitDropHover?) -> Void
+    let drop: (SplitDropHover) -> Void
+
+    func makeNSView(context: Context) -> Zone { Zone() }
+    func updateNSView(_ zone: Zone, context: Context) {
+        zone.owner = owner; zone.topInset = topInset; zone.boundary = boundary
+        zone.allows = allows; zone.hover = hover; zone.drop = drop
+    }
+    /// Never reports from here: SwiftUI may be tearing down the window, and the window clears
+    /// its preview itself when the sidebar drag ends.
+    static func dismantleNSView(_ zone: Zone, coordinator: ()) {
+        zone.allows = nil; zone.hover = nil; zone.drop = nil
+    }
+
+    /// The tab a sidebar drag from the window with `owner` carries.
+    static func draggedTab(on pasteboard: NSPasteboard, owner: UUID) -> UUID? {
+        guard let data = pasteboard.data(forType: SidebarCollectionData.pasteboardType),
+              let transfer = try? JSONDecoder().decode(SidebarTabTransfer.self, from: data),
+              transfer.owner == owner else { return nil }
+        return transfer.id
+    }
+
+    final class Zone: NSView {
+        var owner = UUID()
+        var topInset: CGFloat = 0
+        var boundary = TabSplit.defaultFraction
+        var allows: ((SplitDropHover) -> Bool)?
+        var hover: ((SplitDropHover?) -> Void)?
+        var drop: ((SplitDropHover) -> Void)?
+        private var current: SplitDropHover?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            registerForDraggedTypes([SidebarCollectionData.pasteboardType])
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let superview else { return nil }
+            return target(at: convert(point, from: superview)) ? self : nil
+        }
+
+        private func target(at point: NSPoint) -> Bool {
+            bounds.contains(point) && point.y >= topInset
+        }
+
+        /// The drop the pointer is over, whether or not it's allowed.
+        func hover(for pasteboard: NSPasteboard, at point: NSPoint) -> SplitDropHover? {
+            guard target(at: point), let tab = SplitDropZone.draggedTab(on: pasteboard, owner: owner) else { return nil }
+            return SplitDropHover(tab: tab, leading: point.x < bounds.width * boundary)
+        }
+
+        private func update(_ info: NSDraggingInfo) -> NSDragOperation {
+            // Only a drag from a sidebar in this app, never a file or text from elsewhere.
+            guard info.draggingSource is NSCollectionView else { set(nil); return [] }
+            let next = hover(for: info.draggingPasteboard, at: convert(info.draggingLocation, from: nil))
+            set(next)
+            guard let next, allows?(next) == true else { return [] }
+            return .move
+        }
+
+        private func set(_ next: SplitDropHover?) {
+            guard next != current else { return }
+            if let next, let current, next.tab == current.tab, next.leading != current.leading {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+            current = next
+            hover?(next)
+        }
+
+        override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { update(info) }
+        override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation { update(info) }
+        override func draggingExited(_ info: NSDraggingInfo?) { set(nil) }
+        override func draggingEnded(_ info: NSDraggingInfo) { set(nil) }
+        override func prepareForDragOperation(_ info: NSDraggingInfo) -> Bool { update(info) == .move }
+        override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+            guard update(info) == .move, let target = current else { return false }
+            set(nil)
+            // Let the sidebar finish its drag before the tabs move under it.
+            DispatchQueue.main.async { [drop] in drop?(target) }
+            return true
+        }
+    }
+}
+
+/// What a sidebar tab dragged over the page would do.
+enum SplitDropOutcome: Equatable {
+    /// Opens on the given half: a tinted outline of that half with a label.
+    case open(leading: Bool, label: String)
+    /// Can't open: only a muted label, and the drop is refused.
+    case blocked(String)
+}
+
+/// Drawn over the page while a sidebar tab is dragged across it.
+struct SplitDropPreview: View {
+    let outcome: SplitDropOutcome
+    /// Where the left half ends, as a fraction of the width.
+    let boundary: Double
+    let topInset: CGFloat
+    let mode: OrivMacV3.AppearanceMode
+    let solid: Bool
+    let increasedContrast: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = max(0, proxy.size.height - topInset)
+            let line = (width * boundary).rounded()
+            switch outcome {
+            case .open(let leading, let label):
+                let outer = OrivMacV3.SplitView.dropPreviewOuterInset
+                let inner = OrivMacV3.SplitView.dropPreviewDividerInset
+                let x = leading ? outer : line + inner
+                let paneWidth = max(0, (leading ? line - inner : width - outer) - x)
+                let shape = RoundedRectangle(cornerRadius: OrivMacV3.SplitView.dropPreviewCornerRadius, style: .continuous)
+                shape.fill(OrivMacV3.SplitView.dropPreviewFill(mode, solid: solid))
+                    .overlay {
+                        shape.strokeBorder(OrivMacV3.SplitView.dropPreviewBorder(mode, increasedContrast: increasedContrast),
+                                           lineWidth: OrivMacV3.SplitView.dropPreviewBorderWidth(increasedContrast: increasedContrast))
+                    }
+                    .overlay { pill(symbol: leading ? "rectangle.lefthalf.filled" : "rectangle.righthalf.filled", text: label, allowed: true) }
+                    .frame(width: paneWidth, height: max(0, height - outer * 2))
+                    .offset(x: x, y: topInset + outer)
+            case .blocked(let message):
+                pill(symbol: "nosign", text: message, allowed: false)
+                    .frame(width: width, height: height)
+                    .offset(y: topInset)
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func pill(symbol: String, text: String, allowed: Bool) -> some View {
+        let shape = Capsule()
+        return HStack(spacing: OrivMacV3.SplitView.dropPreviewPillGap) {
+            Image(systemName: symbol)
+                .font(OrivMacV3.SplitView.paneSymbolFont)
+                .foregroundStyle(allowed ? OrivMacV3.SplitView.focusBar(mode, increasedContrast: increasedContrast)
+                                 : OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
+            Text(text)
+                .font(allowed ? OrivMacV3.Typography.detailSemibold : OrivMacV3.Typography.detail)
+                .foregroundStyle(allowed ? OrivMacV3.Ink.primary(mode) : OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, OrivMacV3.SplitView.dropPreviewPillPaddingHorizontal)
+        .padding(.vertical, OrivMacV3.SplitView.dropPreviewPillPaddingVertical)
+        .orivV3Glass(OrivMacV3.Popover.glassFill(mode), in: shape, forceSolid: solid)
+        .orivV3Shadow(OrivMacV3.Toolbar.groupShadow(mode))
+        .padding(OrivSpacing.medium)
+        // The label reads in the window's language direction; the halves stay left and right.
+        .environment(\.layoutDirection, labelDirection)
+    }
+
+    @Environment(\.layoutDirection) private var labelDirection
+}

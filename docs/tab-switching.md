@@ -71,6 +71,11 @@ with New Tab) to open a new tab beside the current one, right-click another tab 
 sidebar and choose **Open in Split View**, or right-click a link and choose **Open Link in
 Split View**.
 
+- **Drag a tab onto the page:** drag a tab from the sidebar over the page, and the half it
+  would open in lights up. Drop it to show it on that side of the current tab. With a split
+  already on screen, dropping on a side replaces that pane, and dragging one pane's tab onto
+  the other side swaps them. A private tab can't be dropped beside a regular one, and a
+  window too narrow for two panes says so instead.
 - **Focus:** click either pane to work in it. The address bar, Back and Forward, Find in
   Page and the page menu act on the focused pane, marked by a short bar along its top edge.
 - **Resize:** drag the divider; double-click it to return to equal widths. Each pane is at

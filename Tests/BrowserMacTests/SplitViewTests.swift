@@ -35,6 +35,79 @@ import XCTest
         XCTAssertEqual(session.visibleSplit?.id, split.id)
     }
 
+    func testDroppingASidebarTabOnEitherHalfOfThePageSplitsBesideIt() throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let current = try XCTUnwrap(session.selectedTabID)
+        let left = page(session, "left")
+        let right = page(session, "right")
+        let privateTab = page(session, "private", isPrivate: true)
+
+        XCTAssertNil(session.splitDropPartner(for: current, leading: true), "A tab can't split beside itself")
+        XCTAssertNil(session.splitDropPartner(for: privateTab.id, leading: false), "Private and regular tabs don't pair")
+        XCTAssertNil(session.dropTabInSplit(privateTab.id, leading: false))
+        XCTAssertTrue(session.splits.isEmpty)
+
+        XCTAssertEqual(session.splitDropPartner(for: left.id, leading: true), current)
+        session.dropTabInSplit(left.id, leading: true)
+        XCTAssertEqual(session.visibleSplit?.tabIDs, [left.id, current], "Dropped on the left half, the tab shows on the left")
+        XCTAssertEqual(session.selectedTabID, left.id, "The dropped tab takes focus")
+
+        XCTAssertNil(session.splitDropPartner(for: left.id, leading: true), "A pane dropped on its own side changes nothing")
+        session.dropTabInSplit(right.id, leading: true)
+        XCTAssertEqual(session.visibleSplit?.tabIDs, [right.id, current], "A drop on a shown split replaces that side's pane")
+        XCTAssertNil(session.split(containing: left.id))
+
+        session.dropTabInSplit(current, leading: true)
+        XCTAssertEqual(session.visibleSplit?.tabIDs, [current, right.id], "Dragging the other pane across swaps them")
+        XCTAssertEqual(session.selectedTabID, current)
+        XCTAssertEqual(session.splits.count, 1)
+    }
+
+    func testTheDropZoneReadsOnlyThisWindowsSidebarDragAndSplitsAtTheBoundary() throws {
+        let owner = UUID(), tab = UUID()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("oriv.split-drop.\(UUID())"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setData(try JSONEncoder().encode(SidebarTabTransfer(id: tab, owner: owner)),
+                           forType: SidebarCollectionData.pasteboardType)
+
+        let zone = SplitDropZone.Zone(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
+        zone.owner = owner
+        zone.topInset = 52
+        zone.boundary = 0.3
+        XCTAssertEqual(zone.hover(for: pasteboard, at: NSPoint(x: 250, y: 300)), SplitDropHover(tab: tab, leading: true))
+        XCTAssertEqual(zone.hover(for: pasteboard, at: NSPoint(x: 350, y: 300)), SplitDropHover(tab: tab, leading: false),
+                       "The halves split where the panes already do")
+        XCTAssertNil(zone.hover(for: pasteboard, at: NSPoint(x: 250, y: 20)), "The toolbar band isn't a drop target")
+        zone.owner = UUID()
+        XCTAssertNil(zone.hover(for: pasteboard, at: NSPoint(x: 250, y: 300)), "Another window's sidebar drag doesn't split here")
+    }
+
+    func testProfileTilesSpreadWithRoomAndScrollWhenTheyDontFit() {
+        let slot = OrivMacV3.SidebarLayout.profileDotItemWidth
+        let single = ProfileTileLayout(count: 1, width: 240)
+        XCTAssertFalse(single.overflows)
+        XCTAssertEqual(single.center(of: 0), 120, accuracy: 1, "One profile sits in the middle")
+
+        let three = ProfileTileLayout(count: 3, width: 240)
+        XCTAssertFalse(three.overflows)
+        XCTAssertEqual(three.gap, OrivMacV3.SidebarLayout.profileTileMaxGap, "A few profiles stay a spaced, centred group")
+        XCTAssertEqual(three.center(of: 1), 120, accuracy: 1)
+
+        let six = ProfileTileLayout(count: 6, width: 240)
+        XCTAssertFalse(six.overflows)
+        XCTAssertLessThan(six.gap, three.gap, "More profiles share the room with tighter gaps")
+        XCTAssertGreaterThanOrEqual(six.gap, OrivMacV3.SidebarLayout.profileTileMinGap)
+        XCTAssertGreaterThanOrEqual(six.center(of: 0) - slot / 2, six.gap, "Margins at the ends are at least the gap")
+
+        let many = ProfileTileLayout(count: 12, width: 240)
+        XCTAssertTrue(many.overflows)
+        XCTAssertEqual(many.gap, OrivMacV3.SidebarLayout.profileTileMinGap)
+        XCTAssertGreaterThan(many.contentWidth, 240, "Profiles that don't fit scroll")
+        XCTAssertGreaterThanOrEqual(slot, 24, "Each profile keeps a 24-point target")
+    }
+
     func testTheTabBesideTheSelectedOneCountsAsOnScreen() throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let session = controller.session

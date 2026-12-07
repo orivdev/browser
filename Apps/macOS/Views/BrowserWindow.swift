@@ -18,6 +18,8 @@ struct BrowserWindow: View {
     @State private var windowWidth: CGFloat = 1250
     @State private var sidebarClipWidth: CGFloat = MacBrowserLayout.sidebarWidth
     @State private var peekReturnFocus: NSResponder?
+    /// The half of the page a sidebar tab is being dragged over.
+    @State private var splitDrop: SplitDropHover?
     @State private var windowSidebarWidth: CGFloat?
     @State private var fullscreen = false
     @State private var windowActive = true
@@ -182,6 +184,7 @@ struct BrowserWindow: View {
                 moveKeysToFocusedPane(from: old.value)
             }
             .onChange(of: displayedSplit != nil, initial: true) { _, shown in controller.splitPanesShown = shown }
+            .onChange(of: controller.sidebar.dragging) { _, dragging in if !dragging { splitDrop = nil } }
             .onChange(of: controller.scoped(tab?.url)) { old, new in
                 if old.owner == new.owner, !addressFocused { syncAddress() }
             }
@@ -369,6 +372,7 @@ struct BrowserWindow: View {
                     .allowsHitTesting(!webpageFullscreen)
                     .accessibilityHidden(webpageFullscreen)
                 splitFocusBars.zIndex(2)
+                splitDropLayer.zIndex(3)
             }
             // The start page reports its address slot in this space, which is the
             // overlay's own origin, so top bars above the start page are included.
@@ -1457,6 +1461,56 @@ struct BrowserWindow: View {
             .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: tab.id)
             .browserGeometryMarker("splitFocusBarGeometry")
         }
+    }
+
+    /// Dragging a tab from the sidebar over the page opens it in the half it's dropped on.
+    @ViewBuilder private var splitDropLayer: some View {
+        if controller.sidebar.dragging, tab != nil, !webpageFullscreen, session.isProfileActive {
+            let boundary = displayedSplit?.split.fraction ?? TabSplit.defaultFraction
+            let topInset = hasPageTopBars ? 0 : MacBrowserLayout.headerHeight
+            let outcome = splitDrop.flatMap(splitDropOutcome)
+            ZStack {
+                if let outcome {
+                    SplitDropPreview(outcome: outcome, boundary: boundary, topInset: topInset,
+                                     mode: splitDropMode(outcome),
+                                     solid: usesReducedBackdrop, increasedContrast: increasedContrast)
+                        .transition(reduceMotion ? .opacity
+                                    : .opacity.combined(with: .scale(scale: OrivMacV3.SplitView.dropPreviewHiddenScale)))
+                }
+                SplitDropZone(owner: controller.sidebarDragID, topInset: topInset, boundary: boundary,
+                              allows: { if case .open = splitDropOutcome($0) { true } else { false } },
+                              hover: { splitDrop = $0 },
+                              drop: { [weak session] in session?.dropTabInSplit($0.tab, leading: $0.leading) })
+            }
+            .animation(OrivMacV3.Motion.splitDropAppear(reduceMotion: reduceMotion), value: outcome == nil)
+            .animation(OrivMacV3.Motion.splitDropSwitch(reduceMotion: reduceMotion), value: outcome)
+            .browserGeometryMarker("splitDropGeometry")
+        }
+    }
+
+    /// A private tab's drop shows in private colours; a refused drop matches the page under it.
+    private func splitDropMode(_ outcome: SplitDropOutcome) -> OrivMacV3.AppearanceMode {
+        guard case .open = outcome, let drop = splitDrop,
+              session.tabs.first(where: { $0.id == drop.tab })?.isPrivate == true else { return v3Mode }
+        return .private
+    }
+
+    /// What dropping a sidebar tab on one half would do, or nil when it would change nothing.
+    private func splitDropOutcome(_ drop: SplitDropHover) -> SplitDropOutcome? {
+        guard let dragged = session.tabs.first(where: { $0.id == drop.tab }) else { return nil }
+        let shown = session.visibleSplit.map { drop.leading ? $0.trailing : $0.leading } ?? session.selectedTabID
+        guard let kept = session.splitDropPartner(for: drop.tab, leading: drop.leading) else {
+            guard let shown, shown != drop.tab, let other = session.tabs.first(where: { $0.id == shown }),
+                  other.isPrivate != dragged.isPrivate else { return nil }
+            return .blocked("Can’t split private and regular tabs")
+        }
+        let pageWidth = windowWidth - controller.sidebar.reservation - cardInset
+        guard OrivMacV3.SplitView.fraction(TabSplit.defaultFraction, width: pageWidth) != nil else {
+            return .blocked("Widen window for Split View")
+        }
+        if kept == drop.tab { return .open(leading: drop.leading, label: "Swap Panes") }
+        if displayedSplit != nil { return .open(leading: drop.leading, label: drop.leading ? "Replace Left Pane" : "Replace Right Pane") }
+        return .open(leading: drop.leading, label: "Open in Split View")
     }
 
     /// Panels that float across both panes: a click on them belongs to the focused tab.

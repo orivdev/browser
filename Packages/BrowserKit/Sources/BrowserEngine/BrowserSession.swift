@@ -614,6 +614,38 @@ public final class BrowserSession {
         return split
     }
 
+    /// The tab that stays on screen when `dragged` is dropped on the leading or trailing half of
+    /// the page, or nil when that drop would change nothing or isn't allowed.
+    public func splitDropPartner(for dragged: UUID, leading: Bool) -> UUID? {
+        guard let selectedTabID else { return nil }
+        let kept: UUID
+        if let split = visibleSplit {
+            kept = leading ? split.trailing : split.leading
+            // Dropping a pane on its own side changes nothing.
+            if dragged == (leading ? split.leading : split.trailing) { return nil }
+            if dragged == kept { return kept }
+        } else {
+            kept = selectedTabID
+        }
+        return canSplit(kept, with: dragged) ? kept : nil
+    }
+
+    /// Shows `dragged` on the leading or trailing half of the page beside the tab on screen,
+    /// replacing the pane on that side when a split is already shown, and selects it.
+    @discardableResult
+    public func dropTabInSplit(_ dragged: UUID, leading: Bool) -> TabSplit? {
+        guard let kept = splitDropPartner(for: dragged, leading: leading) else { return nil }
+        if kept == dragged {
+            // The other pane was dragged across: swap the two.
+            swapSplit(containing: dragged)
+            selectTab(dragged)
+            return split(containing: dragged)
+        }
+        guard splitTab(kept, with: dragged, focus: dragged) != nil else { return nil }
+        if leading { swapSplit(containing: dragged) }
+        return split(containing: dragged)
+    }
+
     /// Opens a new tab, or `url`, beside `id` and selects it.
     @discardableResult
     public func splitTabWithNewTab(_ id: UUID, url: URL? = nil) -> BrowserTab? {

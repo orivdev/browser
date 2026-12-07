@@ -1825,6 +1825,41 @@ enum OrivMacV3 {
             }
         }
 
+        /// Profiles other than the current one rest quieter and brighten under the pointer.
+        /// Dark emoji need a little more on dark sidebars to stay visible.
+        static func profileTileInactiveOpacity(_ mode: AppearanceMode, increasedContrast: Bool) -> Double {
+            if increasedContrast { return 1 }
+            return mode == .light ? 0.68 : 0.78
+        }
+        static func profileTileHoverOpacity(increasedContrast: Bool) -> Double { increasedContrast ? 1 : 0.9 }
+
+        /// The current profile's tile in the sidebar switcher: a light fill with a hairline rim.
+        static func profileTileSelectedFill(_ mode: AppearanceMode, solid: Bool = false) -> Color {
+            switch (mode, solid) {
+            case (.light, false): rgba(0xFFFFFF, 0.58)
+            case (.light, true): Theme.hex(0xFFFFFF)
+            case (.dark, false): rgba(0xFFFFFF, 0.12)
+            case (.dark, true): Theme.hex(0x343A4A)
+            case (.black, _): Theme.hex(0x222226)
+            case (.private, false): rgba(0xD8B4FE, 0.16)
+            case (.private, true): Theme.hex(0x3E2861)
+            }
+        }
+
+        static func profileTileSelectedBorder(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
+            if increasedContrast { return Card.rimIncreasedContrast(mode) }
+            return switch mode {
+            case .light: rgba(0x0F172A, 0.10)
+            case .dark: rgba(0xFFFFFF, 0.14)
+            case .black: rgba(0xFFFFFF, 0.22)
+            case .private: rgba(0xD8B4FE, 0.30)
+            }
+        }
+
+        static func profileTileSelectedBorderWidth(increasedContrast: Bool) -> CGFloat {
+            increasedContrast ? OrivOutline.enhanced : OrivOutline.hairline
+        }
+
         static let activeSolidHex: [AppearanceMode: UInt32] = [
             .light: 0xE5F0FE,
             .dark: 0x2E5A8F,
@@ -3511,6 +3546,34 @@ enum OrivMacV3 {
         static let sidebarPartnerOpacity: Double = 0.45
         static let sidebarPartnerHoverOpacity: Double = 0.7
 
+        // Dragging a sidebar tab over the page previews the half it would open in.
+        static let dropPreviewOuterInset: CGFloat = OrivSpacing.small
+        /// Half the gutter either side of the split line.
+        static let dropPreviewDividerInset: CGFloat = OrivSpacing.xs
+        /// Nests inside the page card's corner at the outer inset.
+        static let dropPreviewCornerRadius: CGFloat = Radius.control
+        static let dropPreviewHiddenScale: CGFloat = 0.985
+        static let dropPreviewPillGap: CGFloat = 6
+        static let dropPreviewPillPaddingHorizontal: CGFloat = 12
+        static let dropPreviewPillPaddingVertical: CGFloat = 7
+        static let dropPreviewSolidExtraOpacity: Double = 0.06
+
+        static func dropPreviewBorder(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
+            Focus.addressRing(mode, increasedContrast: increasedContrast)
+        }
+        static func dropPreviewBorderWidth(increasedContrast: Bool = false) -> CGFloat {
+            Focus.addressRingWidth(increasedContrast: increasedContrast)
+        }
+        /// A light tint that keeps the page under it readable; a little stronger without transparency.
+        static func dropPreviewFill(_ mode: AppearanceMode, solid: Bool = false) -> Color {
+            let extra = solid ? dropPreviewSolidExtraOpacity : 0
+            return switch mode {
+            case .light: rgba(Semantic.accentLightHex, 0.12 + extra)
+            case .dark, .black: rgba(Semantic.accentDarkHex, 0.18 + extra)
+            case .private: rgba(0xC084FC, 0.18 + extra)
+            }
+        }
+
         static func focusBarHeight(increasedContrast: Bool) -> CGFloat {
             increasedContrast ? focusBarHeightIncreasedContrast : focusBarHeight
         }
@@ -3550,7 +3613,7 @@ enum OrivMacV3 {
         static let tabHint: CGFloat = 5
         static let accessory: CGFloat = 6
         static let profileAvatar: CGFloat = 7
-        static let profileTile: CGFloat = 8
+        static let profileTile: CGFloat = 7
         static let control: CGFloat = 8
         static let sidebarSearch: CGFloat = 9
         static let row: CGFloat = 10
@@ -3627,17 +3690,26 @@ enum OrivMacV3 {
         static let newTabTopMargin: CGFloat = 6
         static let newTabLeadingPadding: CGFloat = 8
         static let profileDotSize: CGFloat = 7
-        /// The rounded square behind each profile in the sidebar switcher.
-        static let profileTileSize: CGFloat = 28
+        /// The rounded square behind the current or hovered profile in the sidebar switcher.
+        static let profileTileSize: CGFloat = 24
         /// A profile's symbol in the sidebar switcher.
-        static let profileIconSize: CGFloat = 14
-        /// A profile's emoji in the sidebar switcher and the icon picker.
+        static let profileIconSize: CGFloat = 12
+        /// A profile's emoji in the icon picker.
         static let profileTileEmojiSize: CGFloat = 17
+        /// A profile's emoji in the sidebar switcher.
+        static let profileSwitcherEmojiSize: CGFloat = 13.5
         static let profileDotGap: CGFloat = 10
-        static let profileDotItemWidth: CGFloat = 32
+        /// Each profile's slot in the switcher; slots spread apart as the sidebar allows.
+        static let profileDotItemWidth: CGFloat = 26
+        static let profileTileMinGap: CGFloat = 4
+        static let profileTileMaxGap: CGFloat = 20
+        /// Padding at either end of the row once it scrolls.
+        static let profileTileOverflowInset: CGFloat = 4
+        /// An edge of the row fades over this width while more profiles are scrolled past it.
+        static let profileTileOverflowFadeWidth: CGFloat = 20
         static let profileDotsPaddingTop: CGFloat = 6
-        static let profileDotsPaddingBottom: CGFloat = 8
-        static let profileDotHitTarget: CGFloat = 32
+        static let profileDotsPaddingBottom: CGFloat = 6
+        static let profileDotHitTarget: CGFloat = 28
         static let footerHeight: CGFloat = 40
         static let footerPaddingTop: CGFloat = 6
         static let footerGap: CGFloat = 4
@@ -3889,6 +3961,10 @@ enum OrivMacV3 {
         static let popover = Animation.spring(response: 0.22, dampingFraction: 0.92)
         static let popoverReduced = Animation.easeInOut(duration: popoverReducedDuration)
         static let progressShimmer = Animation.easeOut(duration: 0.18)
+        static let splitDropAppear = Animation.easeOut(duration: 0.14)
+        static let splitDropSwitch = Animation.spring(response: 0.22, dampingFraction: 0.88)
+        static func splitDropAppear(reduceMotion: Bool) -> Animation { reduceMotion ? addressSwitchFadeReduced : splitDropAppear }
+        static func splitDropSwitch(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : splitDropSwitch }
         static let tabLoading = Animation.linear(duration: 0.90).repeatForever(autoreverses: false)
 
         static func quick(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : quick }
