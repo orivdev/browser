@@ -3419,6 +3419,7 @@ enum OrivMacV3 {
         static let commandLimit = 4
         static let bookmarkLimit = 3
         static let historyLimit = 3
+        static let archivedLimit = 3
 
         static let openScale: CGFloat = 0.97
         static let openOffsetY: CGFloat = -6

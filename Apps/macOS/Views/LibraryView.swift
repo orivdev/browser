@@ -12,9 +12,12 @@ struct LibraryView: View {
     @State private var search = ""
     @State private var historyOffset = 0
     @State private var confirmClear = false
+    @State private var confirmClearArchive = false
     @State private var siteToForget: BrowserSite?
     @State private var forgetError: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
+    private var archivePolicy: AutoArchivePolicy { profiles?.autoArchive ?? .never }
 
     private var bookmarks: [Bookmark] { controller.savedBookmarks.filter { matches($0.title, $0.url) } }
     private let historyPageSize = 100
@@ -22,6 +25,7 @@ struct LibraryView: View {
         switch section {
         case .bookmarks: controller.savedBookmarks.count
         case .history: controller.session.historyCount
+        case .archived: controller.session.archivedTabs.count
         case .downloads: controller.downloads.items.count
         case .devices: nil
         }
@@ -31,6 +35,7 @@ struct LibraryView: View {
     private var subtitle: String? {
         switch section {
         case .bookmarks, .history: nil
+        case .archived: "Tabs closed after going unused"
         case .downloads: "This session"
         case .devices: "Last synced tabs"
         }
@@ -67,6 +72,15 @@ struct LibraryView: View {
                         Text("Private tabs aren’t included").font(OrivType.caption).foregroundStyle(theme.secondaryText)
                         Spacer()
                         Button(OrivStrings.clearHistoryPrompt, role: .destructive) { confirmClear = true }.orivButton(.destructive)
+                    } else if section == .archived {
+                        // With nothing archived and the setting off, the empty state already says so.
+                        if count > 0 || archivePolicy != .never {
+                            Text(archiveStatus).font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                        }
+                        Spacer()
+                        if count > 0 {
+                            Button("Clear Archive…", role: .destructive) { confirmClearArchive = true }.orivButton(.destructive)
+                        }
                     } else if section == .downloads {
                         Text("Downloads are kept for this session").font(OrivType.caption).foregroundStyle(theme.secondaryText)
                         Spacer()
@@ -85,6 +99,9 @@ struct LibraryView: View {
         .onChange(of: controller.session.historyRevision) { _, _ in
             if controller.session.historyPage(search: search, offset: historyOffset, limit: 1).isEmpty { historyOffset = 0 }
         }
+        .confirmationDialog("Clear archived tabs?", isPresented: $confirmClearArchive) {
+            Button("Clear Archive", role: .destructive) { controller.session.clearArchivedTabs() }
+        } message: { Text("Archived tabs can’t be reopened after this. Your history keeps the pages you visited.") }
         .confirmationDialog("Clear browsing history?", isPresented: $confirmClear) {
             Button(OrivStrings.clearHistory, role: .destructive) { controller.session.clearHistory() }
         } message: { Text("This removes your history list. Bookmarks and website login data will remain.") }
@@ -192,6 +209,48 @@ struct LibraryView: View {
                     }
                 }.listStyle(.inset).scrollContentBackground(.hidden)
             }
+        case .archived:
+            let archived = controller.session.archivedTabs.filter { item in
+                item.record.url.map { matches(item.record.title, $0) } ?? false
+            }
+            if count == 0 {
+                if archivePolicy == .never {
+                    BrowserEmptyState("Auto-archive is off. Choose when unused tabs are closed in Settings → General → Tabs.") {
+                        Button("Open Settings…") { dismiss(); openSettings() }
+                    }
+                } else {
+                    BrowserEmptyState("No archived tabs yet. Tabs you haven’t used for \(archivePolicy.durationText) appear here.")
+                }
+            } else if archived.isEmpty {
+                BrowserEmptyState("No results for “\(search)”.")
+            } else {
+                let context = URLDisplay.Context(archived.compactMap { item in item.record.url.map { (item.record.title, $0) } })
+                List(archived) { item in
+                    if let url = item.record.url {
+                        HStack(spacing: OrivSpacing.medium) {
+                            Button {
+                                controller.session.reopenArchivedTab(item.id)
+                                dismiss()
+                            } label: {
+                                PageRowContent(title: item.record.title, url: url, context: context)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, OrivSpacing.xxs).contentShape(Rectangle())
+                            }.orivButton(.quiet).help("Reopen \(url.absoluteString)")
+                                .accessibilityHint("Reopens this tab")
+                            Text(item.archivedAt, format: .dateTime.month(.abbreviated).day())
+                                .font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize()
+                            Button { controller.session.removeArchivedTab(item.id) } label: {
+                                Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            }.buttonStyle(.borderless).foregroundStyle(theme.secondaryText)
+                                .accessibilityLabel("Remove \(item.record.title) from archived tabs")
+                        }
+                        .contextMenu {
+                            if let site = controller.session.forgettableSite(forHistoryURL: url) {
+                                Button("Forget This Site…", role: .destructive) { siteToForget = site }
+                            }
+                        }
+                    }
+                }.listStyle(.inset).scrollContentBackground(.hidden)
+            }
         case .downloads:
             if controller.downloads.items.isEmpty {
                 BrowserEmptyState("No downloads yet. Save a file from a page to see it here.")
@@ -242,6 +301,12 @@ struct LibraryView: View {
             PageRowContent(title: title, url: url, context: context)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, OrivSpacing.xxs).contentShape(Rectangle())
         }.orivButton(.quiet).help(url.absoluteString)
+    }
+    private var archiveStatus: String {
+        switch archivePolicy {
+        case .never: "Auto-archive is off"
+        case let policy: "Tabs unused for \(policy.durationText) are archived"
+        }
     }
     private func matches(_ title: String, _ url: URL) -> Bool {
         search.isEmpty || title.localizedCaseInsensitiveContains(search) || url.absoluteString.localizedCaseInsensitiveContains(search)

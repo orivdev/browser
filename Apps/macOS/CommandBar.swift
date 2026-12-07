@@ -128,6 +128,9 @@ struct OrivCommand: Identifiable {
         add(OrivCommand(id: "downloads", title: "Downloads", icon: .symbol("arrow.down.circle"), shortcut: "⌥⌘J") {
             controller.library = .downloads
         }, when: !external)
+        add(OrivCommand(id: "archived-tabs", title: "Archived Tabs", keywords: ["archive", "idle", "unused", "closed"],
+                        icon: .symbol("archivebox")) { controller.library = .archived },
+            when: !external)
         add(OrivCommand(id: "devices", title: OrivStrings.otherDevices, keywords: ["continuity", "iphone", "sync"],
                         icon: .symbol("laptopcomputer.and.iphone")) { controller.library = .devices }, when: !external)
         add(OrivCommand(id: "settings", title: "Settings", keywords: ["preferences", "options"],
@@ -180,7 +183,8 @@ struct OrivCommand: Identifiable {
 struct CommandBarRow: Identifiable {
     enum Group: String {
         case topHit = "Top hit", recentTabs = "Recent tabs", tabs = "Switch to Tab", commands = "Commands"
-        case suggested = "Suggested commands", bookmarks = "Bookmarks", history = "History", search = "Search"
+        case suggested = "Suggested commands", bookmarks = "Bookmarks", history = "History"
+        case archived = "Archived tabs", search = "Search"
         /// Search rows sit under a divider without a header.
         var showsHeader: Bool { self != .search }
     }
@@ -190,6 +194,8 @@ struct CommandBarRow: Identifiable {
         case page(URL)
         case command(OrivCommand)
         case search(URL, provider: String, site: SiteSearch?)
+        /// A tab auto-archive closed; choosing it reopens it.
+        case archived(UUID, URL)
     }
 
     let id: String
@@ -204,19 +210,20 @@ struct CommandBarRow: Identifiable {
         case .tab: "Switch"
         case .command: "Run"
         case .search: "Search"
+        case .archived: "Reopen"
         case .open, .page: "Open"
         }
     }
     /// Command-Return opens it in a background tab.
     var opensInBackground: Bool {
         switch kind {
-        case .open, .page, .search: true
+        case .open, .page, .search, .archived: true
         case .tab, .command: false
         }
     }
     var url: URL? {
         switch kind {
-        case .open(let url), .tab(_, let url), .page(let url), .search(let url, _, _): url
+        case .open(let url), .tab(_, let url), .page(let url), .search(let url, _, _), .archived(_, let url): url
         case .command: nil
         }
     }
@@ -306,14 +313,15 @@ struct CommandBarRow: Identifiable {
 
         // Keep the last page matches on screen while this query's arrive, so rows don't flicker.
         let stalePages = pageRowsQuery.isEmpty || !text.lowercased().hasPrefix(pageRowsQuery.lowercased()) ? [] : pageRows
-        rows = Self.assemble(top: top, commands: commandRows, pages: stalePages, search: search)
+        let archived = isPrivate ? [] : Self.archivedRows(session.archivedTabs, matching: text)
+        rows = Self.assemble(top: top, commands: commandRows, pages: stalePages + archived, search: search)
         selected = 0
 
         let matches = await session.indexedSuggestions(for: text, isPrivate: isPrivate)
         guard !Task.isCancelled, generation == self.generation else { return }
         var pages: [CommandBarRow] = []
-        func add(_ source: BrowserSuggestion.Source, group: CommandBarRow.Group, limit: Int) {
-            for match in matches.filter({ $0.source == source }).prefix(limit) {
+        func add(_ source: BrowserSuggestion.Source, group: CommandBarRow.Group, limit: Int, excluding: Set<URL> = []) {
+            for match in matches.filter({ $0.source == source && !excluding.contains($0.url) }).prefix(limit) {
                 let title = match.title.isEmpty ? (URLDisplay.site(match.url) ?? "Page") : match.title
                 let kind: CommandBarRow.Kind = match.tabID.map { .tab($0, match.url) } ?? .page(match.url)
                 pages.append(CommandBarRow(id: "\(group.rawValue)-\(match.tabID?.uuidString ?? match.url.absoluteString)",
@@ -322,7 +330,9 @@ struct CommandBarRow: Identifiable {
         }
         add(.tab, group: .tabs, limit: OrivMacV3.CommandBar.tabLimit)
         add(.bookmark, group: .bookmarks, limit: OrivMacV3.CommandBar.bookmarkLimit)
-        add(.history, group: .history, limit: OrivMacV3.CommandBar.historyLimit)
+        // An archived page is also in history; offer it once, as the row that reopens it.
+        let archivedURLs = Set(archived.compactMap(\.url))
+        add(.history, group: .history, limit: OrivMacV3.CommandBar.historyLimit, excluding: archivedURLs)
         // A page whose host completes the typed text is what Return should open, as in the address bar.
         if top == nil, let completion = LocalSuggestionIndex.completion(for: text, matches: matches),
            let index = pages.firstIndex(where: { Self.host($0.url).hasPrefix(completion.lowercased()) }) {
@@ -331,7 +341,7 @@ struct CommandBarRow: Identifiable {
         }
         pageRows = pages; pageRowsQuery = text
         let previous = selectedRow?.id
-        rows = Self.assemble(top: top, commands: commandRows, pages: pages, search: search)
+        rows = Self.assemble(top: top, commands: commandRows, pages: pages + archived, search: search)
         // Keep a row picked with the arrow keys while results arrive; otherwise pick the first.
         selected = previous.flatMap { id in selected > 0 ? rows.firstIndex { $0.id == id } : nil } ?? 0
     }
@@ -344,6 +354,18 @@ struct CommandBarRow: Identifiable {
         let rest = pages.filter { $0.group != .tabs }
         if let top { return [top] + tabs + commands + rest + [search] }
         return [search] + tabs + commands + rest
+    }
+
+    /// Archived tabs whose title or address contains the typed text, most recently archived first.
+    static func archivedRows(_ archived: [ArchivedTab], matching text: String) -> [CommandBarRow] {
+        archived.compactMap { item -> CommandBarRow? in
+            guard let url = item.record.url,
+                  item.record.title.localizedCaseInsensitiveContains(text) || url.absoluteString.localizedCaseInsensitiveContains(text)
+            else { return nil }
+            let title = item.record.title.isEmpty ? (URLDisplay.site(url) ?? "Page") : item.record.title
+            return CommandBarRow(id: "archived-\(item.id)", group: .archived, title: title,
+                                 subtitle: displayAddress(url), kind: .archived(item.id, url))
+        }.prefix(OrivMacV3.CommandBar.archivedLimit).map { $0 }
     }
 
     private static func row(_ command: OrivCommand, group: CommandBarRow.Group) -> CommandBarRow {
@@ -377,6 +399,9 @@ extension BrowserController {
         case .tab(let id, _):
             dismissCommandBar(restoreFocus: false)
             session.selectTab(id)
+        case .archived(let id, _):
+            dismissCommandBar(restoreFocus: background)
+            session.reopenArchivedTab(id, select: !background)
         case .command(let command):
             dismissCommandBar()
             // After the bar closes, so a command that moves focus, such as Find, keeps it.

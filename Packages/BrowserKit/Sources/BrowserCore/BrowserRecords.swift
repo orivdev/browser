@@ -93,6 +93,10 @@ public struct BrowserSnapshot: Codable, Equatable, Sendable {
     public var history: [HistoryEntry]
     public var legacyBookmarksImported: Bool?
     public var appliedOpenRequests: Set<UUID>?
+    /// When each tab was last selected or left, keyed by tab id. Local to this device.
+    public var tabLastActive: [String: Date]?
+    /// Tabs closed by auto-archive, newest first. Local to this device.
+    public var archivedTabs: [ArchivedTab]?
 
     public init(tabs: [TabRecord] = [], selectedTabID: UUID? = nil,
                 bookmarks: [Bookmark] = [], history: [HistoryEntry] = [], legacyBookmarksImported: Bool = false, appliedOpenRequests: Set<UUID> = []) {
@@ -117,6 +121,55 @@ public struct BrowserSnapshot: Codable, Equatable, Sendable {
         }
         result.bookmarks = bookmarks.filter { AddressResolver.isBookmarkURL($0.url) }
         result.history = Array(history.filter { AddressResolver.isWebURL($0.url) }.prefix(500))
+        result.archivedTabs = archivedTabs.map { archived in
+            Array(archived.filter { $0.record.url.map(AddressResolver.isWebURL) == true }.prefix(ArchivedTab.limit))
+        }
+        if let activity = tabLastActive {
+            let ids = Set(result.tabs.map(\.id.uuidString))
+            result.tabLastActive = activity.filter { ids.contains($0.key) }
+        }
         return result
+    }
+}
+
+/// A tab that auto-archive closed after it went unused, kept so it can be found and reopened.
+public struct ArchivedTab: Codable, Identifiable, Equatable, Sendable {
+    /// The archive keeps the newest tabs, up to this many.
+    public static let limit = 200
+    public var record: TabRecord
+    public var archivedAt: Date
+    public var id: UUID { record.id }
+
+    public init(record: TabRecord, archivedAt: Date) {
+        self.record = record
+        self.archivedAt = archivedAt
+    }
+}
+
+/// How long a tab may go unused before auto-archive closes it. Off unless chosen.
+public enum AutoArchivePolicy: String, CaseIterable, Codable, Sendable {
+    public static let key = "autoArchiveIdleTabs"
+    case never = "Never", twelveHours = "After 12 hours", oneDay = "After 1 day",
+         oneWeek = "After 1 week", thirtyDays = "After 30 days"
+
+    /// "1 day", for sentences such as "Tabs unused for 1 day are archived".
+    public var durationText: String {
+        switch self {
+        case .never: "never"
+        case .twelveHours: "12 hours"
+        case .oneDay: "1 day"
+        case .oneWeek: "1 week"
+        case .thirtyDays: "30 days"
+        }
+    }
+
+    public var interval: TimeInterval? {
+        switch self {
+        case .never: nil
+        case .twelveHours: 12 * 3600
+        case .oneDay: 24 * 3600
+        case .oneWeek: 7 * 24 * 3600
+        case .thirtyDays: 30 * 24 * 3600
+        }
     }
 }

@@ -392,13 +392,16 @@ final class BrowserController {
 }
 
 enum LibrarySection: String, Identifiable, CaseIterable {
-    case bookmarks = "Bookmarks", history = "History", downloads = "Downloads", devices = "devices"
+    case bookmarks = "Bookmarks", history = "History", archived = "Archived Tabs", downloads = "Downloads", devices = "devices"
+    /// The sidebar footer's library buttons. Archived tabs open from the Library and the command bar.
+    static let footer: [LibrarySection] = [.bookmarks, .history, .downloads, .devices]
     var id: String { rawValue }
     var title: String { self == .devices ? OrivStrings.otherDevices : rawValue }
     var symbol: String {
         switch self {
         case .bookmarks: "bookmark"
         case .history: "clock.arrow.circlepath"
+        case .archived: "archivebox"
         case .downloads: "arrow.down.circle"
         case .devices: "laptopcomputer.and.iphone"
         }

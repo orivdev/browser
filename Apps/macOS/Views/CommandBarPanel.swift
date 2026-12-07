@@ -308,7 +308,7 @@ struct CommandBarPanel: View {
     @ViewBuilder private func icon(_ row: CommandBarRow, selected: Bool) -> some View {
         let size = OrivMacV3.ToolbarLayout.suggestionIconSize
         switch row.kind {
-        case .open(let url), .tab(_, let url), .page(let url):
+        case .open(let url), .tab(_, let url), .page(let url), .archived(_, let url):
             SiteIdentity(url: url, size: size, isPrivate: isPrivate, isSelected: selected).accessibilityHidden(true)
         case .search(_, _, let site):
             if let site {
@@ -346,6 +346,8 @@ struct CommandBarPanel: View {
             return "\(row.title), \(count)"
         case .tab(_, let url):
             return [row.title, row.group.rawValue, url.host, "switch to tab", count].compactMap { $0 }.joined(separator: ", ")
+        case .archived(_, let url):
+            return [row.title, "Archived tab", url.host, "reopens it", count].compactMap { $0 }.joined(separator: ", ")
         case .open(let url), .page(let url):
             return [row.title, row.group.rawValue, url.host, count].compactMap { $0 }.joined(separator: ", ")
         }

@@ -80,7 +80,7 @@ Ctrl+Tab goes through the window's tabs in the order you last used them, as ⌘T
 - Tabs you haven't opened since Oriv started come after the others, in sidebar order.
 
 To step through tabs in sidebar order instead, choose **Sidebar order** in Settings → General →
-Sidebar and gestures → Control-Tab order. ⌘⇧] and ⌘⇧[ always follow sidebar order.
+Tabs → Control-Tab order. ⌘⇧] and ⌘⇧[ always follow sidebar order.
 
 Ctrl+Tab works in web content and the address field. Other windows, Settings,
 and sheets retain their own keyboard handling. Oriv leaves ⇧⌘\ unassigned.

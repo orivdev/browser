@@ -44,6 +44,14 @@ import Observation
     var controlTabOrder: ControlTabOrder {
         didSet { linkDefaults?.set(controlTabOrder.rawValue, forKey: ControlTabOrder.key) }
     }
+    /// How long a tab may go unused before it's archived, for every profile on this Mac. Off by default.
+    var autoArchive: AutoArchivePolicy {
+        didSet {
+            linkDefaults?.set(autoArchive.rawValue, forKey: AutoArchivePolicy.key)
+            if autoArchive != oldValue { archiveIdleTabs() }
+        }
+    }
+    @ObservationIgnored private var archiveSweep: Task<Void, Never>?
     var active: BrowserProfile { registry.profiles.first { $0.id == registry.activeID } ?? .personal }
     var available: [BrowserProfile] { registry.profiles.filter { $0.archivedAt == nil && !continuity.state.isProfileDeleted($0.id) } }
     var archived: [BrowserProfile] { registry.profiles.filter { $0.archivedAt != nil && !continuity.state.isProfileDeleted($0.id) } }
@@ -59,6 +67,7 @@ import Observation
         profileSwipePreference = linkDefaults?.string(forKey: ProfileSwipePreference.key)
             .flatMap(ProfileSwipePreference.init(rawValue:)) ?? .system
         controlTabOrder = linkDefaults?.string(forKey: ControlTabOrder.key).flatMap(ControlTabOrder.init(rawValue:)) ?? .recent
+        autoArchive = linkDefaults?.string(forKey: AutoArchivePolicy.key).flatMap(AutoArchivePolicy.init(rawValue:)) ?? .never
         openExternalLinksPrivately = ExternalLinkRouting.opensPrivately(defaults: isTesting ? nil : .standard)
         root = rootDirectory ?? (isTesting ? nil : URL.applicationSupportDirectory.appendingPathComponent("PersonalBrowser", isDirectory: true))
         continuity = BrowserContinuity(root: root, deviceName: "Mac")
@@ -99,6 +108,24 @@ import Observation
             }
         }
         finishDeletedProfiles()
+        if !isTesting {
+            // Shortly after launch, then every few minutes, so tabs left idle while Oriv was closed are archived too.
+            archiveSweep = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(30))
+                while !Task.isCancelled {
+                    self?.archiveIdleTabs()
+                    try? await Task.sleep(for: .seconds(300))
+                }
+            }
+        }
+    }
+
+    /// Archives tabs unused for the chosen time in every open profile, and returns how many.
+    @discardableResult func archiveIdleTabs(now: Date = Date()) -> Int {
+        guard let interval = autoArchive.interval else { return 0 }
+        var sessions: [ObjectIdentifier: BrowserSession] = [:]
+        for controller in Array(controllers.values) + [controller] { sessions[ObjectIdentifier(controller.session)] = controller.session }
+        return sessions.values.reduce(0) { $0 + $1.archiveIdleTabs(unusedFor: interval, now: now).count }
     }
 
     private func finishDeletedProfiles() {
@@ -377,6 +404,7 @@ import Observation
         allControllers.forEach { $0.saveSession(terminating: terminating) }
     }
     func shutdown() {
+        archiveSweep?.cancel(); archiveSweep = nil
         flushSelection()
         continuity.shutdown()
         allControllers.forEach { $0.shutdown() }
