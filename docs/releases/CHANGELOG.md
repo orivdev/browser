@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.19 — public beta (2026-12-07)
+
+- **Split view shows two tabs side by side on Mac.** Press ⌥⌘\\ (View → Split View with New Tab) to open a new tab beside the one you're on, choose Open in Split View on a tab in the sidebar, or Open Link in Split View on a link. Click a pane to work in it: the address bar, Back and Forward, Find in Page and the page menu follow the focused pane, marked by a short bar along its top edge. Drag the divider to resize, or double-click it for equal widths. Selecting either tab shows both, and the sidebar marks which side each is on. The toolbar's Split View menu swaps panes, equalizes them, closes either side or separates them, as does ⌥⌘\\ again. In a narrow window only the focused pane shows. Pairs of regular tabs are saved with your session on this Mac. See [tab switching](../tab-switching.md#split-view-mac).
+
 ## 0.30.18 — public beta (2026-12-07)
 
 - **Oriv can archive tabs you haven't used for a while on Mac.** It's off until you choose a time in Settings → General → Tabs → Archive unused tabs: 12 hours, 1 day, 1 week or 30 days. Tabs left unused that long close on their own. Pinned and private tabs, the tab you're on, and tabs playing audio, using the camera, microphone or screen, downloading, or holding text you haven't sent stay open. Find archived tabs in ⌘T, where Return reopens one, or in Library → Archived Tabs, where you can also remove them or clear the archive. Archived tabs stay on this Mac, aren't synced, and are cleared with your history. See [tab switching](../tab-switching.md#auto-archive-mac).
