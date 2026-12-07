@@ -489,7 +489,7 @@ struct BrowserSidebar: View {
     }
 
     @ViewBuilder private var footerButtons: some View {
-        ForEach(LibrarySection.allCases) { section in
+        ForEach(LibrarySection.footer) { section in
             let download = section == .downloads ? controller.downloads.indicator : nil
             Button { controller.library = section } label: {
                 footerLabel(section.title, symbol: section.symbol, download: download)

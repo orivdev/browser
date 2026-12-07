@@ -278,7 +278,7 @@ import XCTest
         c.compactSidebar = true
         let w = host(c); defer { w.close() }; try await pause(350)
         let all = views(try XCTUnwrap(w.contentView))
-        for title in LibrarySection.allCases.map(\.rawValue) + ["Settings"] {
+        for title in LibrarySection.footer.map(\.rawValue) + ["Settings"] {
             let marker = try XCTUnwrap(all.first { $0.identifier?.rawValue == "sidebarFooter-\(title)" })
             XCTAssertGreaterThanOrEqual(marker.bounds.width, 42)
             XCTAssertGreaterThanOrEqual(marker.bounds.height, 36)

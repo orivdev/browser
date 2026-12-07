@@ -114,6 +114,8 @@ public final class BrowserSession {
     private var isShutDown = false
     private var appliedOpenRequests: Set<UUID> = []
     private var recentlyClosed: [TabRecord] = []
+    /// Tabs auto-archive closed, newest first. Saved with the session on this device only.
+    public private(set) var archivedTabs: [ArchivedTab] = []
     @ObservationIgnored private let regularDataStore: WKWebsiteDataStore
     @ObservationIgnored private var privateDataStore: WKWebsiteDataStore?
     #if os(macOS)
@@ -149,6 +151,10 @@ public final class BrowserSession {
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
                     bookmarks = snapshot.bookmarks
                     tabs = (settings.restoresAllTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
+                    // A tab with no saved time counts as used now, so an update never archives at once.
+                    let activity = snapshot.tabLastActive ?? [:]
+                    for tab in tabs { if let date = activity[tab.id.uuidString] { tab.lastActiveAt = date } }
+                    archivedTabs = snapshot.archivedTabs ?? []
                     selectedTabID = snapshot.selectedTabID
                     if !tabs.contains(where: { $0.id == selectedTabID }) { selectedTabID = tabs.first?.id }
                 }
@@ -192,6 +198,13 @@ public final class BrowserSession {
                 && $0.url.flatMap { SiteIconStore.key($0, isPrivate: isPrivate) } == SiteIconStore.key(url, isPrivate: isPrivate) }?.webView
         }
         updateTabSelection()
+        // Restoring stamps the selected tab, and tabs saved without an idle time, as used now.
+        // That alone isn't worth a write or a Continuity notice; it's saved with the next real change.
+        if let saved = lastSavedSnapshot {
+            var restored = snapshot()
+            restored.tabLastActive = saved.tabLastActive
+            if restored == saved { lastSavedSnapshot = snapshot(); lastQueuedSnapshot = lastSavedSnapshot }
+        }
         #if os(macOS)
         tabReclamationMonitor = TabReclamationMonitor { [weak self] pressure in
             self?.scheduleTabReclamation(underMemoryPressure: pressure)
@@ -470,10 +483,59 @@ public final class BrowserSession {
         }
     }
 
-    public func closeTab(_ id: UUID) {
+    public func closeTab(_ id: UUID) { removeTab(id, rememberInRecentlyClosed: true) }
+
+    /// Whether auto-archive may close this tab: a regular, unpinned page in the background with
+    /// nothing in progress that closing would lose or interrupt.
+    public func canArchive(_ tab: BrowserTab) -> Bool {
+        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.url != nil
+            && !tab.hasEditedFields && !tab.isPlayingAudio && !tab.isCapturingCamera && !tab.isCapturingMicrophone
+            && !tab.hasRequestedDisplayCapture && tab.hasActiveDownloads?() != true
+    }
+
+    /// Closes tabs unused for at least `interval` into the archive, newest first, and returns their ids.
+    @discardableResult
+    public func archiveIdleTabs(unusedFor interval: TimeInterval, now: Date = Date()) -> [UUID] {
+        guard !isExternalPrivate, canPersist else { return [] }
+        let idle = tabs.filter { canArchive($0) && now.timeIntervalSince($0.lastActiveAt) >= interval }
+        guard !idle.isEmpty else { return [] }
+        let archived = idle.sorted { $0.lastActiveAt > $1.lastActiveAt }.map { ArchivedTab(record: $0.record, archivedAt: now) }
+        archivedTabs = Array((archived + archivedTabs).prefix(ArchivedTab.limit))
+        for tab in idle { removeTab(tab.id, rememberInRecentlyClosed: false) }
+        scheduleSave()
+        return idle.map(\.id)
+    }
+
+    /// Reopens an archived tab at the end of the tab list, selected unless `select` is false.
+    @discardableResult
+    public func reopenArchivedTab(_ id: UUID, select: Bool = true) -> BrowserTab? {
+        guard let index = archivedTabs.firstIndex(where: { $0.id == id }) else { return nil }
+        var record = archivedTabs.remove(at: index).record
+        record.id = UUID()
+        let tab = makeTab(record: record)
+        tabs.append(tab)
+        if select { selectTab(tab.id) } else { scheduleSave() }
+        return tab
+    }
+
+    public func removeArchivedTab(_ id: UUID) {
+        guard archivedTabs.contains(where: { $0.id == id }) else { return }
+        archivedTabs.removeAll { $0.id == id }
+        scheduleSave()
+    }
+
+    public func clearArchivedTabs() {
+        guard !archivedTabs.isEmpty else { return }
+        archivedTabs = []
+        scheduleSave()
+    }
+
+    private func removeTab(_ id: UUID, rememberInRecentlyClosed: Bool) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
-        if !tab.isPrivate { recentlyClosed.append(tab.record); recentlyClosed = Array(recentlyClosed.suffix(Self.recentlyClosedLimit)) }
+        if rememberInRecentlyClosed, !tab.isPrivate {
+            recentlyClosed.append(tab.record); recentlyClosed = Array(recentlyClosed.suffix(Self.recentlyClosedLimit))
+        }
         tab.close()
         tabs.remove(at: index)
         openers[id] = nil
@@ -707,6 +769,7 @@ public final class BrowserSession {
             refreshSharedHistory()
             historyRevision += 1
             recentlyClosed = []
+            archivedTabs = []
             onContinuityHistoryCleared?(date)
             Task { await siteIcons.clearRegular() }
             saveNow(discardPrevious: true)
@@ -745,6 +808,7 @@ public final class BrowserSession {
         historyRevision += 1
         forgottenSiteRevision += 1
         recentlyClosed.removeAll { $0.url.map(site.contains) == true }
+        archivedTabs.removeAll { $0.record.url.map(site.contains) == true }
         onContinuitySnapshotChange?()
         let affected = tabs.filter { !$0.isPrivate && $0.url.map(site.contains) == true }
         let resetTabs = affected.map { tab in
@@ -766,11 +830,20 @@ public final class BrowserSession {
     public func snapshot() -> BrowserSnapshot {
         let records = tabs.filter { !$0.isPrivate }.map(\.record)
         let selected = records.contains { $0.id == selectedTabID } ? selectedTabID : records.first?.id
-        return BrowserSnapshot(tabs: records, selectedTabID: selected, bookmarks: bookmarks, legacyBookmarksImported: legacyBookmarksImported, appliedOpenRequests: appliedOpenRequests)
+        var snapshot = BrowserSnapshot(tabs: records, selectedTabID: selected, bookmarks: bookmarks, legacyBookmarksImported: legacyBookmarksImported, appliedOpenRequests: appliedOpenRequests)
+        let regular = tabs.filter { !$0.isPrivate }
+        if !regular.isEmpty {
+            snapshot.tabLastActive = Dictionary(uniqueKeysWithValues: regular.map { ($0.id.uuidString, $0.lastActiveAt) })
+        }
+        if !archivedTabs.isEmpty { snapshot.archivedTabs = archivedTabs }
+        return snapshot
     }
 
     func continuitySnapshot() -> BrowserSnapshot {
         var snapshot = snapshot()
+        // Idle times and the archive stay on this device.
+        snapshot.tabLastActive = nil
+        snapshot.archivedTabs = nil
         snapshot.history = sharedHistory
         return snapshot
     }

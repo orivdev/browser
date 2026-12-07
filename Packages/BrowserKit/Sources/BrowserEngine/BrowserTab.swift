@@ -112,6 +112,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored var lastSelectedTime = ProcessInfo.processInfo.systemUptime
     /// Whether this tab has been selected since it was created or restored.
     @ObservationIgnored var wasSelected = false
+    /// When the tab was last selected or left, by the wall clock, so idle time survives relaunch.
+    @ObservationIgnored public internal(set) var lastActiveAt = Date()
     /// The platform download owner includes active and resumable downloads.
     @ObservationIgnored public var hasActiveDownloads: (() -> Bool)? {
         didSet {
@@ -983,7 +985,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     func setSelected(_ selected: Bool) {
         if isSelected && !selected { captureSwitchSnapshot() }
-        if selected || isSelected { lastSelectedTime = recoveryClock() }
+        if selected || isSelected { lastSelectedTime = recoveryClock(); lastActiveAt = Date() }
         if selected { wasSelected = true }
         #if os(iOS)
         if !selected {

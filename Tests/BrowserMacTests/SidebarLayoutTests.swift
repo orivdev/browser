@@ -44,7 +44,7 @@ import XCTest
         let controller = profiles.controller
         let window = makeWindow(controller, profiles: profiles, largestText: false, key: false)
         defer { window.close() }
-        let footer = ["sidebarFooterGeometry", "sidebarFooter-Settings"] + LibrarySection.allCases.map { "sidebarFooter-\($0.rawValue)" }
+        let footer = ["sidebarFooterGeometry", "sidebarFooter-Settings"] + LibrarySection.footer.map { "sidebarFooter-\($0.rawValue)" }
         try await eventually("one-profile footer") { footer.allSatisfy { self.geometry($0, in: window) != nil } }
         let baseline = try footer.map { try frame($0, in: window) }
         XCTAssertNil(marker("sidebarProfileDotsGeometry", in: window))
@@ -317,7 +317,7 @@ import XCTest
             XCTAssertEqual(try frame("sidebarSearchGeometry", in: window).height, OrivMacV3.SidebarLayout.searchHeight, accuracy: 1)
             let footer = try frame("sidebarFooterGeometry", in: window)
             XCTAssertEqual(footer.height, OrivMacV3.SidebarLayout.footerHeight, accuracy: 1)
-            let footerTitles = LibrarySection.allCases.map(\.rawValue) + ["Settings"]
+            let footerTitles = LibrarySection.footer.map(\.rawValue) + ["Settings"]
             let footerButtons = try footerTitles.map { try frame("sidebarFooter-\($0)", in: window) }
             for (title, button) in zip(footerTitles, footerButtons) {
                 XCTAssertTrue(footer.contains(button), title)

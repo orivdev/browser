@@ -13,9 +13,30 @@ Favicon discovery is optional document work. It cannot access an unpainted, load
 
 On Mac, keyboard navigation in the sidebar moves the highlight, including
 across pinned tiles and the icon rail. Return, Space or clicking a row switches
-to that tab. Ctrl+Tab and Ctrl+Shift+Tab still switch directly in sidebar
-order. ⇧⌘A searches title and hostname metadata in the active profile and
+to that tab. Ctrl+Tab switches in the order tabs were last used, or in
+sidebar order if chosen in Settings (see [keyboard shortcuts](keyboard-shortcuts.md#ctrltab-mac)). ⇧⌘A searches title and hostname metadata in the active profile and
 selected privacy scope. Opening a result rechecks the tab in that scope.
+
+## Auto-archive (Mac)
+
+Settings → General → Tabs → **Archive unused tabs** closes tabs you haven't used for 12 hours,
+1 day, 1 week or 30 days. It is off (**Never**) until you choose a time, and applies to
+every profile on this Mac.
+
+- **What stays open:** the selected tab, pinned tabs, private tabs, blank tabs, and tabs
+  that are playing audio, using the camera, microphone or screen sharing, downloading, or
+  holding text you typed and haven't sent.
+- **When it runs:** about 30 seconds after Oriv starts, then every 5 minutes, and at once
+  when you choose a time. A tab's last-used time is saved with the session, so time while
+  Oriv was closed counts. Tabs saved before this setting existed start counting from the
+  first launch with it.
+- **Finding archived tabs:** Library → Archived Tabs lists them, newest first. Click one
+  to reopen it, remove one, or clear them all. In the command bar, typing finds archived
+  tabs under "Archived tabs"; Return reopens one and ⌘Return reopens it behind the current
+  tab. The archive keeps the newest 200 tabs and doesn't add to Recently Closed.
+- **Privacy:** idle times and the archive are saved on this Mac only and are never synced.
+  Clearing history clears the archive, and forgetting a site removes its archived tabs.
+  A private command bar never shows archived tabs.
 
 ## Image lifetime and budget
 

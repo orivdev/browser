@@ -20,7 +20,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
     // oriv:raw-metric Preferred Settings viewport heights, including the native toolbar.
     var windowHeight: CGFloat {
         switch self {
-        case .general: 560
+        case .general: 720
         case .profiles: 500
         case .continuity: 600
         case .appearance: 770
@@ -164,6 +164,20 @@ struct AppearanceSettings: View {
                                              options: [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2], label: { "\(Int($0 * 100))%" })
                 }
             }
+            if let profiles {
+                SettingsGroup("Tabs", scope: "All profiles on this Mac") {
+                    SettingRow(detail: "Recently used: hold Control and press Tab to step through tabs, most recent first, then let go to switch. A quick Control-Tab goes back to the previous tab.") {
+                        BrowsingPreferencePicker(title: "Control-Tab order", selection: Binding(
+                            get: { profiles.controlTabOrder }, set: { profiles.controlTabOrder = $0 }
+                        ), options: ControlTabOrder.allCases, label: \.rawValue)
+                    }
+                    SettingRow(detail: "Closes tabs left unused for the chosen time. Pinned and private tabs, and tabs playing audio or holding unsent text, stay open. Reopen them from ⌘T or Library → Archived Tabs.") {
+                        BrowsingPreferencePicker(title: "Archive unused tabs", selection: Binding(
+                            get: { profiles.autoArchive }, set: { profiles.autoArchive = $0 }
+                        ), options: AutoArchivePolicy.allCases, label: \.rawValue)
+                    }
+                }
+            }
             SettingsGroup("Default browser", scope: "This Mac") {
                 SettingRow(detail: defaultBrowserStatus.isEmpty ? (isDefaultBrowser ? "\(AppIdentity.name) is your default browser." : "macOS will ask you to confirm this change.") : defaultBrowserStatus) {
                     LabeledContent("Open web links with Oriv") {
@@ -243,15 +257,6 @@ struct AppearanceSettings: View {
                         )) {
                             ForEach(ProfileSwipePreference.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.labelsHidden()
-                    }
-                    SettingRow(detail: "Recently used: hold Control and press Tab to step through tabs, most recent first, then let go to switch. A quick Control-Tab goes back to the previous tab.") {
-                        LabeledContent("Control-Tab order") {
-                            Picker("Control-Tab order", selection: Binding(
-                                get: { profiles.controlTabOrder }, set: { profiles.controlTabOrder = $0 }
-                            )) {
-                                ForEach(ControlTabOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                            }.labelsHidden()
-                        }
                     }
                 }
             }
