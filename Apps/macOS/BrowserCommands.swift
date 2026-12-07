@@ -187,20 +187,20 @@ extension FocusedValues {
     }
 }
 
-/// View menu items for split view. ⇧⌘\ opens a split with a new tab, or separates the split on screen.
+/// View menu items for split view. ⌥⌘\ opens a split with a new tab, or separates the split on screen.
 struct SplitViewMenuItems: View {
     let controller: BrowserController
 
     var body: some View {
         if let split = controller.session.visibleSplit {
-            Button("Separate Split View") { controller.separateSplit() }.keyboardShortcut("\\", modifiers: [.command, .shift])
+            Button("Separate Split View") { controller.separateSplit() }.keyboardShortcut("\\", modifiers: [.command, .option])
             Button("Swap Split Panes") { controller.swapSplit() }.disabled(!controller.splitPanesShown)
             Button("Equalize Split Panes") { controller.equalizeSplit() }
                 .disabled(!controller.splitPanesShown || abs(split.fraction - TabSplit.defaultFraction) < 0.01)
             Button("Focus Other Split Pane") { controller.focusSplitPartner() }
         } else {
             Button("Split View with New Tab") { controller.splitWithNewTab() }
-                .keyboardShortcut("\\", modifiers: [.command, .shift])
+                .keyboardShortcut("\\", modifiers: [.command, .option])
                 .disabled(controller.session.selectedTab == nil)
         }
     }

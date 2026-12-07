@@ -66,7 +66,7 @@ Offscreen Mac snapshots and app-owned Simulator captures do not certify WindowSe
 
 ## Split view (Mac)
 
-Split view shows two tabs side by side in one window. Press **⇧⌘\\** (View → Split View
+Split view shows two tabs side by side in one window. Press **⌥⌘\\** (View → Split View
 with New Tab) to open a new tab beside the current one, right-click another tab in the
 sidebar and choose **Open in Split View**, or right-click a link and choose **Open Link in
 Split View**.
@@ -78,7 +78,7 @@ Split View**.
 - **The pair stays together:** selecting either tab, from the sidebar, ⌃Tab, ⌘1–9 or ⌘T,
   shows both. In the sidebar the tab beside the selected one has a lighter highlight, and
   paired tabs show which side they're on.
-- **Separate or close:** ⇧⌘\\ or **Separate Split View** keeps both tabs open as ordinary
+- **Separate or close:** ⌥⌘\\ or **Separate Split View** keeps both tabs open as ordinary
   tabs. The toolbar's Split View menu also swaps the panes, equalizes their widths, and
   closes either side; closing one tab leaves the other selected.
 - Both tabs must be regular, or both private. Pairs of regular tabs are saved with the

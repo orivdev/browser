@@ -349,7 +349,7 @@ final class BrowserController {
     func separateSplit() { if let id = session.selectedTabID { session.separateSplit(containing: id) } }
     func swapSplit() { if let id = session.selectedTabID { session.swapSplit(containing: id) } }
     func equalizeSplit() { if let id = session.selectedTabID { session.setSplitFraction(TabSplit.defaultFraction, containing: id) } }
-    /// ⇧⌘\: a split with a new tab, or back to one tab when a split is on screen.
+    /// ⌥⌘\: a split with a new tab, or back to one tab when a split is on screen.
     func toggleSplitView() { if session.visibleSplit != nil { separateSplit() } else { splitWithNewTab() } }
     /// Closes one side of the split on screen, asking first if that page has unsent text.
     func closeSplitPane(leading: Bool) {
