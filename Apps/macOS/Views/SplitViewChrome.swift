@@ -210,7 +210,11 @@ struct SplitDropZone: NSViewRepresentable {
         zone.owner = owner; zone.topInset = topInset; zone.boundary = boundary
         zone.allows = allows; zone.hover = hover; zone.drop = drop
     }
-    static func dismantleNSView(_ zone: Zone, coordinator: ()) { zone.hover?(nil) }
+    /// Never reports from here: SwiftUI may be tearing down the window, and the window clears
+    /// its preview itself when the sidebar drag ends.
+    static func dismantleNSView(_ zone: Zone, coordinator: ()) {
+        zone.allows = nil; zone.hover = nil; zone.drop = nil
+    }
 
     /// The tab a sidebar drag from the window with `owner` carries.
     static func draggedTab(on pasteboard: NSPasteboard, owner: UUID) -> UUID? {

@@ -184,6 +184,7 @@ struct BrowserWindow: View {
                 moveKeysToFocusedPane(from: old.value)
             }
             .onChange(of: displayedSplit != nil, initial: true) { _, shown in controller.splitPanesShown = shown }
+            .onChange(of: controller.sidebar.dragging) { _, dragging in if !dragging { splitDrop = nil } }
             .onChange(of: controller.scoped(tab?.url)) { old, new in
                 if old.owner == new.owner, !addressFocused { syncAddress() }
             }
