@@ -330,6 +330,24 @@ final class BrowserController {
     }
     func newTab(isPrivate: Bool? = nil) { session.addTab(isPrivate: isPrivate ?? session.selectedTab?.isPrivate ?? session.isExternalPrivate); focusAddress() }
     func focusAddress() { addressFocusRequest += 1 }
+
+    // MARK: Split view
+    /// Opens a new tab beside the selected one and puts the cursor in its address field.
+    func splitWithNewTab() {
+        guard let id = session.selectedTabID else { return }
+        if commandBarPresented { dismissCommandBar(restoreFocus: false) }
+        session.splitTabWithNewTab(id)
+        focusAddress()
+    }
+    /// Shows `id` beside the selected tab and moves to it.
+    func openInSplit(_ id: UUID) {
+        guard let current = session.selectedTabID, session.canSplit(current, with: id) else { return }
+        session.splitTab(current, with: id, focus: id)
+    }
+    func separateSplit() { if let id = session.selectedTabID { session.separateSplit(containing: id) } }
+    func swapSplit() { if let id = session.selectedTabID { session.swapSplit(containing: id) } }
+    /// Moves to the other side of the split on screen.
+    func focusSplitPartner() { if let partner = session.splitPartner { session.selectTab(partner.id) } }
     func prepareForProfileSwitch() {
         // Only requests made after selection should reach the retained address field.
         addressFocusRequestAtProfileSwitch = addressFocusRequest
