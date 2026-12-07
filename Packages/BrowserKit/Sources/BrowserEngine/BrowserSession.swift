@@ -198,6 +198,13 @@ public final class BrowserSession {
                 && $0.url.flatMap { SiteIconStore.key($0, isPrivate: isPrivate) } == SiteIconStore.key(url, isPrivate: isPrivate) }?.webView
         }
         updateTabSelection()
+        // Restoring stamps the selected tab, and tabs saved without an idle time, as used now.
+        // That alone isn't worth a write or a Continuity notice; it's saved with the next real change.
+        if let saved = lastSavedSnapshot {
+            var restored = snapshot()
+            restored.tabLastActive = saved.tabLastActive
+            if restored == saved { lastSavedSnapshot = snapshot(); lastQueuedSnapshot = lastSavedSnapshot }
+        }
         #if os(macOS)
         tabReclamationMonitor = TabReclamationMonitor { [weak self] pressure in
             self?.scheduleTabReclamation(underMemoryPressure: pressure)
