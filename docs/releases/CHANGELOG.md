@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.18 — public beta (2026-12-07)
+
+- **Oriv can archive tabs you haven't used for a while on Mac.** It's off until you choose a time in Settings → General → Tabs → Archive unused tabs: 12 hours, 1 day, 1 week or 30 days. Tabs left unused that long close on their own. Pinned and private tabs, the tab you're on, and tabs playing audio, using the camera, microphone or screen, downloading, or holding text you haven't sent stay open. Find archived tabs in ⌘T, where Return reopens one, or in Library → Archived Tabs, where you can also remove them or clear the archive. Archived tabs stay on this Mac, aren't synced, and are cleared with your history. See [tab switching](../tab-switching.md#auto-archive-mac).
+- **Control-Tab order is now in Settings → General → Tabs.** 0.30.17's notes pointed to General, but the setting was under Appearance; it now lives where they said, next to Archive unused tabs.
+
 ## 0.30.17 — public beta (2026-12-07)
 
 - **⌃Tab switches tabs in the order you last used them on Mac.** A quick Control-Tab goes back to the previous tab, and pressing it again returns. Hold Control and press Tab again, or keep holding for a moment, to see your tabs most recent first: Tab, Shift-Tab and the arrow keys move, letting go of Control switches, and Escape cancels. Tabs you haven't opened since Oriv started follow in sidebar order. To keep the old behaviour, choose Sidebar order in Settings → General → Sidebar and gestures → Control-Tab order. ⌘⇧] and ⌘⇧[ still follow sidebar order. See [keyboard shortcuts](../keyboard-shortcuts.md#ctrltab-mac).
