@@ -2,6 +2,13 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.21 — public beta (2026-12-08)
+
+- **Tabs no longer reload when you come back to them on Mac.** Oriv used to unload any background tab left unused for ten minutes, so returning to it reloaded the page. Now each profile keeps pages loaded up to a limit set by your Mac's memory: one page per GB, from 8 to 32, and half that for a profile you're not using. Within it, a page stays as you left it however long you're away, keeping its scroll position, video position and what you'd typed. Beyond it, only pages unused for ten minutes are unloaded, oldest first, never your three most recent tabs. When macOS runs low on memory, unused pages are still released as before.
+- **The ⌘T command bar keeps your typing.** A page that puts the cursor in its own box as it loads, such as a chat page, could take the keyboard from the bar. Pages can no longer take focus while the bar is open.
+- **Open a fresh tab of a site you already have open.** Typing part of a site you've visited, such as "chat", now offers **Open chatgpt.com** first, which opens a new tab, with the tabs already showing it listed under **Open tabs**. A partly typed address such as "chatgpt.c" opens the site you know rather than taking the text literally.
+- **Clearer command bar results.** Each result shows what Return does: "+ New tab" or "→ Switch", repeated in the footer as "Open in new tab" or "Switch to tab". Rows are a little more compact, matched text is marked more lightly, and what you type lines up with the results. See [keyboard shortcuts](../keyboard-shortcuts.md#command-bar-mac).
+
 ## 0.30.20 — public beta (2026-12-07)
 
 - **Drag a tab onto the page to open Split View on Mac.** Drag a tab from the sidebar over the page and the half it would open in lights up; drop it to show it on that side of the current tab. With a split on screen, dropping on a side replaces that pane, and dragging one pane's tab to the other side swaps them. Private and regular tabs can't share a split, and a window too narrow for two panes says so. See [tab switching](../tab-switching.md#split-view-mac).
