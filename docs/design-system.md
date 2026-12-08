@@ -114,6 +114,11 @@ marker; Mac design v3 places suggestions in a floating Liquid Glass popover
 Black) with a tinted full-row selection pill — see
 [the Mac design v3 spec](design/spec-mac-v3.md).
 The group heading says “Switch to Tab” and the row badge says “Already open.”
+The ⌘T command bar instead names the group “Open tabs” and puts what Return does on
+the right rail as a quiet pill: “+ New tab” on an address to open, “→ Switch” on an
+open tab, beside shortcuts and the search engine. The footer verb repeats it (“Open in
+new tab”, “Switch to tab”). One-line rows are 34 pt and two-line rows 40 pt; titles mark
+the query semibold and addresses mark only the first match, medium.
 Inline completion selects only the host suffix; accepting it is distinct from
 choosing a result. Local ranking uses prefix strength, bookmarks, visit frequency
 and recency; an actor maintains normalized prefix and trigram indexes off-main.

@@ -31,6 +31,16 @@ import AppKit
         XCTAssertFalse(pending.allowsDiscard)
     }
 
+    func testLiveBudgetScalesWithMemoryAndHalvesForBackgroundProfiles() {
+        let gb: UInt64 = 1 << 30
+        XCTAssertEqual(TabDiscardPolicy.liveTabBudget(physicalMemory: 4 * gb), 8)
+        XCTAssertEqual(TabDiscardPolicy.liveTabBudget(physicalMemory: 16 * gb), 16)
+        XCTAssertEqual(TabDiscardPolicy.liveTabBudget(physicalMemory: 24 * gb), 24)
+        XCTAssertEqual(TabDiscardPolicy.liveTabBudget(physicalMemory: 128 * gb), 32)
+        XCTAssertEqual(TabDiscardPolicy.inactiveProfileBudget(16, reserve: 3), 8)
+        XCTAssertEqual(TabDiscardPolicy.inactiveProfileBudget(4, reserve: 3), 3)
+    }
+
     func testIdleAndPressurePreserveRecentUseAndRejectClockRollback() {
         XCTAssertFalse(TabDiscardPolicy.isOldEnough(lastUsed: 0, now: 599, underMemoryPressure: false))
         XCTAssertTrue(TabDiscardPolicy.isOldEnough(lastUsed: 0, now: 600, underMemoryPressure: false))

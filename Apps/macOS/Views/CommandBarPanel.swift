@@ -219,8 +219,8 @@ struct CommandBarPanel: View {
                                 .font(OrivMacV3.Typography.sectionLabel)
                                 .tracking(OrivMacV3.Typography.labelTracking)
                                 .foregroundStyle(OrivMacV3.Suggestions.headerInk(mode, increasedContrast: increasedContrast))
-                                .padding(.top, OrivMacV3.ToolbarLayout.suggestionGroupPaddingTop)
-                                .padding(.bottom, OrivMacV3.ToolbarLayout.suggestionGroupPaddingBottom)
+                                .padding(.top, index > 0 ? Tokens.groupHeaderPaddingTopAfterDivider : Tokens.groupHeaderPaddingTop)
+                                .padding(.bottom, Tokens.groupHeaderPaddingBottom)
                                 .padding(.horizontal, OrivMacV3.ToolbarLayout.suggestionRowPaddingHorizontal)
                                 .accessibilityAddTraits(.isHeader)
                         }
@@ -247,11 +247,7 @@ struct CommandBarPanel: View {
     }
 
     private func rowView(_ row: CommandBarRow, selected: Bool, hovered: Bool) -> some View {
-        let height: CGFloat = switch row.kind {
-        case .command: row.subtitle == nil ? Tokens.commandRowHeight : Tokens.pageRowHeight
-        case .search: OrivMacV3.ToolbarLayout.suggestionSearchRowHeight
-        default: Tokens.pageRowHeight
-        }
+        let height = row.subtitle == nil ? Tokens.commandRowHeight : Tokens.pageRowHeight
         let titleInk = selected ? OrivMacV3.Suggestions.selectedTitleInk(mode) : OrivMacV3.Ink.primary(mode)
         let subtitleInk = selected ? OrivMacV3.Suggestions.selectedURLInk(mode)
             : OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast)
@@ -259,13 +255,14 @@ struct CommandBarPanel: View {
         return HStack(spacing: OrivMacV3.ToolbarLayout.suggestionRowGap) {
             icon(row, selected: selected)
             VStack(alignment: .leading, spacing: OrivMacV3.ToolbarLayout.suggestionTextGap) {
-                suggestionText(row.title, query: query)
+                title(row, query: query)
                     .font(OrivMacV3.Typography.sidebarRow)
                     .foregroundStyle(titleInk)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     .truncationMode(.tail)
                 if let subtitle = row.subtitle {
-                    suggestionText(subtitle, query: query)
+                    // Addresses mark the first match lightly; prose subtitles, such as "Current: Dark", aren't marked.
+                    (row.url == nil ? Text(subtitle) : suggestionText(subtitle, query: query, weight: .medium, firstOnly: true))
                         .font(OrivMacV3.Typography.suggestionURL)
                         .foregroundStyle(subtitleInk)
                         .lineLimit(1)
@@ -275,11 +272,11 @@ struct CommandBarPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: OrivMacV3.ToolbarLayout.suggestionChipGap) {
                 switch row.kind {
+                case .open:
+                    actionPill("plus", "New tab", selected: selected)
                 case .tab:
                     // Under "Recent tabs" every row is open already, so only search results get the pill.
-                    if row.group != .recentTabs {
-                        SuggestionAlreadyOpenPill(mode: mode, solid: solid, increasedContrast: increasedContrast)
-                    }
+                    if row.group != .recentTabs { actionPill("arrow.right", "Switch", selected: selected) }
                 case .command(let command):
                     if let shortcut = command.shortcut { keycap(shortcut, selected: selected) }
                 case .search(_, let provider, nil):
@@ -303,6 +300,35 @@ struct CommandBarPanel: View {
         .modifier(SuggestionRowBackground(mode: mode, selected: selected, hovered: hovered, solid: solid,
                                           increasedContrast: increasedContrast))
         .accessibilityLabel(accessibilityText(row))
+    }
+
+    /// A search row marks only the quoted query, not words in "Search … for".
+    private func title(_ row: CommandBarRow, query: String) -> Text {
+        if case .search = row.kind, let quote = row.title.range(of: "‘", options: .backwards) {
+            return Text("\(Text(String(row.title[..<quote.lowerBound])))\(suggestionText(String(row.title[quote.lowerBound...]), query: query, weight: .semibold))")
+        }
+        return suggestionText(row.title, query: query, weight: .semibold)
+    }
+
+    /// What Return does to this row, on the same quiet right rail as shortcuts and the search engine.
+    private func actionPill(_ symbol: String, _ label: String, selected: Bool) -> some View {
+        HStack(spacing: OrivSpacing.xs) {
+            Image(systemName: symbol).font(OrivMacV3.Typography.suggestionAlreadyOpenArrow).accessibilityHidden(true)
+            Text(label).font(OrivMacV3.Typography.shortcutHintBold)
+        }
+        .foregroundStyle(selected ? OrivMacV3.Suggestions.selectedURLInk(mode)
+                         : OrivMacV3.Suggestions.enginePillInk(mode, increasedContrast: increasedContrast))
+        .padding(.horizontal, OrivMacV3.ToolbarLayout.suggestionEnginePillPaddingHorizontal)
+        .padding(.vertical, OrivMacV3.ToolbarLayout.suggestionEnginePillPaddingVertical)
+        .background(OrivMacV3.Suggestions.enginePillFill(mode, selected: selected, solid: solid), in: Capsule())
+        .overlay {
+            if increasedContrast {
+                OrivMacV3.CapsuleBorder(color: OrivMacV3.Suggestions.alreadyOpenPillBorder(mode, increasedContrast: true),
+                                        lineWidth: OrivOutline.enhanced)
+            }
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder private func icon(_ row: CommandBarRow, selected: Bool) -> some View {
@@ -348,7 +374,9 @@ struct CommandBarPanel: View {
             return [row.title, row.group.rawValue, url.host, "switch to tab", count].compactMap { $0 }.joined(separator: ", ")
         case .archived(_, let url):
             return [row.title, "Archived tab", url.host, "reopens it", count].compactMap { $0 }.joined(separator: ", ")
-        case .open(let url), .page(let url):
+        case .open(let url):
+            return [row.title, row.group.rawValue, url.host, "opens in new tab", count].compactMap { $0 }.joined(separator: ", ")
+        case .page(let url):
             return [row.title, row.group.rawValue, url.host, count].compactMap { $0 }.joined(separator: ", ")
         }
     }
@@ -358,7 +386,7 @@ struct CommandBarPanel: View {
     private var footer: some View {
         let selectedRow = model.selectedRow
         return HStack(spacing: OrivMacV3.StartLayout.footerCompactGap) {
-            if let selectedRow { hint("↩", selectedRow.verb) }
+            if let selectedRow { hint("↩", selectedRow.verb(compact: compact)) }
             if let selectedRow, selectedRow.opensInBackground, !compact { hint("⌘↩", "Background") }
             // The Tab hint shows in the field itself, so the footer doesn't repeat it.
             if model.scope != nil, model.query.isEmpty {
@@ -432,7 +460,6 @@ struct CommandBarField: NSViewRepresentable {
         field.onCommandReturn = { [weak coordinator = context.coordinator] in
             coordinator?.parent.handler(.submit(background: true)) ?? false
         }
-        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
         return field
     }
 
@@ -448,6 +475,18 @@ struct CommandBarField: NSViewRepresentable {
 
     final class Field: NSTextField {
         var onCommandReturn: (() -> Bool)?
+        /// Takes the keyboard as soon as the bar is in the window. The open animation can insert
+        /// the field after the next main-queue turn, so focusing once from makeNSView could miss.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.makeFirstResponder(self)
+            // AppKit may hand focus back to the view that had it once the key event finishes.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window, self.currentEditor() == nil else { return }
+                window.makeFirstResponder(self)
+            }
+        }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
             if flags == .command, event.keyCode == 36 || event.keyCode == 76, currentEditor() != nil,

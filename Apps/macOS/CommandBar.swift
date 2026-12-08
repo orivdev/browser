@@ -198,7 +198,7 @@ struct OrivCommand: Identifiable {
 /// A result in the command bar.
 struct CommandBarRow: Identifiable {
     enum Group: String {
-        case topHit = "Top hit", recentTabs = "Recent tabs", tabs = "Switch to Tab", commands = "Commands"
+        case topHit = "Top hit", recentTabs = "Recent tabs", tabs = "Open tabs", commands = "Commands"
         case suggested = "Suggested commands", bookmarks = "Bookmarks", history = "History"
         case archived = "Archived tabs", search = "Search"
         /// Search rows sit under a divider without a header.
@@ -220,14 +220,15 @@ struct CommandBarRow: Identifiable {
     var subtitle: String? = nil
     let kind: Kind
 
-    /// The footer's verb for Return.
-    var verb: String {
+    /// The footer's verb for Return. It says whether Return opens a new tab or switches to one.
+    var verb: String { verb(compact: false) }
+    func verb(compact: Bool) -> String {
         switch kind {
-        case .tab: "Switch"
+        case .tab: compact ? "Switch" : "Switch to tab"
         case .command: "Run"
         case .search: "Search"
         case .archived: "Reopen"
-        case .open, .page: "Open"
+        case .open, .page: compact ? "New tab" : "Open in new tab"
         }
     }
     /// Command-Return opens it in a background tab.
@@ -349,11 +350,14 @@ struct CommandBarRow: Identifiable {
         // An archived page is also in history; offer it once, as the row that reopens it.
         let archivedURLs = Set(archived.compactMap(\.url))
         add(.history, group: .history, limit: OrivMacV3.CommandBar.historyLimit, excluding: archivedURLs)
-        // A page whose host completes the typed text is what Return should open, as in the address bar.
-        if top == nil, let completion = LocalSuggestionIndex.completion(for: text, matches: matches),
-           let index = pages.firstIndex(where: { Self.host($0.url).hasPrefix(completion.lowercased()) }) {
-            let page = pages.remove(at: index)
-            top = CommandBarRow(id: "top-\(page.id)", group: .topHit, title: page.title, subtitle: page.subtitle, kind: page.kind)
+        // A site whose host completes the typed text is what Return opens, in a new tab, as in the
+        // address bar. Tabs already showing it follow, so you can still switch to one instead.
+        // It replaces a literal reading of the text, so "chatgpt.c" opens chatgpt.com, not chatgpt.c.
+        let literal = if case .open = top?.kind { true } else { false }
+        if top == nil || literal, let completion = LocalSuggestionIndex.completion(for: text, matches: matches),
+           let site = matches.first(where: { Self.host($0.url).hasPrefix(completion.lowercased()) }).flatMap({ Self.siteRoot($0.url) }) {
+            top = CommandBarRow(id: "open", group: .topHit, title: "Open \(Self.displayAddress(site))", kind: .open(site))
+            pages.removeAll { $0.group != .tabs && $0.url == site }
         }
         pageRows = pages; pageRowsQuery = text
         let previous = selectedRow?.id
@@ -389,6 +393,14 @@ struct CommandBarRow: Identifiable {
                       kind: .command(command))
     }
 
+    /// The site's home page, keeping its scheme and port.
+    static func siteRoot(_ url: URL) -> URL? {
+        guard let host = url.host, AddressResolver.isWebURL(url) else { return nil }
+        var components = URLComponents()
+        components.scheme = url.scheme; components.host = host; components.port = url.port; components.path = "/"
+        return components.url
+    }
+
     private static func host(_ url: URL?) -> String {
         guard var host = url?.host?.lowercased() else { return "" }
         if host.hasPrefix("www.") { host.removeFirst(4) }
@@ -399,6 +411,7 @@ struct CommandBarRow: Identifiable {
     static func displayAddress(_ url: URL) -> String {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         components?.user = nil; components?.password = nil
+        if components?.path == "/", components?.query == nil, components?.fragment == nil { components?.path = "" }
         let value = components?.string ?? url.absoluteString
         return value.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression)
     }

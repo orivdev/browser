@@ -37,15 +37,16 @@ import SwiftUI
     }
 }
 
-/// Highlights without modifying the original Unicode text or URL.
-func suggestionText(_ text: String, query: String) -> Text {
+/// Highlights without modifying the original Unicode text or URL. `firstOnly` marks just the first match.
+func suggestionText(_ text: String, query: String, weight: Font.Weight = .bold, firstOnly: Bool = false) -> Text {
     let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !query.isEmpty else { return Text(text) }
     var result = Text("")
     var start = text.startIndex
     while start < text.endIndex, let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: start..<text.endIndex) {
-        result = Text("\(result)\(Text(String(text[start..<range.lowerBound])))\(Text(String(text[range])).bold())")
+        result = Text("\(result)\(Text(String(text[start..<range.lowerBound])))\(Text(String(text[range])).fontWeight(weight))")
         start = range.upperBound
+        if firstOnly { break }
     }
     return Text("\(result)\(Text(String(text[start...])))")
 }

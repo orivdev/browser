@@ -44,6 +44,10 @@ it without leaving an empty tab.
 - **The first result** is an address you typed, a command that matches what you typed, or
   a site whose address starts with it. Otherwise it's a search for what you typed, so
   Return never opens an unrelated page.
+- **A site you already have open** still opens in a fresh tab: typing "chat" offers
+  **Open chatgpt.com** first, and the tabs already showing it follow under **Open tabs**.
+- **The page keeps the keyboard out** while the bar is open, so a page that focuses its own
+  field as it loads, such as a chat prompt, can't take your typing.
 - **Tab searches a site.** Type a site's name or keyword, such as "youtube", "yt", "gh"
   or "wiki", and press Tab, then type what to search for on that site. Backspace in the
   empty field goes back to a normal search. Built-in sites: YouTube, Wikipedia, GitHub,

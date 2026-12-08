@@ -3427,9 +3427,10 @@ enum OrivMacV3 {
         /// Below this panel width, hints shorten and the footer drops its Background hint.
         static let compactWidth: CGFloat = 460
 
-        static let inputHeight: CGFloat = 52
-        static let inputGap: CGFloat = 10
-        static let inputIconSize: CGFloat = 20
+        static let inputHeight: CGFloat = 48
+        /// With the 24-pt icon, typed text starts where result titles do.
+        static let inputGap: CGFloat = 11
+        static let inputIconSize: CGFloat = 24
         static let inputIconFont: Font = .system(size: 16, weight: .medium)
         static let scopePillHeight: CGFloat = 28
         static let scopePillGap: CGFloat = 6
@@ -3442,11 +3443,15 @@ enum OrivMacV3 {
         static let keycapPaddingVertical: CGFloat = 2
 
         static let listPadding: CGFloat = 6
-        static let pageRowHeight: CGFloat = 44
-        static let commandRowHeight: CGFloat = 36
-        static let groupDividerPaddingVertical: CGFloat = 4
+        static let pageRowHeight: CGFloat = 40
+        /// Every one-line row: commands, searches and addresses to open.
+        static let commandRowHeight: CGFloat = 34
+        static let groupDividerPaddingVertical: CGFloat = 2
+        static let groupHeaderPaddingTop: CGFloat = 4
+        static let groupHeaderPaddingTopAfterDivider: CGFloat = 2
+        static let groupHeaderPaddingBottom: CGFloat = 2
         static let scopedEmptyHeight: CGFloat = 76
-        static let footerHeight: CGFloat = 34
+        static let footerHeight: CGFloat = 30
         static let footerKeycapPaddingHorizontal: CGFloat = 5
         static let footerKeycapPaddingVertical: CGFloat = 1
         static let recentTabsLimit = 5

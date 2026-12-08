@@ -30,6 +30,13 @@ import WebKit
     override func mouseDown(with event: NSEvent) { willReceiveClick?(); super.mouseDown(with: event) }
     override func rightMouseDown(with event: NSEvent) { willReceiveClick?(); super.rightMouseDown(with: event) }
     override func otherMouseDown(with event: NSEvent) { willReceiveClick?(); super.otherMouseDown(with: event) }
+    /// While the command bar is open, a page that focuses itself, such as a chat page focusing its
+    /// prompt as it loads, must not take the keyboard from the bar.
+    var refusesKeyboardFocus: (() -> Bool)?
+    override func becomeFirstResponder() -> Bool {
+        if refusesKeyboardFocus?() == true { return false }
+        return super.becomeFirstResponder()
+    }
     private var openedMenuID: UUID?
 
     func requestFocusedFieldMenu() async -> Bool {

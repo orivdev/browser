@@ -35,7 +35,7 @@ struct SuggestionRowBackground: ViewModifier {
     }
 }
 
-/// The ↵ chip on the selected row.
+/// The ↩ chip on the selected row; the same glyph as the footer hints.
 struct SuggestionReturnKeyChip: View {
     let mode: OrivMacV3.AppearanceMode
     let solid: Bool
@@ -43,7 +43,7 @@ struct SuggestionReturnKeyChip: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.accessory, style: .continuous)
-        Text("↵")
+        Text("↩")
             .font(OrivMacV3.Typography.sectionLabel)
             .foregroundStyle(OrivMacV3.Suggestions.returnKeyChipInk(mode))
             .padding(.horizontal, OrivMacV3.ToolbarLayout.suggestionReturnChipPaddingHorizontal)

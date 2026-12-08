@@ -761,7 +761,7 @@ struct DesignSystemGallery: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    Text("↵")
+                    Text("↩")
                         .font(OrivMacV3.Typography.sectionLabel)
                         .foregroundStyle(OrivMacV3.Suggestions.returnKeyChipInk(mode))
                         .padding(.horizontal, OrivSpacing.small)

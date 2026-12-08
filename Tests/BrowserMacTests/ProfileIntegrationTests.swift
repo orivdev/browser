@@ -282,7 +282,7 @@ import SwiftUI
         try await waitForFixtureCondition("media resumes on returning to Personal", timeout: 15) { await playback() == .playing }
     }
 
-    func testInactiveMacSelectionCanBeReclaimedAfterFiveIdleMinutes() async throws {
+    func testInactiveProfileKeepsItsPageLiveUntilMemoryPressure() async throws {
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }
         let personal = profiles.controller
@@ -295,12 +295,12 @@ import SwiftUI
         try profiles.select(work.id)
         var now = 1000.0
         tab.recoveryClock = { now }
-        tab.lastSelectedTime = now - 299
-        let before = await personal.session.reclaimBackgroundTabs()
-        XCTAssertEqual(before, 0)
+        tab.lastSelectedTime = now - 3600
+        let idle = await personal.session.reclaimBackgroundTabs()
+        XCTAssertEqual(idle, 0, "Returning to the profile after an hour finds the page as it was left")
         XCTAssertTrue(tab.isInstantiated)
         now += 2
-        let after = await personal.session.reclaimBackgroundTabs()
+        let after = await personal.session.reclaimBackgroundTabs(underMemoryPressure: true)
         XCTAssertEqual(after, 1)
         XCTAssertFalse(tab.isInstantiated)
         XCTAssertEqual(personal.session.selectedTabID, tab.id)

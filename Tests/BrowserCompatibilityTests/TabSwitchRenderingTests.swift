@@ -243,6 +243,9 @@ import BrowserCore
             tabs.append(tab)
         }
         for (index,tab) in tabs.enumerated() { tab.recoveryClock = { 10000 }; tab.lastSelectedTime = Double(1000+index) }
+        let withinBudget = await session.reclaimBackgroundTabs()
+        XCTAssertEqual(withinBudget,0,"Idle pages within the live budget stay loaded")
+        session.liveTabBudget = 3
         let idle = await session.reclaimBackgroundTabs()
         XCTAssertEqual(idle,2); XCTAssertEqual(tabs.filter(\.isInstantiated).map(\.id),tabs.suffix(3).map(\.id))
         let pressure = await session.reclaimBackgroundTabs(underMemoryPressure:true)

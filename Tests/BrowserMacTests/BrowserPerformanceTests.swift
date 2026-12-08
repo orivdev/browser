@@ -227,20 +227,23 @@ import SwiftUI
         XCTAssertNil(tab.switchSnapshot)
     }
 
-    func testOversizedWorkingSetReclaimsOldestEligibleViewAfterOneMinute() async throws {
+    func testOversizedWorkingSetReclaimsOldestEligibleViewAfterTenIdleMinutes() async throws {
         let controller = BrowserController(testing: true)
         defer { controller.shutdown() }
         let session = controller.session
         session.tabReclamationMonitor?.stopSources()
+        session.liveTabBudget = 8
         var pages: [BrowserTab] = []
         for _ in 0..<9 {
             let tab = session.addTab(url: base.appendingPathComponent("two"))
             try await wait { !tab.isLoading && tab.title == "Second page" }
             pages.append(tab)
         }
-        for (index, tab) in pages.dropLast().enumerated() {
-            tab.lastSelectedTime = ProcessInfo.processInfo.systemUptime - Double(90 - index)
-        }
+        let now = ProcessInfo.processInfo.systemUptime
+        for (index, tab) in pages.dropLast().enumerated() { tab.lastSelectedTime = now - Double(590 - index) }
+        let recent = await session.reclaimBackgroundTabs()
+        XCTAssertEqual(recent, 0, "Pages used in the last ten minutes stay loaded even over budget")
+        for (index, tab) in pages.dropLast().enumerated() { tab.lastSelectedTime = now - Double(700 - index) }
         pages[0].recordFieldEdit()
         let reclaimed = await session.reclaimBackgroundTabs()
         XCTAssertEqual(reclaimed, 1)
