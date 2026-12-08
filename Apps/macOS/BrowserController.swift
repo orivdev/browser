@@ -256,7 +256,11 @@ final class BrowserController {
         sidebar.hoverEnabled = defaults?.bool(forKey: "hoverSidebar") ?? false
         appearance = BrowserAppearance.saved(defaults?.string(forKey: "browserAppearance"))
         session = factory.session
-        session.makeWebView = { PasswordContextWebView(frame: .zero, configuration: $0) }
+        session.makeWebView = { [weak self] configuration in
+            let view = PasswordContextWebView(frame: .zero, configuration: configuration)
+            view.refusesKeyboardFocus = { [weak self] in self?.commandBarPresented == true }
+            return view
+        }
         bookmarkMigration = factory.importLegacyBookmarks()
         session.configureWebView = { [weak self] view, tab in
             #if DEBUG

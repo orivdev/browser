@@ -80,6 +80,45 @@ import XCTest
         XCTAssertFalse(session.selectedTab?.isPrivate ?? true)
     }
 
+    func testPartlyTypedSiteOpensANewTabEvenWhenATabAlreadyShowsIt() async throws {
+        let controller = BrowserController(testing: true)
+        let session = controller.session
+        let open = session.addTab(url: URL(string: "https://chat.example/c/first-chat"), select: false, load: false)
+        let model = CommandBarModel()
+        await update(model, controller, query: "chat.ex")
+        let top = try XCTUnwrap(model.rows.first)
+        guard case .open(let url) = top.kind else { return XCTFail("Expected the completed site first, got \(top.kind)") }
+        XCTAssertEqual(url.absoluteString, "https://chat.example/")
+        XCTAssertEqual(top.title, "Open chat.example")
+        XCTAssertEqual(top.verb, "Open in new tab")
+        let second = try XCTUnwrap(model.rows.dropFirst().first)
+        guard case .tab(let id, _) = second.kind else { return XCTFail("The open tab follows, got \(second.kind)") }
+        XCTAssertEqual(id, open.id)
+
+        controller.showCommandBar()
+        let count = session.tabs.count
+        controller.runCommandBarRow(top, background: false)
+        XCTAssertEqual(session.tabs.count, count + 1, "Return opens a fresh tab instead of switching")
+        XCTAssertNotEqual(session.selectedTabID, open.id)
+    }
+
+    func testAPageCannotTakeTheKeyboardWhileTheBarIsOpen() throws {
+        let controller = BrowserController(testing: true)
+        defer { controller.shutdown() }
+        let page = try XCTUnwrap(controller.session.addTab(url: URL(string: "https://chat.example/"), load: false).webView
+                                 as? PasswordContextWebView)
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                                             backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentView = page
+        controller.showCommandBar()
+        window.makeFirstResponder(nil)
+        window.makeFirstResponder(page)
+        XCTAssertFalse(window.firstResponder === page, "A page focusing itself as it loads leaves the bar's field alone")
+        controller.dismissCommandBar(restoreFocus: false)
+        XCTAssertTrue(window.makeFirstResponder(page))
+    }
+
     func testOrdinaryWordsSearchFirstSoReturnNeverOpensAnUnrelatedPage() async throws {
         let controller = BrowserController(testing: true)
         let model = CommandBarModel()

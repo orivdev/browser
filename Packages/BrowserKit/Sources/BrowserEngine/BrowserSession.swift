@@ -125,7 +125,8 @@ public final class BrowserSession {
     @ObservationIgnored private var tabReclamationTask: Task<Void, Never>?
     @ObservationIgnored private var isReclaimingTabs = false
     @ObservationIgnored private var pendingTabPressure = false
-    private static let liveTabBudget = 8
+    /// Live pages kept in the active profile before idle ones are released; it scales with memory.
+    @ObservationIgnored public var liveTabBudget = TabDiscardPolicy.liveTabBudget(physicalMemory: ProcessInfo.processInfo.physicalMemory)
     #endif
 
     public init(store: (any BrowserSessionStore)? = nil, dataStore: WKWebsiteDataStore = .default(),
@@ -327,28 +328,28 @@ public final class BrowserSession {
 
     /// Reclaim oldest eligible views first. WebKit state stays in RAM and never
     /// enters session persistence or continuity. Each IPC request is bounded.
+    ///
+    /// Without memory pressure a page is only released when the profile holds more live pages
+    /// than its budget, and then only after ten idle minutes, oldest first, so the pages you
+    /// come back to keep their scroll, media position and in-page state. Pressure releases any
+    /// eligible page unused for a minute.
     @discardableResult public func reclaimBackgroundTabs(underMemoryPressure: Bool = false) async -> Int {
         if underMemoryPressure { tabSnapshots.removeAll() }
         guard !isShutDown, !isReclaimingTabs else { return 0 }
         isReclaimingTabs = true
         defer { isReclaimingTabs = false }
         let candidates = tabs.filter(\.isInstantiated).sorted { $0.lastSelectedTime < $1.lastSelectedTime }
-        // A large working set uses the same one-minute safety window as
-        // pressure. After the set returns to budget, keep the usual longer idle age.
         var liveCount = candidates.count
         var reclaimed = 0
         for tab in candidates {
             guard !isShutDown, !Task.isCancelled else { break }
-            // Recompute after each IPC: selection may have changed while the
+            // Recompute after each IPC: selection and profile may have changed while the
             // previous candidate was being checked. Pressure may use the reserve.
-            let isInactiveSelection = !isProfileActive && tab.id == selectedTabID
+            let budget = isProfileActive ? liveTabBudget
+                : TabDiscardPolicy.inactiveProfileBudget(liveTabBudget, reserve: Self.recentLiveTabCount)
+            if !underMemoryPressure && liveCount <= budget { break }
             if !underMemoryPressure && isProfileActive && recentLiveTabIDs.contains(tab.id) { continue }
-            let minimumIdle: TimeInterval
-            if underMemoryPressure || (!isInactiveSelection && liveCount > Self.liveTabBudget) {
-                minimumIdle = TabDiscardPolicy.recentUseInterval
-            } else {
-                minimumIdle = isInactiveSelection ? 5 * 60 : TabDiscardPolicy.idleInterval
-            }
+            let minimumIdle = underMemoryPressure ? TabDiscardPolicy.recentUseInterval : TabDiscardPolicy.idleInterval
             let discarded = await withCheckedContinuation { continuation in
                 tab.discardBackgroundWebView(minimumIdle: minimumIdle) { continuation.resume(returning: $0) }
             }
