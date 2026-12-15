@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.22 — public beta (2026-12-15)
+
+- **Ad blocking stays off on streaming services that act against it.** JioHotstar can lock an account for "unusual activity" when its player sees blocked ads or missing playback reports. Oriv blocked one of those reports even in Balanced mode. Oriv now leaves ad and tracker blocking off on a built-in list of streaming and music services: JioHotstar, Netflix, Prime Video, Disney+, Hulu, Max, Peacock, Paramount+, Crunchyroll, SonyLIV, ZEE5, JioCinema, Sun NXT, aha and Spotify. Your other protections stay on. Site Privacy says why blocking is off and lets you turn it back on for that site; **Reset Site Protections** restores the default. Settings → Privacy → **Allow ads on streaming services** turns the whole list off. See [ad blocking](../ad-blocking.md#streaming-services).
+
 ## 0.30.21 — public beta (2026-12-08)
 
 - **Tabs no longer reload when you come back to them on Mac.** Oriv used to unload any background tab left unused for ten minutes, so returning to it reloaded the page. Now each profile keeps pages loaded up to a limit set by your Mac's memory: one page per GB, from 8 to 32, and half that for a profile you're not using. Within it, a page stays as you left it however long you're away, keeping its scroll position, video position and what you'd typed. Beyond it, only pages unused for ten minutes are unloaded, oldest first, never your three most recent tabs. When macOS runs low on memory, unused pages are still released as before.
