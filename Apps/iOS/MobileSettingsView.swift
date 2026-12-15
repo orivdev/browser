@@ -36,6 +36,7 @@ struct MobileSettingsView: View {
                         ForEach(AdBlockingMode.allCases) { Text($0.rawValue).tag($0) }
                     }.id(controller.appearance)
                 }
+                ListedSitesToggle(adBlocker: controller.session.adBlocker)
                 if let error = controller.session.adBlocker.preparationError { Text(error).foregroundStyle(theme.danger) }
                 if controller.session.adBlocker.mode == .strict {
                     if controller.session.adBlocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection) }
@@ -198,7 +199,7 @@ struct MobileSiteSettings: View {
 
     private func reset(_ url: URL) {
         session.settings.setRule(SiteRule(), for: url, isPrivate: tab.isPrivate)
-        session.adBlocker.setException(false, for: url, isPrivate: tab.isPrivate)
+        session.adBlocker.resetSite(url, isPrivate: tab.isPrivate)
         for layer in PrivacyLayer.allCases {
             session.settings.privacy.setException(false, layer, for: url, isPrivate: tab.isPrivate)
         }

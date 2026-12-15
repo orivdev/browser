@@ -91,6 +91,26 @@ extension PrivacySettingsControls {
     #endif
 }
 
+/// The built-in list of streaming services where blocking is off by default.
+struct ListedSitesToggle: View {
+    let adBlocker: AdBlocker
+
+    var body: some View {
+        SettingRow(detail: Self.detail) {
+            Toggle("Allow ads on streaming services", isOn: Binding(
+                get: { adBlocker.allowsListedSites },
+                set: { adBlocker.setAllowsListedSites($0) }
+            )).disabled(adBlocker.mode == .off)
+        }
+    }
+
+    static var detail: String {
+        let names = SiteCompatibility.sites.map(\.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return "Keeps blocking off on \(names.count) streaming and music services, including \(names.prefix(3).joined(separator: ", ")). "
+            + "Some lock accounts or stop playback when they detect blocking. Turn it back on for one site in Site Privacy."
+    }
+}
+
 #if os(macOS)
 /// YouTube ad controls, shown in Settings with ad blocking because they need it on.
 struct YouTubeAdControls: View {
@@ -130,6 +150,9 @@ struct PrivacyShieldControls: View {
             get: { session.adBlocker.isEnabled(for: tab.url, isPrivate: tab.isPrivate) },
             set: { session.adBlocker.setException(!$0, for: tab.url, isPrivate: tab.isPrivate); requestReload() }
         )).disabled(session.adBlocker.mode == .off).shieldKeyboardFocus()
+        if session.adBlocker.mode != .off, let site = session.adBlocker.listedSiteDefault(for: tab.url, isPrivate: tab.isPrivate) {
+            Text(site.note).font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        }
         ForEach(PrivacyLayer.allCases.filter { $0 != .youtubeAds || YouTubeProtection.supports(tab.url) }) { layer in
             Toggle(layer.title, isOn: Binding(
                 get: { privacy.isEnabled(layer, for: tab.url, isPrivate: tab.isPrivate) && (layer != .globalPrivacyControl || BrowserPrivacy.supportsGPC) && (layer != .youtubeAds || session.adBlocker.isEnabled(for: tab.url, isPrivate: tab.isPrivate)) },
@@ -156,7 +179,7 @@ struct PrivacyShieldControls: View {
         }.shieldKeyboardFocus()
         #if os(macOS)
         Button("Reset Site Protections") {
-            session.adBlocker.setException(false, for: tab.url, isPrivate: tab.isPrivate)
+            session.adBlocker.resetSite(tab.url, isPrivate: tab.isPrivate)
             for layer in PrivacyLayer.allCases { privacy.setException(false, layer, for: tab.url, isPrivate: tab.isPrivate) }
             requestReload()
         }.shieldKeyboardFocus()
