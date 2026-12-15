@@ -1,0 +1,23 @@
+{
+  "about": "Original Oriv data (MIT). Sites where ad and tracker blocking is off by default. Each domain also covers its subdomains. People can turn blocking back on per site in Site Privacy, or turn the whole list off in Settings.",
+  "version": "2026-12-15",
+  "sites": [
+    { "domain": "hotstar.com", "name": "JioHotstar", "reason": "account-lock" },
+    { "domain": "jiohotstar.com", "name": "JioHotstar", "reason": "account-lock" },
+    { "domain": "spotify.com", "name": "Spotify", "reason": "terms" },
+    { "domain": "netflix.com", "name": "Netflix", "reason": "playback" },
+    { "domain": "primevideo.com", "name": "Prime Video", "reason": "playback" },
+    { "domain": "disneyplus.com", "name": "Disney+", "reason": "playback" },
+    { "domain": "hulu.com", "name": "Hulu", "reason": "playback" },
+    { "domain": "max.com", "name": "Max", "reason": "playback" },
+    { "domain": "hbomax.com", "name": "HBO Max", "reason": "playback" },
+    { "domain": "peacocktv.com", "name": "Peacock", "reason": "playback" },
+    { "domain": "paramountplus.com", "name": "Paramount+", "reason": "playback" },
+    { "domain": "crunchyroll.com", "name": "Crunchyroll", "reason": "playback" },
+    { "domain": "sonyliv.com", "name": "SonyLIV", "reason": "playback" },
+    { "domain": "zee5.com", "name": "ZEE5", "reason": "playback" },
+    { "domain": "jiocinema.com", "name": "JioCinema", "reason": "playback" },
+    { "domain": "sunnxt.com", "name": "Sun NXT", "reason": "playback" },
+    { "domain": "aha.video", "name": "aha", "reason": "playback" }
+  ]
+}

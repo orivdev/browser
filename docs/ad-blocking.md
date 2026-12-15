@@ -12,6 +12,20 @@ The mode applies per profile, including that profile's private tabs. “Block on
 
 Changing a setting updates existing WebKit controllers and subsequent loads. Use **Reload page** to remove already loaded ads or restore hidden elements. Tabs are not automatically reloaded, preserving unsaved form contents. The interface does not invent a blocked-request count: the public rule-list API does not supply one.
 
+## Streaming services
+
+Some streaming and music services act against accounts that block their ads. JioHotstar's web player reports blocked ads and missing playback pings (`bifrost-api.hotstar.com`, which EasyPrivacy blocks), and it can lock the account for about 24 hours as "unusual activity". Others stop playback or forbid blocking in their terms. Blocking also removes little tracking there, because you're signed in.
+
+Oriv therefore leaves ad and tracker blocking off on the sites in the bundled `Resources/Privacy/site-compatibility.json`, such as JioHotstar, Netflix, Prime Video, Disney+, SonyLIV, ZEE5 and Spotify. Each entry covers the domain and its subdomains. Site Privacy says why blocking is off there.
+
+- Turning on **Block ads and trackers on this site** saves an override for that exact host. **Reset Site Protections** returns it to the default.
+- Settings → **Allow ads on streaming services** turns the whole list off for the profile.
+- Overrides in private tabs stay in memory and end with the private session.
+- The other protections (link cleaning, HTTPS, cookie banners, GPC) stay on. YouTube keeps its own controls and isn't on the list.
+- The list is original Oriv data (MIT) and changes only with app updates.
+
+If a service has already locked the account, allowing its ads doesn't lift the lock. It usually ends on its own after the stated period. Contact the service through its own app or website rather than a link in a text message.
+
 ## Implementation
 
 `AdBlocker` is in the shared BrowserEngine package and compiles for macOS and iOS. `BrowserTab` waits for core rules before allowing a main-frame navigation. A core compilation failure stops that load and shows a recoverable error. The user can explicitly choose Off. Compiled rules are cached under a digest of their contents.

@@ -25,6 +25,11 @@ public final class AdBlocker {
     public private(set) var mode: AdBlockingMode
     public private(set) var regularExceptions: Set<String>
     public private(set) var privateExceptions: Set<String> = []
+    /// Leave blocking off on the bundled `SiteCompatibility` sites unless the person turns it on there.
+    public private(set) var allowsListedSites: Bool
+    /// Listed-site hosts where the person turned blocking back on. Private ones stay in memory.
+    public private(set) var regularListedOverrides: Set<String>
+    public private(set) var privateListedOverrides: Set<String> = []
     public private(set) var isPreparing = false
     public private(set) var preparationError: String?
     public var isPreparingCNAME: Bool { mode == .strict && preparingCNAME }
@@ -90,6 +95,8 @@ public final class AdBlocker {
         self.cnameFixture = cnameFixture
         mode = defaults?.string(forKey: "adBlockingMode").flatMap(AdBlockingMode.init(rawValue:)) ?? .balanced
         regularExceptions = Set(defaults?.stringArray(forKey: "adBlockingExceptions") ?? [])
+        allowsListedSites = defaults?.object(forKey: "adBlockingAllowsListedSites") as? Bool ?? true
+        regularListedOverrides = Set(defaults?.stringArray(forKey: "adBlockingListedOverrides") ?? [])
         fixtureSource = rules.map { rules in
             var source = Dictionary(uniqueKeysWithValues: rules.map { ($0.key.rawValue, $0.value) })
             source["cookies-fixture"] = cookieRules
@@ -244,7 +251,27 @@ public final class AdBlocker {
 
     private func isException(host: String?, isPrivate: Bool) -> Bool {
         guard let host else { return false }
-        return (isPrivate ? privateExceptions : regularExceptions).contains(host)
+        if (isPrivate ? privateExceptions : regularExceptions).contains(host) { return true }
+        return listedSite(host: host) != nil && !(isPrivate ? privateListedOverrides : regularListedOverrides).contains(host)
+    }
+
+    private func listedSite(host: String?) -> SiteCompatibility.Site? {
+        allowsListedSites ? SiteCompatibility.site(forHost: host) : nil
+    }
+
+    /// The listed site when blocking is off here only because of the built-in list.
+    public func listedSiteDefault(for url: URL?, isPrivate: Bool) -> SiteCompatibility.Site? {
+        guard let host = Self.host(for: url), let site = listedSite(host: host),
+              !(isPrivate ? privateExceptions : regularExceptions).contains(host),
+              !(isPrivate ? privateListedOverrides : regularListedOverrides).contains(host) else { return nil }
+        return site
+    }
+
+    public func setAllowsListedSites(_ value: Bool) {
+        guard allowsListedSites != value else { return }
+        allowsListedSites = value
+        defaults?.set(value, forKey: "adBlockingAllowsListedSites")
+        onChange?()
     }
 
     public func isEnabled(for url: URL?, isPrivate: Bool) -> Bool {
@@ -264,13 +291,34 @@ public final class AdBlocker {
 
     public func setException(_ allowed: Bool, for url: URL?, isPrivate: Bool) {
         guard let host = Self.host(for: url) else { return }
+        // On a listed site, turning blocking on records an override of the built-in default.
+        let overrides = !allowed && listedSite(host: host) != nil
         if isPrivate {
             if allowed { privateExceptions.insert(host) } else { privateExceptions.remove(host) }
+            if overrides { privateListedOverrides.insert(host) } else { privateListedOverrides.remove(host) }
         } else {
             if allowed { regularExceptions.insert(host) } else { regularExceptions.remove(host) }
-            defaults?.set(regularExceptions.sorted(), forKey: "adBlockingExceptions")
+            if overrides { regularListedOverrides.insert(host) } else { regularListedOverrides.remove(host) }
+            saveRegularSites()
         }
         onChange?()
+    }
+
+    /// Return a site to its default: blocking on, or off for a listed site.
+    public func resetSite(_ url: URL?, isPrivate: Bool) {
+        guard let host = Self.host(for: url) else { return }
+        if isPrivate {
+            privateExceptions.remove(host); privateListedOverrides.remove(host)
+        } else {
+            regularExceptions.remove(host); regularListedOverrides.remove(host)
+            saveRegularSites()
+        }
+        onChange?()
+    }
+
+    private func saveRegularSites() {
+        defaults?.set(regularExceptions.sorted(), forKey: "adBlockingExceptions")
+        defaults?.set(regularListedOverrides.sorted(), forKey: "adBlockingListedOverrides")
     }
 
     public func removeRegularException(_ host: String) {
@@ -286,7 +334,7 @@ public final class AdBlocker {
         regularExceptions = incoming
         defaults?.set(incoming.sorted(), forKey: "adBlockingExceptions"); onChange?()
     }
-    public func endPrivateSession() { privateExceptions.removeAll() }
+    public func endPrivateSession() { privateExceptions.removeAll(); privateListedOverrides.removeAll() }
 
     func warmUp() {
         guard requiresRulePreparation, !isWarming else { return }

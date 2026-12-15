@@ -282,6 +282,7 @@ struct AppearanceSettings: View {
                         }.labelsHidden().pickerStyle(.segmented)
                     }
                 }
+                ListedSitesToggle(adBlocker: adBlocker)
                 YouTubeAdControls(session: controller.session)
                 if adBlocker.mode == .strict {
                     if adBlocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection) }
