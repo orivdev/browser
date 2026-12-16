@@ -2,6 +2,18 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.23 — public beta (2026-12-16)
+
+- **Oriv Passwords, Oriv's own password manager (beta, Mac).** Turn it on in Settings → Passwords → **Save and fill passwords with Oriv**. It's off by default.
+  - **Save:** after you sign in, Oriv offers to save the password, or to update it if you changed it. Sign-ins where the username and password are on separate pages are saved as one login.
+  - **Fill:** click a username or password field and your saved logins for that site appear under it. Pick one, then confirm with Touch ID or your Mac password.
+  - **Strong passwords:** sign-up forms offer **Use Strong Password**, and Oriv saves the login right away.
+  - **Encryption and iCloud:** passwords are encrypted on your Mac. Where iCloud sync is available, they're kept in your iCloud, and a one-time recovery key protects them if you lose all your devices. Until then they stay on your Mac.
+  - **Private tabs** can fill but never save.
+  - **Apple Passwords:** the toolbar key and ⌥⇧⌘P still hand over to Apple Passwords on sites where Oriv has nothing saved.
+
+  See [Oriv Passwords](../oriv-passwords.md).
+
 ## 0.30.22 — public beta (2026-12-15)
 
 - **Ad blocking stays off on streaming services that act against it.** JioHotstar can lock an account for "unusual activity" when its player sees blocked ads or missing playback reports. Oriv blocked one of those reports even in Balanced mode. Oriv now leaves ad and tracker blocking off on a built-in list of streaming and music services: JioHotstar, Netflix, Prime Video, Disney+, Hulu, Max, Peacock, Paramount+, Crunchyroll, SonyLIV, ZEE5, JioCinema, Sun NXT, aha and Spotify. Your other protections stay on. Site Privacy says why blocking is off and lets you turn it back on for that site; **Reset Site Protections** restores the default. Settings → Privacy → **Allow ads on streaming services** turns the whole list off. See [ad blocking](../ad-blocking.md#streaming-services).
