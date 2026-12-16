@@ -218,7 +218,7 @@ import WebKit
 }
 
 enum MobileSheet: String, Identifiable {
-    case library, bookmarks, history, tabs, settings, site, share, source
+    case library, bookmarks, history, tabs, settings, site, share, source, passwords
     var id: String { rawValue }
 }
 

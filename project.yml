@@ -279,6 +279,8 @@ targets:
       product: BrowserCore
     - package: BrowserKit
       product: BrowserEngine
+    - package: BrowserKit
+      product: OrivVault
     settings:
       base:
         GENERATE_INFOPLIST_FILE: true

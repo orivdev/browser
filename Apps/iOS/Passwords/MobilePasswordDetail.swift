@@ -1,0 +1,738 @@
+import OrivVault
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// One login or note. Passwords stay hidden until the person asks, and hide again after a
+/// minute or when Oriv leaves the screen.
+struct MobilePasswordDetail: View {
+    @Environment(\.browserTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let id: UUID
+    let passwords: OrivPasswords
+    let maskGeneration: Int
+    let open: (URL) -> Void
+    let edit: (PasswordDraft) -> Void
+    let delete: (VaultEntry) -> Void
+    @State private var revealed: String?
+    @State private var history: [Int: String] = [:]
+    @State private var historyExpanded = false
+    @State private var copied: Copied?
+    @State private var revealCount = 0
+    @State private var copies = 0
+    @State private var presence = PasswordDevice.presence
+
+    private enum Copied: Equatable { case username, password, history(Int) }
+
+    private var entry: VaultEntry? { passwords.vault.entries.first { $0.id == id } }
+
+    var body: some View {
+        Group {
+            if let entry { content(entry) } else { theme.canvas.onAppear { dismiss() } }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: maskGeneration) { _, _ in mask() }
+        .onDisappear { mask() }
+        .task(id: revealCount) {
+            // Shown passwords hide again when the Face ID check that showed them runs out.
+            guard revealCount > 0 else { return }
+            try? await Task.sleep(for: .seconds(Vault.presenceLifetime - 5))
+            if !Task.isCancelled { mask() }
+        }
+        .task(id: copied) {
+            guard copied != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = nil }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: copies)
+    }
+
+    private func content(_ entry: VaultEntry) -> some View {
+        let details = passwords.details(entry.id)
+        return List {
+            Section {
+                HStack(spacing: OrivSpacing.medium) {
+                    PasswordsItemIcon(entry: entry, size: OrivTarget.touch.width)
+                    VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                        Text(entry.displayTitle).font(OrivType.title).foregroundStyle(theme.text)
+                            .textSelection(.enabled)
+                        Text(entry.kind == .note ? "Secure note" : entry.displayHost ?? "No website")
+                            .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                    }
+                }
+                .padding(.vertical, OrivSpacing.xs)
+            }
+            .listRowBackground(theme.surfaceRaised)
+            if entry.kind == .login {
+                Section { username(entry); password(entry) }
+                    .listRowBackground(theme.surfaceRaised)
+                if !entry.sites.isEmpty {
+                    Section(entry.sites.count == 1 ? "Website" : "Websites") {
+                        ForEach(entry.sites, id: \.self) { site in website(site) }
+                    }
+                    .listRowBackground(theme.surfaceRaised)
+                }
+            }
+            if let notes = details?.notes, entry.kind == .note || !notes.isEmpty {
+                Section("Notes") {
+                    Text(notes.isEmpty ? "No notes" : notes)
+                        .font(OrivType.body).foregroundStyle(notes.isEmpty ? theme.textTertiary : theme.text)
+                        .textSelection(.enabled)
+                        .contextMenu {
+                            if !notes.isEmpty {
+                                Button("Copy Notes", systemImage: "doc.on.doc") { SecretPasteboard.copy(notes, secret: true); copies += 1 }
+                            }
+                        }
+                }
+                .listRowBackground(theme.surfaceRaised)
+            }
+            if entry.kind == .login, let changes = details?.passwordChanges, !changes.isEmpty {
+                Section { historyGroup(entry, changes) }
+                    .listRowBackground(theme.surfaceRaised)
+            }
+            Section {
+                Button(entry.kind == .note ? "Delete Note…" : "Delete Password…", role: .destructive) { delete(entry) }
+                    .foregroundStyle(theme.danger)
+                    .accessibilityIdentifier("passwordsDeleteButton")
+            } footer: {
+                if let details {
+                    Text("Created \(details.createdAt.formatted(date: .abbreviated, time: .omitted)) · Changed \(entry.modifiedAt.recency)")
+                }
+            }
+            .listRowBackground(theme.surfaceRaised)
+        }
+        .orivListStyle(theme)
+        .listStyle(.insetGrouped)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Edit") {
+                    Task {
+                        mask()
+                        if let draft = await MobilePasswordsView.draft(for: entry, passwords: passwords) { edit(draft) }
+                    }
+                }
+                .accessibilityIdentifier("passwordsEditButton")
+            }
+        }
+    }
+
+    // MARK: Rows
+
+    private func username(_ entry: VaultEntry) -> some View {
+        field("User Name") {
+            Text(entry.username.isEmpty ? "Not set" : entry.username)
+                .font(OrivType.body).foregroundStyle(entry.username.isEmpty ? theme.textTertiary : theme.text)
+                .textSelection(.enabled)
+        } actions: {
+            if !entry.username.isEmpty {
+                copyButton(.username, label: "Copy user name") {
+                    SecretPasteboard.copy(entry.username, secret: false)
+                    announce("User name copied")
+                }
+                .accessibilityIdentifier("passwordsCopyUsername")
+            }
+        }
+        .contextMenu {
+            if !entry.username.isEmpty {
+                Button("Copy User Name", systemImage: "person") { SecretPasteboard.copy(entry.username, secret: false); copies += 1 }
+            }
+        }
+    }
+
+    private func password(_ entry: VaultEntry) -> some View {
+        field("Password") {
+            if !entry.hasPassword {
+                Text("Not set").font(OrivType.body).foregroundStyle(theme.textTertiary)
+            } else if let revealed {
+                Text(revealed).font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("passwordsPasswordValue")
+            } else {
+                // A fixed mask, so the length isn't shown before Face ID.
+                Button { Task { await reveal(entry) } } label: {
+                    Text("••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Password, hidden")
+                .accessibilityHint("Shows the password after \(presence)")
+                .accessibilityIdentifier("passwordsPasswordValue")
+            }
+        } actions: {
+            if entry.hasPassword {
+                Button { if revealed == nil { Task { await reveal(entry) } } else { revealed = nil } } label: {
+                    Image(systemName: revealed == nil ? "eye" : "eye.slash")
+                        .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                        .contentShape(Rectangle())
+                }
+                .orivButton(.quiet)
+                .foregroundStyle(theme.textSecondary)
+                .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
+                .accessibilityIdentifier("passwordsRevealButton")
+                copyButton(.password, label: "Copy password") { copyPassword(entry) }
+                    .accessibilityIdentifier("passwordsCopyPassword")
+            }
+        }
+        .contextMenu {
+            if entry.hasPassword {
+                Button(revealed == nil ? "Show Password" : "Hide Password", systemImage: revealed == nil ? "eye" : "eye.slash") {
+                    if revealed == nil { Task { await reveal(entry) } } else { revealed = nil }
+                }
+                Button("Copy Password", systemImage: "doc.on.doc") { copyPassword(entry) }
+            }
+        }
+    }
+
+    private func website(_ site: String) -> some View {
+        Button { if let url = URL(string: site) { open(url) } } label: {
+            HStack(spacing: OrivSpacing.small) {
+                Text(PasswordDraft.display(site)).font(OrivType.body).foregroundStyle(theme.text)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.forward.square").foregroundStyle(theme.textSecondary).accessibilityHidden(true)
+            }
+            .frame(minHeight: OrivTarget.touch.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open \(PasswordDraft.display(site)) in Oriv")
+        .contextMenu {
+            Button("Open in Oriv", systemImage: "safari") { if let url = URL(string: site) { open(url) } }
+            Button("Copy Website", systemImage: "doc.on.doc") { SecretPasteboard.copy(site, secret: false); copies += 1 }
+        }
+    }
+
+    private func historyGroup(_ entry: VaultEntry, _ changes: [Date]) -> some View {
+        DisclosureGroup(isExpanded: Binding(get: { historyExpanded }, set: { open in
+            if open { Task { await revealHistory(entry, count: changes.count) } } else { historyExpanded = false; history = [:] }
+        })) {
+            ForEach(Array(changes.enumerated()), id: \.offset) { index, date in
+                HStack(spacing: OrivSpacing.small) {
+                    VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                        Text(history[index] ?? "••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                            .textSelection(.enabled)
+                        Text("Replaced \(date.formatted(date: .abbreviated, time: .shortened))")
+                            .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    if let password = history[index] {
+                        copyButton(.history(index), label: "Copy the password replaced \(date.formatted(date: .abbreviated, time: .omitted))") {
+                            SecretPasteboard.copy(password, secret: true)
+                            announce("Password copied")
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: OrivSpacing.small) {
+                Text("Password History").font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
+                Badge(text: "\(changes.count)", kind: .count, padsLabel: false)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Password history, \(changes.count) previous \(changes.count == 1 ? "password" : "passwords")")
+        }
+        .tint(theme.textSecondary)
+        .accessibilityIdentifier("passwordsHistoryDisclosure")
+    }
+
+    private func field<Value: View, Actions: View>(_ label: String, @ViewBuilder value: () -> Value,
+                                                   @ViewBuilder actions: () -> Actions) -> some View {
+        HStack(spacing: OrivSpacing.small) {
+            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                Text(label).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                value()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            actions()
+        }
+    }
+
+    private func copyButton(_ kind: Copied, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            copied = kind
+            copies += 1
+        } label: {
+            Image(systemName: copied == kind ? "checkmark" : "doc.on.doc")
+                .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                .contentShape(Rectangle())
+        }
+        .orivButton(.quiet)
+        .foregroundStyle(theme.textSecondary)
+        .accessibilityLabel(copied == kind ? "Copied" : label)
+    }
+
+    // MARK: Actions
+
+    private func mask() {
+        revealed = nil
+        history = [:]
+        historyExpanded = false
+    }
+
+    private func reveal(_ entry: VaultEntry) async {
+        guard let password = await passwords.reveal(entry) else { return }
+        revealed = password
+        revealCount += 1
+    }
+
+    private func copyPassword(_ entry: VaultEntry) {
+        Task {
+            guard let password = await passwords.reveal(entry) else { return }
+            SecretPasteboard.copy(password, secret: true)
+            copied = .password
+            copies += 1
+            announce("Password copied")
+        }
+    }
+
+    private func revealHistory(_ entry: VaultEntry, count: Int) async {
+        var shown: [Int: String] = [:]
+        for index in 0..<count {
+            guard let password = await passwords.revealHistory(entry, at: index) else { return }
+            shown[index] = password
+        }
+        history = shown
+        historyExpanded = true
+        revealCount += 1
+    }
+
+    private func announce(_ text: String) {
+        UIAccessibility.post(notification: .announcement, argument: text)
+    }
+}
+
+// MARK: Editing
+
+/// Adds or edits a login or note. Nothing is saved until Save or Done.
+struct MobilePasswordEditor: View {
+    @Environment(\.browserTheme) private var theme
+    @State var draft: PasswordDraft
+    let passwords: OrivPasswords
+    let finished: (Bool) -> Void
+    @State private var showsPassword = false
+    @State private var replacedPassword = false
+    @State private var confirmDiscard = false
+    @State private var failed = false
+    @State private var suggestions = 0
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    labeled("Title") {
+                        TextField("Title", text: $draft.title, prompt: Text(draft.kind == .note ? "Wi-Fi at home" : "GitHub"))
+                            .focused($titleFocused)
+                            .accessibilityIdentifier("passwordsTitleField")
+                    }
+                    if draft.kind == .login {
+                        labeled("User Name") {
+                            TextField("User Name", text: $draft.username, prompt: Text("Optional"))
+                                .textContentType(.username)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .accessibilityIdentifier("passwordsUsernameField")
+                        }
+                        labeled("Password") {
+                            Group {
+                                // No password content type, so iOS AutoFill doesn't offer its own here.
+                                if showsPassword { TextField("Password", text: $draft.password) }
+                                else { SecureField("Password", text: $draft.password) }
+                            }
+                            .font(OrivType.body.monospaced())
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("passwordsPasswordField")
+                            Button { showsPassword.toggle() } label: {
+                                Image(systemName: showsPassword ? "eye.slash" : "eye")
+                                    .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(theme.textSecondary)
+                            .accessibilityLabel(showsPassword ? "Hide password" : "Show password")
+                        }
+                        Button {
+                            replacedPassword = !draft.isNew && draft.entry?.hasPassword == true
+                            draft.password = PasswordGenerator.strongPassword()
+                            showsPassword = true
+                            suggestions += 1
+                        } label: {
+                            Label("Suggest Strong Password", systemImage: "key.horizontal").foregroundStyle(theme.accent)
+                        }
+                        .accessibilityIdentifier("passwordsSuggestButton")
+                    }
+                } footer: {
+                    if replacedPassword { Text("The previous password moves to this login’s history.") }
+                }
+                if draft.kind == .login {
+                    Section {
+                        ForEach(draft.sites.indices, id: \.self) { index in
+                            HStack(spacing: OrivSpacing.small) {
+                                TextField("Website", text: siteBinding(index), prompt: Text("example.com"))
+                                    .keyboardType(.URL)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                if draft.sites.count > 1 {
+                                    Button { removeSite(index) } label: {
+                                        Image(systemName: "minus.circle.fill").foregroundStyle(theme.danger)
+                                            .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove website")
+                                }
+                            }
+                        }
+                        Button("Add Website", systemImage: "plus") { draft.sites.append("") }
+                            .accessibilityIdentifier("passwordsAddWebsiteButton")
+                    } header: { Text(draft.sites.count == 1 ? "Website" : "Websites") } footer: {
+                        if let invalid = draft.invalidSites.first {
+                            Text("“\(invalid)” isn’t a website address.").foregroundStyle(theme.danger)
+                        }
+                    }
+                }
+                Section("Notes") {
+                    TextEditor(text: $draft.notes)
+                        .font(OrivType.body)
+                        // oriv:raw-metric Room for a few lines of notes before it scrolls.
+                        .frame(minHeight: 112)
+                        .accessibilityLabel("Notes")
+                }
+                if failed {
+                    Section {
+                        Text("Oriv couldn’t save this item. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
+                    }
+                }
+            }
+            .orivListStyle(theme)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if draft.isDirty { confirmDiscard = true } else { finished(false) } }
+                        .accessibilityIdentifier("passwordsCancelButton")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(draft.isNew ? "Save" : "Done", action: save)
+                        .disabled(!draft.canSave || !draft.invalidSites.isEmpty)
+                        .accessibilityIdentifier("passwordsDoneButton")
+                }
+            }
+            .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive) { finished(false) }
+                Button("Keep Editing", role: .cancel) {}
+            }
+        }
+        .interactiveDismissDisabled(draft.isDirty)
+        .sensoryFeedback(.selection, trigger: suggestions)
+        .sensoryFeedback(.error, trigger: failed) { _, now in now }
+        .onAppear { if draft.isNew { titleFocused = true } }
+    }
+
+    /// A field with its name on the left, like Contacts.
+    private func labeled<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
+        HStack(spacing: OrivSpacing.small) {
+            Text(label).font(OrivType.body).foregroundStyle(theme.textSecondary)
+                // oriv:raw-metric Lines up the fields after the longest label, “User Name”.
+                .frame(width: 96, alignment: .leading)
+                .accessibilityHidden(true)
+            field()
+        }
+        .frame(minHeight: OrivTarget.touch.height)
+    }
+
+    private var title: String {
+        switch (draft.isNew, draft.kind) {
+        case (true, .note): "New Secure Note"
+        case (true, _): "New Password"
+        case (false, .note): "Edit Note"
+        case (false, _): "Edit Password"
+        }
+    }
+
+    /// Stays safe while a row is being removed.
+    private func siteBinding(_ index: Int) -> Binding<String> {
+        Binding(get: { draft.sites.indices.contains(index) ? draft.sites[index] : "" },
+                set: { if draft.sites.indices.contains(index) { draft.sites[index] = $0 } })
+    }
+
+    private func removeSite(_ index: Int) {
+        guard draft.sites.indices.contains(index) else { return }
+        draft.sites.remove(at: index)
+    }
+
+    private func save() {
+        if let entry = draft.entry {
+            guard passwords.update(entry, with: draft.edit) else { failed = true; return }
+        } else {
+            guard passwords.add(draft.edit, kind: draft.kind) != nil else { failed = true; return }
+        }
+        finished(true)
+    }
+}
+
+// MARK: Importing
+
+/// Imports another password manager's export: choose the file, review what it holds before
+/// anything is saved, then offer to delete the unencrypted export.
+struct MobilePasswordsImport: View {
+    enum Step: Equatable {
+        case choose
+        case review(VaultImportPlan, file: URL)
+        case done(VaultImportResult, file: URL)
+    }
+
+    @Environment(\.browserTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let passwords: OrivPasswords
+    @State private var step: Step
+    @State private var choosing = false
+    @State private var error: String?
+    @State private var useImported = false
+    @State private var trash: TrashState = .notTried
+    @State private var applied = 0
+    @State private var failures = 0
+
+    enum TrashState { case notTried, trashed, failed }
+
+    init(passwords: OrivPasswords, step: Step = .choose) {
+        self.passwords = passwords
+        _step = State(initialValue: step)
+    }
+
+    var body: some View {
+        Group {
+            switch step {
+            case .choose: choose
+            case .review(let plan, let file): review(plan, file: file)
+            case .done(let result, let file): done(result, file: file)
+            }
+        }
+        .orivListStyle(theme)
+        .navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .json, .plainText]) { result in
+            if case .success(let url) = result { read(url) }
+        }
+        .sensoryFeedback(.success, trigger: applied)
+        .sensoryFeedback(.error, trigger: failures)
+    }
+
+    private func errorSection() -> some View {
+        Section {
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(OrivType.detail).foregroundStyle(theme.danger)
+            }
+        }
+        .listRowBackground(theme.surfaceRaised)
+    }
+
+    private func bottomButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+            .orivButton(.primary)
+            .controlSize(.large)
+            .padding(OrivSpacing.large)
+            .background(theme.surface.ignoresSafeArea(edges: .bottom))
+            .overlay(alignment: .top) { Divider() }
+            .accessibilityIdentifier(id)
+    }
+
+    private var choose: some View {
+        Form {
+            if error != nil { errorSection() }
+            Section("Supported exports") {
+                ForEach(["Apple Passwords (.csv)", "Chrome, Edge or Brave (.csv)", "Firefox (.csv)",
+                         "Bitwarden (.csv, or .json without encryption)"], id: \.self) { format in
+                    Label(format, systemImage: "doc.text").font(OrivType.body).foregroundStyle(theme.text)
+                }
+            }
+            .listRowBackground(theme.surfaceRaised)
+            Section {} footer: {
+                Label("The file is read on this iPhone. Passwords are encrypted before they’re saved.", systemImage: "lock.shield")
+            }
+        }
+        .navigationTitle("Import Passwords")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        .safeAreaInset(edge: .bottom, spacing: .zero) {
+            bottomButton("Choose File…", id: "passwordsImportChooseButton") { choosing = true }
+        }
+    }
+
+    private func review(_ plan: VaultImportPlan, file: URL) -> some View {
+        let total = plan.new.count + plan.alreadySaved + plan.conflicts.count
+        let saving = plan.new.count + (useImported ? plan.conflicts.count : 0)
+        let one = plan.conflicts.count == 1
+        return Form {
+            if error != nil { errorSection() }
+            Section {
+                countRow("New", plan.new.count, ink: theme.text)
+                countRow("Already saved", plan.alreadySaved, ink: theme.textSecondary)
+                if !plan.conflicts.isEmpty {
+                    countRow("Different from your saved password", plan.conflicts.count, ink: theme.warning)
+                }
+            } header: {
+                Text("Found \(PasswordImportText.count(total, "item", "items"))")
+            }
+            .listRowBackground(theme.surfaceRaised)
+            if !plan.conflicts.isEmpty {
+                Section {
+                    choice(one ? "Keep saved password" : "Keep saved passwords", selected: !useImported) { useImported = false }
+                    choice(one ? "Use imported password" : "Use imported passwords", selected: useImported) { useImported = true }
+                } header: {
+                    Text(one ? "1 login has a different password" : "\(plan.conflicts.count) logins have a different password")
+                } footer: {
+                    Text(one ? "The replaced password moves to the login’s history." : "Replaced passwords move to each login’s history.")
+                }
+                .listRowBackground(theme.surfaceRaised)
+                .accessibilityIdentifier("passwordsImportConflictChoice")
+            }
+            let skipped = PasswordImportText.skippedLines(plan.file)
+            if !skipped.isEmpty {
+                Section("Not imported") {
+                    ForEach(skipped, id: \.self) { line in
+                        Text(line).font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                    }
+                }
+                .listRowBackground(theme.surfaceRaised)
+            }
+            if saving == 0 {
+                Section {} footer: { Text("Everything in this file is already in Oriv Passwords.") }
+            }
+        }
+        .navigationTitle("Review Import")
+        .navigationBarBackButtonHidden()
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Back") { error = nil; step = .choose } }
+        }
+        .safeAreaInset(edge: .bottom, spacing: .zero) {
+            if saving > 0 {
+                bottomButton("Import \(PasswordImportText.count(saving, "Item", "Items"))", id: "passwordsImportConfirmButton") {
+                    apply(plan, file: file)
+                }
+            } else {
+                bottomButton("Done", id: "passwordsImportDoneButton") { dismiss() }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: .zero) {
+            Text("From \(file.lastPathComponent) (\(plan.file.format.displayName))")
+                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, OrivSpacing.large)
+                .padding(.vertical, OrivSpacing.xs)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func done(_ result: VaultImportResult, file: URL) -> some View {
+        Form {
+            Section {
+                Label {
+                    Text(PasswordImportText.summary(result)).font(OrivType.body).foregroundStyle(theme.text)
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success)
+                }
+            }
+            .listRowBackground(theme.surfaceRaised)
+            Section {
+                switch trash {
+                case .trashed:
+                    Label {
+                        VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                            Text("Export file moved to Recently Deleted").font(OrivType.headline).foregroundStyle(theme.text)
+                            Text("Empty Recently Deleted in Files when you’re ready to remove it for good.")
+                                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                        }
+                    } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success) }
+                case .failed:
+                    Label {
+                        Text("Oriv couldn’t remove this file automatically. Open Files and delete \(file.lastPathComponent), then empty Recently Deleted.")
+                            .font(OrivType.detail).foregroundStyle(theme.text)
+                    } icon: { Image(systemName: "info.circle").foregroundStyle(theme.warning) }
+                case .notTried:
+                    Label {
+                        VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                            Text("Delete your export file").font(OrivType.headline).foregroundStyle(theme.text)
+                            Text("\(file.lastPathComponent) isn’t encrypted. Delete it so your passwords don’t stay readable on this iPhone.")
+                                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                        }
+                    } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme.warning) }
+                    Button("Delete Export File", systemImage: "trash", role: .destructive) { moveToTrash(file) }
+                        .foregroundStyle(theme.danger)
+                        .accessibilityIdentifier("passwordsImportTrashButton")
+                }
+            }
+            .listRowBackground(theme.surfaceRaised)
+        }
+        .navigationTitle("Import Complete")
+        .navigationBarBackButtonHidden()
+        .safeAreaInset(edge: .bottom, spacing: .zero) {
+            bottomButton("Done", id: "passwordsImportDoneButton") { dismiss() }
+        }
+    }
+
+    private func countRow(_ label: String, _ value: Int, ink: Color) -> some View {
+        HStack {
+            Text(label).font(OrivType.body).foregroundStyle(theme.text)
+            Spacer(minLength: OrivSpacing.small)
+            Text("\(value)").font(OrivType.bodyEmphasized.monospacedDigit()).foregroundStyle(ink)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(OrivType.body).foregroundStyle(theme.text)
+                Spacer(minLength: OrivSpacing.small)
+                if selected { Image(systemName: "checkmark").foregroundStyle(theme.accent).accessibilityHidden(true) }
+            }
+            .frame(minHeight: OrivTarget.touch.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    // MARK: Actions
+
+    private func read(_ url: URL) {
+        error = nil
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url, options: .uncached)
+            let plan = try passwords.importPlan(for: data)
+            useImported = false
+            step = .review(plan, file: url)
+        } catch {
+            self.error = PasswordImportText.message(for: error)
+            failures += 1
+        }
+    }
+
+    private func apply(_ plan: VaultImportPlan, file: URL) {
+        guard let result = passwords.apply(plan, replacingConflicts: useImported) else {
+            error = "Oriv couldn’t save the imported passwords. Nothing was changed."
+            failures += 1
+            return
+        }
+        error = nil
+        applied += 1
+        step = .done(result, file: file)
+    }
+
+    private func moveToTrash(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            // Many file providers give read-only access; telling the person to delete it is expected then.
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            trash = .trashed
+            applied += 1
+        } catch {
+            trash = .failed
+        }
+    }
+}

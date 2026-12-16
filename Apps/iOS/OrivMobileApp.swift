@@ -10,6 +10,8 @@ import BrowserCore
     @State private var routedSimulatorLinks = false
     #endif
     init() {
+        // Before any tab exists, so tabs know whether to load Oriv Passwords' form script.
+        _ = OrivPasswords.shared
         #if DEBUG
         let initial = MobileProfiles(forceEphemeral: SyncTimingProbe.requested)
         #else
@@ -68,6 +70,7 @@ import BrowserCore
                 }
                 #endif
             }
+            .modifier(MobilePasswordsLifecycle(profiles: profiles))
             .task { await BrowserUpgradeCleanup.retireOldAlerts() }
             .onOpenURL { profiles.route($0) }
             .onChange(of: phase) { _, value in value == .active ? profiles.foreground() : profiles.background() }

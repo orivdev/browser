@@ -72,8 +72,12 @@ public enum PasswordFormKey: String, Sendable {
     static let messageNames = ["passwordFormFocus", "passwordFormSubmit", "passwordFormKey", "passwordFormTyping"]
 
     public private(set) var focus: PasswordFormFocus?
+    /// The login field focused most recently on this page, kept after it loses focus. On iPhone
+    /// the field blurs when a sheet opens, so a login picked there fills this field instead.
+    public private(set) var lastFocus: PasswordFormFocus?
     private(set) var isInstalled = false
     private var frame: WKFrameInfo?
+    private var lastFrame: WKFrameInfo?
     private weak var tab: BrowserTab?
     private let ownsWebView: (WKWebView) -> Bool
 
@@ -108,7 +112,14 @@ public enum PasswordFormKey: String, Sendable {
         reset()
     }
 
+    /// Forgets the page's fields: the tab navigated, closed, or stopped using Oriv Passwords.
     func reset() {
+        lastFocus = nil
+        lastFrame = nil
+        clearFocus()
+    }
+
+    private func clearFocus() {
         let hadFocus = focus != nil
         focus = nil
         frame = nil
@@ -124,7 +135,7 @@ public enum PasswordFormKey: String, Sendable {
         case "passwordFormFocus":
             guard let raw = body["kind"] as? String, let kind = PasswordFormFocus.Kind(rawValue: raw) else {
                 // Only the frame that holds focus may clear it.
-                if frame == nil || frame?.isMainFrame == message.frameInfo.isMainFrame && focus?.origin == origin { reset() }
+                if frame == nil || frame?.isMainFrame == message.frameInfo.isMainFrame && focus?.origin == origin { clearFocus() }
                 return
             }
             var rect: CGRect?
@@ -133,6 +144,8 @@ public enum PasswordFormKey: String, Sendable {
             }
             let next = PasswordFormFocus(kind: kind, rect: rect, origin: origin, isMainFrame: message.frameInfo.isMainFrame)
             frame = message.frameInfo
+            lastFrame = message.frameInfo
+            lastFocus = next
             guard next != focus else { return }
             focus = next
             handler?.passwordForms(self, in: tab, didFocus: next)
@@ -161,6 +174,14 @@ public enum PasswordFormKey: String, Sendable {
                    arguments: ["username": username, "password": password, "origin": Self.originString(origin)]) as? Bool == true
     }
 
+    /// Fills the form of the login field focused last, even if it has since lost focus. For a
+    /// login the person picked from a list that took focus away from the page.
+    public func fillLastField(username: String, password: String, origin: URL) async -> Bool {
+        await call("return window.__orivPasswordForms?.fill(username, password, origin, true) === true;",
+                   arguments: ["username": username, "password": password, "origin": Self.originString(origin)],
+                   frame: frame ?? lastFrame) as? Bool == true
+    }
+
     /// Puts a new password into the focused form's new-password fields. Returns the form's
     /// username, which can be empty, or nil if nothing was filled.
     public func fillNewPassword(_ password: String, origin: URL) async -> String? {
@@ -176,6 +197,10 @@ public enum PasswordFormKey: String, Sendable {
     }
 
     private func call(_ body: String, arguments: [String: Any]) async -> Any? {
+        await call(body, arguments: arguments, frame: frame)
+    }
+
+    private func call(_ body: String, arguments: [String: Any], frame: WKFrameInfo?) async -> Any? {
         guard let tab, let frame, let webView = tab.webViewIfLoaded, ownsWebView(webView) else { return nil }
         return try? await webView.callAsyncJavaScript(body, arguments: arguments, in: frame, contentWorld: Self.world)
     }
@@ -206,6 +231,7 @@ public enum PasswordFormKey: String, Sendable {
         const capture = __ORIV_CAPTURE__;
         const valueOf = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
         let focused = null;
+        let lastField = null;
         let suggesting = 0;
         let lastSent = "";
         let lastSentAt = 0;
@@ -313,6 +339,7 @@ public enum PasswordFormKey: String, Sendable {
         function update() {
             const input = activeInput();
             focused = input && classify(input) ? input : null;
+            if (focused) lastField = focused;
             if (!focused) suggesting = 0;
             report();
         }
@@ -392,11 +419,12 @@ public enum PasswordFormKey: String, Sendable {
 
         Object.defineProperty(window, "__orivPasswordForms", {value: Object.freeze({
             setSuggesting(state) { suggesting = focused && [1, 2].includes(state) ? state : 0; },
-            fill(username, password, origin) {
-                if (location.origin !== origin || !focused || !focused.isConnected) return false;
-                const scope = scopeOf(focused);
+            fill(username, password, origin, last) {
+                const field = focused ?? (last && editable(lastField) ? lastField : null);
+                if (location.origin !== origin || !field || !field.isConnected) return false;
+                const scope = scopeOf(field);
                 const form = shape(scope);
-                const target = form.current[0] ?? (isPassword(focused) && !form.created.includes(focused) ? focused : null);
+                const target = form.current[0] ?? (isPassword(field) && !form.created.includes(field) ? field : null);
                 const user = usernameIn(scope, form.passwords[0] ?? null);
                 if (!target && !user) return false;
                 if (user && username && editable(user)) write(user, username);

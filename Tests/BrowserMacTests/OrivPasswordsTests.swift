@@ -60,7 +60,7 @@ import XCTest
         passwords.isEnabled = true
         XCTAssertTrue(PasswordForms.isEnabled)
         try await eventually("vault opens") { passwords.isReady }
-        XCTAssertEqual(passwords.syncStatus, .thisMacOnly)
+        XCTAssertEqual(passwords.syncStatus, .thisDeviceOnly)
         passwords.isEnabled = false
         XCTAssertEqual(passwords.status, .off)
         XCTAssertTrue(passwords.vault.isLocked)

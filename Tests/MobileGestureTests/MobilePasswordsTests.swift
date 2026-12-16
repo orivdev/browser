@@ -1,0 +1,199 @@
+import BrowserCore
+import BrowserEngine
+import OrivVault
+import UIKit
+import WebKit
+import XCTest
+@testable import OrivMobile
+
+@MainActor private final class ApprovingPresence: PasswordPresence {
+    var approves = true
+    private(set) var requests: [String] = []
+    func verify(reason: String) async -> PresenceProof? {
+        requests.append(reason)
+        return approves ? PresenceProof(verifiedAt: .now) : nil
+    }
+}
+
+@MainActor final class MobilePasswordsTests: XCTestCase {
+    private let site = URL(string: "https://example.com/login")!
+
+    private func makePasswords(_ presence: ApprovingPresence = ApprovingPresence()) async throws -> OrivPasswords {
+        addTeardownBlock { @MainActor in
+            PasswordForms.isEnabled = false
+            PasswordForms.handler = nil
+        }
+        let passwords = OrivPasswords(.testing(presence: presence))
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        return passwords
+    }
+
+    private func save(_ passwords: OrivPasswords, _ username: String, _ password: String) throws {
+        let tab = UUID()
+        passwords.submitted(PasswordFormSubmission(kind: .login, username: username, password: password,
+                                                   origin: URL(string: "https://example.com")!), tabID: tab)
+        passwords.accept(try XCTUnwrap(passwords.prompt(for: tab)))
+    }
+
+    /// A tab showing a login form on example.com, with Oriv Passwords' form script.
+    private func loginTab(_ html: String, isPrivate: Bool = false) async throws -> (BrowserSession, BrowserTab, () -> Void) {
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
+        let tab = session.addTab(isPrivate: isPrivate, load: false)
+        let detach = try mountWebFixture(tab)
+        try await waitForWebFixture(tab, at: site) { tab.webView.loadHTMLString(html, baseURL: site) }
+        return (session, tab, { detach(); session.shutdown() })
+    }
+
+    private func page(_ tab: BrowserTab, _ script: String) async throws -> Any? {
+        try await tab.webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+    }
+
+    private static let login = """
+    <title>Sign in</title><form onsubmit="return false">
+    <input type="email" autocomplete="username"><input type="password" autocomplete="current-password">
+    <button>Sign in</button></form><input id="search" type="search">
+    """
+
+    private static let signup = """
+    <title>Sign up</title><form onsubmit="return false">
+    <input type="email" autocomplete="username" value="new@example.com">
+    <input type="password" autocomplete="new-password"><input type="password" autocomplete="new-password">
+    <button>Create</button></form>
+    """
+
+    // MARK: Strip
+
+    func testStripOffersSavedLoginsFillsAfterApprovalAndStaysAwayAfterwards() async throws {
+        let presence = ApprovingPresence()
+        let passwords = try await makePasswords(presence)
+        try save(passwords, "me@example.com", "s3cret-pw")
+        let assistant = MobilePasswordAssistant(passwords: passwords)
+        assistant.install()
+        let (_, tab, close) = try await loginTab(Self.login)
+        defer { close() }
+
+        _ = try await page(tab, "document.querySelector('input[type=password]').focus()")
+        try await eventually("strip shows", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+        guard case .login(let entry) = try XCTUnwrap(assistant.items.first) else { return XCTFail("expected a saved login") }
+        XCTAssertEqual(entry.username, "me@example.com")
+        XCTAssertFalse(assistant.isShowing(in: nil))
+
+        assistant.choose(.login(entry))
+        XCTAssertFalse(assistant.isShowing(in: tab), "the strip closes as soon as a login is picked")
+        try await eventually("filled", scaleForWebKit: true) { assistant.fills == 1 }
+        XCTAssertEqual(presence.requests, ["fill your password for example.com"])
+        let values = try await page(tab, "return [...document.querySelectorAll('form input')].map(i => i.value).join('|')") as? String
+        XCTAssertEqual(values, "me@example.com|s3cret-pw")
+
+        // Moving to the username field right after a fill doesn't bring the strip back.
+        _ = try await page(tab, "document.querySelector('input[type=email]').focus()")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(assistant.isShowing(in: tab))
+    }
+
+    func testTypingOrDismissingHidesTheStripUntilAnotherFieldIsFocused() async throws {
+        let passwords = try await makePasswords()
+        try save(passwords, "me@example.com", "pw")
+        let assistant = MobilePasswordAssistant(passwords: passwords)
+        assistant.install()
+        let (_, tab, close) = try await loginTab(Self.login)
+        defer { close() }
+
+        _ = try await page(tab, "document.querySelector('input[type=email]').focus()")
+        try await eventually("strip shows", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+        assistant.dismiss()
+        XCTAssertFalse(assistant.isShowing(in: tab))
+
+        _ = try await page(tab, "document.querySelector('input[type=password]').focus()")
+        try await eventually("strip returns for another field", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+
+        // Only trusted typing counts, so check the handler directly.
+        assistant.passwordFormsDidType(tab.passwordForms, in: tab)
+        XCTAssertFalse(assistant.isShowing(in: tab))
+
+        _ = try await page(tab, "document.querySelector('#search').focus()")
+        try await eventually("focus leaves the form", scaleForWebKit: true) { tab.passwordForms.focus == nil }
+        XCTAssertFalse(assistant.isShowing(in: tab))
+    }
+
+    func testStrongPasswordFillsEveryNewFieldAndIsSavedButNeverInPrivateTabs() async throws {
+        let passwords = try await makePasswords()
+        let assistant = MobilePasswordAssistant(passwords: passwords)
+        assistant.install()
+        let (_, tab, close) = try await loginTab(Self.signup)
+        defer { close() }
+
+        _ = try await page(tab, "document.querySelector('input[type=password]').focus()")
+        try await eventually("strong password offered", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+        guard case .strongPassword(let password) = try XCTUnwrap(assistant.items.first) else { return XCTFail("expected a strong password") }
+        assistant.choose(.strongPassword(password))
+        try await eventually("filled", scaleForWebKit: true) { assistant.fills == 1 }
+        let values = try await page(tab, "return [...document.querySelectorAll('input[type=password]')].map(i => i.value)") as? [String]
+        XCTAssertEqual(values, [password, password])
+        XCTAssertEqual(passwords.vault.entries.map(\.username), ["new@example.com"], "used strong passwords are saved at once")
+
+        let (_, privateTab, closePrivate) = try await loginTab(Self.signup, isPrivate: true)
+        defer { closePrivate() }
+        _ = try await page(privateTab, "document.querySelector('input[type=password]').focus()")
+        try await eventually("focus reported", scaleForWebKit: true) { privateTab.passwordForms.focus?.kind == .newPassword }
+        XCTAssertFalse(assistant.isShowing(in: privateTab))
+    }
+
+    func testPickerFillsTheFieldThePersonLeft() async throws {
+        let passwords = try await makePasswords()
+        try save(passwords, "me@example.com", "s3cret-pw")
+        let assistant = MobilePasswordAssistant(passwords: passwords)
+        assistant.install()
+        let (session, tab, close) = try await loginTab(Self.login)
+        defer { close() }
+
+        _ = try await page(tab, "document.querySelector('input[type=password]').focus()")
+        try await eventually("strip shows", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+        assistant.openPicker()
+        let picker = try XCTUnwrap(assistant.picker)
+        XCTAssertEqual(picker.host, "example.com")
+        XCTAssertFalse(assistant.isShowing(in: tab))
+
+        // Opening the sheet takes focus away from the page.
+        _ = try await page(tab, "document.activeElement.blur()")
+        try await eventually("focus leaves", scaleForWebKit: true) { tab.passwordForms.focus == nil }
+        let blurred = await tab.passwordForms.fill(username: "x", password: "y", origin: picker.origin)
+        XCTAssertFalse(blurred, "an ordinary fill needs a focused field")
+
+        let entry = try XCTUnwrap(assistant.pickerEntries(picker).first)
+        let filled = await assistant.fill(entry, from: picker, in: session.tabs)
+        XCTAssertTrue(filled)
+        let values = try await page(tab, "return [...document.querySelectorAll('form input')].map(i => i.value).join('|')") as? String
+        XCTAssertEqual(values, "me@example.com|s3cret-pw")
+    }
+
+    // MARK: Screens
+
+    func testRecoveryKeyLinesNeverSplitAGroup() {
+        let key = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345"
+        XCTAssertEqual(MobileRecoveryKeyView.lines(key, groupsPerLine: 4), "ABCD-EFGH-JKLM-NPQR\nSTUV-WXYZ-2345")
+        XCTAssertEqual(MobileRecoveryKeyView.lines(key, groupsPerLine: 2), "ABCD-EFGH\nJKLM-NPQR\nSTUV-WXYZ\n2345")
+    }
+
+    func testListSectionsAreAlphabeticalWithOthersLast() async throws {
+        let passwords = try await makePasswords()
+        let unlocked = await passwords.unlockWindow()
+        XCTAssertTrue(unlocked)
+        for title in ["zebra", "Apple", "émigré", "42 Club", "apricot"] {
+            XCTAssertNotNil(passwords.add(VaultEdit(title: title, sites: [], username: "", password: "pw", notes: ""), kind: .login))
+        }
+        let sorted = passwords.vault.entries.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+        let sections = MobilePasswordsView.sections(sorted)
+        XCTAssertEqual(sections.map(\.letter), ["A", "E", "Z", "#"])
+        XCTAssertEqual(sections.first?.entries.map(\.title), ["Apple", "apricot"])
+    }
+
+    func testSharedMessagesNameThisIPhone() {
+        XCTAssertEqual(PasswordDevice.this, "this iPhone")
+        XCTAssertTrue(OrivPasswords.message(for: VaultSyncError.noAccount).contains("Settings"))
+        XCTAssertFalse(OrivPasswords.message(for: VaultSyncError.noAccount).contains("System Settings"))
+        XCTAssertTrue(OrivPasswords.message(for: VaultSyncError.accountChanged).contains("this iPhone"))
+        XCTAssertFalse(PasswordDevice.presence.contains("Mac"))
+    }
+}

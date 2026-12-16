@@ -1,0 +1,79 @@
+import BrowserEngine
+import OrivVault
+import SwiftUI
+import UIKit
+
+/// Starts Oriv Passwords with the app, keeps every tab's form script in step with the switch,
+/// and shows a new recovery key over whatever is on screen.
+struct MobilePasswordsLifecycle: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+    let profiles: MobileProfiles
+    @State private var started = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard !started else { return }
+                started = true
+                MobilePasswordAssistant.shared.install()
+                MobileRecoveryKeyPresenter.shared.appearance = { [weak profiles] in profiles?.current.appearance ?? .system }
+                MobileRecoveryKeyPresenter.shared.start()
+                OrivPasswords.shared.launch()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: OrivPasswords.enabledDidChange)) { _ in
+                if !OrivPasswords.shared.isEnabled { MobilePasswordAssistant.shared.hide() }
+                for controller in profiles.openControllers {
+                    for tab in controller.session.tabs { tab.updatePasswordForms() }
+                }
+            }
+            .onChange(of: phase) { _, phase in
+                if phase == .active, OrivPasswords.shared.isReady { OrivPasswords.shared.appDidBecomeActive() }
+                // Anything open in Passwords locks as soon as Oriv leaves the screen.
+                if phase == .background { OrivPasswords.shared.lockWindow() }
+            }
+    }
+}
+
+/// Presents a new recovery key full screen, above any sheet, and keeps it until the person
+/// confirms they saved it. It stays up when Oriv goes to the background.
+@MainActor final class MobileRecoveryKeyPresenter {
+    static let shared = MobileRecoveryKeyPresenter(passwords: .shared)
+    private let passwords: OrivPasswords
+    private weak var controller: UIViewController?
+    var appearance: () -> BrowserAppearance = { .system }
+
+    init(passwords: OrivPasswords) { self.passwords = passwords }
+
+    func start() { observe() }
+
+    private func observe() {
+        withObservationTracking { _ = passwords.newRecoveryKey } onChange: { [weak self] in
+            Task { @MainActor in self?.update(); self?.observe() }
+        }
+        update()
+    }
+
+    private func update() {
+        guard let key = passwords.newRecoveryKey else {
+            controller?.dismiss(animated: true)
+            controller = nil
+            return
+        }
+        guard controller == nil else { return }
+        // A sheet that's opening can't present yet; try again shortly.
+        guard let presenter = MobileWebDelegate.presenter, !presenter.isBeingPresented, !presenter.isBeingDismissed else {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                self.update()
+            }
+            return
+        }
+        let view = MobileRecoveryKeyView(recoveryKey: key.displayString) { [weak self] in self?.passwords.newRecoveryKey = nil }
+            .browserAppearance(appearance())
+        let hosting = UIHostingController(rootView: view)
+        hosting.modalPresentationStyle = .fullScreen
+        hosting.isModalInPresentation = true
+        presenter.present(hosting, animated: true)
+        controller = hosting
+    }
+}
