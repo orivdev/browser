@@ -1,0 +1,254 @@
+import Foundation
+import Observation
+
+public enum VaultError: Error, Equatable, Sendable {
+    case locked
+    case notFound
+    case wrongKey
+}
+
+/// Why a secret was withheld.
+public enum VaultAccessError: Error, Equatable, Sendable {
+    /// Revealing or filling needs a recent Touch ID, Face ID or password check.
+    case presenceRequired
+    /// Agents can never read a password; they can only ask Oriv to fill one.
+    case agentsCannotReadSecrets
+    /// The person hasn't granted this agent access to this site.
+    case agentAccessNotGranted
+    /// The page isn't on a site the login belongs to.
+    case siteMismatch
+    case notALogin
+}
+
+/// Evidence that the person just confirmed with Touch ID, Face ID or their password.
+/// Only the app layer creates one, right after LocalAuthentication succeeds.
+public struct PresenceProof: Sendable {
+    public let verifiedAt: Date
+    public init(verifiedAt: Date) { self.verifiedAt = verifiedAt }
+}
+
+/// Who is asking for a secret. Every secret read names its requester, so the rules live here
+/// rather than in each caller.
+public enum VaultRequester: Sendable {
+    case person(PresenceProof)
+    /// An AI agent connected through Oriv's agent interface, identified by its paired ID.
+    case agent(id: String)
+}
+
+/// What lists, menus and agents see: never the password or notes.
+public struct VaultEntry: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let kind: VaultItem.Kind
+    public let title: String
+    public let username: String
+    public let sites: [String]
+    public let hasPassword: Bool
+    public let modifiedAt: Date
+    public let deletedAt: Date?
+
+    init(_ item: VaultItem) {
+        id = item.id
+        kind = item.kind
+        title = item.title
+        username = item.username
+        sites = item.sites
+        hasPassword = !item.password.isEmpty
+        modifiedAt = item.modifiedAt
+        deletedAt = item.deletedAt
+    }
+}
+
+/// A login released for filling into one page origin. Only the page-filling code receives it.
+public struct VaultCredential: Sendable, Equatable {
+    public let itemID: UUID
+    public let origin: String
+    public let username: String
+    public let password: String
+}
+
+extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "VaultCredential(\(itemID), \(origin), password: <redacted>)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["itemID": itemID, "origin": origin], displayStyle: .struct) }
+}
+
+/// The unlocked vault on this device. Plaintext items exist only between `unlock` and `lock`.
+/// Lists expose `VaultEntry`s; passwords leave only through `reveal` and `credential`, which
+/// check who is asking and, for filling, which site the page is on.
+@MainActor @Observable public final class Vault {
+    /// How long one Touch ID check covers revealing or filling.
+    public static let presenceLifetime: TimeInterval = 60
+    public static let recentlyDeletedLifetime: TimeInterval = 30 * 24 * 60 * 60
+
+    @ObservationIgnored private let storage: any VaultStorage
+    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private var key: VaultKey?
+    private var items: [UUID: VaultItem] = [:]
+    /// Stored items this key or app version can't open. They stay on disk untouched.
+    public private(set) var unreadableCount = 0
+    public private(set) var isLocked = true
+
+    public init(storage: any VaultStorage, now: @escaping @Sendable () -> Date = { .now }) {
+        self.storage = storage
+        self.now = now
+    }
+
+    public func unlock(with key: VaultKey) throws {
+        var opened: [UUID: VaultItem] = [:]
+        var skipped = 0
+        var otherKey = 0
+        for sealed in try storage.loadAll() {
+            do { opened[sealed.id] = try sealed.open(with: key) }
+            catch VaultCryptoError.wrongKey { otherKey += 1 }
+            catch { skipped += 1 }
+        }
+        if opened.isEmpty && otherKey > 0 { throw VaultError.wrongKey }
+        self.key = key
+        items = opened
+        unreadableCount = skipped + otherKey
+        isLocked = false
+    }
+
+    public func lock() {
+        key = nil
+        items = [:]
+        unreadableCount = 0
+        isLocked = true
+    }
+
+    // MARK: Lists
+
+    public var entries: [VaultEntry] { sorted(items.values.filter { !$0.isDeleted }) }
+    public var recentlyDeleted: [VaultEntry] { sorted(items.values.filter(\.isDeleted)) }
+
+    public func entry(_ id: UUID) -> VaultEntry? { items[id].map(VaultEntry.init) }
+
+    /// Logins to offer on a page: exact-host matches first, then the most recently changed.
+    public func entries(for page: URL) -> [VaultEntry] {
+        items.values
+            .filter { $0.kind == .login && !$0.isDeleted }
+            .compactMap { item in VaultSite.bestMatch(item.sites, page: page).map { (item, $0) } }
+            .sorted { ($0.1, $0.0.modifiedAt) > ($1.1, $1.0.modifiedAt) }
+            .map { VaultEntry($0.0) }
+    }
+
+    // MARK: Changes
+
+    @discardableResult
+    public func add(_ edit: VaultEdit, kind: VaultItem.Kind = .login) throws -> VaultEntry {
+        try requireUnlocked()
+        let date = now()
+        var item = VaultItem(kind: kind, createdAt: date)
+        item.apply(edit, at: date)
+        if item.title.isEmpty, let host = item.sites.first.flatMap(URL.init(string:))?.host {
+            item.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        try persist(item)
+        return VaultEntry(item)
+    }
+
+    public func update(_ id: UUID, with edit: VaultEdit) throws {
+        var item = try existing(id)
+        item.apply(edit, at: now())
+        try persist(item)
+    }
+
+    public func moveToRecentlyDeleted(_ id: UUID) throws {
+        var item = try existing(id)
+        item.setDeleted(true, at: now())
+        try persist(item)
+    }
+
+    public func restore(_ id: UUID) throws {
+        var item = try existing(id)
+        item.setDeleted(false, at: now())
+        try persist(item)
+    }
+
+    /// Removes an item for good. Only items already in Recently Deleted can go.
+    public func deletePermanently(_ id: UUID) throws {
+        let item = try existing(id)
+        guard item.isDeleted else { return }
+        try storage.remove(id: id)
+        items[id] = nil
+    }
+
+    /// Removes items that have been in Recently Deleted for 30 days. Returns how many went.
+    @discardableResult
+    public func purgeExpired() throws -> Int {
+        try requireUnlocked()
+        let cutoff = now().addingTimeInterval(-Self.recentlyDeletedLifetime)
+        let expired = items.values.filter { ($0.deletedAt ?? .distantFuture) <= cutoff }
+        for item in expired { try deletePermanently(item.id) }
+        return expired.count
+    }
+
+    /// Takes in a copy of an item from another device, merging it field by field with ours.
+    public func receive(_ sealed: SealedItem) throws {
+        guard let key else { throw VaultError.locked }
+        let incoming = try sealed.open(with: key)
+        try persist(items[incoming.id].map { VaultItem.merge($0, incoming) } ?? incoming)
+    }
+
+    /// The sealed form of an item, for upload.
+    public func sealed(_ id: UUID) throws -> SealedItem {
+        guard let key else { throw VaultError.locked }
+        return try SealedItem.seal(existing(id), with: key)
+    }
+
+    // MARK: Secrets
+
+    /// Shows a password to the person. Agents are always refused.
+    public func reveal(_ id: UUID, for requester: VaultRequester) throws -> String {
+        let item = try existing(id)
+        switch requester {
+        case .agent: throw VaultAccessError.agentsCannotReadSecrets
+        case .person(let proof): try requireFresh(proof)
+        }
+        return item.password
+    }
+
+    /// Releases a login for filling into `page`, only if the page is on one of its sites.
+    /// Agent fills are refused until per-site agent grants exist.
+    public func credential(_ id: UUID, for page: URL, requester: VaultRequester) throws -> VaultCredential {
+        let item = try existing(id)
+        guard item.kind == .login, !item.isDeleted else { throw VaultAccessError.notALogin }
+        guard VaultSite.bestMatch(item.sites, page: page) != nil, let origin = VaultSite.origin(of: page) else {
+            throw VaultAccessError.siteMismatch
+        }
+        switch requester {
+        case .agent: throw VaultAccessError.agentAccessNotGranted
+        case .person(let proof): try requireFresh(proof)
+        }
+        return VaultCredential(itemID: id, origin: origin, username: item.username, password: item.password)
+    }
+
+    // MARK: Private
+
+    private func requireUnlocked() throws { if isLocked { throw VaultError.locked } }
+
+    private func existing(_ id: UUID) throws -> VaultItem {
+        try requireUnlocked()
+        guard let item = items[id] else { throw VaultError.notFound }
+        return item
+    }
+
+    private func requireFresh(_ proof: PresenceProof) throws {
+        let age = now().timeIntervalSince(proof.verifiedAt)
+        guard age >= -5, age <= Self.presenceLifetime else { throw VaultAccessError.presenceRequired }
+    }
+
+    /// Writes first, then updates memory, so a failed write never leaves the two different.
+    private func persist(_ item: VaultItem) throws {
+        guard let key else { throw VaultError.locked }
+        try storage.save(SealedItem.seal(item, with: key))
+        items[item.id] = item
+    }
+
+    private func sorted(_ values: some Sequence<VaultItem>) -> [VaultEntry] {
+        values.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id.uuidString < $1.id.uuidString : order == .orderedAscending
+        }.map(VaultEntry.init)
+    }
+}
