@@ -2,6 +2,16 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.24 — public beta (2026-12-16)
+
+- **A Passwords window for Oriv Passwords (beta, Mac).** Open it from **Library → Passwords…** or **Settings → Passwords → Open Passwords…**. It unlocks with Touch ID or your Mac password, and locks again when you close it, lock the screen, put the Mac to sleep, or leave Oriv in the background for 5 minutes.
+  - **Find and see logins:** search by title, user name or website. Showing or copying a password needs a fresh Touch ID check after a minute, and copied passwords are cleared from the clipboard after 90 seconds.
+  - **Edit and add:** change a login's title, user name, password, websites and notes, or add logins and secure notes. Replaced passwords move to the login's **Password History**.
+  - **Delete with Undo:** deleted items wait 30 days in Recently Deleted.
+- **Import your passwords** from Apple Passwords, Chrome, Edge, Brave, Firefox or Bitwarden (CSV, or Bitwarden JSON without encryption). Oriv shows what it found before saving anything, lets you choose which password wins when a login differs, and offers to move the unencrypted export file to the Trash afterwards.
+
+  See [Oriv Passwords](../oriv-passwords.md#the-passwords-window).
+
 ## 0.30.23 — public beta (2026-12-16)
 
 - **Oriv Passwords, Oriv's own password manager (beta, Mac).** Turn it on in Settings → Passwords → **Save and fill passwords with Oriv**. It's off by default.
