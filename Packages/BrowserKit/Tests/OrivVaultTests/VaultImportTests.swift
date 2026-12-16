@@ -34,10 +34,10 @@ import XCTest
     }
 
     func testChromeAndFirefoxExports() throws {
-        let chrome = try read("name,url,username,password,note\naccounts.google.com,https://accounts.google.com/signin/v2,me@gmail.com,pw,\n")
+        let chrome = try read("name,url,username,password,note\naccounts.google.com,https://accounts.google.com/signin/v2,me@example.com,pw,\n")
         XCTAssertEqual(chrome.format, .chrome)
         XCTAssertEqual(chrome.records.first?.sites, ["https://accounts.google.com"])
-        XCTAssertEqual(chrome.records.first?.username, "me@gmail.com")
+        XCTAssertEqual(chrome.records.first?.username, "me@example.com")
 
         let firefox = try read("""
         "url","username","password","httpRealm","formActionOrigin","guid","timeCreated","timeLastUsed","timePasswordChanged"
