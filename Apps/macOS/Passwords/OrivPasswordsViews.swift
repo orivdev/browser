@@ -31,7 +31,7 @@ struct PasswordSavePromptView: View {
             }
             HStack(spacing: OrivSpacing.small) {
                 if !prompt.isUpdate {
-                    Button("Never for This Site") { passwords.neverSave(for: prompt) }
+                    Button("Never for This Website") { passwords.neverSave(for: prompt) }
                         .orivButton(.quiet)
                         .foregroundStyle(theme.textSecondary)
                         .accessibilityIdentifier("passwordPromptNever")
@@ -153,7 +153,7 @@ struct OrivPasswordsSettings: View {
 
     private var syncSummary: String {
         switch passwords.syncStatus {
-        case .thisMacOnly: "This Mac only"
+        case .thisDeviceOnly: "This Mac only"
         case .waiting: "Waiting"
         case .syncing: "Syncing…"
         case .synced(let date): "Synced \(date.recency)"
@@ -163,7 +163,7 @@ struct OrivPasswordsSettings: View {
 
     private var syncDetail: String? {
         switch passwords.syncStatus {
-        case .thisMacOnly: "This build of Oriv doesn’t use iCloud, so passwords stay on this Mac."
+        case .thisDeviceOnly: "This build of Oriv doesn’t use iCloud, so passwords stay on this Mac."
         case .paused(let message): message
         default: nil
         }

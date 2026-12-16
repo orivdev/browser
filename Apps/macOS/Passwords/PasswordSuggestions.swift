@@ -5,17 +5,6 @@ import SwiftUI
 import WebKit
 
 /// One row under a login field.
-enum PasswordSuggestion: Identifiable, Equatable {
-    case login(VaultEntry)
-    case strongPassword(String)
-
-    var id: String {
-        switch self {
-        case .login(let entry): entry.id.uuidString
-        case .strongPassword: "strong-password"
-        }
-    }
-}
 
 @MainActor @Observable final class PasswordSuggestionModel {
     var items: [PasswordSuggestion] = []

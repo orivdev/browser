@@ -25,6 +25,12 @@ struct MobileLibraryView: View {
                         }
                     }
                 }.listRowBackground(theme.surfaceRaised)
+                if OrivPasswords.shared.isEnabled {
+                    Section {
+                        NavigationLink { MobilePasswordsView(passwords: .shared, open: { controller.route($0) }) } label: { rowLabel("Passwords", "key", theme) }
+                            .accessibilityIdentifier("libraryPasswords")
+                    }.listRowBackground(theme.surfaceRaised)
+                }
                 Section {
                     NavigationLink { MobileSettingsView(controller: controller, profiles: profiles) } label: { rowLabel("Settings", "gearshape", theme) }
                 }.listRowBackground(theme.surfaceRaised)

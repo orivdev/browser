@@ -140,24 +140,6 @@ import SwiftUI
     }
 }
 
-extension VaultEntry {
-    var displayTitle: String { title.isEmpty ? (kind == .note ? "Untitled Note" : displayHost ?? "Untitled") : title }
-
-    var displayHost: String? {
-        sites.first.flatMap(URL.init(string:))?.host(percentEncoded: false).map(OrivPasswords.SavePrompt.displayHost)
-    }
-
-    var subtitle: String {
-        kind == .note ? "Secure note" : username.isEmpty ? (displayHost ?? "No user name") : username
-    }
-
-    func matches(_ search: String) -> Bool {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return true }
-        return [title, username].contains { $0.localizedCaseInsensitiveContains(query) }
-            || sites.contains { $0.localizedCaseInsensitiveContains(query) }
-    }
-}
 
 // MARK: Window
 
@@ -459,29 +441,6 @@ struct PasswordsListRow: View {
     }
 }
 
-/// A site's cached icon or monogram; never fetched from the network here.
-struct PasswordsItemIcon: View {
-    @Environment(\.browserTheme) private var theme
-    let entry: VaultEntry
-    let size: CGFloat
-    var selected = false
-
-    var body: some View {
-        Group {
-            if entry.kind == .login, let url = entry.sites.first.flatMap(URL.init(string:)) {
-                SiteIdentity(url: url, size: size, isSelected: selected, cachedOnly: true)
-            } else {
-                Image(systemName: entry.kind == .note ? "note.text" : "key.fill")
-                    .font(size > 32 ? OrivType.title : OrivType.detail)
-                    .foregroundStyle(selected ? theme.text : theme.textSecondary)
-                    .frame(width: size, height: size)
-                    .background(theme.fill, in: RoundedRectangle(cornerRadius: size * 0.27))
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 struct PasswordsSyncFooter: View {
     @Environment(\.browserTheme) private var theme
     let passwords: OrivPasswords
@@ -499,7 +458,7 @@ struct PasswordsSyncFooter: View {
             case .waiting:
                 Image(systemName: "icloud").accessibilityHidden(true)
                 Text("Waiting to sync")
-            case .thisMacOnly:
+            case .thisDeviceOnly:
                 Image(systemName: "laptopcomputer").accessibilityHidden(true)
                 Text("This Mac only")
             case .paused(let message):
@@ -531,128 +490,5 @@ struct PasswordsSyncFooter: View {
         .frame(minHeight: OrivLayout.sidebarFooterHeight)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("passwordsSyncStatus")
-    }
-}
-
-/// An icon, a heading, a line of text and actions, centered in the window.
-struct PasswordsCenteredState<Actions: View>: View {
-    @Environment(\.browserTheme) private var theme
-    let symbol: String?
-    var ink: Color? = nil
-    let title: String
-    var message: String? = nil
-    @ViewBuilder var actions: () -> Actions
-
-    var body: some View {
-        VStack(spacing: OrivSpacing.large) {
-            if let symbol {
-                Image(systemName: symbol).font(OrivType.windowTitle).foregroundStyle(ink ?? theme.textSecondary)
-                    // oriv:raw-metric Prominent state emblem.
-                    .frame(width: 48, height: 48)
-                    .background(theme.fill, in: .circle)
-                    .accessibilityHidden(true)
-            } else {
-                ProgressView()
-            }
-            VStack(spacing: OrivSpacing.xs) {
-                Text(title).font(OrivType.title).foregroundStyle(theme.text).accessibilityAddTraits(.isHeader)
-                if let message {
-                    Text(message).font(OrivType.body).foregroundStyle(theme.textSecondary)
-                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            actions()
-        }
-        // oriv:raw-metric Centered column width for gate and empty states.
-        .frame(maxWidth: 380)
-        .padding(OrivSpacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// What the window shows until Oriv Passwords is on, open, and unlocked with Touch ID.
-struct PasswordsGate: View {
-    @Environment(\.browserTheme) private var theme
-    @Bindable var passwords: OrivPasswords
-    @State private var unlocking = false
-    @State private var cancelled = false
-    @State private var recoveryText = ""
-    @State private var recoveryError: String?
-    @State private var recovering = false
-
-    var body: some View {
-        if !passwords.isEnabled {
-            PasswordsCenteredState(symbol: "key.fill", title: "Oriv Passwords is off",
-                                   message: "Turn it on to save, fill and manage passwords in Oriv.") {
-                Badge(text: "Beta")
-                Button("Turn On Oriv Passwords") { passwords.isEnabled = true }
-                    .orivButton(.primary)
-                    .accessibilityIdentifier("passwordsTurnOnButton")
-            }
-        } else {
-            switch passwords.status {
-            case .off, .starting:
-                PasswordsCenteredState(symbol: nil, title: "Opening your passwords…") { EmptyView() }
-            case .needsRecoveryKey:
-                PasswordsCenteredState(symbol: "key.viewfinder", ink: theme.accent, title: "Enter your recovery key",
-                                       message: "Passwords from your other devices are in iCloud. Enter the recovery key you saved when you set up Oriv Passwords.") {
-                    VStack(spacing: OrivSpacing.small) {
-                        TextField("Recovery key", text: $recoveryText, prompt: Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"))
-                            .textFieldStyle(.roundedBorder)
-                            .font(OrivType.body.monospaced())
-                            .onSubmit(recover)
-                            .accessibilityIdentifier("passwordsRecoveryField")
-                        if let recoveryError {
-                            Text(recoveryError).font(OrivType.caption).foregroundStyle(theme.danger)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Button("Unlock", action: recover)
-                            .orivButton(.primary, busy: recovering)
-                            .disabled(recovering || recoveryText.isEmpty)
-                    }
-                }
-            case .failed(let message):
-                PasswordsCenteredState(symbol: "exclamationmark.triangle.fill", ink: theme.warning,
-                                       title: "Oriv Passwords couldn’t open", message: message) {
-                    Button("Try Again") { passwords.retry() }.orivButton(.primary)
-                }
-            case .ready:
-                PasswordsCenteredState(symbol: "lock.fill", ink: theme.accent, title: "Oriv Passwords is locked",
-                                       message: cancelled ? "Touch ID or your Mac password is needed to see your passwords."
-                                       : "Use Touch ID or your Mac password to see your saved passwords.") {
-                    Button("Unlock") { unlock() }
-                        .orivButton(.primary, busy: unlocking)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(unlocking)
-                        .accessibilityLabel("Unlock Oriv Passwords")
-                        .accessibilityIdentifier("passwordsUnlockButton")
-                }
-            }
-        }
-    }
-
-    private func unlock() {
-        unlocking = true
-        Task {
-            cancelled = !(await passwords.unlockWindow())
-            unlocking = false
-        }
-    }
-
-    private func recover() {
-        guard !recovering else { return }
-        recovering = true
-        Task {
-            recoveryError = await passwords.recover(with: recoveryText)
-            if recoveryError == nil { recoveryText = "" }
-            recovering = false
-        }
-    }
-}
-
-extension Date {
-    /// “just now” for the last minute, then “5 minutes ago”, “yesterday”…
-    var recency: String {
-        abs(timeIntervalSinceNow) < 60 ? "just now" : formatted(.relative(presentation: .named))
     }
 }

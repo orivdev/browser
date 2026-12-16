@@ -55,6 +55,7 @@ suites=(
   DeveloperToolsIntegrationTests
   MobileSuggestionTests
   MobileDownloadRecoveryTests
+  MobilePasswordsTests
   TabGestureTests
   MobileGestureIntegrationTests/testNativeRefreshEndsOnFinishFailureCancelAndShortPagesBounce
   MobileGestureIntegrationTests/testRefreshInsetsRemainStableDuringSwiftUIUpdates

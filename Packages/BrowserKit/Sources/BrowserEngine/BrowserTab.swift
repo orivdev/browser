@@ -132,10 +132,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public private(set) lazy var passwordFields = PasswordFieldFocus { [weak self] in
         self?.backingWebView === $0
     }
+    #endif
     @ObservationIgnored public private(set) lazy var passwordForms = PasswordForms(tab: self) { [weak self] in
         self?.backingWebView === $0
     }
-    #endif
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var configuration: WKWebViewConfiguration?
     var websiteDataStore: WKWebsiteDataStore? { configuration?.websiteDataStore }
@@ -205,8 +205,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                                                name: DeveloperTools.didChange, object: developerTools)
         #if os(macOS)
         passwordFields.install(in: contentController)
-        if PasswordForms.isEnabled { passwordForms.install(in: contentController, isPrivate: isPrivate) }
         #endif
+        if PasswordForms.isEnabled { passwordForms.install(in: contentController, isPrivate: isPrivate) }
         contentController.addScriptMessageHandler(CookieConsent(tab: self), contentWorld: CookieConsent.world, name: CookieConsent.handler)
         let world = WKContentWorld.world(name: "OrivTabState")
         #if os(macOS) && ORIV_BENCH
@@ -292,14 +292,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     public var isSecure: Bool { url?.scheme == "https" && hasOnlySecureContent && !isLoading && errorMessage == nil }
     public var isInstantiated: Bool { backingWebView != nil }
-    #if os(macOS)
     /// Turns Oriv Passwords' form script on or off for pages this tab loads from now on.
     public func updatePasswordForms() {
         guard !isClosed, let controller = configuration?.userContentController else { return }
         if PasswordForms.isEnabled { passwordForms.install(in: controller, isPrivate: isPrivate) }
         else { passwordForms.uninstall(from: controller) }
     }
-    #endif
     /// The live web view, without creating one for a discarded tab.
     public var webViewIfLoaded: WKWebView? { isClosed ? nil : backingWebView }
 
@@ -369,8 +367,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #if os(macOS)
         applyWebInspectorAccess(to: view)
         passwordFields.reset()
-        passwordForms.reset()
         #endif
+        passwordForms.reset()
         backingWebView = view
         installObservations(on: view)
         WebContentProcesses.shared.track(self)
@@ -1254,11 +1252,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #if os(macOS)
         configuration?.userContentController.removeScriptMessageHandler(forName: "tabAudio", contentWorld: .page)
         configuration?.userContentController.removeScriptMessageHandler(forName: "displayCaptureRequested", contentWorld: .page)
-        if let controller = configuration?.userContentController {
-            passwordFields.uninstall(from: controller)
-            passwordForms.uninstall(from: controller)
-        }
+        if let controller = configuration?.userContentController { passwordFields.uninstall(from: controller) }
         #endif
+        if let controller = configuration?.userContentController { passwordForms.uninstall(from: controller) }
         configuration = nil
     }
 
@@ -1267,8 +1263,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // The page can outlive the tab; its inspector window goes with the tab.
         WebInspector.close(in: view)
         passwordFields.reset()
-        passwordForms.reset()
         #endif
+        passwordForms.reset()
         // Unregister adapters while the outgoing view is still available.
         onWebViewDiscarded?()
         onAuthentication = nil
@@ -1417,8 +1413,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard !isClosed, backingWebView === webView else { return }
         #if os(macOS)
         passwordFields.reset()
-        passwordForms.reset()
         #endif
+        passwordForms.reset()
         cancelPendingHistory()
         historyDocumentURL = nil
         historyNavigation = nil

@@ -1,14 +1,44 @@
-import AppKit
+import Foundation
 import BrowserEngine
 import LocalAuthentication
 import OrivVault
 
-/// Proves the person is at the Mac before a password leaves the vault.
+/// Words for the device Oriv runs on, so shared messages read right on Mac and iPhone.
+enum PasswordDevice {
+    #if os(macOS)
+    static let this = "this Mac"
+    static let This = "This Mac"
+    static let settingsApp = "System Settings"
+    #else
+    static let this = "this iPhone"
+    static let This = "This iPhone"
+    static let settingsApp = "Settings"
+    #endif
+
+    /// How the person proves it's them: “Touch ID or your Mac password”, “Face ID or your passcode”…
+    @MainActor static var presence: String {
+        #if os(macOS)
+        let fallback = "your Mac password"
+        #else
+        let fallback = "your passcode"
+        #endif
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return switch context.biometryType {
+        case .faceID: "Face ID or \(fallback)"
+        case .touchID: "Touch ID or \(fallback)"
+        case .opticID: "Optic ID or \(fallback)"
+        default: fallback
+        }
+    }
+}
+
+/// Proves the person is at the device before a password leaves the vault.
 @MainActor protocol PasswordPresence {
     func verify(reason: String) async -> PresenceProof?
 }
 
-/// Touch ID, or the Mac login password when Touch ID isn't available.
+/// Touch ID or Face ID, or the device password when biometrics aren't available.
 @MainActor struct DevicePasswordPresence: PasswordPresence {
     func verify(reason: String) async -> PresenceProof? {
         let context = LAContext()
@@ -27,15 +57,15 @@ import OrivVault
     enum Status: Equatable {
         case off
         case starting
-        /// iCloud has passwords from another device, but this Mac needs the recovery key to read them.
+        /// iCloud has passwords from another device, but this device needs the recovery key to read them.
         case needsRecoveryKey
         case ready
         case failed(String)
     }
 
     enum SyncStatus: Equatable {
-        /// This build has no iCloud container, so passwords stay on this Mac.
-        case thisMacOnly
+        /// This build has no iCloud container, so passwords stay on this device.
+        case thisDeviceOnly
         case waiting
         case syncing
         case synced(Date)
@@ -89,7 +119,11 @@ import OrivVault
 
     /// The app's instance. Tests and visual checks never touch the real keychain or iCloud.
     static let shared: OrivPasswords = {
+        #if os(macOS)
         let isolated = isTesting || BackgroundUIMode.isEnabled
+        #else
+        let isolated = isTesting
+        #endif
         return OrivPasswords(isolated ? .testing(presence: DevicePasswordPresence()) : .live())
     }()
 
@@ -125,7 +159,7 @@ import OrivVault
             DirectoryVaultStorage(directory: $0.appendingPathComponent("Items", isDirectory: true))
         } ?? MemoryVaultStorage()
         vault = Vault(storage: storage, now: configuration.now)
-        syncStatus = configuration.cloud == nil ? .thisMacOnly : .waiting
+        syncStatus = configuration.cloud == nil ? .thisDeviceOnly : .waiting
         neverSave = configuration.defaults?.stringArray(forKey: Self.neverSaveKey) ?? []
         isEnabled = configuration.defaults?.bool(forKey: Self.enabledKey) ?? false
         PasswordForms.isEnabled = isEnabled
@@ -163,7 +197,7 @@ import OrivVault
         isWindowUnlocked = false
         newRecoveryKey = nil
         status = .off
-        syncStatus = hasCloud ? .waiting : .thisMacOnly
+        syncStatus = hasCloud ? .waiting : .thisDeviceOnly
     }
 
     func start() {
@@ -231,7 +265,7 @@ import OrivVault
         guard let recoveryKey = RecoveryKey(text) else {
             return "That isn’t a recovery key. Check for a missing or mistyped character."
         }
-        guard let cloud = configuration.cloud else { return "This Mac isn’t connected to iCloud." }
+        guard let cloud = configuration.cloud else { return "\(PasswordDevice.This) isn’t connected to iCloud." }
         do {
             let key = try await VaultKeyManager(keychain: configuration.keychain, cloud: cloud).recover(with: recoveryKey)
             cloudPrepared = true
@@ -302,22 +336,23 @@ import OrivVault
     }
 
     static func message(for error: any Error) -> String {
+        let device = PasswordDevice.this
         if !(error is VaultSyncError), iCloudCantHoldVault(error) {
-            return "iCloud sync isn’t available for Oriv Passwords yet. Passwords are kept on this Mac."
+            return "iCloud sync isn’t available for Oriv Passwords yet. Passwords are kept on \(device)."
         }
         return switch error {
         case VaultSyncError.noAccount:
-            "Sign in to iCloud in System Settings to sync passwords. They’re kept on this Mac until then."
+            "Sign in to iCloud in \(PasswordDevice.settingsApp) to sync passwords. They’re kept on \(device) until then."
         case VaultSyncError.accountChanged:
-            "A different Apple Account is signed in to iCloud, so passwords stopped syncing. They’re still on this Mac."
+            "A different Apple Account is signed in to iCloud, so passwords stopped syncing. They’re still on \(device)."
         case VaultSyncError.keyMismatch:
-            "Passwords on this Mac were set up separately from the ones in iCloud, so they aren’t syncing. Both copies are kept."
+            "Passwords on \(device) were set up separately from the ones in iCloud, so they aren’t syncing. Both copies are kept."
         case VaultSyncError.needsRecoveryKey:
             "Enter your recovery key to read the passwords in iCloud."
         case VaultError.wrongKey:
-            "The passwords on this Mac can’t be opened with this Mac’s key."
+            "The passwords on \(device) can’t be opened with its key."
         case is VaultKeychainError:
-            "Oriv couldn’t use the keychain on this Mac."
+            "Oriv couldn’t use the keychain on \(device)."
         default:
             "iCloud couldn’t be reached. Oriv will try again."
         }
@@ -494,5 +529,19 @@ import OrivVault
         guard isReady, (try? vault.restore(entry.id)) != nil else { return false }
         syncSoon()
         return true
+    }
+}
+
+/// One choice offered for a focused login field: a saved login, or a strong password for a
+/// new-password field. Never carries a saved password.
+enum PasswordSuggestion: Identifiable, Equatable {
+    case login(VaultEntry)
+    case strongPassword(String)
+
+    var id: String {
+        switch self {
+        case .login(let entry): entry.id.uuidString
+        case .strongPassword: "strong-password"
+        }
     }
 }

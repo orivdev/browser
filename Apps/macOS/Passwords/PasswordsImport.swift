@@ -74,7 +74,7 @@ struct PasswordsImportSheet: View {
         let saving = plan.new.count + (conflictChoice == .useImported ? plan.conflicts.count : 0)
         return OrivSheet(title: "Review Import", subtitle: "From \(file.lastPathComponent) (\(plan.file.format.displayName))", error: error) {
             VStack(alignment: .leading, spacing: OrivSpacing.medium) {
-                Text("Found \(Self.count(total, "item", "items"))").font(OrivType.headline).foregroundStyle(theme.text)
+                Text("Found \(PasswordImportText.count(total, "item", "items"))").font(OrivType.headline).foregroundStyle(theme.text)
                 SettingsRowDivider()
                 VStack(spacing: OrivSpacing.small) {
                     countRow("New", plan.new.count, ink: theme.text)
@@ -104,7 +104,7 @@ struct PasswordsImportSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .settingsGroupSurface()
             }
-            let skipped = Self.skippedLines(plan.file)
+            let skipped = PasswordImportText.skippedLines(plan.file)
             if !skipped.isEmpty {
                 VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                     Text("Not imported").font(OrivType.sectionLabel).foregroundStyle(theme.textSecondary)
@@ -121,7 +121,7 @@ struct PasswordsImportSheet: View {
         } actions: {
             OrivSheetCancel(isDefault: saving == 0) { dismiss() }
             if saving > 0 {
-                Button("Import \(Self.count(saving, "Item", "Items"))") { apply(plan, file: file) }
+                Button("Import \(PasswordImportText.count(saving, "Item", "Items"))") { apply(plan, file: file) }
                     .orivButton(.primary)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("passwordsImportConfirmButton")
@@ -130,7 +130,7 @@ struct PasswordsImportSheet: View {
     }
 
     private func done(_ result: VaultImportResult, file: URL) -> some View {
-        OrivSheet(title: "Import Complete", subtitle: Self.summary(result)) {
+        OrivSheet(title: "Import Complete", subtitle: PasswordImportText.summary(result)) {
             HStack(alignment: .top, spacing: OrivSpacing.medium) {
                 Image(systemName: trashed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(OrivType.title).foregroundStyle(trashed ? theme.success : theme.warning)
@@ -183,7 +183,7 @@ struct PasswordsImportSheet: View {
             conflictChoice = .keepSaved
             step = .review(plan, file: url)
         } catch {
-            self.error = Self.message(for: error)
+            self.error = PasswordImportText.message(for: error)
         }
     }
 
@@ -208,45 +208,5 @@ struct PasswordsImportSheet: View {
         }
     }
 
-    // MARK: Text
 
-    static func count(_ value: Int, _ one: String, _ many: String) -> String { "\(value) \(value == 1 ? one : many)" }
-
-    static func summary(_ result: VaultImportResult) -> String {
-        switch (result.added, result.updated) {
-        case (0, 0): "Nothing needed to change."
-        case (let added, 0): "Added \(count(added, "item", "items")) to Oriv Passwords."
-        case (0, let updated): "Updated \(count(updated, "password", "passwords")). The previous ones moved to history."
-        case (let added, let updated): "Added \(count(added, "item", "items")) and updated \(count(updated, "password", "passwords"))."
-        }
-    }
-
-    static func skippedLines(_ file: VaultImportFile) -> [String] {
-        var lines: [String] = []
-        if file.withoutPassword > 0 { lines.append("\(Self.count(file.withoutPassword, "login", "logins")) without a password") }
-        if file.unsupported > 0 {
-            lines.append("\(Self.count(file.unsupported, "item", "items")) Oriv Passwords can’t hold yet, such as cards or app-only logins")
-        }
-        if file.verificationCodes > 0 {
-            lines.append(file.verificationCodes == 1
-                ? "The verification code for 1 login. The login comes in; keep using your current app for its code."
-                : "Verification codes for \(file.verificationCodes) logins. The logins come in; keep using your current app for their codes.")
-        }
-        return lines
-    }
-
-    static func message(for error: any Error) -> String {
-        switch error {
-        case VaultImportError.encrypted:
-            "This Bitwarden export is encrypted. Export again as unencrypted JSON or CSV, then import that file."
-        case VaultImportError.empty:
-            "This file doesn’t have any logins or notes to import."
-        case VaultImportError.tooLarge:
-            "This file is too large to be a password export."
-        case VaultError.locked:
-            "Unlock Oriv Passwords, then try again."
-        default:
-            "Oriv couldn’t read this file. Export your passwords as CSV from Apple Passwords, Chrome, Edge, Brave, Firefox or Bitwarden, or as unencrypted Bitwarden JSON."
-        }
-    }
 }

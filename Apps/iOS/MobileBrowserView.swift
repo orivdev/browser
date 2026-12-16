@@ -30,6 +30,18 @@ struct MobileBrowserView: View {
     @State private var fallbackPreparation:UUID?
     @State private var fallbackReady = false
     @State private var fallbackPaintRevision:Int?
+    @State private var keyboardUp = false
+    private var passwordAssistant: MobilePasswordAssistant { .shared }
+    /// Oriv Passwords' strip takes the address bar's place while a login field is focused.
+    private var showsPasswordStrip: Bool {
+        !editingAddress && !nativeFinding && controller.sheet == nil && passwordAssistant.isShowing(in: tab)
+    }
+    /// The save prompt waits while the keyboard is up, for example on a verification code page.
+    private var savePrompt: OrivPasswords.SavePrompt? {
+        guard let tab, !editingAddress, !nativeFinding, !keyboardUp, controller.sheet == nil,
+              gestures.gridProgress == 0, !gestures.gridClosing else { return nil }
+        return OrivPasswords.shared.prompt(for: tab.id)
+    }
     private var swipe:MobileTabSwipe { controller.tabSwipe }
     private var liveTabs:[BrowserTab] {
         controller.session.tabs.filter {
@@ -90,7 +102,7 @@ struct MobileBrowserView: View {
             AnyHashable(profiles.externalPrivate?.profileID),
             AnyHashable(profiles.profiles.map(\.id)),AnyHashable(profiles.profiles.map(\.name)),
             AnyHashable(profiles.profiles.map { $0.displayIcon.rawValue }),
-            AnyHashable(profiles.profiles.map { $0.archivedAt != nil })]
+            AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip)]
     }
     var body: some View {
         GeometryReader { geometry in
@@ -186,7 +198,8 @@ struct MobileBrowserView: View {
 
     private var keyboardBar: some View {
         MobileKeyboardBar(content:{ AnyView(barContent) },
-            suggestions: editingAddress && addressMatches.query == address && !addressMatches.rows.isEmpty ? AnyView(suggestions) : nil,
+            suggestions: editingAddress ? (addressMatches.query == address && !addressMatches.rows.isEmpty ? AnyView(suggestions) : nil)
+                : savePrompt.map { AnyView(MobilePasswordSavePrompt(prompt: $0, passwords: .shared).padding(.bottom, OrivSpacing.small)) },
             contentVersion:barContentVersion,handoff:swipeHandoff,reduceMotion:reduceMotion,
             hidden:nativeFinding || (controller.sheet == .tabs && presentation.activeID == nil && gestures.gridProgress == 1),
             interactive:!gestures.finishingSwipe && (gestures.source != nil || (controller.sheet == nil && !gestures.gridClosing && gestures.gridProgress == 0)),
@@ -252,6 +265,9 @@ struct MobileBrowserView: View {
             .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillChangeFrameNotification)) { _ in
                 if gestures.source != nil || presentation.activeID != nil || gestures.gridClosing { cancelTransition() }
             }
+            .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+            .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
+            .onChange(of: passwordAssistant.picker?.id) { _, id in if id != nil { controller.sheet = .passwords } }
     }
 
     private var browser: some View {
@@ -271,6 +287,13 @@ struct MobileBrowserView: View {
                     case .site: if let tab { NavigationStack { MobileSiteSettings(session: controller.session, tab: tab) } }
                     case .share: if let tab, let url = tab.url { MobilePageShare(webView: tab.webView, url: URLCleaner.clean(url)) }
                     case .source: if let source = controller.pageSource { NavigationStack { MobilePageSource(source: source) } }
+                    case .passwords:
+                        NavigationStack {
+                            MobilePasswordsView(passwords: .shared, picker: passwordAssistant.picker, fill: { entry in
+                                guard let picker = passwordAssistant.picker else { return false }
+                                return await passwordAssistant.fill(entry, from: picker, in: controller.session.tabs)
+                            }, open: { controller.route($0) })
+                        }
                     }
                 }.browserAppearance(controller.appearance)
                     .environment(\.siteIcons, controller.session.siteIcons)
@@ -281,6 +304,7 @@ struct MobileBrowserView: View {
     }
 
     private func sheetChanged(from oldSheet: MobileSheet?, to sheet: MobileSheet?) {
+        if sheet != .passwords { passwordAssistant.picker = nil }
         gestures.gridPresented = sheet == .tabs
         if restoringGridState {
             restoringGridState = false; gestures.gridProgress = sheet == .tabs ? 1 : 0
@@ -310,6 +334,10 @@ struct MobileBrowserView: View {
 
     @ViewBuilder private var barContent: some View {
         if editingAddress { addressEditor }
+        else if showsPasswordStrip {
+            MobilePasswordStrip(assistant: passwordAssistant)
+                .environment(\.colorScheme, controller.appearance.colorScheme ?? pageSystemScheme)
+        }
         else { bottomChrome.animation(reduceMotion ? nil : OrivMotion.standard, value: pageChrome.isDark) }
     }
 

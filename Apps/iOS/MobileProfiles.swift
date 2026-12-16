@@ -163,6 +163,8 @@ import BrowserEngine
         }
         continuity.profilesChanged()
     }
+    /// Every profile open in this run, for changes that reach all of their tabs.
+    var openControllers: [MobileController] { Array(controllers.values) + (externalPrivate.map { [$0] } ?? []) }
     func foreground() { current.foreground(); continuity.setForeground(true) }
     func background() { controllers.values.forEach { $0.background() }; externalPrivate?.background(); continuity.setForeground(false) }
     func route(_ url: URL) {

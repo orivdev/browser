@@ -142,17 +142,17 @@ private final class TestClock: @unchecked Sendable {
         let plan = try passwords.importPlan(for: Data(csv.utf8))
         XCTAssertEqual(plan.new.count, 1)
         XCTAssertEqual(plan.conflicts.count, 1)
-        XCTAssertEqual(PasswordsImportSheet.skippedLines(plan.file).count, 2)
+        XCTAssertEqual(PasswordImportText.skippedLines(plan.file).count, 2)
         let result = try XCTUnwrap(passwords.apply(plan, replacingConflicts: true))
         XCTAssertEqual(result, VaultImportResult(added: 1, updated: 1))
-        XCTAssertEqual(PasswordsImportSheet.summary(result), "Added 1 item and updated 1 password.")
+        XCTAssertEqual(PasswordImportText.summary(result), "Added 1 item and updated 1 password.")
         XCTAssertEqual(passwords.vault.entries.count, 2)
 
         XCTAssertThrowsError(try passwords.importPlan(for: Data(#"{"encrypted": true}"#.utf8))) {
-            XCTAssertTrue(PasswordsImportSheet.message(for: $0).contains("encrypted"))
+            XCTAssertTrue(PasswordImportText.message(for: $0).contains("encrypted"))
         }
         XCTAssertThrowsError(try passwords.importPlan(for: Data("hello".utf8))) {
-            XCTAssertTrue(PasswordsImportSheet.message(for: $0).hasPrefix("Oriv couldn’t read this file."))
+            XCTAssertTrue(PasswordImportText.message(for: $0).hasPrefix("Oriv couldn’t read this file."))
         }
     }
 

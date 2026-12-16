@@ -61,10 +61,11 @@ struct MobileSettingsView: View {
             } header: { Text("Privacy") } footer: {
                 Text(controller.session.adBlocker.mode.detail + " Reload open pages to apply a change.")
             }.listRowBackground(theme.surfaceRaised)
+            MobilePasswordsSettings(passwords: .shared, open: { controller.route($0) })
             Section {
                 Button("Open iOS Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
-            } header: { Text("Passwords and permissions") } footer: {
-                Text("Passwords come from iOS AutoFill. Tap the key above the keyboard, then choose the account. iOS fills the field. Oriv never reads, stores or sends your saved passwords. Camera, microphone and location always ask for your permission.")
+            } header: { Text("Apple Passwords and permissions") } footer: {
+                Text("Apple Passwords AutoFill keeps working alongside Oriv Passwords. Tap the key above the keyboard to fill from Apple Passwords; iOS fills the field, and Oriv never reads or stores passwords kept there. Camera, microphone and location always ask for your permission.")
             }.listRowBackground(theme.surfaceRaised)
             Section {
                 Toggle(OrivStrings.allowWebInspector, isOn: Binding(
