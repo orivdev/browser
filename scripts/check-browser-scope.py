@@ -15,7 +15,11 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
         transport = path.relative_to(root).as_posix() == 'Packages/BrowserKit/Sources/BrowserEngine/ContinuityCloudTransport.swift'
         timing_probe = (path.relative_to(root).as_posix() == 'Apps/Shared/SyncTimingProbe.swift'
                         and text.startswith('#if DEBUG\n') and text.rstrip().endswith('#endif'))
-        cloud_allowed = transport or timing_probe
+        relative_path = path.relative_to(root).as_posix()
+        # Oriv Passwords: the vault's own iCloud zones and this device's copy of its key.
+        vault_cloud = relative_path == 'Packages/BrowserKit/Sources/OrivVault/VaultCloudKitTransport.swift'
+        vault_keychain = relative_path == 'Packages/BrowserKit/Sources/OrivVault/VaultKeychain.swift'
+        cloud_allowed = transport or timing_probe or vault_cloud
         if re.search(r'^(?:@preconcurrency )?import (ProductivityKit|AssistantKit|EventKit)\b', text, re.M) or (not cloud_allowed and re.search(r'^(?:@preconcurrency )?import CloudKit\b', text, re.M)):
             failures.append(f'{path.relative_to(root)} imports a retired service')
         # Profile preferences go through SessionFactory's named defaults, never the app domain.
@@ -25,7 +29,7 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
         favicon = path.relative_to(root).as_posix() == 'Packages/BrowserKit/Sources/BrowserEngine/SiteIconStore.swift'
         if favicon and ('URLSessionConfiguration.ephemeral' not in text or 'configuration.urlCache = nil' not in text or 'URLSession.shared' in text):
             failures.append('Site icons must use an ephemeral, uncached page-derived transport')
-        if (not favicon and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(|SecItem(Add|CopyMatching|Update|Delete)\(', text) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
+        if (not favicon and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(', text) or (not vault_keychain and re.search(r'SecItem(Add|CopyMatching|Update|Delete)\(', text)) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
             failures.append(f'{path.relative_to(root)} adds an app-owned service client or credential access requiring review')
 for relative in ('project.yml', 'Packages/BrowserKit/Package.swift'):
     text = (root / relative).read_text()
@@ -70,4 +74,4 @@ for platform in ('macOS', 'iOS'):
         failures.append(f'{path.relative_to(root)} has unexpected URL registrations: {schemes}')
 if failures:
     raise SystemExit('\n'.join(failures))
-print('Browser scope: two shared packages; optional browser-only CloudKit transport; page-derived ephemeral site icons; Sparkle updates only in the Developer ID beta; no AI/EventKit clients, extension target or retired entitlements.')
+print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain; page-derived ephemeral site icons; Sparkle updates only in the Developer ID beta; no AI/EventKit clients, extension target or retired entitlements.')

@@ -1,0 +1,68 @@
+import Foundation
+
+public enum VaultSyncError: Error, Equatable, Sendable {
+    /// iCloud isn't signed in or isn't available.
+    case noAccount
+    /// A different Apple account is signed in than the one this vault syncs with. Sync stops
+    /// rather than copy passwords into another person's iCloud.
+    case accountChanged
+    /// The server forgot the change position; fetch everything again.
+    case tokenExpired
+    /// The vault's iCloud data was deleted or reset; upload everything again.
+    case remoteReset
+    /// iCloud holds a vault encrypted with a different key than this device's.
+    case keyMismatch
+    /// iCloud holds a vault, but its key is gone (for example after an iCloud encryption reset).
+    case needsRecoveryKey
+    case invalidData
+}
+
+/// A sealed item as iCloud stores it, with an opaque tag that lets the next upload detect
+/// changes made elsewhere in the meantime.
+public struct VaultCloudItem: Sendable, Equatable {
+    public let sealed: SealedItem
+    public let tag: Data?
+
+    public init(sealed: SealedItem, tag: Data?) {
+        self.sealed = sealed
+        self.tag = tag
+    }
+}
+
+public enum VaultPushOutcome: Sendable, Equatable {
+    case saved(tag: Data?)
+    /// Another device changed the item first; this is its version.
+    case conflict(VaultCloudItem)
+}
+
+public struct VaultCloudChanges: Sendable, Equatable {
+    public var changed: [VaultCloudItem]
+    public var deleted: [UUID]
+    public var token: Data?
+
+    public init(changed: [VaultCloudItem], deleted: [UUID], token: Data?) {
+        self.changed = changed
+        self.deleted = deleted
+        self.token = token
+    }
+}
+
+/// The iCloud side of the vault. `VaultCloudKitTransport` is the real one; tests use a fake.
+///
+/// Items and the recovery-wrapped key live in a zone with no end-to-end encrypted fields, so
+/// an iCloud encryption reset can't delete them. The vault key itself lives in a separate
+/// zone in an end-to-end encrypted field, readable only by the person's own devices.
+@MainActor public protocol VaultCloudTransport: AnyObject {
+    func accountIdentifier() async throws -> String
+    /// Changes since `token`, all pages. Throws `tokenExpired` or `remoteReset` when the engine
+    /// must start over.
+    func fetchChanges(since token: Data?) async throws -> VaultCloudChanges
+    func push(_ items: [VaultCloudItem]) async throws -> [UUID: VaultPushOutcome]
+    func delete(_ ids: [UUID]) async throws
+    func fetchKey() async throws -> VaultKey?
+    /// Saves `key` unless iCloud already has one, and returns the key iCloud holds afterward.
+    func saveKeyIfAbsent(_ key: VaultKey) async throws -> VaultKey
+    func fetchRecovery() async throws -> WrappedVaultKey?
+    /// Saves `wrapped` unless iCloud already has one, and returns what iCloud holds afterward.
+    func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey
+}
