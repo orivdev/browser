@@ -1,5 +1,7 @@
 # Apple Passwords in Oriv
 
+For Oriv's own password manager, see [Oriv Passwords](oriv-passwords.md).
+
 ## Fill on Mac
 
 Focus a username or existing-password field. On macOS 27 with WebKit’s AutoFill scripting support, click the key inside the field. On macOS 26, or when WebKit lacks that glyph, click the highlighted toolbar key. The toolbar tooltip and page-menu command say **AutoFill from Passwords**. You can also choose **Edit → AutoFill Password…** or press **⌥⇧⌘P**.
