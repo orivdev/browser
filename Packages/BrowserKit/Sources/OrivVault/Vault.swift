@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -175,12 +176,17 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     /// Removes items that have been in Recently Deleted for 30 days. Returns how many went.
     @discardableResult
-    public func purgeExpired() throws -> Int {
+    public func purgeExpired() throws -> Int { try purgeExpiredIDs().count }
+
+    func purgeExpiredIDs() throws -> [UUID] {
         try requireUnlocked()
-        let cutoff = now().addingTimeInterval(-Self.recentlyDeletedLifetime)
-        let expired = items.values.filter { ($0.deletedAt ?? .distantFuture) <= cutoff }
+        let expired = items.values.filter(isExpired)
         for item in expired { try deletePermanently(item.id) }
-        return expired.count
+        return expired.map(\.id)
+    }
+
+    func isExpired(_ item: VaultItem) -> Bool {
+        (item.deletedAt ?? .distantFuture) <= now().addingTimeInterval(-Self.recentlyDeletedLifetime)
     }
 
     /// Takes in a copy of an item from another device, merging it field by field with ours.
@@ -194,6 +200,36 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public func sealed(_ id: UUID) throws -> SealedItem {
         guard let key else { throw VaultError.locked }
         return try SealedItem.seal(existing(id), with: key)
+    }
+
+    // MARK: Sync support
+
+    var itemIDs: Set<UUID> { Set(items.keys) }
+    var keyIdentifier: String? { key?.identifier }
+
+    func open(_ sealed: SealedItem) throws -> VaultItem {
+        guard let key else { throw VaultError.locked }
+        return try sealed.open(with: key)
+    }
+
+    func item(_ id: UUID) -> VaultItem? { items[id] }
+
+    /// A keyed digest of an item's whole content, so sync can tell which items changed since
+    /// they were last uploaded without keeping plaintext or a guessable hash.
+    func fingerprint(of item: VaultItem) -> String? {
+        guard let key else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(item) else { return nil }
+        let macKey = HKDF<SHA256>.deriveKey(inputKeyMaterial: key.key, info: Data("oriv.vault.fingerprint".utf8), outputByteCount: 32)
+        return Data(HMAC<SHA256>.authenticationCode(for: data, using: macKey)).base64EncodedString()
+    }
+
+    /// Drops an item from this device only, when another device removed it for good.
+    func removeLocally(_ id: UUID) throws {
+        try requireUnlocked()
+        try storage.remove(id: id)
+        items[id] = nil
     }
 
     // MARK: Secrets
