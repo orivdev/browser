@@ -2,6 +2,13 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.27 — public beta (2026-12-17)
+
+- **Oriv Passwords in Safari and other apps on iPhone.** Oriv can now fill your passwords outside Oriv, like Apple Passwords does. In Oriv, open **Settings → Passwords** and tap **Turn On** next to **Use in Other Apps**, or choose Oriv in the iPhone's **Settings → General → AutoFill & Passwords**.
+  - Tap a login field in Safari or an app, and your Oriv logins for that website appear above the keyboard. Every fill asks for Face ID, Touch ID or your passcode.
+  - Tap the key above the keyboard and choose Oriv to see all your logins. A login saved for a different website asks before it fills.
+  - iOS sees only websites and user names. Passwords stay in Oriv's encrypted vault until you pick one, and nothing fills while Oriv Passwords is off.
+
 ## 0.30.26 — public beta (2026-12-16)
 
 - **Oriv Passwords moves to storage its AutoFill extension can share.** Nothing to do: at launch, Oriv moves your passwords and this Mac's key into a place only Oriv and its upcoming AutoFill extension can open. The key moves first, and the passwords follow once it's safely in place. This prepares Oriv to fill passwords in Safari and other apps.
