@@ -59,6 +59,20 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
     }
 }
 
+/// What the Passwords window shows besides the entry: notes, and when passwords were replaced.
+public struct VaultItemDetails: Equatable, Sendable {
+    public let notes: String
+    public let createdAt: Date
+    /// When each password in the history was replaced, newest first.
+    public let passwordChanges: [Date]
+}
+
+extension VaultItemDetails: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "VaultItemDetails(history: \(passwordChanges.count), notes: <redacted>)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["createdAt": createdAt], displayStyle: .struct) }
+}
+
 /// A login released for filling into one page origin. Only the page-filling code receives it.
 public struct VaultCredential: Sendable, Equatable {
     public let itemID: UUID
@@ -242,6 +256,26 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         case .person(let proof): try requireFresh(proof)
         }
         return item.password
+    }
+
+    /// Notes and history dates for the person's Passwords window, which they unlocked with
+    /// Touch ID. Agents are always refused. History passwords stay behind `revealHistory`.
+    public func details(_ id: UUID, for requester: VaultRequester) throws -> VaultItemDetails {
+        let item = try existing(id)
+        guard case .person = requester else { throw VaultAccessError.agentsCannotReadSecrets }
+        return VaultItemDetails(notes: item.notes, createdAt: item.createdAt,
+                                passwordChanges: item.passwordHistory.map(\.replacedAt))
+    }
+
+    /// Shows a replaced password from a login's history, newest first. Same rules as `reveal`.
+    public func revealHistory(_ id: UUID, at index: Int, for requester: VaultRequester) throws -> String {
+        let item = try existing(id)
+        switch requester {
+        case .agent: throw VaultAccessError.agentsCannotReadSecrets
+        case .person(let proof): try requireFresh(proof)
+        }
+        guard item.passwordHistory.indices.contains(index) else { throw VaultError.notFound }
+        return item.passwordHistory[index].password
     }
 
     /// Releases a login for filling into `page`, only if the page is on one of its sites.

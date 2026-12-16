@@ -55,8 +55,8 @@ struct PasswordSuggestionList: View {
             Divider().padding(.vertical, OrivSpacing.xxs)
             Button { model.openSettings() } label: {
                 HStack(spacing: OrivSpacing.medium) {
-                    Image(systemName: "gearshape").frame(width: OrivSpacing.xl).accessibilityHidden(true)
-                    Text("Oriv Passwords Settings…")
+                    Image(systemName: "key").frame(width: OrivSpacing.xl).accessibilityHidden(true)
+                    Text("Open Passwords…")
                     Spacer(minLength: 0)
                 }
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
@@ -67,7 +67,7 @@ struct PasswordSuggestionList: View {
             }
             .buttonStyle(.plain)
             .onHover { model.hovered = $0 ? -1 : (model.hovered == -1 ? nil : model.hovered) }
-            .accessibilityIdentifier("passwordSuggestionSettings")
+            .accessibilityIdentifier("passwordSuggestionOpenPasswords")
         }
         .padding(OrivSpacing.small)
         // oriv:raw-metric Matches the width of a typical login field, like Safari's suggestions.
@@ -209,7 +209,7 @@ private struct ThemedList: View {
 
     let passwords: OrivPasswords
     let panel = PasswordSuggestionPanel()
-    var openSettings: () -> Void = { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }
+    var openSettings: () -> Void = { PasswordsWindowPresenter.shared.show() }
     /// The appearance of the window showing a tab; set by the app.
     var appearance: (BrowserTab) -> BrowserAppearance = { _ in .system }
     private weak var tab: BrowserTab?

@@ -2,7 +2,7 @@
 
 Oriv's own password manager. It fills, saves and suggests strong passwords inside Oriv, keeps everything in your iCloud, and is designed so AI agents can sign in for you without ever seeing a password. Apple Passwords AutoFill ([passwords.md](passwords.md)) keeps working alongside it.
 
-Status: **stage 1c, beta on Mac**. Turn it on in **Settings → Passwords → Save and fill passwords with Oriv**. It's off by default. The iPhone app doesn't use it yet.
+Status: **stage 1d, beta on Mac**. Turn it on in **Settings → Passwords → Save and fill passwords with Oriv**. It's off by default. The iPhone app doesn't use it yet.
 
 ## Using it on Mac
 
@@ -12,7 +12,30 @@ Status: **stage 1c, beta on Mac**. Turn it on in **Settings → Passwords → Sa
 4. **Creating an account?** Click the new-password field and choose **Use Strong Password**. Oriv fills it (and the confirm field) and saves the login right away, so it isn't lost if the page fails. It picks up the username when you send the form.
 5. The toolbar key, the key inside the field and **⌥⇧⌘P** open the same list. When Oriv has nothing saved for the site, they hand over to Apple Passwords as before.
 
-Settings → Passwords also lists saved logins with **Remove** (they wait 30 days in Recently Deleted), the sites you chose **Never** for, and the iCloud sync state. A full Passwords window with editing comes in stage 1d.
+### The Passwords window
+
+Open it from **Library → Passwords…**, **Settings → Passwords → Open Passwords…**, or **Open Passwords…** at the bottom of the suggestion list. It shows nothing until you unlock it with Touch ID or your Mac password, and locks again when you close it, click the lock, the screen locks, the Mac sleeps, or Oriv has been in the background for 5 minutes.
+
+- **Find a login** with the search field (⌘F); it matches titles, user names and websites. Site icons come only from Oriv's local cache, so opening the window never contacts the sites.
+- **See a password** by clicking the dots or the eye. It hides again after a minute, or as soon as the window loses focus. Showing or copying a password after that minute asks for Touch ID again. Copied passwords are marked so clipboard managers that honor it skip them, and are cleared from the clipboard after 90 seconds.
+- **Edit** a login's title, user name, password, websites and notes, or a secure note. **Suggest Strong Password** fills a new one; the replaced password moves to the login's **Password History**, which shows each old password after Touch ID.
+- **Add** a password or secure note with **+** or ⌘N.
+- **Delete** moves an item to Recently Deleted for 30 days, with **Undo** for a few seconds. A Recently Deleted screen comes in stage 2.
+
+The bottom of the list shows the iCloud sync state. Settings → Passwords keeps the on/off switch, the sync state and the **Never** list, with buttons to open the window or import.
+
+### Importing
+
+Choose **+ → Import…** (⇧⌘I) or **Settings → Passwords → Import…**, then a file exported from:
+
+| From | Export |
+| --- | --- |
+| Apple Passwords | File → Export All Passwords to File (CSV) |
+| Chrome, Edge, Brave | Password Manager → Settings → Export passwords (CSV) |
+| Firefox | Passwords → ⋯ → Export Passwords (CSV) |
+| Bitwarden | Tools → Export vault, as CSV or JSON. Encrypted exports aren't supported. |
+
+Other CSV files with a password column also work. Oriv reads the file on the Mac and shows what it found before saving anything: new items, ones already saved, and logins whose password differs from the saved one. For those, choose **Keep saved passwords** (the default) or **Use imported passwords**, which moves the saved ones into each login's history. Logins without a password, cards and identities, logins only for apps, and verification code setups aren't imported; the summary counts them. Afterwards, **Move Export File to Trash** removes the unencrypted export.
 
 ### What the form script sees
 
@@ -21,6 +44,7 @@ Oriv Passwords runs a script in its own isolated world on each page, separate fr
 ### Known limits in this stage
 
 - Mac only. Fields inside a cross-origin frame show the list at the top of the page instead of under the field.
+- Imports don't bring in verification codes; Oriv Passwords stores them from stage 2. Keep using your current app for those codes until then.
 - The **Never** list stays on this Mac; it doesn't sync.
 - Before CloudKit's Production schema has Oriv Passwords' record types, release builds keep passwords on the Mac and say sync isn't available yet. They upload them once sync works.
 - If two Macs each start a vault while neither can reach iCloud, the second one to sync keeps its passwords but doesn't sync, and says so. Merging them comes later.
@@ -54,7 +78,7 @@ Oriv Passwords runs a script in its own isolated world on each page, separate fr
 | 1a | Vault engine, encryption, recovery key, storage, matching, merge, generator, access rules. |
 | 1b | iCloud sync, key setup and recovery, the device keychain copy, daily backups. No new entitlement: it uses Oriv's existing iCloud container. `scripts/check-browser-scope.py` allows CloudKit and keychain calls only in the two vault files that need them. |
 | 1c | **Done, beta.** The vault in the app: off by default, setup, the recovery key window, sync at launch, after changes, when Oriv comes back to the front and every 15 minutes. Mac pages: login detection in an isolated script world, the suggestion list under the field, Touch ID before filling, save and update prompts, Never for this site, strong passwords on sign-up forms. Tested against the form fixtures in `scripts/qa-server.py`. |
-| 1d | Passwords window and Settings, import from Apple Passwords, Chrome and Bitwarden files. Ships as a beta setting. |
+| 1d | **Done, beta.** The Passwords window: Touch ID to open, locks on close, screen lock, sleep or 5 minutes in the background; search, details, show and copy passwords with a fresh check each minute, password history, edit, add logins and secure notes, delete with undo. Import from Apple Passwords, Chrome and other Chromium browsers, Firefox and Bitwarden (CSV or unencrypted JSON), reviewed before saving. `Vault.details` gives the window notes and history dates (never to agents); `Vault.revealHistory` follows `reveal`'s rules. |
 | 1e | iPhone: fill, save, strong passwords, Passwords screen. |
 | 2 | Verification codes, security warnings (weak, reused, and an opt-in leaked-password check that sends only a 5-character hash prefix), Recently Deleted screen, export. |
 | 3 | AutoFill provider extensions for Mac and iPhone; passkeys in Oriv pages and as a system provider. |

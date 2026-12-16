@@ -127,6 +127,7 @@ struct BrowserCommands: Commands {
             Button("Import Bookmarks…") { controller.importBookmarks() }
             Button("Export Bookmarks…") { controller.exportBookmarks() }.disabled(controller.savedBookmarks.isEmpty)
             Divider()
+            Button("Passwords…") { PasswordsWindowPresenter.shared.show() }
             Button("Password AutoFill Help…") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.passwordsGuideRequest += 1 }
             Button("Open Apple Passwords…") { ApplePasswords.open() }
             Divider()

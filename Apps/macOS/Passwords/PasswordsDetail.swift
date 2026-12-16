@@ -1,0 +1,502 @@
+import AppKit
+import OrivVault
+import SwiftUI
+
+/// One login or note in the Passwords window. Passwords stay hidden until the person asks,
+/// and hide again after a minute or when the window loses focus.
+struct PasswordDetailView: View {
+    @Environment(\.browserTheme) private var theme
+    let entry: VaultEntry
+    let passwords: OrivPasswords
+    let state: PasswordsWindowState
+    @State private var revealed: String?
+    @State private var history: [Int: String] = [:]
+    @State private var historyExpanded = false
+    @State private var copied: Copied?
+    @State private var revealCount = 0
+
+    private enum Copied: Equatable { case username, password, history(Int) }
+
+    var body: some View {
+        let details = passwords.details(entry.id)
+        ScrollView {
+            VStack(alignment: .leading, spacing: OrivSpacing.large) {
+                header
+                if entry.kind == .login { credentials }
+                if let notes = details?.notes, entry.kind == .note || !notes.isEmpty { notesCard(notes) }
+                if entry.kind == .login, let changes = details?.passwordChanges, !changes.isEmpty { historyCard(changes) }
+                if let details {
+                    Text("Created \(details.createdAt.formatted(date: .abbreviated, time: .omitted)) · Changed \(entry.modifiedAt.recency)")
+                        .font(OrivType.caption).foregroundStyle(theme.textTertiary)
+                }
+            }
+            .padding(OrivSpacing.xl)
+            .frame(maxWidth: OrivLayout.contentMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onChange(of: state.maskGeneration) { _, _ in mask() }
+        .task(id: revealCount) {
+            // Shown passwords hide again when the Touch ID check that showed them runs out.
+            guard revealCount > 0 else { return }
+            try? await Task.sleep(for: .seconds(Vault.presenceLifetime - 5))
+            if !Task.isCancelled { mask() }
+        }
+        .task(id: copied) {
+            guard copied != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = nil }
+        }
+    }
+
+    private func mask() {
+        revealed = nil
+        history = [:]
+        historyExpanded = false
+    }
+
+    private var header: some View {
+        HStack(spacing: OrivSpacing.medium) {
+            PasswordsItemIcon(entry: entry, size: 40)
+            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                Text(entry.displayTitle).font(OrivType.windowTitle).foregroundStyle(theme.text)
+                    .textSelection(.enabled)
+                Text(entry.kind == .note ? "Secure note" : entry.displayHost ?? "No website")
+                    .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+            }
+        }
+    }
+
+    private var credentials: some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.medium) {
+            field("User Name") {
+                Text(entry.username.isEmpty ? "Not set" : entry.username)
+                    .font(OrivType.body).foregroundStyle(entry.username.isEmpty ? theme.textTertiary : theme.text)
+                    .textSelection(.enabled)
+            } actions: {
+                if !entry.username.isEmpty {
+                    copyButton(.username, label: "Copy user name") { SecretPasteboard.copy(entry.username, secret: false) }
+                        .accessibilityIdentifier("passwordsCopyUsername")
+                }
+            }
+            SettingsRowDivider()
+            field("Password") {
+                if !entry.hasPassword {
+                    Text("Not set").font(OrivType.body).foregroundStyle(theme.textTertiary)
+                } else if let revealed {
+                    Text(revealed).font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("passwordsPasswordValue")
+                } else {
+                    // A fixed mask, so the length isn't shown before Touch ID.
+                    Button { Task { await reveal() } } label: {
+                        Text("••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show password")
+                    .accessibilityLabel("Password, hidden")
+                    .accessibilityHint("Shows the password after Touch ID")
+                    .accessibilityIdentifier("passwordsPasswordValue")
+                }
+            } actions: {
+                if entry.hasPassword {
+                    Button { if revealed == nil { Task { await reveal() } } else { revealed = nil } } label: {
+                        Image(systemName: revealed == nil ? "eye" : "eye.slash")
+                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                    }
+                    .orivButton(.quiet)
+                    .help(revealed == nil ? "Show password" : "Hide password")
+                    .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
+                    .accessibilityIdentifier("passwordsRevealButton")
+                    copyButton(.password, label: "Copy password") {
+                        Task {
+                            guard let password = await passwords.reveal(entry) else { return }
+                            SecretPasteboard.copy(password, secret: true)
+                            copied = .password
+                            announce("Password copied")
+                        }
+                    }
+                    .accessibilityIdentifier("passwordsCopyPassword")
+                }
+            }
+            if !entry.sites.isEmpty {
+                SettingsRowDivider()
+                field(entry.sites.count == 1 ? "Website" : "Websites") {
+                    VStack(alignment: .leading, spacing: .zero) {
+                        ForEach(entry.sites, id: \.self) { site in
+                            HStack(spacing: OrivSpacing.small) {
+                                Text(PasswordDraft.display(site)).font(OrivType.body).foregroundStyle(theme.text)
+                                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                Spacer(minLength: 0)
+                                Button { open(site) } label: {
+                                    Image(systemName: "arrow.up.forward.square")
+                                        .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                }
+                                .orivButton(.quiet)
+                                .help("Open in Oriv")
+                                .accessibilityLabel("Open \(PasswordDraft.display(site)) in Oriv")
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } actions: { EmptyView() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGroupSurface()
+    }
+
+    private func notesCard(_ notes: String) -> some View {
+        field("Notes") {
+            Text(notes.isEmpty ? "No notes" : notes)
+                .font(OrivType.body).foregroundStyle(notes.isEmpty ? theme.textTertiary : theme.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        } actions: { EmptyView() }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGroupSurface()
+    }
+
+    private func historyCard(_ changes: [Date]) -> some View {
+        DisclosureGroup(isExpanded: Binding(get: { historyExpanded }, set: { open in
+            if open { Task { await revealHistory(count: changes.count) } } else { historyExpanded = false; history = [:] }
+        })) {
+            VStack(alignment: .leading, spacing: OrivSpacing.small) {
+                ForEach(Array(changes.enumerated()), id: \.offset) { index, date in
+                    if index > 0 { SettingsRowDivider() }
+                    HStack(spacing: OrivSpacing.small) {
+                        VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                            Text(history[index] ?? "••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                                .textSelection(.enabled)
+                            Text("Replaced \(date.formatted(date: .abbreviated, time: .shortened))")
+                                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                        }
+                        Spacer(minLength: 0)
+                        if let password = history[index] {
+                            copyButton(.history(index), label: "Copy the password replaced \(date.formatted(date: .abbreviated, time: .omitted))") {
+                                SecretPasteboard.copy(password, secret: true)
+                                copied = .history(index)
+                                announce("Password copied")
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.top, OrivSpacing.small)
+        } label: {
+            HStack(spacing: OrivSpacing.small) {
+                Text("Password History").font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
+                Badge(text: "\(changes.count)", kind: .count, padsLabel: false)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Password history, \(changes.count) previous \(changes.count == 1 ? "password" : "passwords")")
+        }
+        .accessibilityIdentifier("passwordsHistoryDisclosure")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGroupSurface()
+    }
+
+    private func field<Value: View, Actions: View>(_ label: String, @ViewBuilder value: () -> Value,
+                                                   @ViewBuilder actions: () -> Actions) -> some View {
+        HStack(alignment: .center, spacing: OrivSpacing.small) {
+            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                Text(label).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                value()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            actions()
+        }
+    }
+
+    private func copyButton(_ kind: Copied, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            if kind == .username { copied = .username; announce("User name copied") }
+        } label: {
+            Label(copied == kind ? "Copied" : "Copy", systemImage: copied == kind ? "checkmark" : "doc.on.doc")
+                .font(OrivType.detail)
+                .foregroundStyle(theme.textSecondary)
+                .padding(.horizontal, OrivSpacing.small)
+                .frame(minHeight: OrivTarget.macMinimum.height)
+                .contentShape(Rectangle())
+        }
+        .orivButton(.quiet)
+        .accessibilityLabel(label)
+    }
+
+    private func reveal() async {
+        guard let password = await passwords.reveal(entry) else { return }
+        revealed = password
+        revealCount += 1
+    }
+
+    private func revealHistory(count: Int) async {
+        var shown: [Int: String] = [:]
+        for index in 0..<count {
+            guard let password = await passwords.revealHistory(entry, at: index) else { return }
+            shown[index] = password
+        }
+        history = shown
+        historyExpanded = true
+        revealCount += 1
+    }
+
+    private func open(_ site: String) {
+        guard let url = URL(string: site) else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    private func announce(_ text: String) {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+}
+
+// MARK: Editing
+
+/// An item being added or edited. Nothing is saved until Done.
+struct PasswordDraft: Equatable {
+    let entry: VaultEntry?
+    let kind: VaultItem.Kind
+    var title: String
+    var username: String
+    var password: String
+    var sites: [String]
+    var notes: String
+    private var original: [String] = []
+
+    init(kind: VaultItem.Kind) {
+        entry = nil
+        self.kind = kind
+        title = ""; username = ""; password = ""; notes = ""
+        sites = kind == .login ? [""] : []
+    }
+
+    init(entry: VaultEntry, password: String, notes: String) {
+        self.entry = entry
+        kind = entry.kind
+        title = entry.title
+        username = entry.username
+        self.password = password
+        sites = entry.sites.map(Self.display)
+        if sites.isEmpty, kind == .login { sites = [""] }
+        self.notes = notes
+        original = snapshot
+    }
+
+    private var snapshot: [String] { [title, username, password, notes] + sites }
+    var isNew: Bool { entry == nil }
+    var isDirty: Bool { isNew ? snapshot.contains { !$0.isEmpty } : snapshot != original }
+    var canSave: Bool {
+        kind == .note ? !(title.isBlank && notes.isBlank)
+            : !(title.isBlank && username.isBlank && password.isEmpty && sites.allSatisfy(\.isBlank))
+    }
+
+    /// Typed addresses that aren't websites.
+    var invalidSites: [String] { sites.filter { !$0.isBlank && VaultSite.normalize($0) == nil } }
+
+    var edit: VaultEdit {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return kind == .note
+            ? VaultEdit(title: trimmedTitle, notes: notes)
+            : VaultEdit(title: trimmedTitle, sites: sites.filter { !$0.isBlank },
+                        username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password, notes: notes)
+    }
+
+    /// An origin as people type it: no `https://`.
+    static func display(_ origin: String) -> String {
+        origin.hasPrefix("https://") ? String(origin.dropFirst("https://".count)) : origin
+    }
+}
+
+private extension String {
+    var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+struct PasswordEditor: View {
+    @Environment(\.browserTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Binding var draft: PasswordDraft
+    let passwords: OrivPasswords
+    let cancel: () -> Void
+    /// Called with the saved item's ID, or nil when nothing could be saved.
+    let saved: (UUID?) -> Void
+    let delete: (VaultEntry) -> Void
+    @State private var showsPassword = false
+    @State private var replacedPassword = false
+    @State private var confirmDiscard = false
+    @State private var failed = false
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(spacing: .zero) {
+            HStack(spacing: OrivSpacing.small) {
+                Text(heading).font(OrivType.headline).foregroundStyle(theme.text)
+                    .lineLimit(1).truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button("Cancel") { if draft.isDirty { confirmDiscard = true } else { cancel() } }
+                    .orivButton(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("passwordsCancelButton")
+                Button(draft.isNew ? "Save" : "Done", action: save)
+                    .orivButton(.primary)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!draft.canSave || !draft.invalidSites.isEmpty)
+                    .help("Save (⌘Return)")
+                    .accessibilityIdentifier("passwordsDoneButton")
+            }
+            .padding(.horizontal, OrivSpacing.xl)
+            .padding(.vertical, OrivSpacing.medium)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: OrivSpacing.large) {
+                    fields
+                    notes
+                    if failed {
+                        Text("Oriv couldn’t save this item. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
+                    }
+                    if let entry = draft.entry {
+                        Button(entry.kind == .note ? "Delete Note…" : "Delete Password…", role: .destructive) { delete(entry) }
+                            .orivButton(.destructive)
+                            .accessibilityIdentifier("passwordsDeleteButton")
+                    }
+                }
+                .padding(OrivSpacing.xl)
+                .frame(maxWidth: OrivLayout.contentMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onAppear {
+            showsPassword = draft.isNew
+            if draft.isNew { titleFocused = true }
+        }
+        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard) {
+            Button("Discard Changes", role: .destructive, action: cancel)
+            Button("Keep Editing", role: .cancel) {}
+        }
+    }
+
+    private var heading: String {
+        switch (draft.isNew, draft.kind) {
+        case (true, .login): "New Password"
+        case (true, .note): "New Secure Note"
+        case (false, _): "Edit \(draft.entry?.displayTitle ?? "")"
+        }
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.medium) {
+            labeled("Title") {
+                TextField("Title", text: $draft.title, prompt: Text(draft.kind == .note ? "Wi-Fi at home" : "GitHub"))
+                    .focused($titleFocused)
+            }
+            if draft.kind == .login {
+                SettingsRowDivider()
+                labeled("User Name") {
+                    TextField("User Name", text: $draft.username, prompt: Text("Email or user name"))
+                        .textContentType(.username)
+                }
+                SettingsRowDivider()
+                labeled("Password") {
+                    VStack(alignment: .leading, spacing: OrivSpacing.small) {
+                        HStack(spacing: OrivSpacing.small) {
+                            Group {
+                                if showsPassword { TextField("Password", text: $draft.password) }
+                                else { SecureField("Password", text: $draft.password) }
+                            }
+                            .font(OrivType.body.monospaced())
+                            Button { showsPassword.toggle() } label: {
+                                Image(systemName: showsPassword ? "eye.slash" : "eye")
+                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            }
+                            .orivButton(.quiet)
+                            .help(showsPassword ? "Hide password" : "Show password")
+                            .accessibilityLabel(showsPassword ? "Hide password" : "Show password")
+                        }
+                        Button("Suggest Strong Password", systemImage: "key.horizontal") {
+                            replacedPassword = !draft.isNew && draft.entry?.hasPassword == true
+                            draft.password = PasswordGenerator.strongPassword()
+                            showsPassword = true
+                        }
+                        .orivButton(.secondary)
+                        .accessibilityIdentifier("passwordsSuggestButton")
+                        if replacedPassword {
+                            Text("The previous password moves to this login’s history.")
+                                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                        }
+                    }
+                }
+                SettingsRowDivider()
+                labeled(draft.sites.count > 1 ? "Websites" : "Website") {
+                    VStack(alignment: .leading, spacing: OrivSpacing.small) {
+                        ForEach(draft.sites.indices, id: \.self) { index in
+                            HStack(spacing: OrivSpacing.small) {
+                                TextField("Website", text: Binding(
+                                    get: { draft.sites.indices.contains(index) ? draft.sites[index] : "" },
+                                    set: { if draft.sites.indices.contains(index) { draft.sites[index] = $0 } }
+                                ), prompt: Text("example.com"))
+                                    .textContentType(.URL)
+                                if draft.sites.count > 1 {
+                                    Button { if draft.sites.indices.contains(index) { draft.sites.remove(at: index) } } label: {
+                                        Image(systemName: "minus.circle")
+                                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    }
+                                    .orivButton(.quiet)
+                                    .foregroundStyle(theme.textSecondary)
+                                    .accessibilityLabel("Remove website")
+                                }
+                            }
+                        }
+                        ForEach(draft.invalidSites, id: \.self) { site in
+                            Text("“\(site)” isn’t a website address.").font(OrivType.caption).foregroundStyle(theme.danger)
+                        }
+                        Button("Add Website", systemImage: "plus") { draft.sites.append("") }
+                            .orivButton(.link)
+                            .accessibilityIdentifier("passwordsAddWebsiteButton")
+                    }
+                }
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGroupSurface()
+    }
+
+    private var notes: some View {
+        labeled("Notes") {
+            TextEditor(text: $draft.notes)
+                .font(OrivType.body)
+                .scrollContentBackground(.hidden)
+                .padding(.vertical, OrivSpacing.small)
+                .padding(.horizontal, OrivSpacing.xs)
+                // oriv:raw-metric Room for a few lines of notes.
+                .frame(minHeight: 96)
+                .background(theme.canvas, in: RoundedRectangle(cornerRadius: OrivRadius.control))
+                .overlay {
+                    RoundedRectangle(cornerRadius: OrivRadius.control)
+                        .strokeBorder(theme.separator, lineWidth: contrast == .increased ? OrivOutline.enhanced : OrivOutline.hairline)
+                }
+                .accessibilityLabel("Notes")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGroupSurface()
+    }
+
+    private func labeled<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.xs) {
+            Text(label).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+            content()
+        }
+    }
+
+    private func save() {
+        guard draft.canSave, draft.invalidSites.isEmpty else { return }
+        if let entry = draft.entry {
+            guard passwords.update(entry, with: draft.edit) else { failed = true; return }
+            saved(entry.id)
+        } else {
+            guard let entry = passwords.add(draft.edit, kind: draft.kind) else { failed = true; return }
+            saved(entry.id)
+        }
+    }
+}
