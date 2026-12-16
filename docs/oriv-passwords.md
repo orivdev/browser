@@ -2,7 +2,28 @@
 
 Oriv's own password manager. It fills, saves and suggests strong passwords inside Oriv, keeps everything in your iCloud, and is designed so AI agents can sign in for you without ever seeing a password. Apple Passwords AutoFill ([passwords.md](passwords.md)) keeps working alongside it.
 
-Status: **stage 1b**. The vault engine and its iCloud sync exist in `Packages/BrowserKit/Sources/OrivVault` with tests. Nothing in the app uses them yet.
+Status: **stage 1c, beta on Mac**. Turn it on in **Settings → Passwords → Save and fill passwords with Oriv**. It's off by default. The iPhone app doesn't use it yet.
+
+## Using it on Mac
+
+1. Open **Settings → Passwords** and turn on **Save and fill passwords with Oriv**. On a Mac signed in to iCloud, Oriv shows a **recovery key** once. Save it somewhere safe; your other Apple devices unlock the passwords on their own, and the key is only for when you've lost all of them.
+2. **Sign in to a website as usual.** After you send the form, a card at the top right of the page asks **Save this password?** Choose **Save**, **Not Now**, or **Never for This Website**. If the account is already saved with a different password, it asks **Update saved password?** instead. Two-step sign-ins, where the username and password are on separate pages, are saved as one login.
+3. **Next time, click the username or password field.** A list of your saved logins for that site appears under the field. Pick one with the mouse, or with the arrow keys and Return, then confirm with Touch ID or your Mac password. One check covers a minute of fills.
+4. **Creating an account?** Click the new-password field and choose **Use Strong Password**. Oriv fills it (and the confirm field) and saves the login right away, so it isn't lost if the page fails. It picks up the username when you send the form.
+5. The toolbar key, the key inside the field and **⌥⇧⌘P** open the same list. When Oriv has nothing saved for the site, they hand over to Apple Passwords as before.
+
+Settings → Passwords also lists saved logins with **Remove** (they wait 30 days in Recently Deleted), the sites you chose **Never** for, and the iCloud sync state. A full Passwords window with editing comes in stage 1d.
+
+### What the form script sees
+
+Oriv Passwords runs a script in its own isolated world on each page, separate from the page's scripts, which can't call it or read what it sends. Only while Oriv Passwords is on, it reports which login field has focus and where it is, and, when a form is sent from a regular tab, the username and password typed into it, so Oriv can offer to save them. That stays in memory until you choose Save, Not Now or Never, or for at most 10 minutes. Private tabs get a copy that never reports what was typed: they can fill, but never save. The script has no network, storage or clipboard access, and it fills only a frame whose origin matches the login, checked by WebKit and again by the script just before it writes. `scripts/check-password-fields.py` enforces these limits.
+
+### Known limits in this stage
+
+- Mac only. Fields inside a cross-origin frame show the list at the top of the page instead of under the field.
+- The **Never** list stays on this Mac; it doesn't sync.
+- Before CloudKit's Production schema has Oriv Passwords' record types, release builds keep passwords on the Mac and say sync isn't available yet. They upload them once sync works.
+- If two Macs each start a vault while neither can reach iCloud, the second one to sync keeps its passwords but doesn't sync, and says so. Merging them comes later.
 
 ## Rules
 
@@ -32,7 +53,7 @@ Status: **stage 1b**. The vault engine and its iCloud sync exist in `Packages/Br
 | --- | --- |
 | 1a | Vault engine, encryption, recovery key, storage, matching, merge, generator, access rules. |
 | 1b | iCloud sync, key setup and recovery, the device keychain copy, daily backups. No new entitlement: it uses Oriv's existing iCloud container. `scripts/check-browser-scope.py` allows CloudKit and keychain calls only in the two vault files that need them. |
-| 1c | Wiring the vault into the app (setup, recovery key screen, sync on launch and on change). Mac pages: login detection in an isolated script world, fill menu, save and update prompts, Never for this site, strong-password suggestions on sign-up forms. Uses the existing form fixtures in `scripts/qa-server.py`. |
+| 1c | **Done, beta.** The vault in the app: off by default, setup, the recovery key window, sync at launch, after changes, when Oriv comes back to the front and every 15 minutes. Mac pages: login detection in an isolated script world, the suggestion list under the field, Touch ID before filling, save and update prompts, Never for this site, strong passwords on sign-up forms. Tested against the form fixtures in `scripts/qa-server.py`. |
 | 1d | Passwords window and Settings, import from Apple Passwords, Chrome and Bitwarden files. Ships as a beta setting. |
 | 1e | iPhone: fill, save, strong passwords, Passwords screen. |
 | 2 | Verification codes, security warnings (weak, reused, and an opt-in leaked-password check that sends only a 5-character hash prefix), Recently Deleted screen, export. |

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// WebKit's native field menu owns credential selection and insertion. This view
-/// never requests, reads, copies or injects a password into the DOM.
+/// Settings → Passwords and the compact Apple Passwords guide. For Apple Passwords, WebKit's
+/// native field menu owns credential selection and insertion; this view never requests, reads,
+/// copies or injects one. Oriv Passwords' own settings come first.
 struct PasswordsGuide: View {
     @Environment(\.browserTheme) private var theme
     @FocusState private var managePasswordsFocused: Bool
@@ -28,6 +29,7 @@ struct PasswordsGuide: View {
             .browserGeometryMarker("passwordsGuidePanelGeometry")
         } else {
             SettingsForm {
+                OrivPasswordsSettings(passwords: .shared)
                 SettingsGroup("Apple Passwords",
                               detail: "macOS fills the field. Oriv never sees, stores or sends your saved passwords.") {
                     LabeledContent("Manage your vault") { managePasswords }
