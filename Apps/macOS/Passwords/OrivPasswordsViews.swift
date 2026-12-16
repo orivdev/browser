@@ -71,29 +71,30 @@ struct OrivPasswordsSettings: View {
     var body: some View {
         SettingsGroup("Oriv Passwords", scope: passwords.hasCloud ? "All profiles · Synced with iCloud" : "All profiles on this Mac") {
             SettingRow(detail: "Offers your saved logins on websites, asks to save new ones, and suggests strong passwords on sign-up forms. Every fill needs Touch ID or your Mac password.") {
-                HStack(spacing: OrivSpacing.small) {
-                    Toggle("Save and fill passwords with Oriv", isOn: $passwords.isEnabled)
-                        .accessibilityIdentifier("orivPasswordsToggle")
-                    Badge(text: "Beta")
+                Toggle(isOn: $passwords.isEnabled) {
+                    HStack(spacing: OrivSpacing.small) {
+                        Text("Save and fill passwords with Oriv")
+                        Badge(text: "Beta")
+                    }
                 }
+                .accessibilityIdentifier("orivPasswordsToggle")
             }
             if passwords.isEnabled { status }
-            if passwords.isReady, !passwords.vault.entries.isEmpty {
-                SettingRow(detail: "Removed passwords stay in Recently Deleted for 30 days.") {
-                    DisclosureGroup("Saved passwords (\(passwords.vault.entries.count))") {
-                        ForEach(passwords.vault.entries) { entry in
-                            HStack(spacing: OrivSpacing.medium) {
-                                VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                                    Text(entry.title).font(OrivType.body).lineLimit(1)
-                                    Text(entry.username.isEmpty ? "No username" : entry.username)
-                                        .font(OrivType.caption).foregroundStyle(theme.textSecondary).lineLimit(1)
-                                }
-                                Spacer(minLength: OrivSpacing.small)
-                                Button("Remove") { passwords.moveToRecentlyDeleted(entry) }
-                                    .orivButton(.secondary)
-                                    .accessibilityLabel("Remove the password for \(entry.title)")
-                            }
+            if passwords.isReady {
+                SettingRow(detail: "See, edit and add passwords, or import them from another password manager.") {
+                    LabeledContent {
+                        HStack(spacing: OrivSpacing.small) {
+                            Button("Import…") { PasswordsWindowPresenter.shared.show(importing: true) }
+                                .orivButton(.secondary)
+                                .accessibilityLabel("Import passwords")
+                                .accessibilityIdentifier("orivPasswordsImportButton")
+                            Button("Open Passwords…") { PasswordsWindowPresenter.shared.show() }
+                                .orivButton(.secondary)
+                                .accessibilityIdentifier("orivPasswordsOpenButton")
                         }
+                    } label: {
+                        let count = passwords.vault.entries.filter { $0.kind == .login }.count
+                        Text(count == 0 ? "Saved passwords" : "Saved passwords (\(count))").font(OrivType.body)
                     }
                 }
             }
@@ -155,7 +156,7 @@ struct OrivPasswordsSettings: View {
         case .thisMacOnly: "This Mac only"
         case .waiting: "Waiting"
         case .syncing: "Syncing…"
-        case .synced(let date): "Synced \(date.formatted(.relative(presentation: .named)))"
+        case .synced(let date): "Synced \(date.recency)"
         case .paused: "Paused"
         }
     }

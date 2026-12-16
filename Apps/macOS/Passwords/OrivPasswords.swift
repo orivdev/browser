@@ -160,6 +160,7 @@ import OrivVault
         prompts = [:]
         usernames = [:]
         proof = nil
+        isWindowUnlocked = false
         newRecoveryKey = nil
         status = .off
         syncStatus = hasCloud ? .waiting : .thisMacOnly
@@ -333,11 +334,82 @@ import OrivVault
     func credential(_ entry: VaultEntry, for origin: URL) async -> VaultCredential? {
         guard isReady else { return nil }
         let host = origin.host(percentEncoded: false).map(SavePrompt.displayHost) ?? "this website"
-        if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
-            proof = await configuration.presence.verify(reason: "fill your password for \(host)")
-        }
-        guard let proof else { return nil }
+        guard let proof = await freshProof(reason: "fill your password for \(host)") else { return nil }
         return try? vault.credential(entry.id, for: origin, requester: .person(proof))
+    }
+
+    /// A Touch ID check from the last minute, or a new one.
+    private func freshProof(reason: String) async -> PresenceProof? {
+        if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
+            proof = await configuration.presence.verify(reason: reason)
+        }
+        return proof
+    }
+
+    // MARK: Passwords window
+
+    /// The Passwords window shows logins only after Touch ID, and locks again when it closes,
+    /// the screen locks, or Oriv has been in the background for a while.
+    private(set) var isWindowUnlocked = false
+
+    func unlockWindow() async -> Bool {
+        guard isReady else { return false }
+        if isWindowUnlocked { return true }
+        proof = nil
+        guard await freshProof(reason: "show your saved passwords") != nil, isReady else { return false }
+        isWindowUnlocked = true
+        return true
+    }
+
+    func lockWindow() {
+        isWindowUnlocked = false
+        proof = nil
+    }
+
+    private var windowRequester: VaultRequester? {
+        guard isReady, isWindowUnlocked, let proof else { return nil }
+        return .person(proof)
+    }
+
+    func details(_ id: UUID) -> VaultItemDetails? {
+        windowRequester.flatMap { try? vault.details(id, for: $0) }
+    }
+
+    /// Shows a password in the window, asking for Touch ID again after a minute.
+    func reveal(_ entry: VaultEntry) async -> String? {
+        guard windowRequester != nil, let proof = await freshProof(reason: "show the password for \(entry.title)") else { return nil }
+        return try? vault.reveal(entry.id, for: .person(proof))
+    }
+
+    func revealHistory(_ entry: VaultEntry, at index: Int) async -> String? {
+        guard windowRequester != nil, let proof = await freshProof(reason: "show an old password for \(entry.title)") else { return nil }
+        return try? vault.revealHistory(entry.id, at: index, for: .person(proof))
+    }
+
+    @discardableResult
+    func add(_ edit: VaultEdit, kind: VaultItem.Kind) -> VaultEntry? {
+        guard windowRequester != nil, let entry = try? vault.add(edit, kind: kind) else { return nil }
+        syncSoon()
+        return entry
+    }
+
+    @discardableResult
+    func update(_ entry: VaultEntry, with edit: VaultEdit) -> Bool {
+        guard windowRequester != nil, (try? vault.update(entry.id, with: edit)) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
+    /// Reads another app's export. Throws `VaultImportError` for files it can't use.
+    func importPlan(for data: Data) throws -> VaultImportPlan {
+        guard windowRequester != nil else { throw VaultError.locked }
+        return try vault.importPlan(for: VaultImporter.read(data))
+    }
+
+    func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) -> VaultImportResult? {
+        guard windowRequester != nil, let result = try? vault.apply(plan, replacingConflicts: replacingConflicts) else { return nil }
+        syncSoon()
+        return result
     }
 
     /// Saves a strong password the moment it goes into a sign-up form, so it's never lost if
@@ -409,8 +481,18 @@ import OrivVault
         VaultSite.origin(of: url).map(neverSave.contains) ?? false
     }
 
-    func moveToRecentlyDeleted(_ entry: VaultEntry) {
-        guard isReady, (try? vault.moveToRecentlyDeleted(entry.id)) != nil else { return }
+    @discardableResult
+    func moveToRecentlyDeleted(_ entry: VaultEntry) -> Bool {
+        guard isReady, (try? vault.moveToRecentlyDeleted(entry.id)) != nil else { return false }
         syncSoon()
+        return true
+    }
+
+    /// Brings an item back from Recently Deleted.
+    @discardableResult
+    func restore(_ entry: VaultEntry) -> Bool {
+        guard isReady, (try? vault.restore(entry.id)) != nil else { return false }
+        syncSoon()
+        return true
     }
 }

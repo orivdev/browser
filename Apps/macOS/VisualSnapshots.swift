@@ -337,6 +337,66 @@ import WebKit
             }
         }
         passwords.isEnabled = false
+        await renderPasswordsWindow(into: directory)
+    }
+
+    @MainActor private struct SnapshotPresence: PasswordPresence {
+        func verify(reason: String) async -> PresenceProof? { PresenceProof(verifiedAt: .now) }
+    }
+
+    private static func renderPasswordsWindow(into directory: URL) async {
+        let passwords = OrivPasswords(.testing(presence: SnapshotPresence()))
+        passwords.isEnabled = true
+        for _ in 0..<50 where !passwords.isReady { try? await Task.sleep(for: .milliseconds(20)) }
+        guard passwords.isReady else { manifest.failures.append("Passwords window vault didn't open"); return }
+        let state = PasswordsWindowState()
+        let size = CGSize(width: 860, height: 560)
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", BrowserAppearance.dark)] {
+            await capture("mac-passwords-window-\(name)-locked", directory, size, key: false, settle: 300, appearance: appearance) {
+                PasswordsWindowView(passwords: passwords, state: state)
+            }
+        }
+        _ = await passwords.unlockWindow()
+        await capture("mac-passwords-window-light-empty", directory, size, key: false, settle: 300, appearance: .light) {
+            PasswordsWindowView(passwords: passwords, state: state)
+        }
+        let github = passwords.add(VaultEdit(title: "GitHub", sites: ["https://github.com", "https://gist.github.com"],
+                                             username: "octocat@example.com", password: "first-sample",
+                                             notes: "Personal account. Recovery codes are in the safe."), kind: .login)
+        if let github { passwords.update(github, with: VaultEdit(password: "second-sample")) }
+        passwords.add(VaultEdit(sites: ["https://www.wikipedia.org"], username: "ann", password: "sample"), kind: .login)
+        passwords.add(VaultEdit(sites: ["https://news.example.org"], username: "reader@example.org", password: "sample"), kind: .login)
+        passwords.add(VaultEdit(title: "Stripe", sites: ["https://dashboard.stripe.com"], username: "billing@example.com", password: "sample"), kind: .login)
+        passwords.add(VaultEdit(title: "Home Wi-Fi", notes: "Network: Oriv-Home\nRouter admin: see sticker"), kind: .note)
+        guard let github, let entry = passwords.vault.entry(github.id) else { manifest.failures.append("Passwords window items weren't added"); return }
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", BrowserAppearance.dark)] {
+            await capture("mac-passwords-window-\(name)-detail", directory, size, key: false, settle: 400, appearance: appearance) {
+                PasswordsWindowView(passwords: passwords, state: state, selection: github.id)
+            }
+            await capture("mac-passwords-window-\(name)-edit", directory, CGSize(width: 600, height: 760), key: false, settle: 300, appearance: appearance) {
+                PasswordEditor(draft: .constant(PasswordDraft(entry: entry, password: "second-sample", notes: "Personal account.")),
+                               passwords: passwords, cancel: {}, saved: { _ in }, delete: { _ in })
+                    .background(appearance.theme.canvas)
+            }
+        }
+        let csv = "Title,URL,Username,Password,Notes,OTPAuth\nGitHub,https://github.com,octocat@example.com,other,,otpauth://totp/x\nFigma,https://figma.com,ann,pw,,\nLinear,https://linear.app,ann,pw,,\n,https://nopass.example,bo,,,\n"
+        if let plan = try? passwords.importPlan(for: Data(csv.utf8)) {
+            let file = URL(fileURLWithPath: "/tmp/Passwords.csv")
+            for (name, appearance) in [("light", BrowserAppearance.light), ("dark", BrowserAppearance.dark)] {
+                await capture("mac-passwords-import-\(name)-choose", directory, CGSize(width: 560, height: 380), key: false, settle: 300, appearance: appearance) {
+                    PasswordsImportSheet(passwords: passwords)
+                }
+                await capture("mac-passwords-import-\(name)-review", directory, CGSize(width: 560, height: 560), key: false, settle: 300, appearance: appearance) {
+                    PasswordsImportSheet(passwords: passwords, step: .review(plan, file: file))
+                }
+                await capture("mac-passwords-import-\(name)-done", directory, CGSize(width: 560, height: 360), key: false, settle: 300, appearance: appearance) {
+                    PasswordsImportSheet(passwords: passwords, step: .done(VaultImportResult(added: 2, updated: 1), file: file))
+                }
+            }
+        } else {
+            manifest.failures.append("Import sample didn't parse")
+        }
+        passwords.isEnabled = false
     }
 
     private static func renderSettingsAudit(into directory: URL) async {

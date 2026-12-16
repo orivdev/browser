@@ -154,6 +154,8 @@ struct PersonalBrowserApp: App {
         }
         RecoveryKeyPresenter.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
         RecoveryKeyPresenter.shared.start()
+        PasswordsWindowPresenter.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
+        PasswordsWindowPresenter.shared.start()
         OrivPasswords.shared.launch()
         NotificationCenter.default.addObserver(forName: OrivPasswords.enabledDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {

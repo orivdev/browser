@@ -1,0 +1,312 @@
+import Foundation
+
+/// One login or note read from another password manager's export. Plaintext, held only while
+/// the person reviews the import. Descriptions never show secrets.
+public struct VaultImportRecord: Sendable, Equatable {
+    public var kind: VaultItem.Kind
+    public var title: String
+    /// Normalized web origins.
+    public var sites: [String]
+    public var username: String
+    public var password: String
+    public var notes: String
+
+    public init(kind: VaultItem.Kind = .login, title: String = "", sites: [String] = [],
+                username: String = "", password: String = "", notes: String = "") {
+        self.kind = kind
+        self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.sites = VaultSite.normalized(sites)
+        self.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.password = password
+        self.notes = notes
+    }
+}
+
+extension VaultImportRecord: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "VaultImportRecord(\(kind.rawValue), sites: \(sites), password: <redacted>)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["kind": kind, "sites": sites], displayStyle: .struct) }
+}
+
+public enum VaultImportFormat: String, Sendable, Equatable {
+    case applePasswords, chrome, firefox, bitwardenCSV, bitwardenJSON, csv
+
+    /// Where the file came from, for the import summary.
+    public var displayName: String {
+        switch self {
+        case .applePasswords: "Apple Passwords"
+        case .chrome: "Chrome"
+        case .firefox: "Firefox"
+        case .bitwardenCSV, .bitwardenJSON: "Bitwarden"
+        case .csv: "CSV file"
+        }
+    }
+}
+
+public enum VaultImportError: Error, Equatable, Sendable {
+    /// A Bitwarden export protected with a password or account key.
+    case encrypted
+    /// Not an export Oriv knows how to read.
+    case unrecognized
+    /// Bigger than any real password export.
+    case tooLarge
+    /// The file is an export, but it has nothing to import.
+    case empty
+}
+
+/// What reading an export found. Records that couldn't come in are counted, never dropped silently.
+public struct VaultImportFile: Sendable, Equatable {
+    public let format: VaultImportFormat
+    public let records: [VaultImportRecord]
+    /// Logins without a password.
+    public let withoutPassword: Int
+    /// Logins whose verification code setup didn't come in: Oriv Passwords doesn't store codes yet.
+    public let verificationCodes: Int
+    /// Cards, identities, keys, and logins only for apps.
+    public let unsupported: Int
+}
+
+/// Reads exports from Apple Passwords, Chrome and other Chromium browsers, Firefox, and
+/// Bitwarden (CSV, or JSON without encryption). Other CSVs with a password column work too.
+public enum VaultImporter {
+    public static let maximumSize = 32 * 1024 * 1024
+
+    public static func read(_ data: Data) throws -> VaultImportFile {
+        guard data.count <= maximumSize else { throw VaultImportError.tooLarge }
+        guard var text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+            throw VaultImportError.unrecognized
+        }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let file = trimmed.hasPrefix("{") ? try readBitwardenJSON(Data(trimmed.utf8)) : try readCSV(trimmed)
+        guard !file.records.isEmpty || file.withoutPassword + file.unsupported > 0 else { throw VaultImportError.empty }
+        return file
+    }
+
+    // MARK: CSV
+
+    private static let columns: [Column: Set<String>] = [
+        .title: ["title", "name"],
+        .url: ["url", "login_uri", "website", "uri", "web site", "login url"],
+        .username: ["username", "login_username", "user name", "login", "email"],
+        .password: ["password", "login_password"],
+        .notes: ["notes", "note", "extra", "comments"],
+        .code: ["otpauth", "login_totp", "totp", "otp"],
+        .type: ["type"],
+    ]
+
+    private enum Column { case title, url, username, password, notes, code, type }
+
+    static func readCSV(_ text: String) throws -> VaultImportFile {
+        let rows = CSV.rows(text)
+        guard let header = rows.first else { throw VaultImportError.unrecognized }
+        let names = header.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        var index: [Column: Int] = [:]
+        for (column, aliases) in columns {
+            if let position = names.firstIndex(where: aliases.contains) { index[column] = position }
+        }
+        guard index[.password] != nil else { throw VaultImportError.unrecognized }
+        let format = detect(names)
+
+        var records: [VaultImportRecord] = []
+        var withoutPassword = 0, codes = 0, unsupported = 0
+        for row in rows.dropFirst() where row.contains(where: { !$0.isEmpty }) {
+            func value(_ column: Column) -> String {
+                guard let position = index[column], position < row.count else { return "" }
+                return row[position]
+            }
+            let type = value(.type).lowercased()
+            if format == .bitwardenCSV, type == "note" {
+                records.append(VaultImportRecord(kind: .note, title: value(.title), notes: value(.notes)))
+                continue
+            }
+            if format == .bitwardenCSV, !type.isEmpty, type != "login" { unsupported += 1; continue }
+            // Bitwarden puts several website addresses in one cell, separated by commas.
+            let urls = format == .bitwardenCSV
+                ? value(.url).split(whereSeparator: { $0 == "," || $0.isNewline }).map(String.init)
+                : [value(.url)]
+            guard let sites = webSites(urls) else { unsupported += 1; continue }
+            let password = value(.password)
+            guard !password.isEmpty else { withoutPassword += 1; continue }
+            if !value(.code).trimmingCharacters(in: .whitespaces).isEmpty { codes += 1 }
+            records.append(VaultImportRecord(title: value(.title), sites: sites, username: value(.username),
+                                             password: password, notes: value(.notes)))
+        }
+        return VaultImportFile(format: format, records: records, withoutPassword: withoutPassword,
+                               verificationCodes: codes, unsupported: unsupported)
+    }
+
+    private static func detect(_ names: [String]) -> VaultImportFormat {
+        let set = Set(names)
+        if set.isSuperset(of: ["login_uri", "login_password"]) { return .bitwardenCSV }
+        if set.isSuperset(of: ["httprealm", "formactionorigin"]) { return .firefox }
+        if set.isSuperset(of: ["title", "url", "username", "password", "otpauth"]) { return .applePasswords }
+        if names.first == "name", set.isSuperset(of: ["url", "username", "password"]) { return .chrome }
+        return .csv
+    }
+
+    /// The web origins among an entry's addresses. Nil when it has addresses but none of them is
+    /// a website (an Android app or a browser's own page), so the entry can't be used in Oriv.
+    private static func webSites(_ urls: [String]) -> [String]? {
+        let given = urls.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let sites = given.filter { url in
+            // A scheme other than the web's means an app, not a website.
+            guard let colon = url.range(of: "://") else { return true }
+            let scheme = url[..<colon.lowerBound].lowercased()
+            return scheme == "https" || scheme == "http"
+        }.compactMap(VaultSite.normalize)
+        return given.isEmpty || !sites.isEmpty ? sites : nil
+    }
+
+    // MARK: Bitwarden JSON
+
+    static func readBitwardenJSON(_ data: Data) throws -> VaultImportFile {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw VaultImportError.unrecognized
+        }
+        if root["encrypted"] as? Bool == true || root["passwordProtected"] as? Bool == true { throw VaultImportError.encrypted }
+        guard let items = root["items"] as? [[String: Any]] else { throw VaultImportError.unrecognized }
+        var records: [VaultImportRecord] = []
+        var withoutPassword = 0, codes = 0, unsupported = 0
+        for item in items {
+            let name = item["name"] as? String ?? ""
+            let notes = item["notes"] as? String ?? ""
+            switch item["type"] as? Int {
+            case 1:
+                let login = item["login"] as? [String: Any] ?? [:]
+                let uris = (login["uris"] as? [[String: Any]] ?? []).compactMap { $0["uri"] as? String }
+                guard let sites = webSites(uris) else { unsupported += 1; continue }
+                let password = login["password"] as? String ?? ""
+                guard !password.isEmpty else { withoutPassword += 1; continue }
+                if let code = login["totp"] as? String, !code.isEmpty { codes += 1 }
+                records.append(VaultImportRecord(title: name, sites: sites, username: login["username"] as? String ?? "",
+                                                 password: password, notes: notes))
+            case 2:
+                records.append(VaultImportRecord(kind: .note, title: name, notes: notes))
+            default:
+                unsupported += 1
+            }
+        }
+        return VaultImportFile(format: .bitwardenJSON, records: records, withoutPassword: withoutPassword,
+                               verificationCodes: codes, unsupported: unsupported)
+    }
+}
+
+/// RFC 4180 CSV: quoted fields may hold commas, doubled quotes and line breaks.
+enum CSV {
+    static func rows(_ text: String) -> [[String]] {
+        var rows: [[String]] = []
+        var row: [String] = []
+        var field = ""
+        var quoted = false
+        var iterator = text.makeIterator()
+        var pending: Character?
+        while let character = pending ?? iterator.next() {
+            pending = nil
+            if quoted {
+                if character == "\"" {
+                    let next = iterator.next()
+                    if next == "\"" { field.append("\"") } else { quoted = false; pending = next }
+                } else {
+                    field.append(character)
+                }
+                continue
+            }
+            switch character {
+            case "\"" where field.isEmpty: quoted = true
+            case ",": row.append(field); field = ""
+            // "\r\n" is one Character in Swift.
+            case "\n", "\r\n", "\r":
+                row.append(field); field = ""
+                rows.append(row); row = []
+            default: field.append(character)
+            }
+        }
+        if !field.isEmpty || !row.isEmpty { row.append(field); rows.append(row) }
+        return rows
+    }
+}
+
+// MARK: Planning and saving
+
+/// What importing would do, worked out before anything is saved so the person can review it.
+public struct VaultImportPlan: Sendable, Equatable {
+    public struct Conflict: Sendable, Equatable {
+        public let existing: UUID
+        public let record: VaultImportRecord
+    }
+
+    public let file: VaultImportFile
+    /// Not in the vault yet.
+    public let new: [VaultImportRecord]
+    /// Already saved exactly like this, or repeated in the file.
+    public let alreadySaved: Int
+    /// Same account, different password.
+    public let conflicts: [Conflict]
+}
+
+public struct VaultImportResult: Sendable, Equatable {
+    public let added: Int
+    public let updated: Int
+
+    public init(added: Int, updated: Int) {
+        self.added = added
+        self.updated = updated
+    }
+}
+
+public extension Vault {
+    func importPlan(for file: VaultImportFile) throws -> VaultImportPlan {
+        guard !isLocked else { throw VaultError.locked }
+        let saved = itemIDs.compactMap(item).filter { !$0.isDeleted }
+        var new: [VaultImportRecord] = []
+        var conflicts: [VaultImportPlan.Conflict] = []
+        var alreadySaved = 0
+        func sameAccount(_ siteList: [String], _ username: String, _ record: VaultImportRecord) -> Bool {
+            username.compare(record.username, options: .caseInsensitive) == .orderedSame
+                && (siteList.isEmpty && record.sites.isEmpty || !Set(siteList).isDisjoint(with: record.sites))
+        }
+        for record in file.records {
+            switch record.kind {
+            case .note:
+                let duplicate = saved.contains { $0.kind == .note && $0.title == record.title && $0.notes == record.notes }
+                    || new.contains { $0.kind == .note && $0.title == record.title && $0.notes == record.notes }
+                if duplicate { alreadySaved += 1 } else { new.append(record) }
+            case .login:
+                let logins = saved.filter { $0.kind == .login && sameAccount($0.sites, $0.username, record) }
+                let pending = new.filter { $0.kind == .login && sameAccount($0.sites, $0.username, record) }
+                if logins.contains(where: { $0.password == record.password })
+                    || pending.contains(where: { $0.password == record.password })
+                    || conflicts.contains(where: { $0.record.password == record.password && sameAccount($0.record.sites, $0.record.username, record) }) {
+                    alreadySaved += 1
+                } else if let login = logins.max(by: { $0.modifiedAt < $1.modifiedAt }) {
+                    conflicts.append(.init(existing: login.id, record: record))
+                } else {
+                    // Two passwords for one account in the file: both come in, nothing is lost.
+                    new.append(record)
+                }
+            }
+        }
+        return VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts)
+    }
+
+    /// Saves a reviewed import. With `replacingConflicts`, the imported password becomes current
+    /// and the saved one moves to the login's history; otherwise saved passwords stay as they are.
+    @discardableResult
+    func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) throws -> VaultImportResult {
+        guard !isLocked else { throw VaultError.locked }
+        var added = 0, updated = 0
+        for record in plan.new {
+            try add(VaultEdit(title: record.title, sites: record.sites, username: record.username,
+                              password: record.password, notes: record.notes), kind: record.kind)
+            added += 1
+        }
+        if replacingConflicts {
+            for conflict in plan.conflicts where item(conflict.existing) != nil {
+                try update(conflict.existing, with: VaultEdit(password: conflict.record.password))
+                updated += 1
+            }
+        }
+        return VaultImportResult(added: added, updated: updated)
+    }
+}
