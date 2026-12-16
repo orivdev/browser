@@ -18,9 +18,15 @@ public protocol VaultKeychain: Sendable {
 /// the way AutoFill does, so opening Oriv doesn't ask twice.
 public final class DeviceVaultKeychain: VaultKeychain {
     private let service: String
+    private let accessGroup: String?
     private let account = "vault-key"
 
-    public init(service: String = "dev.oriv.vault") { self.service = service }
+    /// - Parameter accessGroup: a keychain group shared with Oriv's AutoFill extension, or nil
+    ///   for the app's own group.
+    public init(service: String = "dev.oriv.vault", accessGroup: String? = nil) {
+        self.service = service
+        self.accessGroup = accessGroup
+    }
 
     public func load() throws -> VaultKey? {
         var query = baseQuery
@@ -51,10 +57,12 @@ public final class DeviceVaultKeychain: VaultKeychain {
     }
 
     private var baseQuery: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: account,
-         kSecAttrSynchronizable as String: false]
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account,
+                                    kSecAttrSynchronizable as String: false]
+        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        return query
     }
 
     /// Uses the data protection keychain, falling back to the login keychain on Mac builds

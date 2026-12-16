@@ -130,6 +130,7 @@
 		81AB6C366A63660679AC67F4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A061281D9BF193D07197472E /* PrivacyInfo.xcprivacy */; };
 		8205968DAC0D6F09FD4BE517 /* TabSwitchGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D670FDB7EB9A853088E58D3 /* TabSwitchGeometryTests.swift */; };
 		84C1C9DDC34F94C3847CD531 /* MobileWebDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63E0F58A636EE934D8784B2 /* MobileWebDelegate.swift */; };
+		850953201BDE6783DBE6B55E /* PasswordsLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9002C967003B6E2F30351C4E /* PasswordsLocation.swift */; };
 		8544B5F37368DE473C29AF82 /* MobileSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B55CCF3D8EAB4AC5F798DBC /* MobileSettingsView.swift */; };
 		856D2A9BA7D98AB4C6704BF9 /* MobileRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8397FA3C0661857919FA445F /* MobileRootView.swift */; };
 		86E46B442F0992094F5CB6D7 /* PrivacyControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AD8CF1CCF6E199AC31D49CE /* PrivacyControls.swift */; };
@@ -177,6 +178,7 @@
 		B44264910455A64371EA1A57 /* BackgroundUIMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E7B7577E600003F62813F89 /* BackgroundUIMode.swift */; };
 		B4BAB7F6A906A4EF365A8C95 /* MobilePasswordsCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 373F05E592CD835382ED1718 /* MobilePasswordsCaptureTests.swift */; };
 		B67C9174151DD01C0ACAEF6D /* MobileTabActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15D28834443837551BCE2149 /* MobileTabActions.swift */; };
+		B6E7D4FCDB898249131E013C /* PasswordsLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9002C967003B6E2F30351C4E /* PasswordsLocation.swift */; };
 		B7E513040693B7ABA0C2BC23 /* DownloadStatusIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = D60D3EDB2365895E51A5454C /* DownloadStatusIcon.swift */; };
 		B80F36D66D097FE6DC30B91B /* BrowserWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B580B217F14BCBD3EB221E6 /* BrowserWindow.swift */; };
 		B884E5734BF57485E0133304 /* TabSwitchRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B9E1ED7B2024600A67919F1 /* TabSwitchRenderingTests.swift */; };
@@ -371,6 +373,7 @@
 		8D2BDF5CE0285B4D638070AE /* ProfileSwipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSwipe.swift; sourceTree = "<group>"; };
 		8D48A78D9C7717BE1CA013CD /* BrowserQualityIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserQualityIntegrationTests.swift; sourceTree = "<group>"; };
 		8E7B7577E600003F62813F89 /* BackgroundUIMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundUIMode.swift; sourceTree = "<group>"; };
+		9002C967003B6E2F30351C4E /* PasswordsLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsLocation.swift; sourceTree = "<group>"; };
 		90AC34E3A5C46619F07AFC10 /* Tile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tile.swift; sourceTree = "<group>"; };
 		90E0059799198C954335A6B2 /* SuggestionChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionChrome.swift; sourceTree = "<group>"; };
 		942AC4469EC07F35658A8613 /* TabSwitchCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSwitchCover.swift; sourceTree = "<group>"; };
@@ -841,6 +844,7 @@
 				D26B9FF7F9135A6F74F29C71 /* PageRowContent.swift */,
 				6A3097891142D7EDEB318294 /* PageSourceText.swift */,
 				EB006A57318FF708F36F2F4C /* PasswordItems.swift */,
+				9002C967003B6E2F30351C4E /* PasswordsLocation.swift */,
 				A1C12F4D60141AD2EBD2A81C /* PasswordsShared.swift */,
 				4AD8CF1CCF6E199AC31D49CE /* PrivacyControls.swift */,
 				29AA6D131FF5B99423853908 /* PrivacyPasteboard.swift */,
@@ -1183,6 +1187,7 @@
 				B8924A6EE6BBFCCF8567A01F /* PasswordsDetail.swift in Sources */,
 				106A42F99B3A5EF44311ECB5 /* PasswordsGuide.swift in Sources */,
 				1FE0E7385D3E55529B23F2EB /* PasswordsImport.swift in Sources */,
+				850953201BDE6783DBE6B55E /* PasswordsLocation.swift in Sources */,
 				68BD35F3BC98F95CF9736BFE /* PasswordsShared.swift in Sources */,
 				905B3291C34D6A5D141C3993 /* PasswordsWindow.swift in Sources */,
 				7372FE36019590AD1B336C62 /* PersonalBrowserApp.swift in Sources */,
@@ -1273,6 +1278,7 @@
 				EB75BE5BA43385BE46BD7F40 /* PageRowContent.swift in Sources */,
 				BBF632BF72BD81C615E5413B /* PageSourceText.swift in Sources */,
 				26C0B184453A4A19A622E591 /* PasswordItems.swift in Sources */,
+				B6E7D4FCDB898249131E013C /* PasswordsLocation.swift in Sources */,
 				996F2CFB5CA61E6BD73BCEB0 /* PasswordsShared.swift in Sources */,
 				0E9F629759C09AE4FD6E0C67 /* PrivacyControls.swift in Sources */,
 				802E9C742B47A93BCDD62B73 /* PrivacyPasteboard.swift in Sources */,
@@ -1406,6 +1412,8 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.30.25;
+				ORIV_PASSWORDS_GROUP = group.com.santhoshbalaji.oriv.passwords;
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios;
 				PRODUCT_MODULE_NAME = OrivMobile;
 				PRODUCT_NAME = "Oriv-Mobile";
@@ -1553,6 +1561,8 @@
 				ORIV_BUILD_CHANNEL = Development;
 				ORIV_CONTINUITY_CONTAINER = "";
 				ORIV_HANDOFF_ACTIVITY = com.santhoshbalaji.oriv.dev.browsing;
+				ORIV_PASSWORDS_GROUP = "";
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "";
 				ORIV_PUSH_ENVIRONMENT = development;
 				ORIV_SPARKLE_FEED_URL = "";
 				ORIV_SPARKLE_PUBLIC_KEY = "gzqYliM9/Slk6RIOYgAEetaUnbORXPtrXa/BTuhjBCY=";
@@ -1660,6 +1670,8 @@
 				ORIV_BUILD_CHANNEL = Development;
 				ORIV_CONTINUITY_CONTAINER = iCloud.com.santhoshbalaji.oriv.browser.dev;
 				ORIV_HANDOFF_ACTIVITY = com.santhoshbalaji.oriv.dev.browsing;
+				ORIV_PASSWORDS_GROUP = "";
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "";
 				ORIV_PUSH_ENVIRONMENT = development;
 				ORIV_SPARKLE_FEED_URL = "";
 				ORIV_SPARKLE_PUBLIC_KEY = "gzqYliM9/Slk6RIOYgAEetaUnbORXPtrXa/BTuhjBCY=";
@@ -1787,6 +1799,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.30.25;
+				ORIV_PASSWORDS_GROUP = "$(TeamIdentifierPrefix)dev.oriv.passwords";
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.mac;
 				PRODUCT_MODULE_NAME = PersonalBrowser;
 				PRODUCT_NAME = "$(ORIV_APP_NAME)";
@@ -1943,6 +1957,8 @@
 				ORIV_BUILD_CHANNEL = Release;
 				ORIV_CONTINUITY_CONTAINER = "";
 				ORIV_HANDOFF_ACTIVITY = com.santhoshbalaji.oriv.dev.browsing;
+				ORIV_PASSWORDS_GROUP = "";
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "";
 				ORIV_PUSH_ENVIRONMENT = production;
 				ORIV_SPARKLE_FEED_URL = "";
 				ORIV_SPARKLE_PUBLIC_KEY = "gzqYliM9/Slk6RIOYgAEetaUnbORXPtrXa/BTuhjBCY=";
@@ -2026,6 +2042,8 @@
 				ORIV_BUILD_CHANNEL = Release;
 				ORIV_CONTINUITY_CONTAINER = iCloud.com.santhoshbalaji.oriv.browser.dev;
 				ORIV_HANDOFF_ACTIVITY = com.santhoshbalaji.oriv.browsing;
+				ORIV_PASSWORDS_GROUP = "";
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "";
 				ORIV_PUSH_ENVIRONMENT = production;
 				ORIV_SPARKLE_FEED_URL = "https://oriv.dev/appcast.xml";
 				ORIV_SPARKLE_PUBLIC_KEY = "gzqYliM9/Slk6RIOYgAEetaUnbORXPtrXa/BTuhjBCY=";
@@ -2115,6 +2133,8 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.30.25;
+				ORIV_PASSWORDS_GROUP = group.com.santhoshbalaji.oriv.passwords;
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev;
 				PRODUCT_MODULE_NAME = OrivMobile;
 				PRODUCT_NAME = "Oriv-Mobile-Dev";
@@ -2211,6 +2231,8 @@
 				ORIV_BUILD_CHANNEL = Development;
 				ORIV_CONTINUITY_CONTAINER = "";
 				ORIV_HANDOFF_ACTIVITY = com.santhoshbalaji.oriv.dev.browsing;
+				ORIV_PASSWORDS_GROUP = "";
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "";
 				ORIV_PUSH_ENVIRONMENT = development;
 				ORIV_SPARKLE_FEED_URL = "";
 				ORIV_SPARKLE_PUBLIC_KEY = "gzqYliM9/Slk6RIOYgAEetaUnbORXPtrXa/BTuhjBCY=";
@@ -2243,6 +2265,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.30.25;
+				ORIV_PASSWORDS_GROUP = "$(TeamIdentifierPrefix)dev.oriv.passwords";
+				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.mac.dev;
 				PRODUCT_MODULE_NAME = PersonalBrowser;
 				PRODUCT_NAME = "$(ORIV_APP_NAME)";
