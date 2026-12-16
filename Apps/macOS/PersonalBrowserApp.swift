@@ -16,6 +16,8 @@ struct PersonalBrowserApp: App {
         precondition(Bundle.main.bundleIdentifier == "local.personalbrowser.bench", "Benchmark build requires its isolated bundle identity")
         #endif
         BackgroundUIMode.installAtLaunch()
+        // Before any tab exists, so tabs know whether to load Oriv Passwords' form script.
+        _ = OrivPasswords.shared
         #if ORIV_BENCH
         let initial = BrowserProfiles(rootDirectory: SpeedometerBenchmark.profileDirectory, testing: false)
         #elseif DEBUG
@@ -138,10 +140,32 @@ struct PersonalBrowserApp: App {
         if let directory = VisualSnapshots.directory { Task { await VisualSnapshots.run(into: directory) }; return }
         #endif
         Task { await BrowserUpgradeCleanup.retireOldAlerts() }
+        startPasswords()
         // Labels web content processes with their sites in Oriv Pulse, only while Pulse runs.
         PulseSiteSharing.shared.start()
         // Profiles opened later in this run follow the user's own restore setting again.
         Task { try? await Task.sleep(for: .seconds(60)); UpdateRelaunch.clear() }
+    }
+    private func startPasswords() {
+        PasswordAssistant.shared.install()
+        PasswordAssistant.shared.appearance = { [weak self] tab in
+            self?.profiles?.allControllers.first { $0.session.tabs.contains { $0 === tab } }?.appearance
+                ?? self?.profiles?.controller.appearance ?? .system
+        }
+        RecoveryKeyPresenter.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
+        RecoveryKeyPresenter.shared.start()
+        OrivPasswords.shared.launch()
+        NotificationCenter.default.addObserver(forName: OrivPasswords.enabledDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if !OrivPasswords.shared.isEnabled { PasswordAssistant.shared.hide() }
+                for controller in self?.profiles?.allControllers ?? [] {
+                    for tab in controller.session.tabs { tab.updatePasswordForms() }
+                }
+            }
+        }
+    }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if OrivPasswords.shared.isReady { OrivPasswords.shared.appDidBecomeActive() }
     }
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         profiles?.continuity.remoteNotificationRegistration(succeeded: true)

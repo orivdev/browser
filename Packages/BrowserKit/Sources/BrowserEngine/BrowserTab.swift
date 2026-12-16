@@ -132,6 +132,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public private(set) lazy var passwordFields = PasswordFieldFocus { [weak self] in
         self?.backingWebView === $0
     }
+    @ObservationIgnored public private(set) lazy var passwordForms = PasswordForms(tab: self) { [weak self] in
+        self?.backingWebView === $0
+    }
     #endif
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var configuration: WKWebViewConfiguration?
@@ -202,6 +205,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                                                name: DeveloperTools.didChange, object: developerTools)
         #if os(macOS)
         passwordFields.install(in: contentController)
+        if PasswordForms.isEnabled { passwordForms.install(in: contentController, isPrivate: isPrivate) }
         #endif
         contentController.addScriptMessageHandler(CookieConsent(tab: self), contentWorld: CookieConsent.world, name: CookieConsent.handler)
         let world = WKContentWorld.world(name: "OrivTabState")
@@ -288,6 +292,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     public var isSecure: Bool { url?.scheme == "https" && hasOnlySecureContent && !isLoading && errorMessage == nil }
     public var isInstantiated: Bool { backingWebView != nil }
+    #if os(macOS)
+    /// Turns Oriv Passwords' form script on or off for pages this tab loads from now on.
+    public func updatePasswordForms() {
+        guard !isClosed, let controller = configuration?.userContentController else { return }
+        if PasswordForms.isEnabled { passwordForms.install(in: controller, isPrivate: isPrivate) }
+        else { passwordForms.uninstall(from: controller) }
+    }
+    #endif
     /// The live web view, without creating one for a discarded tab.
     public var webViewIfLoaded: WKWebView? { isClosed ? nil : backingWebView }
 
@@ -357,6 +369,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #if os(macOS)
         applyWebInspectorAccess(to: view)
         passwordFields.reset()
+        passwordForms.reset()
         #endif
         backingWebView = view
         installObservations(on: view)
@@ -1241,7 +1254,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #if os(macOS)
         configuration?.userContentController.removeScriptMessageHandler(forName: "tabAudio", contentWorld: .page)
         configuration?.userContentController.removeScriptMessageHandler(forName: "displayCaptureRequested", contentWorld: .page)
-        if let controller = configuration?.userContentController { passwordFields.uninstall(from: controller) }
+        if let controller = configuration?.userContentController {
+            passwordFields.uninstall(from: controller)
+            passwordForms.uninstall(from: controller)
+        }
         #endif
         configuration = nil
     }
@@ -1251,6 +1267,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // The page can outlive the tab; its inspector window goes with the tab.
         WebInspector.close(in: view)
         passwordFields.reset()
+        passwordForms.reset()
         #endif
         // Unregister adapters while the outgoing view is still available.
         onWebViewDiscarded?()
@@ -1400,6 +1417,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard !isClosed, backingWebView === webView else { return }
         #if os(macOS)
         passwordFields.reset()
+        passwordForms.reset()
         #endif
         cancelPendingHistory()
         historyDocumentURL = nil

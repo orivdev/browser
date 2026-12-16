@@ -2,6 +2,7 @@
 import AppKit
 import BrowserCore
 import BrowserEngine
+import OrivVault
 import CryptoKit
 import ScreenCaptureKit
 import SwiftUI
@@ -72,6 +73,7 @@ import WebKit
         else if environment["ORIV_GLASS_SCENE"] == "phase5" { await renderProfileSwipeScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "settings-v3" { await renderSettingsV3(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "settings-audit" { await renderSettingsAudit(into: directory) }
+        else if environment["ORIV_GLASS_SCENE"] == "passwords" { await renderPasswordScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "phase2" { await renderThemeScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "phase2-contrast" { await renderThemeContrast(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "p3-rtl" { await renderRightToLeft(into: directory, activate: activate) }
@@ -274,6 +276,67 @@ import WebKit
                 }
             }
         }
+    }
+
+    /// Oriv Passwords: suggestions, save and update prompts, Settings and the recovery key, with
+    /// sample logins in an in-memory vault.
+    private static func renderPasswordScenes(into directory: URL) async {
+        manifest.limitations.append("Oriv Passwords panels render as content in off-screen windows; the suggestion panel's position under a live field is covered by OrivPasswordsTests.")
+        let passwords = OrivPasswords.shared
+        passwords.isEnabled = true
+        for _ in 0..<50 where !passwords.isReady { try? await Task.sleep(for: .milliseconds(20)) }
+        guard passwords.isReady else { manifest.failures.append("Oriv Passwords didn't open"); return }
+        let github = URL(string: "https://github.com")!
+        for (index, (name, site)) in [("octocat@example.com", github), ("work-octo", github),
+                                      ("santa", URL(string: "https://www.example.com")!)].enumerated() {
+            let tab = UUID()
+            passwords.submitted(PasswordFormSubmission(kind: .login, username: name, password: "sample-\(index)", origin: site), tabID: tab)
+            if let prompt = passwords.prompt(for: tab) { passwords.accept(prompt) }
+        }
+        let neverTab = UUID()
+        passwords.submitted(PasswordFormSubmission(kind: .login, username: "me", password: "pw", origin: URL(string: "https://news.example.org")!), tabID: neverTab)
+        if let prompt = passwords.prompt(for: neverTab) { passwords.neverSave(for: prompt) }
+        let saveTab = UUID(), updateTab = UUID()
+        passwords.submitted(PasswordFormSubmission(kind: .login, username: "ann@example.com", password: "pw", origin: URL(string: "https://www.wikipedia.org")!), tabID: saveTab)
+        passwords.submitted(PasswordFormSubmission(kind: .change, username: "work-octo", password: "changed", origin: github), tabID: updateTab)
+        guard let save = passwords.prompt(for: saveTab), let update = passwords.prompt(for: updateTab) else {
+            manifest.failures.append("Oriv Passwords prompts weren't created"); return
+        }
+        let logins = PasswordSuggestionModel()
+        logins.items = passwords.entries(for: github).map(PasswordSuggestion.login)
+        logins.selected = 0
+        let strong = PasswordSuggestionModel()
+        strong.items = [.strongPassword("kodbyp-3exhuc-Fazhoq")]
+        let profiles = BrowserProfiles(testing: true)
+        defer { profiles.shutdown() }
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", BrowserAppearance.dark)] {
+            func stage(_ view: some View) -> some View {
+                view.padding(OrivSpacing.xl).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(appearance.theme.canvas)
+            }
+            await capture("mac-passwords-\(name)-suggestions", directory, CGSize(width: 380, height: 260), key: false, settle: 300, appearance: appearance) {
+                stage(PasswordSuggestionList(model: logins))
+            }
+            await capture("mac-passwords-\(name)-strong", directory, CGSize(width: 380, height: 180), key: false, settle: 300, appearance: appearance) {
+                stage(PasswordSuggestionList(model: strong))
+            }
+            await capture("mac-passwords-\(name)-save", directory, CGSize(width: 420, height: 220), key: false, settle: 300, appearance: appearance) {
+                stage(PasswordSavePromptView(prompt: save, passwords: passwords))
+            }
+            await capture("mac-passwords-\(name)-update", directory, CGSize(width: 420, height: 220), key: false, settle: 300, appearance: appearance) {
+                stage(PasswordSavePromptView(prompt: update, passwords: passwords))
+            }
+            await capture("mac-passwords-\(name)-recovery", directory, CGSize(width: 520, height: 420), key: false, settle: 300, appearance: appearance) {
+                RecoveryKeyView(recoveryKey: RecoveryKey.generate().displayString) {}
+            }
+            profiles.controller.appearance = appearance
+            await capture("mac-passwords-\(name)-settings", directory, CGSize(width: 660, height: 1320), key: false,
+                          settle: 400, toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
+                AppearanceSettings(appearance: .constant(appearance), controller: profiles.controller, profiles: profiles, initialPane: .passwords)
+                    .environment(\.snapshotUnscrolled, true)
+            }
+        }
+        passwords.isEnabled = false
     }
 
     private static func renderSettingsAudit(into directory: URL) async {

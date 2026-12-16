@@ -1,0 +1,416 @@
+import AppKit
+import BrowserEngine
+import LocalAuthentication
+import OrivVault
+
+/// Proves the person is at the Mac before a password leaves the vault.
+@MainActor protocol PasswordPresence {
+    func verify(reason: String) async -> PresenceProof?
+}
+
+/// Touch ID, or the Mac login password when Touch ID isn't available.
+@MainActor struct DevicePasswordPresence: PasswordPresence {
+    func verify(reason: String) async -> PresenceProof? {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return nil }
+        do {
+            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { return nil }
+            return PresenceProof(verifiedAt: .now)
+        } catch { return nil }
+    }
+}
+
+/// Oriv's own password manager in the app: the vault, its key, iCloud sync, and the save
+/// decisions for login forms. One per app, shared by every window and profile.
+@MainActor @Observable final class OrivPasswords {
+    enum Status: Equatable {
+        case off
+        case starting
+        /// iCloud has passwords from another device, but this Mac needs the recovery key to read them.
+        case needsRecoveryKey
+        case ready
+        case failed(String)
+    }
+
+    enum SyncStatus: Equatable {
+        /// This build has no iCloud container, so passwords stay on this Mac.
+        case thisMacOnly
+        case waiting
+        case syncing
+        case synced(Date)
+        case paused(String)
+    }
+
+    /// A login the person just sent, waiting for Save, Not Now or Never.
+    struct SavePrompt: Identifiable, Equatable {
+        let id = UUID()
+        let tabID: UUID
+        let submission: VaultSubmission
+        let plan: VaultSubmissionPlan
+        let createdAt: Date
+        var site: String { submission.page.host(percentEncoded: false).map(Self.displayHost) ?? "this website" }
+        var isUpdate: Bool { if case .updatePassword = plan { true } else { false } }
+
+        static func displayHost(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+    }
+
+    struct Configuration {
+        var directory: URL?
+        var keychain: any VaultKeychain
+        var cloud: (any VaultCloudTransport)?
+        var defaults: UserDefaults?
+        var presence: any PasswordPresence
+        var now: @Sendable () -> Date = { .now }
+
+        @MainActor static func live() -> Configuration {
+            let container = Bundle.main.object(forInfoDictionaryKey: "OrivContinuityContainer") as? String ?? ""
+            let bundle = Bundle.main.bundleIdentifier ?? "oriv"
+            return Configuration(
+                directory: URL.applicationSupportDirectory.appendingPathComponent("PersonalBrowser/Passwords", isDirectory: true),
+                keychain: DeviceVaultKeychain(service: "dev.oriv.vault.\(bundle)"),
+                cloud: container.isEmpty ? nil : VaultCloudKitTransport(containerIdentifier: container),
+                defaults: .standard, presence: DevicePasswordPresence())
+        }
+
+        @MainActor static func testing(cloud: (any VaultCloudTransport)? = nil, presence: any PasswordPresence) -> Configuration {
+            Configuration(directory: nil, keychain: MemoryVaultKeychain(), cloud: cloud, defaults: nil, presence: presence)
+        }
+    }
+
+    private static let enabledKey = "OrivPasswordsEnabled"
+    private static let neverSaveKey = "OrivPasswordsNeverSave"
+    static let promptLifetime: TimeInterval = 10 * 60
+    static let usernameLifetime: TimeInterval = 5 * 60
+
+    static var isTesting: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || ProcessInfo.processInfo.environment["BROWSER_TESTING"] == "1"
+    }
+
+    /// The app's instance. Tests and visual checks never touch the real keychain or iCloud.
+    static let shared: OrivPasswords = {
+        let isolated = isTesting || BackgroundUIMode.isEnabled
+        return OrivPasswords(isolated ? .testing(presence: DevicePasswordPresence()) : .live())
+    }()
+
+    let vault: Vault
+    private(set) var status: Status = .off
+    private(set) var syncStatus: SyncStatus
+    /// Shown once after setup, then forgotten.
+    var newRecoveryKey: RecoveryKey?
+    private(set) var neverSave: [String]
+    private(set) var prompts: [UUID: SavePrompt] = [:]
+    var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            defaults?.set(isEnabled, forKey: Self.enabledKey)
+            apply()
+        }
+    }
+
+    @ObservationIgnored private let configuration: Configuration
+    @ObservationIgnored private var defaults: UserDefaults? { configuration.defaults }
+    @ObservationIgnored private var sync: VaultSync?
+    @ObservationIgnored private var cloudPrepared = false
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var syncAgain = false
+    @ObservationIgnored private var startTask: Task<Void, Never>?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var proof: PresenceProof?
+    @ObservationIgnored private var usernames: [UUID: (origin: URL, username: String, at: Date)] = [:]
+
+    init(_ configuration: Configuration) {
+        self.configuration = configuration
+        let storage: any VaultStorage = configuration.directory.map {
+            DirectoryVaultStorage(directory: $0.appendingPathComponent("Items", isDirectory: true))
+        } ?? MemoryVaultStorage()
+        vault = Vault(storage: storage, now: configuration.now)
+        syncStatus = configuration.cloud == nil ? .thisMacOnly : .waiting
+        neverSave = configuration.defaults?.stringArray(forKey: Self.neverSaveKey) ?? []
+        isEnabled = configuration.defaults?.bool(forKey: Self.enabledKey) ?? false
+        PasswordForms.isEnabled = isEnabled
+    }
+
+    /// Called once at launch.
+    func launch() {
+        guard isEnabled, status == .off else { return }
+        start()
+    }
+
+    var hasCloud: Bool { configuration.cloud != nil }
+    var isReady: Bool { isEnabled && status == .ready }
+
+    // MARK: Turning on and off
+
+    private func apply() {
+        PasswordForms.isEnabled = isEnabled
+        NotificationCenter.default.post(name: Self.enabledDidChange, object: self)
+        if isEnabled { start() } else { stop() }
+    }
+
+    static let enabledDidChange = Notification.Name("OrivPasswordsEnabledDidChange")
+
+    private func stop() {
+        startTask?.cancel(); startTask = nil
+        syncTask?.cancel(); syncTask = nil
+        timer?.invalidate(); timer = nil
+        vault.lock()
+        sync = nil
+        cloudPrepared = false
+        prompts = [:]
+        usernames = [:]
+        proof = nil
+        newRecoveryKey = nil
+        status = .off
+        syncStatus = hasCloud ? .waiting : .thisMacOnly
+    }
+
+    func start() {
+        guard isEnabled, status != .starting, status != .ready else { return }
+        status = .starting
+        startTask = Task { [weak self] in await self?.open() }
+    }
+
+    private func open() async {
+        do {
+            let setup: VaultKeySetup
+            if let cloud = configuration.cloud {
+                do {
+                    setup = try await VaultKeyManager(keychain: configuration.keychain, cloud: cloud).prepare()
+                    cloudPrepared = true
+                } catch {
+                    // iCloud can't be reached or isn't signed in. A key already on this Mac still
+                    // opens the vault. Without one, a new vault starts here only when iCloud
+                    // can't hold one (no account, or iCloud refuses Oriv Passwords' records);
+                    // a network failure might be hiding a vault made on another device.
+                    if let local = try configuration.keychain.load() {
+                        setup = .ready(local, newRecoveryKey: nil)
+                    } else if Self.iCloudCantHoldVault(error) {
+                        setup = try await VaultKeyManager(keychain: configuration.keychain, cloud: nil).prepare()
+                    } else { throw error }
+                    syncStatus = .paused(Self.message(for: error))
+                }
+            } else {
+                setup = try await VaultKeyManager(keychain: configuration.keychain, cloud: nil).prepare()
+            }
+            guard isEnabled, !Task.isCancelled else { return }
+            switch setup {
+            case .needsRecoveryKey:
+                status = .needsRecoveryKey
+            case .ready(let key, let recovery):
+                try unlock(with: key)
+                if let recovery { newRecoveryKey = recovery }
+            }
+        } catch {
+            guard isEnabled, !Task.isCancelled else { return }
+            status = .failed(Self.message(for: error))
+        }
+    }
+
+    private func unlock(with key: VaultKey) throws {
+        try vault.unlock(with: key)
+        if let directory = configuration.directory {
+            _ = try? VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
+                                                  backups: directory.appendingPathComponent("Backups", isDirectory: true))
+        }
+        if let cloud = configuration.cloud {
+            sync = VaultSync(vault: vault, transport: cloud,
+                             stateURL: configuration.directory?.appendingPathComponent("sync-state.json"))
+            timer?.invalidate()
+            timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncSoon(delay: 0) }
+            }
+        }
+        status = .ready
+        syncSoon(delay: 0)
+    }
+
+    /// Returns an error message to show, or nil when the vault opened.
+    func recover(with text: String) async -> String? {
+        guard let recoveryKey = RecoveryKey(text) else {
+            return "That isn’t a recovery key. Check for a missing or mistyped character."
+        }
+        guard let cloud = configuration.cloud else { return "This Mac isn’t connected to iCloud." }
+        do {
+            let key = try await VaultKeyManager(keychain: configuration.keychain, cloud: cloud).recover(with: recoveryKey)
+            cloudPrepared = true
+            try unlock(with: key)
+            return nil
+        } catch VaultCryptoError.wrongKey {
+            return "That recovery key doesn’t match the passwords in iCloud."
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    func retry() {
+        if case .failed = status { status = .off }
+        start()
+    }
+
+    // MARK: Sync
+
+    func syncSoon(delay: TimeInterval = 2) {
+        guard status == .ready, sync != nil else { return }
+        guard syncTask == nil else { syncAgain = true; return }
+        syncTask = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            await self?.runSync()
+        }
+    }
+
+    private func runSync() async {
+        defer {
+            syncTask = nil
+            if syncAgain { syncAgain = false; syncSoon() }
+        }
+        guard let sync, status == .ready, !Task.isCancelled else { return }
+        syncStatus = .syncing
+        do {
+            if !cloudPrepared, let cloud = configuration.cloud {
+                // A Mac that opened its vault offline finishes iCloud setup now: it puts its key
+                // where other devices find it, and gets a recovery key if none exists yet.
+                switch try await VaultKeyManager(keychain: configuration.keychain, cloud: cloud).prepare() {
+                case .ready(_, let recovery): if let recovery { newRecoveryKey = recovery }
+                case .needsRecoveryKey: throw VaultSyncError.keyMismatch
+                }
+                cloudPrepared = true
+            }
+            _ = try await sync.sync()
+            syncStatus = .synced(configuration.now())
+        } catch is CancellationError {
+            syncStatus = .waiting
+        } catch {
+            syncStatus = .paused(Self.message(for: error))
+        }
+    }
+
+    /// When Oriv comes back to the front after a while, catch up with other devices.
+    func appDidBecomeActive() {
+        if case .synced(let date) = syncStatus, configuration.now().timeIntervalSince(date) < 5 * 60 { return }
+        syncSoon(delay: 0)
+    }
+
+    /// No account, or iCloud rejecting the vault's record types: for example before the schema
+    /// reaches CloudKit's Production environment, or in a build without iCloud.
+    static func iCloudCantHoldVault(_ error: any Error) -> Bool {
+        if case VaultSyncError.noAccount = error { return true }
+        let error = error as NSError
+        // CKError: badContainer, missingEntitlement, invalidArguments, serverRejectedRequest.
+        return error.domain == "CKErrorDomain" && [5, 8, 12, 15].contains(error.code)
+    }
+
+    static func message(for error: any Error) -> String {
+        if !(error is VaultSyncError), iCloudCantHoldVault(error) {
+            return "iCloud sync isn’t available for Oriv Passwords yet. Passwords are kept on this Mac."
+        }
+        return switch error {
+        case VaultSyncError.noAccount:
+            "Sign in to iCloud in System Settings to sync passwords. They’re kept on this Mac until then."
+        case VaultSyncError.accountChanged:
+            "A different Apple Account is signed in to iCloud, so passwords stopped syncing. They’re still on this Mac."
+        case VaultSyncError.keyMismatch:
+            "Passwords on this Mac were set up separately from the ones in iCloud, so they aren’t syncing. Both copies are kept."
+        case VaultSyncError.needsRecoveryKey:
+            "Enter your recovery key to read the passwords in iCloud."
+        case VaultError.wrongKey:
+            "The passwords on this Mac can’t be opened with this Mac’s key."
+        case is VaultKeychainError:
+            "Oriv couldn’t use the keychain on this Mac."
+        default:
+            "iCloud couldn’t be reached. Oriv will try again."
+        }
+    }
+
+    // MARK: Pages
+
+    /// Logins to offer in a frame. Empty unless Oriv Passwords is on and open.
+    func entries(for origin: URL) -> [VaultEntry] {
+        isReady ? vault.entries(for: origin) : []
+    }
+
+    /// Asks for Touch ID (reusing a check from the last minute) and returns the login for the frame.
+    func credential(_ entry: VaultEntry, for origin: URL) async -> VaultCredential? {
+        guard isReady else { return nil }
+        let host = origin.host(percentEncoded: false).map(SavePrompt.displayHost) ?? "this website"
+        if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
+            proof = await configuration.presence.verify(reason: "fill your password for \(host)")
+        }
+        guard let proof else { return nil }
+        return try? vault.credential(entry.id, for: origin, requester: .person(proof))
+    }
+
+    /// Saves a strong password the moment it goes into a sign-up form, so it's never lost if
+    /// the page fails after sending it.
+    func saveGenerated(_ password: String, username: String, origin: URL) {
+        guard isReady else { return }
+        let submission = VaultSubmission(page: origin, username: username, password: password)
+        guard let plan = vault.plan(for: submission), plan == .new else { return }
+        if (try? vault.save(submission, as: plan)) != nil { syncSoon() }
+    }
+
+    func submitted(_ form: PasswordFormSubmission, tabID: UUID) {
+        guard isReady else { return }
+        let now = configuration.now()
+        // Nothing sent stays in memory longer than it's useful.
+        prompts = prompts.filter { now.timeIntervalSince($0.value.createdAt) < Self.promptLifetime }
+        usernames = usernames.filter { now.timeIntervalSince($0.value.at) < Self.usernameLifetime }
+        if form.kind == .username {
+            usernames[tabID] = (form.origin, form.username, now)
+            return
+        }
+        var username = form.username
+        if username.isEmpty, let remembered = usernames[tabID], remembered.origin == form.origin,
+           now.timeIntervalSince(remembered.at) < Self.usernameLifetime {
+            username = remembered.username
+        }
+        usernames[tabID] = nil
+        let submission = VaultSubmission(page: form.origin, username: username, password: form.password)
+        guard let plan = vault.plan(for: submission) else { return }
+        switch plan {
+        case .unchanged:
+            return
+        case .addUsername:
+            if (try? vault.save(submission, as: plan)) != nil { syncSoon() }
+            return
+        case .new, .updatePassword:
+            guard !isNeverSaved(form.origin) else { return }
+            prompts[tabID] = SavePrompt(tabID: tabID, submission: submission, plan: plan, createdAt: now)
+        }
+    }
+
+    func prompt(for tabID: UUID) -> SavePrompt? {
+        guard let prompt = prompts[tabID], isReady else { return nil }
+        return configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime ? prompt : nil
+    }
+
+    func accept(_ prompt: SavePrompt) {
+        prompts[prompt.tabID] = nil
+        guard isReady, (try? vault.save(prompt.submission, as: prompt.plan)) != nil else { return }
+        syncSoon()
+    }
+
+    func dismiss(_ prompt: SavePrompt) { prompts[prompt.tabID] = nil }
+
+    func neverSave(for prompt: SavePrompt) {
+        prompts[prompt.tabID] = nil
+        guard let origin = VaultSite.origin(of: prompt.submission.page), !neverSave.contains(origin) else { return }
+        neverSave.append(origin)
+        neverSave.sort()
+        defaults?.set(neverSave, forKey: Self.neverSaveKey)
+    }
+
+    func allowSaving(_ origin: String) {
+        neverSave.removeAll { $0 == origin }
+        defaults?.set(neverSave, forKey: Self.neverSaveKey)
+    }
+
+    func isNeverSaved(_ url: URL) -> Bool {
+        VaultSite.origin(of: url).map(neverSave.contains) ?? false
+    }
+
+    func moveToRecentlyDeleted(_ entry: VaultEntry) {
+        guard isReady, (try? vault.moveToRecentlyDeleted(entry.id)) != nil else { return }
+        syncSoon()
+    }
+}

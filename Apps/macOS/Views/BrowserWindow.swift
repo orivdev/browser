@@ -279,6 +279,8 @@ struct BrowserWindow: View {
 
     private func fillPassword() {
         guard !requestingPassword else { return }
+        // Oriv Passwords first when it has logins for this field; Apple Passwords otherwise.
+        if let tab, canFillPassword, PasswordAssistant.shared.requestSuggestions(in: tab) { return }
         guard canFillPassword, let tab, let window = windowContext.window else {
             showPasswordHelp(fallback: true)
             return
@@ -1534,6 +1536,14 @@ struct BrowserWindow: View {
         } else if tab.url != nil || tab.hasLoaded {
             WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape, onPageClick: focusOnClick(tab, focused: focused, inSplit: inSplit))
                 .scrollEdgeEffectStyle(.soft, for: .top)
+                .overlay(alignment: .topTrailing) {
+                    if let prompt = OrivPasswords.shared.prompt(for: tab.id) {
+                        PasswordSavePromptView(prompt: prompt, passwords: .shared)
+                            .padding(.top, webHeaderInset + OrivSpacing.small)
+                            .padding(.trailing, OrivSpacing.small)
+                            .transition(.opacity)
+                    }
+                }
         }
         else if inSplit {
             // Opening a site from a pane's start page opens it in that pane, however it was chosen.

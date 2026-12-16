@@ -1,6 +1,6 @@
 # Apple Passwords in Oriv
 
-For Oriv's own password manager, see [Oriv Passwords](oriv-passwords.md).
+For Oriv's own password manager, see [Oriv Passwords](oriv-passwords.md). When it's on and has logins for the site, the key and **⌥⇧⌘P** open its list first; otherwise they work as described here. Everything below is about Apple Passwords.
 
 ## Fill on Mac
 
@@ -18,7 +18,7 @@ Tap the key above the keyboard and choose the account from iOS AutoFill. The shi
 
 ## Privacy and platform limits
 
-Passwords stay with Apple Passwords. Oriv asks the operating system to fill the field. Oriv never sees, stores or sends your saved passwords. On Mac the isolated classifier inspects field type, autocomplete metadata and form structure. It reports the category of the focused field and its frame origin. It has no clipboard or network access in its implementation.
+Passwords stay with Apple Passwords. Oriv asks the operating system to fill the field. Oriv never sees, stores or sends your saved Apple passwords. (Oriv Passwords, when you turn it on, is different: it reads what you send from regular tabs so it can offer to save it. See [what its form script sees](oriv-passwords.md#what-the-form-script-sees).) On Mac the isolated classifier inspects field type, autocomplete metadata and form structure. It reports the category of the focused field and its frame origin. It has no clipboard or network access in its implementation.
 
 Private tabs can fill from Passwords. The site receives the credential you choose. Oriv offers neither saving nor generation in private tabs. Public macOS APIs do not let Oriv offer automatic password suggestions on focus, save or update website passwords, or suggest strong passwords. New-password and verification-code fields do not display Oriv’s saved-password affordance.
 
