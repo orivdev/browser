@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.26 — public beta (2026-12-16)
+
+- **Oriv Passwords moves to storage its AutoFill extension can share.** Nothing to do: at launch, Oriv moves your passwords and this Mac's key into a place only Oriv and its upcoming AutoFill extension can open. The key moves first, and the passwords follow once it's safely in place. This prepares Oriv to fill passwords in Safari and other apps.
+- **Clearer iCloud sync messages.** When Oriv Passwords can't sync, the message now ends with iCloud's error number. Settings says **Synced with iCloud** only while sync is working.
+
 ## 0.30.25 — public beta (2026-12-16)
 
 - **Oriv Passwords on iPhone (beta).** Turn it on in **Settings → Passwords → Save and fill passwords with Oriv**. It's off by default, and it uses the same encrypted passwords as your Mac through iCloud where sync is available.
