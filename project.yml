@@ -186,6 +186,7 @@ targets:
     - path: THIRD_PARTY_NOTICES.md
       buildPhase: resources
     dependencies:
+    - target: OrivAutoFillMobile
     - package: BrowserKit
       product: BrowserCore
     - package: BrowserKit
@@ -287,6 +288,10 @@ targets:
     - Tests/BrowserCompatibilityTests
     - Tests/Support
     - Tests/MobileGestureTests
+    # The AutoFill extension's model, tested here because extensions can't host tests.
+    - path: Apps/AutoFill/AutoFillModel.swift
+    - path: Apps/AutoFill/AutoFillViews.swift
+    - path: Apps/Shared/PasswordsLocation.swift
     - Packages/BrowserKit/Tests/BrowserEngineTests/TabGestureTests.swift
     dependencies:
     - target: OrivMobile
@@ -323,6 +328,55 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: true
         TEST_TARGET_NAME: OrivMobile
+  OrivAutoFillMobile:
+    type: app-extension
+    platform: iOS
+    sources:
+    - path: Apps/AutoFill
+      excludes:
+      - "*.entitlements"
+    - path: Apps/Shared/PasswordsLocation.swift
+    dependencies:
+    - package: BrowserKit
+      product: OrivVault
+    - package: OrivKit
+      product: OrivDesign
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.santhoshbalaji.oriv.ios.dev.autofill
+        PRODUCT_NAME: OrivAutoFill
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        TARGETED_DEVICE_FAMILY: '1'
+        MARKETING_VERSION: 0.30.26
+        CURRENT_PROJECT_VERSION: '77'
+        SKIP_INSTALL: true
+      configs:
+        ContinuityDevelopment:
+          CODE_SIGN_ENTITLEMENTS: Apps/AutoFill/AutoFill-iOS.entitlements
+          ORIV_PASSWORDS_GROUP: group.com.santhoshbalaji.oriv.passwords
+          ORIV_PASSWORDS_KEYCHAIN_GROUP: "$(AppIdentifierPrefix)dev.oriv.passwords"
+        ContinuityRelease:
+          PRODUCT_BUNDLE_IDENTIFIER: com.santhoshbalaji.oriv.ios.autofill
+          CODE_SIGN_ENTITLEMENTS: Apps/AutoFill/AutoFill-iOS.entitlements
+          ORIV_PASSWORDS_GROUP: group.com.santhoshbalaji.oriv.passwords
+          ORIV_PASSWORDS_KEYCHAIN_GROUP: "$(AppIdentifierPrefix)dev.oriv.passwords"
+    info:
+      path: Apps/AutoFill/Info-iOS.plist
+      properties:
+        CFBundleDisplayName: Oriv
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSFaceIDUsageDescription: Oriv Passwords uses Face ID before it fills a saved password.
+        OrivPasswordsGroup: "$(ORIV_PASSWORDS_GROUP)"
+        OrivPasswordsKeychainGroup: "$(ORIV_PASSWORDS_KEYCHAIN_GROUP)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).CredentialProviderViewController"
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ShowsConfigurationUI: true
 schemes:
   OrivAccessibilityMac:
     build:

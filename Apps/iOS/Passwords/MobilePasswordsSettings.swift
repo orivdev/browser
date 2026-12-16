@@ -27,6 +27,7 @@ struct MobilePasswordsSettings: View {
                     destination("Passwords", symbol: "key", detail: count > 0 ? "\(count)" : "")
                 }
                 .accessibilityIdentifier("orivPasswordsOpenRow")
+                if passwords.offersAutoFill { MobileAutoFillRow() }
                 if !passwords.neverSave.isEmpty {
                     NavigationLink { MobileNeverSavedView(passwords: passwords) } label: {
                         destination("Never saved", symbol: "hand.raised", detail: "\(passwords.neverSave.count)")

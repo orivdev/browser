@@ -10,6 +10,11 @@ struct PasswordsLocation {
     let directory: URL
     let keychain: DeviceVaultKeychain
     let isShared: Bool
+    /// Settings shared with the AutoFill extension, in the app group. Nil when not shared.
+    var sharedDefaults: UserDefaults? = nil
+
+    /// Whether Oriv Passwords is on. The extension fills nothing while it's off.
+    static let enabledKey = "OrivPasswordsEnabled"
 
     static let groupKey = "OrivPasswordsGroup"
     static let keychainGroupKey = "OrivPasswordsKeychainGroup"
@@ -26,13 +31,17 @@ struct PasswordsLocation {
         return shared
     }
 
+    /// The Items folder inside a vault directory, as `OrivPasswords` lays it out.
+    var items: URL { directory.appendingPathComponent("Items", isDirectory: true) }
+
     /// The shared place, or nil when this build has no app group or keychain group.
     static func shared(bundle: Bundle = .main) -> PasswordsLocation? {
         guard let group = value(groupKey, in: bundle), let keychainGroup = value(keychainGroupKey, in: bundle),
               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
         return PasswordsLocation(
             directory: container.appendingPathComponent("Library/Application Support/Oriv Passwords", isDirectory: true),
-            keychain: DeviceVaultKeychain(service: sharedService, accessGroup: keychainGroup), isShared: true)
+            keychain: DeviceVaultKeychain(service: sharedService, accessGroup: keychainGroup), isShared: true,
+            sharedDefaults: UserDefaults(suiteName: group))
     }
 
     /// The app's own storage, used before 3a and by builds that can't share.

@@ -43,7 +43,17 @@ continuity_environments = {
 }
 for path in (root / 'Apps').rglob('*.entitlements'):
     values = plistlib.loads(path.read_bytes())
-    environment = continuity_environments.get(path.relative_to(root).as_posix())
+    relative_entitlements = path.relative_to(root).as_posix()
+    environment = continuity_environments.get(relative_entitlements)
+    if relative_entitlements.startswith('Apps/AutoFill/'):
+        # Oriv's AutoFill extension: the AutoFill capability and Oriv Passwords' own groups, nothing else.
+        group = '$(TeamIdentifierPrefix)dev.oriv.passwords' if 'macOS' in path.name else 'group.com.santhoshbalaji.oriv.passwords'
+        expected = {'com.apple.developer.authentication-services.autofill-credential-provider': True,
+                    'com.apple.security.application-groups': [group],
+                    'keychain-access-groups': ['$(AppIdentifierPrefix)dev.oriv.passwords']}
+        if 'macOS' in path.name: expected['com.apple.security.app-sandbox'] = True
+        if values != expected: failures.append(f'{relative_entitlements} declares more than AutoFill and the Oriv Passwords groups')
+        continue
     if environment:
         required = {'com.apple.developer.icloud-container-identifiers', 'com.apple.developer.icloud-container-environment', 'com.apple.developer.icloud-services'}
         if not required.issubset(values):
@@ -54,6 +64,8 @@ for path in (root / 'Apps').rglob('*.entitlements'):
         if environment and key in ('com.apple.developer.icloud-container-identifiers', 'com.apple.developer.icloud-container-development-container-identifiers', 'com.apple.developer.icloud-container-environment', 'com.apple.developer.icloud-services'):
             expected = environment if key.endswith('environment') else ['CloudKit'] if key.endswith('services') else ['iCloud.com.santhoshbalaji.oriv.browser.dev']
             if values[key] != expected: failures.append(f'{path.relative_to(root)} has an unexpected continuity capability')
+            continue
+        if environment and key == 'com.apple.developer.authentication-services.autofill-credential-provider' and values[key] is True and '/iOS/' in path.as_posix():
             continue
         if environment and key in ('com.apple.security.application-groups', 'keychain-access-groups'):
             # Oriv Passwords' storage, shared only with Oriv's own AutoFill extension.
@@ -80,4 +92,4 @@ for platform in ('macOS', 'iOS'):
         failures.append(f'{path.relative_to(root)} has unexpected URL registrations: {schemes}')
 if failures:
     raise SystemExit('\n'.join(failures))
-print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; Sparkle updates only in the Developer ID beta; no AI/EventKit clients, extension target or retired entitlements.')
+print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; Sparkle updates only in the Developer ID beta; only the Oriv Passwords AutoFill extension; no AI/EventKit clients or retired entitlements.')
