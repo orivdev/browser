@@ -1,0 +1,131 @@
+import Foundation
+import OrivVault
+
+extension VaultEntry {
+    var displayTitle: String { title.isEmpty ? (kind == .note ? "Untitled Note" : displayHost ?? "Untitled") : title }
+
+    var displayHost: String? {
+        sites.first.flatMap(URL.init(string:))?.host(percentEncoded: false).map(OrivPasswords.SavePrompt.displayHost)
+    }
+
+    var subtitle: String {
+        kind == .note ? "Secure note" : username.isEmpty ? (displayHost ?? "No user name") : username
+    }
+
+    func matches(_ search: String) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return true }
+        return [title, username].contains { $0.localizedCaseInsensitiveContains(query) }
+            || sites.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+extension Date {
+    /// “just now” for the last minute, then “5 minutes ago”, “yesterday”…
+    var recency: String {
+        abs(timeIntervalSinceNow) < 60 ? "just now" : formatted(.relative(presentation: .named))
+    }
+}
+
+/// An item being added or edited. Nothing is saved until Done.
+struct PasswordDraft: Equatable {
+    let entry: VaultEntry?
+    let kind: VaultItem.Kind
+    var title: String
+    var username: String
+    var password: String
+    var sites: [String]
+    var notes: String
+    private var original: [String] = []
+
+    init(kind: VaultItem.Kind) {
+        entry = nil
+        self.kind = kind
+        title = ""; username = ""; password = ""; notes = ""
+        sites = kind == .login ? [""] : []
+    }
+
+    init(entry: VaultEntry, password: String, notes: String) {
+        self.entry = entry
+        kind = entry.kind
+        title = entry.title
+        username = entry.username
+        self.password = password
+        sites = entry.sites.map(Self.display)
+        if sites.isEmpty, kind == .login { sites = [""] }
+        self.notes = notes
+        original = snapshot
+    }
+
+    private var snapshot: [String] { [title, username, password, notes] + sites }
+    var isNew: Bool { entry == nil }
+    var isDirty: Bool { isNew ? snapshot.contains { !$0.isEmpty } : snapshot != original }
+    var canSave: Bool {
+        kind == .note ? !(title.isBlank && notes.isBlank)
+            : !(title.isBlank && username.isBlank && password.isEmpty && sites.allSatisfy(\.isBlank))
+    }
+
+    /// Typed addresses that aren't websites.
+    var invalidSites: [String] { sites.filter { !$0.isBlank && VaultSite.normalize($0) == nil } }
+
+    var edit: VaultEdit {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return kind == .note
+            ? VaultEdit(title: trimmedTitle, notes: notes)
+            : VaultEdit(title: trimmedTitle, sites: sites.filter { !$0.isBlank },
+                        username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password, notes: notes)
+    }
+
+    /// An origin as people type it: no `https://`.
+    static func display(_ origin: String) -> String {
+        origin.hasPrefix("https://") ? String(origin.dropFirst("https://".count)) : origin
+    }
+}
+
+extension String {
+    var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+/// Words for the import review, shared by Mac and iPhone.
+enum PasswordImportText {
+
+    static func count(_ value: Int, _ one: String, _ many: String) -> String { "\(value) \(value == 1 ? one : many)" }
+
+    static func summary(_ result: VaultImportResult) -> String {
+        switch (result.added, result.updated) {
+        case (0, 0): "Nothing needed to change."
+        case (let added, 0): "Added \(count(added, "item", "items")) to Oriv Passwords."
+        case (0, let updated): "Updated \(count(updated, "password", "passwords")). The previous ones moved to history."
+        case (let added, let updated): "Added \(count(added, "item", "items")) and updated \(count(updated, "password", "passwords"))."
+        }
+    }
+
+    static func skippedLines(_ file: VaultImportFile) -> [String] {
+        var lines: [String] = []
+        if file.withoutPassword > 0 { lines.append("\(count(file.withoutPassword, "login", "logins")) without a password") }
+        if file.unsupported > 0 {
+            lines.append("\(count(file.unsupported, "item", "items")) Oriv Passwords can’t hold yet, such as cards or app-only logins")
+        }
+        if file.verificationCodes > 0 {
+            lines.append(file.verificationCodes == 1
+                ? "The verification code for 1 login. The login comes in; keep using your current app for its code."
+                : "Verification codes for \(file.verificationCodes) logins. The logins come in; keep using your current app for their codes.")
+        }
+        return lines
+    }
+
+    static func message(for error: any Error) -> String {
+        switch error {
+        case VaultImportError.encrypted:
+            "This Bitwarden export is encrypted. Export again as unencrypted JSON or CSV, then import that file."
+        case VaultImportError.empty:
+            "This file doesn’t have any logins or notes to import."
+        case VaultImportError.tooLarge:
+            "This file is too large to be a password export."
+        case VaultError.locked:
+            "Unlock Oriv Passwords, then try again."
+        default:
+            "Oriv couldn’t read this file. Export your passwords as CSV from Apple Passwords, Chrome, Edge, Brave, Firefox or Bitwarden, or as unencrypted Bitwarden JSON."
+        }
+    }
+}

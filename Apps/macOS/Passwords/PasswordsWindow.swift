@@ -140,24 +140,6 @@ import SwiftUI
     }
 }
 
-extension VaultEntry {
-    var displayTitle: String { title.isEmpty ? (kind == .note ? "Untitled Note" : displayHost ?? "Untitled") : title }
-
-    var displayHost: String? {
-        sites.first.flatMap(URL.init(string:))?.host(percentEncoded: false).map(OrivPasswords.SavePrompt.displayHost)
-    }
-
-    var subtitle: String {
-        kind == .note ? "Secure note" : username.isEmpty ? (displayHost ?? "No user name") : username
-    }
-
-    func matches(_ search: String) -> Bool {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return true }
-        return [title, username].contains { $0.localizedCaseInsensitiveContains(query) }
-            || sites.contains { $0.localizedCaseInsensitiveContains(query) }
-    }
-}
 
 // MARK: Window
 
@@ -650,9 +632,3 @@ struct PasswordsGate: View {
     }
 }
 
-extension Date {
-    /// “just now” for the last minute, then “5 minutes ago”, “yesterday”…
-    var recency: String {
-        abs(timeIntervalSinceNow) < 60 ? "just now" : formatted(.relative(presentation: .named))
-    }
-}

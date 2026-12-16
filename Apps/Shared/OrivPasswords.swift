@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import BrowserEngine
 import LocalAuthentication
 import OrivVault
@@ -89,7 +89,11 @@ import OrivVault
 
     /// The app's instance. Tests and visual checks never touch the real keychain or iCloud.
     static let shared: OrivPasswords = {
+        #if os(macOS)
         let isolated = isTesting || BackgroundUIMode.isEnabled
+        #else
+        let isolated = isTesting
+        #endif
         return OrivPasswords(isolated ? .testing(presence: DevicePasswordPresence()) : .live())
     }()
 
@@ -494,5 +498,19 @@ import OrivVault
         guard isReady, (try? vault.restore(entry.id)) != nil else { return false }
         syncSoon()
         return true
+    }
+}
+
+/// One choice offered for a focused login field: a saved login, or a strong password for a
+/// new-password field. Never carries a saved password.
+enum PasswordSuggestion: Identifiable, Equatable {
+    case login(VaultEntry)
+    case strongPassword(String)
+
+    var id: String {
+        switch self {
+        case .login(let entry): entry.id.uuidString
+        case .strongPassword: "strong-password"
+        }
     }
 }

@@ -1,4 +1,3 @@
-#if os(macOS)
 import WebKit
 
 /// A login field the person focused, as Oriv Passwords sees it. Carries no field contents.
@@ -419,4 +418,3 @@ public enum PasswordFormKey: String, Sendable {
     })();
     """#
 }
-#endif

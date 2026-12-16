@@ -181,6 +181,8 @@ targets:
       product: BrowserCore
     - package: BrowserKit
       product: BrowserEngine
+    - package: BrowserKit
+      product: OrivVault
     - package: OrivKit
       product: OrivDesign
     settings:
@@ -221,6 +223,7 @@ targets:
           location.
         # Add-only: Apple rejects full photo library access in default-browser apps.
         # Website uploads use the system photo picker, which needs no permission.
+        NSFaceIDUsageDescription: Oriv Passwords uses Face ID before it fills or shows a saved password.
         NSPhotoLibraryAddUsageDescription: Save images you choose from websites to Photos.
         # HTTPS and Apple's own frameworks only; exempt from export documentation.
         ITSAppUsesNonExemptEncryption: false

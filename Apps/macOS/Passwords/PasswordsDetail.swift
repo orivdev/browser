@@ -253,64 +253,6 @@ struct PasswordDetailView: View {
 
 // MARK: Editing
 
-/// An item being added or edited. Nothing is saved until Done.
-struct PasswordDraft: Equatable {
-    let entry: VaultEntry?
-    let kind: VaultItem.Kind
-    var title: String
-    var username: String
-    var password: String
-    var sites: [String]
-    var notes: String
-    private var original: [String] = []
-
-    init(kind: VaultItem.Kind) {
-        entry = nil
-        self.kind = kind
-        title = ""; username = ""; password = ""; notes = ""
-        sites = kind == .login ? [""] : []
-    }
-
-    init(entry: VaultEntry, password: String, notes: String) {
-        self.entry = entry
-        kind = entry.kind
-        title = entry.title
-        username = entry.username
-        self.password = password
-        sites = entry.sites.map(Self.display)
-        if sites.isEmpty, kind == .login { sites = [""] }
-        self.notes = notes
-        original = snapshot
-    }
-
-    private var snapshot: [String] { [title, username, password, notes] + sites }
-    var isNew: Bool { entry == nil }
-    var isDirty: Bool { isNew ? snapshot.contains { !$0.isEmpty } : snapshot != original }
-    var canSave: Bool {
-        kind == .note ? !(title.isBlank && notes.isBlank)
-            : !(title.isBlank && username.isBlank && password.isEmpty && sites.allSatisfy(\.isBlank))
-    }
-
-    /// Typed addresses that aren't websites.
-    var invalidSites: [String] { sites.filter { !$0.isBlank && VaultSite.normalize($0) == nil } }
-
-    var edit: VaultEdit {
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return kind == .note
-            ? VaultEdit(title: trimmedTitle, notes: notes)
-            : VaultEdit(title: trimmedTitle, sites: sites.filter { !$0.isBlank },
-                        username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password, notes: notes)
-    }
-
-    /// An origin as people type it: no `https://`.
-    static func display(_ origin: String) -> String {
-        origin.hasPrefix("https://") ? String(origin.dropFirst("https://".count)) : origin
-    }
-}
-
-private extension String {
-    var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-}
 
 struct PasswordEditor: View {
     @Environment(\.browserTheme) private var theme

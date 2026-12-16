@@ -41,6 +41,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Allow websites you choose to use your camera.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Oriv Passwords uses Face ID before it fills or shows a saved password.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Allow websites you choose to use your location.</string>
 	<key>NSMicrophoneUsageDescription</key>
