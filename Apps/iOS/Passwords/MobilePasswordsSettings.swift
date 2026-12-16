@@ -16,12 +16,7 @@ struct MobilePasswordsSettings: View {
     var body: some View {
         Section {
             SettingRow(detail: "Offers your saved logins on websites, asks to save new ones, and suggests strong passwords on sign-up forms. Every fill needs \(presence).") {
-                Toggle(isOn: $passwords.isEnabled) {
-                    HStack(spacing: OrivSpacing.small) {
-                        Text("Save and fill passwords with Oriv")
-                        Badge(text: "Beta")
-                    }
-                }
+                Toggle("Save and fill passwords with Oriv", isOn: $passwords.isEnabled)
                 .tint(theme.accent)
                 .accessibilityIdentifier("orivPasswordsToggle")
             }
@@ -39,7 +34,9 @@ struct MobilePasswordsSettings: View {
                     .accessibilityIdentifier("orivPasswordsNeverSavedRow")
                 }
             }
-        } header: { Text("Passwords") } footer: {
+        } header: {
+            HStack(spacing: OrivSpacing.small) { Text("Passwords"); Badge(text: "Beta") }
+        } footer: {
             Text(passwords.hasCloud ? "Shared across all profiles · Synced with iCloud." : "Shared across all profiles on this iPhone.")
         }
         .listRowBackground(theme.surfaceRaised)
@@ -55,7 +52,7 @@ struct MobilePasswordsSettings: View {
                 Text("Opening your passwords…").font(OrivType.detail).foregroundStyle(theme.textSecondary)
             }
         case .needsRecoveryKey:
-            SettingRow(detail: recoveryError ?? "Passwords from your other devices are in iCloud. Enter the recovery key you saved when you set up Oriv Passwords.") {
+            SettingRow(detail: "Passwords from your other devices are in iCloud. Enter the recovery key you saved when you set up Oriv Passwords.") {
                 VStack(spacing: OrivSpacing.small) {
                     TextField("Recovery key", text: $recoveryText, prompt: Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"))
                         .font(OrivType.body.monospaced())
@@ -63,9 +60,14 @@ struct MobilePasswordsSettings: View {
                         .autocorrectionDisabled()
                         .onSubmit(recover)
                         .accessibilityIdentifier("passwordsRecoveryField")
-                    Button("Unlock", action: recover)
+                    if let recoveryError {
+                        Text(recoveryError).font(OrivType.caption).foregroundStyle(theme.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(action: recover) { Text("Unlock").frame(maxWidth: .infinity) }
                         .orivButton(.primary, busy: recovering)
-                        .frame(maxWidth: .infinity, minHeight: OrivTarget.touch.height)
+                        .controlSize(.large)
                         .disabled(recovering || recoveryText.isEmpty)
                 }
             }

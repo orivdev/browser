@@ -31,6 +31,8 @@ struct PasswordsCenteredState<Actions: View>: View {
     var ink: Color? = nil
     let title: String
     var message: String? = nil
+    /// A short tag such as Beta, shown above the heading.
+    var badge: String? = nil
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
@@ -45,6 +47,7 @@ struct PasswordsCenteredState<Actions: View>: View {
                 ProgressView()
             }
             VStack(spacing: OrivSpacing.xs) {
+                if let badge { Badge(text: badge) }
                 Text(title).font(OrivType.title).foregroundStyle(theme.text).accessibilityAddTraits(.isHeader)
                 if let message {
                     Text(message).font(OrivType.body).foregroundStyle(theme.textSecondary)
@@ -74,13 +77,22 @@ struct PasswordsGate: View {
     @State private var recoveryError: String?
     @State private var recovering = false
 
+    /// Touch-sized on iPhone; the Mac keeps its regular controls.
+    private static var buttonSize: ControlSize {
+        #if os(iOS)
+        .large
+        #else
+        .regular
+        #endif
+    }
+
     var body: some View {
         if !passwords.isEnabled {
             PasswordsCenteredState(symbol: "key.fill", title: "Oriv Passwords is off",
-                                   message: "Turn it on to save, fill and manage passwords in Oriv.") {
-                Badge(text: "Beta")
+                                   message: "Turn it on to save, fill and manage passwords in Oriv.", badge: "Beta") {
                 Button("Turn On Oriv Passwords") { passwords.isEnabled = true }
                     .orivButton(.primary)
+                    .controlSize(Self.buttonSize)
                     .accessibilityIdentifier("passwordsTurnOnButton")
             }
         } else {
@@ -94,6 +106,7 @@ struct PasswordsGate: View {
                         TextField("Recovery key", text: $recoveryText, prompt: Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"))
                             .textFieldStyle(.roundedBorder)
                             .font(OrivType.body.monospaced())
+                            .controlSize(Self.buttonSize)
                             #if os(iOS)
                             .textInputAutocapitalization(.characters)
                             .autocorrectionDisabled()
@@ -106,13 +119,14 @@ struct PasswordsGate: View {
                         }
                         Button("Unlock", action: recover)
                             .orivButton(.primary, busy: recovering)
+                            .controlSize(Self.buttonSize)
                             .disabled(recovering || recoveryText.isEmpty)
                     }
                 }
             case .failed(let message):
                 PasswordsCenteredState(symbol: "exclamationmark.triangle.fill", ink: theme.warning,
                                        title: "Oriv Passwords couldn’t open", message: message) {
-                    Button("Try Again") { passwords.retry() }.orivButton(.primary)
+                    Button("Try Again") { passwords.retry() }.orivButton(.primary).controlSize(Self.buttonSize)
                 }
             case .ready:
                 PasswordsCenteredState(symbol: "lock.fill", ink: theme.accent, title: "Oriv Passwords is locked",
@@ -120,6 +134,7 @@ struct PasswordsGate: View {
                                        : "Use \(presence) to see your saved passwords.") {
                     Button("Unlock") { unlock() }
                         .orivButton(.primary, busy: unlocking)
+                        .controlSize(Self.buttonSize)
                         .keyboardShortcut(.defaultAction)
                         .disabled(unlocking)
                         .accessibilityLabel("Unlock Oriv Passwords")

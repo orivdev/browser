@@ -193,7 +193,6 @@ struct MobilePasswordDetail: View {
             .frame(minHeight: OrivTarget.touch.height)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("Open \(PasswordDraft.display(site)) in Oriv")
         .contextMenu {
             Button("Open in Oriv", systemImage: "safari") { if let url = URL(string: site) { open(url) } }
@@ -224,13 +223,14 @@ struct MobilePasswordDetail: View {
             }
         } label: {
             HStack(spacing: OrivSpacing.small) {
-                Text("Password History").font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
-                Badge(text: "\(changes.count)", kind: .count, padsLabel: false)
+                Text("Password History").font(OrivType.body).foregroundStyle(theme.text)
+                Spacer(minLength: OrivSpacing.small)
+                Text("\(changes.count)").font(OrivType.body.monospacedDigit()).foregroundStyle(theme.textSecondary)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Password history, \(changes.count) previous \(changes.count == 1 ? "password" : "passwords")")
         }
-        .tint(theme.textSecondary)
+        .tint(theme.textTertiary)
         .accessibilityIdentifier("passwordsHistoryDisclosure")
     }
 
@@ -242,7 +242,7 @@ struct MobilePasswordDetail: View {
                 value()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            actions()
+            HStack(spacing: .zero) { actions() }
         }
     }
 
@@ -252,8 +252,9 @@ struct MobilePasswordDetail: View {
             copied = kind
             copies += 1
         } label: {
+            // Trailing, so the glyph lines up with the open-website arrow below it.
             Image(systemName: copied == kind ? "checkmark" : "doc.on.doc")
-                .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height, alignment: .trailing)
                 .contentShape(Rectangle())
         }
         .orivButton(.quiet)
@@ -306,6 +307,9 @@ struct MobilePasswordDetail: View {
 /// Adds or edits a login or note. Nothing is saved until Save or Done.
 struct MobilePasswordEditor: View {
     @Environment(\.browserTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    // oriv:raw-metric Lines up the fields after the longest label, “User Name”, at any text size.
+    @ScaledMetric(relativeTo: .body) private var labelWidth: CGFloat = 96
     @State var draft: PasswordDraft
     let passwords: OrivPasswords
     let finished: (Bool) -> Void
@@ -336,8 +340,8 @@ struct MobilePasswordEditor: View {
                         labeled("Password") {
                             Group {
                                 // No password content type, so iOS AutoFill doesn't offer its own here.
-                                if showsPassword { TextField("Password", text: $draft.password) }
-                                else { SecureField("Password", text: $draft.password) }
+                                if showsPassword { TextField("Password", text: $draft.password, prompt: Text("Enter password")) }
+                                else { SecureField("Password", text: $draft.password, prompt: Text("Enter password")) }
                             }
                             .font(OrivType.body.monospaced())
                             .textInputAutocapitalization(.never)
@@ -365,6 +369,7 @@ struct MobilePasswordEditor: View {
                 } footer: {
                     if replacedPassword { Text("The previous password moves to this login’s history.") }
                 }
+                .listRowBackground(theme.surfaceRaised)
                 if draft.kind == .login {
                     Section {
                         ForEach(draft.sites.indices, id: \.self) { index in
@@ -383,6 +388,7 @@ struct MobilePasswordEditor: View {
                                     .accessibilityLabel("Remove website")
                                 }
                             }
+                            .frame(minHeight: OrivTarget.touch.height)
                         }
                         Button("Add Website", systemImage: "plus") { draft.sites.append("") }
                             .accessibilityIdentifier("passwordsAddWebsiteButton")
@@ -391,18 +397,22 @@ struct MobilePasswordEditor: View {
                             Text("“\(invalid)” isn’t a website address.").foregroundStyle(theme.danger)
                         }
                     }
+                    .listRowBackground(theme.surfaceRaised)
                 }
                 Section("Notes") {
                     TextEditor(text: $draft.notes)
                         .font(OrivType.body)
+                        .scrollContentBackground(.hidden)
                         // oriv:raw-metric Room for a few lines of notes before it scrolls.
                         .frame(minHeight: 112)
                         .accessibilityLabel("Notes")
                 }
+                .listRowBackground(theme.surfaceRaised)
                 if failed {
                     Section {
                         Text("Oriv couldn’t save this item. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
                     }
+                    .listRowBackground(theme.surfaceRaised)
                 }
             }
             .orivListStyle(theme)
@@ -431,16 +441,25 @@ struct MobilePasswordEditor: View {
         .onAppear { if draft.isNew { titleFocused = true } }
     }
 
-    /// A field with its name on the left, like Contacts.
-    private func labeled<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
-        HStack(spacing: OrivSpacing.small) {
-            Text(label).font(OrivType.body).foregroundStyle(theme.textSecondary)
-                // oriv:raw-metric Lines up the fields after the longest label, “User Name”.
-                .frame(width: 96, alignment: .leading)
-                .accessibilityHidden(true)
-            field()
+    /// A field with its name on the left, like Contacts. At accessibility text sizes the name
+    /// goes above the field instead, so neither has to wrap mid-word.
+    @ViewBuilder private func labeled<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                Text(label).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                    .accessibilityHidden(true)
+                HStack(spacing: OrivSpacing.small) { field() }
+            }
+            .frame(minHeight: OrivTarget.touch.height)
+        } else {
+            HStack(spacing: OrivSpacing.small) {
+                Text(label).font(OrivType.body).foregroundStyle(theme.textSecondary)
+                    .frame(width: labelWidth, alignment: .leading)
+                    .accessibilityHidden(true)
+                field()
+            }
+            .frame(minHeight: OrivTarget.touch.height)
         }
-        .frame(minHeight: OrivTarget.touch.height)
     }
 
     private var title: String {
@@ -542,16 +561,19 @@ struct MobilePasswordsImport: View {
     private var choose: some View {
         Form {
             if error != nil { errorSection() }
-            Section("Supported exports") {
+            Section {
                 ForEach(["Apple Passwords (.csv)", "Chrome, Edge or Brave (.csv)", "Firefox (.csv)",
                          "Bitwarden (.csv, or .json without encryption)"], id: \.self) { format in
-                    Label(format, systemImage: "doc.text").font(OrivType.body).foregroundStyle(theme.text)
+                    Label {
+                        Text(format).font(OrivType.body).foregroundStyle(theme.text)
+                    } icon: {
+                        Image(systemName: "doc.text").foregroundStyle(theme.textSecondary)
+                    }
                 }
-            }
-            .listRowBackground(theme.surfaceRaised)
-            Section {} footer: {
+            } header: { Text("Supported exports") } footer: {
                 Label("The file is read on this iPhone. Passwords are encrypted before they’re saved.", systemImage: "lock.shield")
             }
+            .listRowBackground(theme.surfaceRaised)
         }
         .navigationTitle("Import Passwords")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -615,14 +637,7 @@ struct MobilePasswordsImport: View {
                 bottomButton("Done", id: "passwordsImportDoneButton") { dismiss() }
             }
         }
-        .safeAreaInset(edge: .top, spacing: .zero) {
-            Text("From \(file.lastPathComponent) (\(plan.file.format.displayName))")
-                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                .lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal, OrivSpacing.large)
-                .padding(.vertical, OrivSpacing.xs)
-                .frame(maxWidth: .infinity)
-        }
+        .navigationSubtitle("From \(file.lastPathComponent) (\(plan.file.format.displayName))")
     }
 
     private func done(_ result: VaultImportResult, file: URL) -> some View {
@@ -688,10 +703,8 @@ struct MobilePasswordsImport: View {
                 Spacer(minLength: OrivSpacing.small)
                 if selected { Image(systemName: "checkmark").foregroundStyle(theme.accent).accessibilityHidden(true) }
             }
-            .frame(minHeight: OrivTarget.touch.height)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 

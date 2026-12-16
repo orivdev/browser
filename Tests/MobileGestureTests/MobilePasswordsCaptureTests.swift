@@ -30,7 +30,10 @@ import XCTest
         let host = UIHostingController(rootView: content()
             .browserAppearance(controller.appearance).environment(\.siteIcons, siteIcons))
         host.overrideUserInterfaceStyle = window.overrideUserInterfaceStyle
+        // A screen that focused a field can still be leaving; presenting over it would be dropped.
+        try await eventually("previous screen dismissed") { self.window.rootViewController?.presentedViewController == nil }
         window.rootViewController?.present(host, animated: false)
+        try await eventually("\(name) presented") { self.window.rootViewController?.presentedViewController === host }
         try await shot(name, wait: 1200)
         host.dismiss(animated: false)
         try await Task.sleep(for: .milliseconds(500))

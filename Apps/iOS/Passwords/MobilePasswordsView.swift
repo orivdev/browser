@@ -105,7 +105,7 @@ struct MobilePasswordsView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if picker != nil {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
         if isOpen {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -142,14 +142,21 @@ struct MobilePasswordsView: View {
         ScrollView {
             PasswordsCenteredState(symbol: "key.fill", ink: theme.accent, title: "No passwords yet",
                                    message: "Save logins as you browse, add one here, or import them from another password manager.") {
+                // As wide as the wider of the two, so they read as a pair.
                 VStack(spacing: OrivSpacing.small) {
-                    Button("New Password", systemImage: "plus") { editor = EditorRequest(draft: PasswordDraft(kind: .login)) }
-                        .orivButton(.primary)
-                        .accessibilityIdentifier("passwordsEmptyNew")
-                    Button("Import…", systemImage: "square.and.arrow.down") { importing = true }
-                        .orivButton(.secondary)
-                        .accessibilityIdentifier("passwordsEmptyImport")
+                    Button { editor = EditorRequest(draft: PasswordDraft(kind: .login)) } label: {
+                        Label("New Password", systemImage: "plus").frame(maxWidth: .infinity)
+                    }
+                    .orivButton(.primary)
+                    .accessibilityIdentifier("passwordsEmptyNew")
+                    Button { importing = true } label: {
+                        Label("Import…", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
+                    }
+                    .orivButton(.secondary)
+                    .accessibilityIdentifier("passwordsEmptyImport")
                 }
+                .controlSize(.large)
+                .fixedSize(horizontal: true, vertical: false)
             }
             .containerRelativeFrame(.vertical, alignment: .center)
         }
@@ -183,6 +190,8 @@ struct MobilePasswordsView: View {
             } else {
                 Section {
                     ForEach(shown) { entry in row(entry) }
+                } header: {
+                    if picker != nil, trimmedSearch.isEmpty, !forSite.isEmpty { Text("All Passwords") }
                 }
                 .listRowBackground(theme.surfaceRaised)
             }
@@ -258,14 +267,17 @@ struct MobilePasswordsView: View {
                     dismiss()
                 }
             } label: { label(entry).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Fill \(entry.subtitle) on \(picker?.host ?? "this website")")
+                // Borderless, not plain: it still shows a press, and the info button stays separate.
+                .buttonStyle(.borderless)
+                .accessibilityLabel(entry.subtitle == entry.displayTitle
+                                    ? "Fill \(entry.displayTitle) on \(picker?.host ?? "this website")"
+                                    : "Fill \(entry.displayTitle), \(entry.subtitle), on \(picker?.host ?? "this website")")
             Button { shownDetail = entry.id } label: {
                 Image(systemName: "info.circle").font(OrivType.body).foregroundStyle(theme.accent)
                     .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
             .accessibilityLabel("Details for \(entry.displayTitle)")
         }
         .contextMenu { menu(entry) }
@@ -398,7 +410,9 @@ struct MobilePasswordsSyncBar: View {
             }
         }
         .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-        .padding(.horizontal, OrivSpacing.large)
+        // Lined up with the inset list's cards.
+        .padding(.horizontal, OrivSpacing.larger)
+        .padding(.vertical, OrivSpacing.xs)
         .frame(minHeight: OrivSpacing.xxl)
         .frame(maxWidth: .infinity)
         .background(theme.surface.ignoresSafeArea(edges: .bottom))

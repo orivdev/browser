@@ -12,6 +12,24 @@ struct MobilePasswordStrip: View {
     @State private var taps = 0
 
     var body: some View {
+        content
+            .padding(.horizontal, OrivSpacing.medium)
+            .padding(.top, OrivSpacing.small)
+            .sensoryFeedback(.selection, trigger: taps)
+            .sensoryFeedback(.success, trigger: assistant.fills)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Password suggestions")
+            .accessibilityIdentifier("passwordSuggestionBar")
+    }
+
+    /// A strong password needs the room, so the Passwords button keeps its title only beside one login.
+    private var titledPicker: Bool {
+        guard assistant.items.count <= 1, !typeSize.isAccessibilitySize else { return false }
+        if case .strongPassword = assistant.items.first { return false }
+        return true
+    }
+
+    private var content: some View {
         HStack(spacing: OrivSpacing.small) {
             if assistant.items.count == 1, let item = assistant.items.first {
                 chip(item, index: 0).frame(maxWidth: .infinity, alignment: .leading)
@@ -24,11 +42,21 @@ struct MobilePasswordStrip: View {
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .clipShape(Capsule())
+                .scrollEdgeEffectStyle(.soft, for: .horizontal)
+                // A straight edge: the next login peeks without its glass reaching under the buttons.
+                .clipShape(Rectangle())
             }
+            // Only the fixed buttons share a glass container; one spanning the scroll view
+            // would draw the chips outside its clip.
+            GlassEffectContainer(spacing: OrivSpacing.small) { trailingButtons }
+        }
+    }
+
+    @ViewBuilder private var trailingButtons: some View {
+        HStack(spacing: OrivSpacing.small) {
             Button { assistant.openPicker() } label: {
                 Group {
-                    if assistant.items.count <= 1 && !typeSize.isAccessibilitySize {
+                    if titledPicker {
                         Label("Passwords…", systemImage: "key").labelStyle(.titleAndIcon)
                             .padding(.horizontal, OrivSpacing.medium)
                     } else {
@@ -36,7 +64,7 @@ struct MobilePasswordStrip: View {
                     }
                 }
                 .font(OrivType.detail.weight(.medium))
-                .foregroundStyle(theme.textSecondary)
+                .foregroundStyle(theme.text)
                 .frame(minWidth: OrivTarget.touchBar.width, minHeight: OrivTarget.touchBar.height)
                 .contentShape(Capsule())
             }
@@ -47,26 +75,16 @@ struct MobilePasswordStrip: View {
             .accessibilityHint("Shows all saved passwords")
             .accessibilityIdentifier("passwordSuggestionOpenPasswords")
             BarButton {
-                Button { assistant.dismiss() } label: {
-                    Image(systemName: "xmark").font(OrivType.body.weight(.medium)).foregroundStyle(theme.textSecondary)
-                        .frame(width: OrivTarget.touchBar.width, height: OrivTarget.touchBar.height)
-                        .contentShape(Rectangle())
-                }
+                Button { assistant.dismiss() } label: { BarButtonIcon(symbol: "xmark", secondary: true) }
             }
             .accessibilityLabel("Dismiss password suggestions")
             .accessibilityIdentifier("passwordSuggestionDismiss")
         }
-        .padding(.horizontal, OrivSpacing.medium)
-        .padding(.top, OrivSpacing.small)
-        .sensoryFeedback(.selection, trigger: taps)
-        .sensoryFeedback(.success, trigger: assistant.fills)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Password suggestions")
-        .accessibilityIdentifier("passwordSuggestionBar")
     }
 
     private func chip(_ item: PasswordSuggestion, index: Int) -> some View {
         let strong = if case .strongPassword = item { true } else { false }
+        let peeks = assistant.items.count > 1
         return Button { taps += 1; assistant.choose(item) } label: {
             HStack(spacing: OrivSpacing.small) {
                 Image(systemName: strong ? "key.horizontal.fill" : "key.fill")
@@ -80,13 +98,14 @@ struct MobilePasswordStrip: View {
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1).truncationMode(.middle)
                         .minimumScaleFactor(strong ? 0.85 : 1)
+                        .layoutPriority(1)
                 }
             }
             .padding(.horizontal, OrivSpacing.medium)
             .padding(.vertical, OrivSpacing.xs)
             .frame(minHeight: OrivTarget.touchBar.height)
-            // oriv:raw-metric Keeps a second login peeking on iPhone; a strong password fits on one line.
-            .frame(maxWidth: strong ? 260 : 230, alignment: .leading)
+            // oriv:raw-metric Keeps a second login peeking on iPhone; a lone chip takes the room it has.
+            .frame(maxWidth: peeks ? (strong ? 260 : 230) : .infinity, alignment: .leading)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -117,7 +136,6 @@ struct MobilePasswordStrip: View {
 /// never takes the keyboard, so a verification code page right after sign-in still works.
 struct MobilePasswordSavePrompt: View {
     @Environment(\.browserTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let prompt: OrivPasswords.SavePrompt
     let passwords: OrivPasswords
@@ -140,29 +158,35 @@ struct MobilePasswordSavePrompt: View {
                         .lineLimit(2).truncationMode(.middle)
                     Text(prompt.isUpdate ? "The old password moves to this login’s history."
                          : passwords.hasCloud ? "Encrypted and kept in your iCloud." : "Encrypted and kept on this iPhone.")
-                        .font(OrivType.caption).foregroundStyle(theme.textTertiary)
+                        .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, OrivSpacing.xxs)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: OrivSpacing.small) { actions }
-                VStack(spacing: OrivSpacing.small) { actions }
-            }
-            if !prompt.isUpdate {
-                Button { declined += 1; passwords.neverSave(for: prompt) } label: {
-                    Text("Never for This Website").font(OrivType.detail)
-                        .frame(maxWidth: .infinity, minHeight: OrivTarget.touch.height)
-                        .contentShape(Rectangle())
+            VStack(spacing: OrivSpacing.xs) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: OrivSpacing.small) { actions }
+                    VStack(spacing: OrivSpacing.small) { actions }
                 }
-                .orivButton(.quiet)
-                .foregroundStyle(theme.textSecondary)
-                .accessibilityIdentifier("passwordPromptNever")
+                .buttonBorderShape(.roundedRectangle(radius: OrivRadius.panel))
+                if !prompt.isUpdate {
+                    Button { declined += 1; passwords.neverSave(for: prompt) } label: {
+                        Text("Never for This Website").font(OrivType.detail)
+                            .frame(maxWidth: .infinity, minHeight: OrivTarget.touch.height)
+                            .contentShape(Rectangle())
+                    }
+                    .orivButton(.quiet)
+                    .foregroundStyle(theme.textSecondary)
+                    .accessibilityIdentifier("passwordPromptNever")
+                }
             }
         }
-        .padding(OrivSpacing.large)
-        .modifier(OrivMaterial.overlay(radius: OrivRadius.card))
+        .padding(.horizontal, OrivSpacing.large)
+        .padding(.top, OrivSpacing.large)
+        // The quiet Never button already has a touch target's height of room under its text.
+        .padding(.bottom, prompt.isUpdate ? OrivSpacing.large : OrivSpacing.xs)
+        .modifier(OrivMaterial.overlay(radius: OrivRadius.thumbnail))
         .offset(y: max(0, drag))
         .gesture(DragGesture(minimumDistance: OrivSpacing.small)
             .onChanged { drag = $0.translation.height }
@@ -190,6 +214,7 @@ struct MobilePasswordSavePrompt: View {
     @ViewBuilder private var actions: some View {
         Button { declined += 1; passwords.dismiss(prompt) } label: { Text("Not Now").frame(maxWidth: .infinity) }
             .orivButton(.secondary)
+            .tint(theme.text)
             .controlSize(.large)
             .accessibilityIdentifier("passwordPromptNotNow")
         Button { saved += 1; passwords.accept(prompt) } label: { Text(prompt.isUpdate ? "Update" : "Save").frame(maxWidth: .infinity) }
@@ -213,6 +238,7 @@ struct MobileRecoveryKeyView: View {
     let done: () -> Void
     @State private var saved = false
     @State private var copied = 0
+    @State private var showsCopied = false
     @State private var finished = 0
 
     var body: some View {
@@ -254,13 +280,20 @@ struct MobileRecoveryKeyView: View {
                     // Kept off Universal Clipboard, but not cleared, so there's time to store it.
                     SecretPasteboard.copy(recoveryKey, secret: true, expires: false)
                     copied += 1
+                    showsCopied = true
+                    UIAccessibility.post(notification: .announcement, argument: "Recovery key copied")
                 } label: {
-                    Label(copied > 0 ? "Copied" : "Copy Recovery Key", systemImage: copied > 0 ? "checkmark" : "doc.on.doc")
+                    Label(showsCopied ? "Copied" : "Copy Recovery Key", systemImage: showsCopied ? "checkmark" : "doc.on.doc")
                         .frame(maxWidth: .infinity)
                 }
                 .orivButton(.secondary)
                 .controlSize(.large)
                 .accessibilityIdentifier("recoveryKeyCopy")
+                .task(id: copied) {
+                    guard copied > 0 else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { showsCopied = false }
+                }
                 Text("Keep it somewhere safe and offline, such as written down with your important papers.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
