@@ -33,6 +33,9 @@ settings:
     ORIV_APP_NAME: Oriv
     ORIV_BUILD_CHANNEL: Release
     ORIV_CONTINUITY_CONTAINER: ''
+    # Oriv Passwords storage shared with its AutoFill extension; empty in builds without a team.
+    ORIV_PASSWORDS_GROUP: ''
+    ORIV_PASSWORDS_KEYCHAIN_GROUP: ''
     ORIV_HANDOFF_ACTIVITY: com.santhoshbalaji.oriv.dev.browsing
     ORIV_PUSH_ENVIRONMENT: production
     # Sparkle updates only the Developer ID public beta (ContinuityRelease).
@@ -126,8 +129,12 @@ targets:
         ContinuityDevelopment:
           PRODUCT_BUNDLE_IDENTIFIER: com.santhoshbalaji.oriv.mac.dev
           CODE_SIGN_ENTITLEMENTS: Apps/macOS/Continuity.entitlements
+          ORIV_PASSWORDS_GROUP: "$(TeamIdentifierPrefix)dev.oriv.passwords"
+          ORIV_PASSWORDS_KEYCHAIN_GROUP: "$(AppIdentifierPrefix)dev.oriv.passwords"
         ContinuityRelease:
           CODE_SIGN_ENTITLEMENTS: Apps/macOS/ContinuityRelease.entitlements
+          ORIV_PASSWORDS_GROUP: "$(TeamIdentifierPrefix)dev.oriv.passwords"
+          ORIV_PASSWORDS_KEYCHAIN_GROUP: "$(AppIdentifierPrefix)dev.oriv.passwords"
     info:
       path: Apps/macOS/Resources/Info.plist
       properties:
@@ -140,6 +147,8 @@ targets:
           - https
         OrivBuildChannel: "$(ORIV_BUILD_CHANNEL)"
         OrivContinuityContainer: "$(ORIV_CONTINUITY_CONTAINER)"
+        OrivPasswordsGroup: "$(ORIV_PASSWORDS_GROUP)"
+        OrivPasswordsKeychainGroup: "$(ORIV_PASSWORDS_KEYCHAIN_GROUP)"
         OrivPushEnvironment: "$(ORIV_PUSH_ENVIRONMENT)"
         SUFeedURL: "$(ORIV_SPARKLE_FEED_URL)"
         SUPublicEDKey: "$(ORIV_SPARKLE_PUBLIC_KEY)"
@@ -205,11 +214,15 @@ targets:
           CODE_SIGN_ENTITLEMENTS: Apps/iOS/BrowserDevelopment.entitlements
         ContinuityDevelopment:
           CODE_SIGN_ENTITLEMENTS: Apps/iOS/Continuity.entitlements
+          ORIV_PASSWORDS_GROUP: group.com.santhoshbalaji.oriv.passwords
+          ORIV_PASSWORDS_KEYCHAIN_GROUP: "$(AppIdentifierPrefix)dev.oriv.passwords"
         ContinuityRelease:
           PRODUCT_BUNDLE_IDENTIFIER: com.santhoshbalaji.oriv.ios
           PRODUCT_NAME: Oriv-Mobile
           INFOPLIST_KEY_CFBundleDisplayName: Oriv
           CODE_SIGN_ENTITLEMENTS: Apps/iOS/ContinuityRelease.entitlements
+          ORIV_PASSWORDS_GROUP: group.com.santhoshbalaji.oriv.passwords
+          ORIV_PASSWORDS_KEYCHAIN_GROUP: "$(AppIdentifierPrefix)dev.oriv.passwords"
     info:
       path: Apps/iOS/Resources/Info.plist
       properties:
@@ -236,6 +249,8 @@ targets:
           - https
         OrivBuildChannel: "$(ORIV_BUILD_CHANNEL)"
         OrivContinuityContainer: "$(ORIV_CONTINUITY_CONTAINER)"
+        OrivPasswordsGroup: "$(ORIV_PASSWORDS_GROUP)"
+        OrivPasswordsKeychainGroup: "$(ORIV_PASSWORDS_KEYCHAIN_GROUP)"
         OrivPushEnvironment: "$(ORIV_PUSH_ENVIRONMENT)"
         UIBackgroundModes:
         - remote-notification

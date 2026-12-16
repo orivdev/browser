@@ -95,10 +95,9 @@ enum PasswordDevice {
 
         @MainActor static func live() -> Configuration {
             let container = Bundle.main.object(forInfoDictionaryKey: "OrivContinuityContainer") as? String ?? ""
-            let bundle = Bundle.main.bundleIdentifier ?? "oriv"
+            let location = PasswordsLocation.resolve()
             return Configuration(
-                directory: URL.applicationSupportDirectory.appendingPathComponent("PersonalBrowser/Passwords", isDirectory: true),
-                keychain: DeviceVaultKeychain(service: "dev.oriv.vault.\(bundle)"),
+                directory: location.directory, keychain: location.keychain,
                 cloud: container.isEmpty ? nil : VaultCloudKitTransport(containerIdentifier: container),
                 defaults: .standard, presence: DevicePasswordPresence())
         }
@@ -172,6 +171,12 @@ enum PasswordDevice {
     }
 
     var hasCloud: Bool { configuration.cloud != nil }
+    /// True while passwords sync, or will once Oriv Passwords is on.
+    var syncsWithICloud: Bool {
+        guard hasCloud else { return false }
+        if case .paused = syncStatus { return false }
+        return true
+    }
     var isReady: Bool { isEnabled && status == .ready }
 
     // MARK: Turning on and off
@@ -338,7 +343,7 @@ enum PasswordDevice {
     static func message(for error: any Error) -> String {
         let device = PasswordDevice.this
         if !(error is VaultSyncError), iCloudCantHoldVault(error) {
-            return "iCloud sync isn’t available for Oriv Passwords yet. Passwords are kept on \(device)."
+            return "iCloud sync isn’t available for Oriv Passwords yet. Passwords are kept on \(device).\(code(error))"
         }
         return switch error {
         case VaultSyncError.noAccount:
@@ -354,8 +359,14 @@ enum PasswordDevice {
         case is VaultKeychainError:
             "Oriv couldn’t use the keychain on \(device)."
         default:
-            "iCloud couldn’t be reached. Oriv will try again."
+            "iCloud couldn’t be reached. Oriv will try again.\(code(error))"
         }
+    }
+
+    /// iCloud's error number, so a report or screenshot says what went wrong.
+    private static func code(_ error: any Error) -> String {
+        let error = error as NSError
+        return error.domain == "CKErrorDomain" ? " (iCloud error \(error.code))" : ""
     }
 
     // MARK: Pages

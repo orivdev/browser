@@ -37,7 +37,7 @@ struct MobilePasswordsSettings: View {
         } header: {
             HStack(spacing: OrivSpacing.small) { Text("Passwords"); Badge(text: "Beta") }
         } footer: {
-            Text(passwords.hasCloud ? "Shared across all profiles · Synced with iCloud." : "Shared across all profiles on this iPhone.")
+            Text(passwords.syncsWithICloud ? "Shared across all profiles · Synced with iCloud." : "Shared across all profiles on this iPhone.")
         }
         .listRowBackground(theme.surfaceRaised)
         .sensoryFeedback(.success, trigger: recovered)

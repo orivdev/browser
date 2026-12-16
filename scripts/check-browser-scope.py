@@ -55,6 +55,12 @@ for path in (root / 'Apps').rglob('*.entitlements'):
             expected = environment if key.endswith('environment') else ['CloudKit'] if key.endswith('services') else ['iCloud.com.santhoshbalaji.oriv.browser.dev']
             if values[key] != expected: failures.append(f'{path.relative_to(root)} has an unexpected continuity capability')
             continue
+        if environment and key in ('com.apple.security.application-groups', 'keychain-access-groups'):
+            # Oriv Passwords' storage, shared only with Oriv's own AutoFill extension.
+            group = '$(TeamIdentifierPrefix)dev.oriv.passwords' if '/macOS/' in path.as_posix() else 'group.com.santhoshbalaji.oriv.passwords'
+            expected = [group] if key == 'com.apple.security.application-groups' else ['$(AppIdentifierPrefix)dev.oriv.passwords']
+            if values[key] != expected: failures.append(f'{path.relative_to(root)} has an unexpected Oriv Passwords group')
+            continue
         if 'temporary-exception' in key:
             # Only Sparkle's installer services, and only in the Developer ID public beta.
             sparkle = ['$(PRODUCT_BUNDLE_IDENTIFIER)-spks', '$(PRODUCT_BUNDLE_IDENTIFIER)-spki']
@@ -74,4 +80,4 @@ for platform in ('macOS', 'iOS'):
         failures.append(f'{path.relative_to(root)} has unexpected URL registrations: {schemes}')
 if failures:
     raise SystemExit('\n'.join(failures))
-print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain; page-derived ephemeral site icons; Sparkle updates only in the Developer ID beta; no AI/EventKit clients, extension target or retired entitlements.')
+print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; Sparkle updates only in the Developer ID beta; no AI/EventKit clients, extension target or retired entitlements.')
