@@ -2,6 +2,18 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.25 — public beta (2026-12-16)
+
+- **Oriv Passwords on iPhone (beta).** Turn it on in **Settings → Passwords → Save and fill passwords with Oriv**. It's off by default, and it uses the same encrypted passwords as your Mac through iCloud where sync is available.
+  - **Fill:** tap a username or password field and your saved logins for that site appear above the keyboard. Tap one, then confirm with Face ID or your passcode.
+  - **Save:** after you sign in, a card asks to save the password, or to update it if you changed it. Swipe it down for Not Now, or choose **Never for This Website**.
+  - **Strong passwords:** sign-up forms offer **Use Strong Password**, and Oriv saves the login right away. Private tabs can fill but never save.
+  - **Passwords screen:** open it from **Library → Passwords**. It asks for Face ID, hides itself in the app switcher and locks when Oriv goes to the background. Search, see and copy passwords, edit, add logins and secure notes, delete with Undo, or import from another password manager. Copied passwords stay on the iPhone and are cleared after 90 seconds.
+  - **Apple Passwords** AutoFill still works through the key above the keyboard.
+
+  See [Oriv Passwords](../oriv-passwords.md#using-it-on-iphone).
+- **Mac:** the save card's button now reads **Never for This Website**, as on iPhone.
+
 ## 0.30.24 — public beta (2026-12-16)
 
 - **A Passwords window for Oriv Passwords (beta, Mac).** Open it from **Library → Passwords…** or **Settings → Passwords → Open Passwords…**. It unlocks with Touch ID or your Mac password, and locks again when you close it, lock the screen, put the Mac to sleep, or leave Oriv in the background for 5 minutes.
