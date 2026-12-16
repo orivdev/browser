@@ -46,7 +46,7 @@ Oriv Passwords runs a script in its own isolated world on each page, separate fr
 - Fields inside a cross-origin frame show the Mac list at the top of the page instead of under the field.
 - Imports don't bring in verification codes; Oriv Passwords stores them from stage 2. Keep using your current app for those codes until then.
 - The **Never** list stays on each device; it doesn't sync.
-- Before CloudKit's Production schema has Oriv Passwords' record types, release builds keep passwords on the Mac and say sync isn't available yet. They upload them once sync works.
+- If iCloud refuses Oriv Passwords' records, for example in a build without iCloud, Oriv keeps passwords on the device and says sync isn't available yet. It uploads them once sync works.
 - If two Macs each start a vault while neither can reach iCloud, the second one to sync keeps its passwords but doesn't sync, and says so. Merging them comes later.
 
 ## Using it on iPhone
@@ -108,6 +108,6 @@ The **Never** list is in **Settings → Passwords → Never saved**, and stays o
 
 Agents get references to entries and a fill action, never secrets. `VaultRequester.agent` already can't `reveal` anything, and its fills are refused until grants exist. A grant names one agent, one site and an expiry, and the person approves it with Touch ID. Agents that only control the screen see what a person sees. Revealing and filling still need Touch ID, which an agent can't provide.
 
-## Before the first release with sync
+## CloudKit schema
 
-CloudKit creates the new record types in the Development environment on first use. Someone with access to the team's CloudKit Console must **deploy the schema to Production** before a release build syncs passwords.
+The record types `OrivVaultItemV1` (`sealed`, Bytes), `OrivVaultRecoveryV1` (`wrapped`, Bytes) and `OrivVaultKeyV1` (`key`, Encrypted Bytes) were deployed to the Production environment on 2026-12-16, so release builds from 0.30.23 on sync passwords. Production record types can't be removed, only added to. A new record type or field must first appear in the Development environment, where CloudKit creates it on first use by a ContinuityDevelopment build, and then be deployed from the CloudKit Console before a release that writes it.
