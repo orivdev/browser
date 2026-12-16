@@ -1,0 +1,40 @@
+import Foundation
+
+/// How Oriv Passwords appears to the system's AutoFill, outside Oriv's own pages.
+///
+/// The system keeps a list of identities (a website and a user name, never a password) to suggest
+/// above the keyboard. Choosing one asks Oriv's AutoFill extension for the password, which it
+/// releases through `Vault.credential(_:for:requester:)` after Face ID or Touch ID, so the vault's
+/// site rules apply there too.
+public enum VaultAutoFill {
+    public struct Identity: Hashable, Sendable {
+        /// The website's host, such as `github.com`. The system matches it against the page.
+        public let host: String
+        public let username: String
+        public let itemID: UUID
+    }
+
+    /// One identity per login and site, for logins that have a password. Sites on a non-default
+    /// port are left out: the system's website identities have no port.
+    public static func identities(for entries: [VaultEntry]) -> [Identity] {
+        var seen = Set<Identity>()
+        return entries
+            .filter { $0.kind == .login && $0.deletedAt == nil && $0.hasPassword }
+            .flatMap { entry in
+                entry.sites.compactMap { site -> Identity? in
+                    guard let url = URL(string: site), url.port == nil, let host = url.host, !host.isEmpty else { return nil }
+                    return Identity(host: host, username: entry.username, itemID: entry.id)
+                }
+            }
+            .filter { seen.insert($0).inserted }
+    }
+
+    /// The page a system request names: a web address as given, or a bare domain as HTTPS.
+    /// Returns nil for anything else, such as an app's own identifier.
+    public static func page(for identifier: String, isURL: Bool) -> URL? {
+        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = isURL ? trimmed : "https://" + trimmed
+        guard let url = URL(string: text), VaultSite.origin(of: url) != nil else { return nil }
+        return url
+    }
+}

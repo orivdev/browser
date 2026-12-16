@@ -48,6 +48,7 @@ Oriv Passwords runs a script in its own isolated world on each page, separate fr
 - The **Never** list stays on each device; it doesn't sync.
 - If iCloud refuses Oriv Passwords' records, for example in a build without iCloud, Oriv keeps passwords on the device and says sync isn't available yet. It uploads them once sync works.
 - If two Macs each start a vault while neither can reach iCloud, the second one to sync keeps its passwords but doesn't sync, and says so. Merging them comes later.
+- In Safari and other apps on iPhone, iOS matches Oriv's suggestions by website name only, so it may offer a login saved over HTTPS on the same site's plain HTTP page. Inside Oriv, such logins are never offered on HTTP.
 
 ## Using it on iPhone
 
@@ -67,6 +68,16 @@ Open it from **Library → Passwords**, **Settings → Passwords**, or **Passwor
 - **Edit**, **+** (new password or secure note) and **Import…** work as on the Mac. Import reads a CSV or JSON file from Files.
 
 The **Never** list is in **Settings → Passwords → Never saved**, and stays on this iPhone.
+
+### Safari and other apps
+
+Oriv can also fill your passwords outside Oriv, like Apple Passwords does.
+
+1. In Oriv, open **Settings → Passwords** and tap **Turn On** next to **Use in Other Apps**. iOS asks to allow Oriv; you can also turn it on in the iPhone's **Settings → General → AutoFill & Passwords**.
+2. **In Safari or an app, tap a login field.** Your Oriv logins for that website appear above the keyboard. Tap one and confirm with Face ID, Touch ID or your passcode. Every fill asks.
+3. **Tap the key** above the keyboard and choose **Oriv** to see all your logins, with the website's at the top. A login saved for a different website asks before it fills.
+
+iOS's suggestion list holds only websites and user names; passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv.
 
 ## Rules
 
@@ -101,7 +112,7 @@ The **Never** list is in **Settings → Passwords → Never saved**, and stays o
 | 1e | **Done, beta.** iPhone: the suggestion strip above the keyboard, Face ID before filling, the save prompt, strong passwords on sign-up forms, and a Passwords screen with search, details, edit, add, delete with undo and import. Copied passwords are local-only. The screen hides in the app switcher and locks in the background. |
 | 2 | Verification codes, security warnings (weak, reused, and an opt-in leaked-password check that sends only a 5-character hash prefix), Recently Deleted screen, export. |
 | 3a | Shared storage for Oriv and its AutoFill extension (see Local storage). Oriv stays the only part that syncs. Sync messages show iCloud's error number, and Settings says "Synced with iCloud" only while sync works. |
-| 3b | iPhone AutoFill: Oriv as a password provider in **Settings → General → AutoFill & Passwords**, with logins above the keyboard in Safari and other apps, and Face ID before each fill. |
+| 3b | iPhone AutoFill: Oriv as a password provider in **Settings → General → AutoFill & Passwords**, with logins above the keyboard in Safari and other apps, and Face ID before each fill. Oriv keeps iOS's suggestion list (websites and user names) in step with the vault; the extension opens the shared vault read-only, releases a login only for a page on its sites unless the person confirms another site's login, and refuses while Oriv Passwords is off. |
 | 3c | Mac AutoFill: the same in **System Settings → General → AutoFill & Passwords**, with Touch ID. |
 | 3d | Credential Exchange: import from Apple Passwords and other password managers with **Export Data to Another App**, no file needed, and export from Oriv the same way. |
 | 3e | Passkeys: Oriv creates and keeps passkeys, synced like passwords, for Safari and other apps, and handles them itself on websites inside Oriv until Apple approves the browser passkey entitlement. |

@@ -91,6 +91,10 @@ enum PasswordDevice {
         var cloud: (any VaultCloudTransport)?
         var defaults: UserDefaults?
         var presence: any PasswordPresence
+        /// The system AutoFill list, in builds that share storage with Oriv's AutoFill extension.
+        var autoFill: PasswordsAutoFillIdentities?
+        /// Settings the AutoFill extension reads, such as whether Oriv Passwords is on.
+        var shared: UserDefaults?
         var now: @Sendable () -> Date = { .now }
 
         @MainActor static func live() -> Configuration {
@@ -99,7 +103,9 @@ enum PasswordDevice {
             return Configuration(
                 directory: location.directory, keychain: location.keychain,
                 cloud: container.isEmpty ? nil : VaultCloudKitTransport(containerIdentifier: container),
-                defaults: .standard, presence: DevicePasswordPresence())
+                defaults: .standard, presence: DevicePasswordPresence(),
+                autoFill: location.isShared ? PasswordsAutoFillIdentities() : nil,
+                shared: location.sharedDefaults)
         }
 
         @MainActor static func testing(cloud: (any VaultCloudTransport)? = nil, presence: any PasswordPresence) -> Configuration {
@@ -137,6 +143,7 @@ enum PasswordDevice {
         didSet {
             guard isEnabled != oldValue else { return }
             defaults?.set(isEnabled, forKey: Self.enabledKey)
+            configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
             apply()
         }
     }
@@ -161,6 +168,7 @@ enum PasswordDevice {
         syncStatus = configuration.cloud == nil ? .thisDeviceOnly : .waiting
         neverSave = configuration.defaults?.stringArray(forKey: Self.neverSaveKey) ?? []
         isEnabled = configuration.defaults?.bool(forKey: Self.enabledKey) ?? false
+        configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
     }
 
@@ -171,6 +179,8 @@ enum PasswordDevice {
     }
 
     var hasCloud: Bool { configuration.cloud != nil }
+    /// True in builds with Oriv's AutoFill extension, which fills in Safari and other apps.
+    var offersAutoFill: Bool { configuration.autoFill != nil }
     /// True while passwords sync, or will once Oriv Passwords is on.
     var syncsWithICloud: Bool {
         guard hasCloud else { return false }
@@ -202,6 +212,7 @@ enum PasswordDevice {
         isWindowUnlocked = false
         newRecoveryKey = nil
         status = .off
+        configuration.autoFill?.clear()
         syncStatus = hasCloud ? .waiting : .thisDeviceOnly
     }
 
@@ -262,7 +273,17 @@ enum PasswordDevice {
             }
         }
         status = .ready
+        trackEntriesForAutoFill()
         syncSoon(delay: 0)
+    }
+
+    /// Sends the system AutoFill list now and after every change to the vault's logins.
+    private func trackEntriesForAutoFill() {
+        guard let autoFill = configuration.autoFill, status == .ready else { return }
+        let entries = withObservationTracking { vault.entries } onChange: { [weak self] in
+            Task { @MainActor in self?.trackEntriesForAutoFill() }
+        }
+        autoFill.update(entries)
     }
 
     /// Returns an error message to show, or nil when the vault opened.
@@ -327,6 +348,8 @@ enum PasswordDevice {
 
     /// When Oriv comes back to the front after a while, catch up with other devices.
     func appDidBecomeActive() {
+        // Oriv may just have been turned on in Settings → General → AutoFill & Passwords.
+        if status == .ready { configuration.autoFill?.refresh(vault.entries) }
         if case .synced(let date) = syncStatus, configuration.now().timeIntervalSince(date) < 5 * 60 { return }
         syncSoon(delay: 0)
     }
