@@ -68,7 +68,9 @@ struct MobilePasswordDetail: View {
             }
             if entry.kind == .login {
                 Section {
-                    username(entry); password(entry)
+                    username(entry)
+                    // A login that signs in with a passkey alone has no password to show.
+                    if entry.hasPassword || entry.passkey == nil { password(entry) }
                     if entry.hasOneTimeCode { code(entry) }
                     if let passkey = entry.passkey {
                         field("Passkey") { PasskeySummary(passkey: passkey) } actions: { EmptyView() }
@@ -416,6 +418,7 @@ struct MobilePasswordEditor: View {
                             .autocorrectionDisabled()
                             .frame(minHeight: OrivTarget.touch.height)
                             .accessibilityIdentifier("passwordsCodeField")
+                            if !draft.oneTimeCode.isEmpty {
                             Button { showsCode.toggle() } label: {
                                 Image(systemName: showsCode ? "eye.slash" : "eye")
                                     .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
@@ -424,6 +427,7 @@ struct MobilePasswordEditor: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(theme.textSecondary)
                             .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
+                            }
                         }
                         Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
                             .frame(minHeight: OrivTarget.touch.height)

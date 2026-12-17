@@ -84,44 +84,47 @@ struct PasswordDetailView: View {
                         .accessibilityIdentifier("passwordsCopyUsername")
                 }
             }
-            SettingsRowDivider()
-            field("Password") {
-                if !entry.hasPassword {
-                    Text("Not set").font(OrivType.body).foregroundStyle(theme.textTertiary)
-                } else if let revealed {
-                    Text(revealed).font(OrivType.body.monospaced()).foregroundStyle(theme.text)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("passwordsPasswordValue")
-                } else {
-                    // A fixed mask, so the length isn't shown before Touch ID.
-                    Button { Task { await reveal() } } label: {
-                        Text("••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Show password")
-                    .accessibilityLabel("Password, hidden")
-                    .accessibilityHint("Shows the password after Touch ID")
-                    .accessibilityIdentifier("passwordsPasswordValue")
-                }
-            } actions: {
-                if entry.hasPassword {
-                    Button { if revealed == nil { Task { await reveal() } } else { revealed = nil } } label: {
-                        Image(systemName: revealed == nil ? "eye" : "eye.slash")
-                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
-                    }
-                    .orivButton(.quiet)
-                    .help(revealed == nil ? "Show password" : "Hide password")
-                    .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
-                    .accessibilityIdentifier("passwordsRevealButton")
-                    copyButton(.password, label: "Copy password") {
-                        Task {
-                            guard let password = await passwords.reveal(entry) else { return }
-                            SecretPasteboard.copy(password, secret: true)
-                            copied = .password
-                            announce("Password copied")
+            // A login that signs in with a passkey alone has no password to show.
+            if entry.hasPassword || entry.passkey == nil {
+                SettingsRowDivider()
+                field("Password") {
+                    if !entry.hasPassword {
+                        Text("Not set").font(OrivType.body).foregroundStyle(theme.textTertiary)
+                    } else if let revealed {
+                        Text(revealed).font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("passwordsPasswordValue")
+                    } else {
+                        // A fixed mask, so the length isn't shown before Touch ID.
+                        Button { Task { await reveal() } } label: {
+                            Text("••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
                         }
+                        .buttonStyle(.plain)
+                        .help("Show password")
+                        .accessibilityLabel("Password, hidden")
+                        .accessibilityHint("Shows the password after Touch ID")
+                        .accessibilityIdentifier("passwordsPasswordValue")
                     }
-                    .accessibilityIdentifier("passwordsCopyPassword")
+                } actions: {
+                    if entry.hasPassword {
+                        Button { if revealed == nil { Task { await reveal() } } else { revealed = nil } } label: {
+                            Image(systemName: revealed == nil ? "eye" : "eye.slash")
+                                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                        }
+                        .orivButton(.quiet)
+                        .help(revealed == nil ? "Show password" : "Hide password")
+                        .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
+                        .accessibilityIdentifier("passwordsRevealButton")
+                        copyButton(.password, label: "Copy password") {
+                            Task {
+                                guard let password = await passwords.reveal(entry) else { return }
+                                SecretPasteboard.copy(password, secret: true)
+                                copied = .password
+                                announce("Password copied")
+                            }
+                        }
+                        .accessibilityIdentifier("passwordsCopyPassword")
+                    }
                 }
             }
             if entry.hasOneTimeCode {
@@ -407,6 +410,7 @@ struct PasswordEditor: View {
                             }
                             .font(OrivType.body.monospaced())
                             .accessibilityIdentifier("passwordsCodeField")
+                            if !draft.oneTimeCode.isEmpty {
                             Button { showsCode.toggle() } label: {
                                 Image(systemName: showsCode ? "eye.slash" : "eye")
                                     .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
@@ -414,6 +418,7 @@ struct PasswordEditor: View {
                             .orivButton(.quiet)
                             .help(showsCode ? "Hide setup key" : "Show setup key")
                             .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
+                            }
                         }
                         Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
                             .orivButton(.secondary)
