@@ -27,7 +27,12 @@ import Testing
         try vault.grantAgent("Claude", site: page, requester: person)
         #expect(vault.agentEntries(for: "Claude", page: page).map(\.id) == [login.id])
         #expect(try vault.credential(login.id, for: page, requester: agent).password == "pw", "for Oriv to fill, not for the agent")
-        #expect(try vault.oneTimeCode(login.id, for: URL(string: "https://gist.github.com")!, requester: agent).code.count == 6)
+        #expect(try vault.oneTimeCode(login.id, for: page, requester: agent).code.count == 6)
+        for other in ["https://gist.github.com/login", "https://github.com:8443/login"] {
+            #expect(throws: VaultAccessError.agentAccessNotGranted, "a grant covers its exact origin only") {
+                try vault.credential(login.id, for: URL(string: other)!, requester: agent)
+            }
+        }
         #expect(throws: VaultAccessError.agentsCannotReadSecrets) { try vault.reveal(login.id, for: agent) }
         #expect(throws: VaultAccessError.agentAccessNotGranted) {
             try vault.credential(login.id, for: page, requester: .agent(id: "Other agent"))
@@ -35,8 +40,20 @@ import Testing
         #expect(throws: VaultAccessError.siteMismatch, "never over plain HTTP") {
             try vault.credential(login.id, for: URL(string: "http://github.com/login")!, requester: agent)
         }
-        #expect(vault.agentLog.map(\.action) == [.refused, .granted, .filled, .filledCode, .refused])
+        #expect(vault.agentLog.map(\.action) == [.refused, .granted, .filled, .filledCode, .refused, .refused, .refused])
         #expect(vault.agentLog.allSatisfy { $0.item == nil || $0.item == "GitHub" })
+    }
+
+    @Test func agentsGetOnlyLoginsSavedForThePagesOwnHost() throws {
+        let vault = try vault()
+        let main = try vault.add(VaultEdit(sites: ["https://example.com"], username: "a", password: "pw"))
+        let gist = URL(string: "https://gist.example.com/login")!
+        try vault.grantAgent("Claude", site: gist, requester: person)
+        #expect(vault.agentEntries(for: "Claude", page: gist).isEmpty, "a sibling host's login isn't offered to agents")
+        #expect(throws: VaultAccessError.agentAccessNotGranted) {
+            try vault.credential(main.id, for: gist, requester: .agent(id: "Claude"))
+        }
+        #expect(vault.entries(for: gist).map(\.id) == [main.id], "the person still gets it")
     }
 
     @Test func grantsExpireAndCanBeRevoked() throws {

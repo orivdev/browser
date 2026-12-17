@@ -21,7 +21,10 @@ import OrivVault
     /// One Touch ID request at a time, and a pause after the person says no, so an agent can't
     /// keep putting prompts in front of them.
     @ObservationIgnored private var asking = false
-    @ObservationIgnored private var declined: [String: Date] = [:]
+    @ObservationIgnored private var declines = 0
+    @ObservationIgnored var quietUntil = Date.distantPast
+    /// The pause after the first decline, doubling with each one after it up to 10 minutes. It
+    /// applies to every agent, since any process can give itself a new name.
     @ObservationIgnored var declinedPause: TimeInterval = 60
     private(set) var failure: String?
 
@@ -93,13 +96,16 @@ import OrivVault
               let method = message["method"] as? String else {
             return Self.encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Parse error"]])
         }
-        guard let id = message["id"], id is String || id is NSNumber else { return nil }
+        // Only ids that can be written back: a string, or a finite number (`1e400` parses as infinity).
+        guard let id = message["id"], id is String || (id as? NSNumber).map({ $0.doubleValue.isFinite }) == true else { return nil }
         let params = message["params"] as? [String: Any] ?? [:]
         let result: Any
         switch method {
         case "initialize":
-            let client = (params["clientInfo"] as? [String: Any])?["name"] as? String
-            agents[connection] = Self.agentName(client)
+            // The name is fixed for the connection, so an agent can't take another name midway.
+            if agents[connection] == nil {
+                agents[connection] = Self.agentName((params["clientInfo"] as? [String: Any])?["name"] as? String)
+            }
             result = [
                 "protocolVersion": params["protocolVersion"] as? String ?? Self.protocolVersion,
                 "capabilities": ["tools": [String: Any]()],
@@ -122,6 +128,9 @@ import OrivVault
         return Self.encode(["jsonrpc": "2.0", "id": id, "result": result])
     }
 
+    /// The name an agent gave when it connected.
+    func agent(on connection: Int32) -> String? { agents[connection] }
+
     static func agentName(_ name: String?) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " .-_"))
         let cleaned = String(String.UnicodeScalarView((name ?? "").unicodeScalars.filter(allowed.contains)))
@@ -130,7 +139,8 @@ import OrivVault
     }
 
     private static func encode(_ object: [String: Any]) -> String? {
-        (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+        guard JSONSerialization.isValidJSONObject(object) else { return nil }
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
             .flatMap { String(data: $0, encoding: .utf8) }
     }
 
@@ -178,6 +188,7 @@ import OrivVault
     }
 
     func call(_ name: String, arguments: [String: Any], agent: String) async -> Outcome {
+        guard isEnabled else { return .error("Agent access is off in Oriv's settings.") }
         guard passwords.isEnabled, passwords.isReady else {
             return .error("Oriv Passwords is off or still locked. Ask the person to open Oriv.")
         }
@@ -199,19 +210,21 @@ import OrivVault
             return Outcome(text: "\(host): \(field); \(access).")
         case "request_sign_in_access":
             let minutes = min(max((arguments["minutes"] as? NSNumber)?.intValue ?? 60, 5), 480)
-            let key = "\(agent)|\(host)"
             guard !asking else { return .error("Oriv is already asking the person. Wait for their answer.") }
-            if let date = declined[key], Date.now.timeIntervalSince(date) < declinedPause {
-                return .error("The person just said no. Don't ask again for a minute.")
+            guard Date.now >= quietUntil else {
+                return .error("The person said no recently. Try again after \(quietUntil.formatted(date: .omitted, time: .shortened)).")
             }
             asking = true
-            let grant = await passwords.grantAgent(agent, page: target.site, for: TimeInterval(minutes * 60))
+            let granted = await passwords.grantAgent(agent, page: target.site, for: TimeInterval(minutes * 60))
             asking = false
-            guard let grant else {
-                declined[key] = .now
+            // Agent access may have been turned off while Touch ID was showing.
+            guard let grant = granted, isEnabled, passwords.isReady else {
+                if let granted { passwords.revokeAgentGrant(granted.id) }
+                declines += 1
+                quietUntil = .now + min(declinedPause * pow(2, Double(declines - 1)), 600)
                 return .error("The person didn't allow it.")
             }
-            declined[key] = nil
+            declines = 0
             return Outcome(text: "Allowed on \(host) until \(grant.expiresAt.formatted(date: .omitted, time: .shortened)).")
         case "list_logins":
             guard hasGrant(agent, on: target.site) else { return refused(host) }
