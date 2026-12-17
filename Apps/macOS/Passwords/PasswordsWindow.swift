@@ -159,22 +159,42 @@ struct PasswordsWindowView: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
     @State private var hovered: UUID?
+    @State private var hoveredScope: PasswordsScope?
+    @State private var scope: PasswordsScope
+    @State private var pendingRemoval: VaultEntry?
+    @State private var confirmsEmpty = false
 
-    init(passwords: OrivPasswords, state: PasswordsWindowState, selection: UUID? = nil) {
+    init(passwords: OrivPasswords, state: PasswordsWindowState, selection: UUID? = nil, scope: PasswordsScope = .all) {
         self.passwords = passwords
         self.state = state
         _selection = State(initialValue: selection)
+        _scope = State(initialValue: scope)
     }
 
     private var isOpen: Bool { passwords.isReady && passwords.isWindowUnlocked }
     private var entries: [VaultEntry] { passwords.vault.entries }
-    private var shown: [VaultEntry] { entries.filter { $0.matches(search) } }
-    private var selected: VaultEntry? { selection.flatMap { id in entries.first { $0.id == id } } }
+    private var deletedEntries: [VaultEntry] {
+        passwords.vault.recentlyDeleted.sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
+    }
+    private var issues: [UUID: VaultSecurityIssue] { passwords.securityIssues }
+    /// The current category's items, before search.
+    private var scoped: [VaultEntry] {
+        switch scope {
+        case .all: return entries
+        case .deleted: return deletedEntries
+        case .security:
+            let issues = issues
+            return entries.filter { issues[$0.id] != nil }
+                .sorted { (issues[$0.id]?.severity ?? 0) > (issues[$1.id]?.severity ?? 0) }
+        }
+    }
+    private var shown: [VaultEntry] { scoped.filter { $0.matches(search) } }
+    private var selected: VaultEntry? { selection.flatMap { id in scoped.first { $0.id == id } } }
 
     var body: some View {
         Group {
             if isOpen {
-                if entries.isEmpty, draft == nil { emptyVault } else { panes }
+                if entries.isEmpty, deletedEntries.isEmpty, draft == nil { emptyVault } else { panes }
             } else {
                 PasswordsGate(passwords: passwords)
             }
@@ -191,6 +211,17 @@ struct PasswordsWindowView: View {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
         .confirmDelete($pendingDelete, passwords: passwords, deleted: deleted)
+        .confirmationDialog(pendingRemoval.map { "Delete “\($0.displayTitle)” now?" } ?? "",
+                            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+                            presenting: pendingRemoval) { entry in
+            Button("Delete Now", role: .destructive) { removeForGood(entry) }
+                .accessibilityIdentifier("passwordsConfirmDeleteNow")
+        } message: { _ in Text("It’s removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.") }
+        .confirmationDialog("Delete everything in Recently Deleted now?", isPresented: $confirmsEmpty) {
+            Button("Delete All", role: .destructive) {
+                if passwords.emptyRecentlyDeleted() { selection = nil }
+            }
+        } message: { Text("\(PasswordImportText.count(deletedEntries.count, "item is", "items are")) removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.") }
         .onChange(of: isOpen, initial: true) { _, open in
             if open { takeRequests() } else { draft = nil; showImport = false; undo = nil }
         }
@@ -198,7 +229,8 @@ struct PasswordsWindowView: View {
         .onChange(of: PasswordsExchange.shared.hasPending) { _, _ in takeRequests() }
         .onChange(of: state.newItemRequest) { _, _ in takeRequests() }
         .onChange(of: state.searchFocusRequest) { _, _ in if isOpen, draft == nil { searchFocused = true } }
-        .onChange(of: entries.map(\.id)) { _, ids in if let id = selection, !ids.contains(id) { selection = nil } }
+        .onChange(of: scoped.map(\.id)) { _, ids in if let id = selection, !ids.contains(id) { selection = nil } }
+        .onChange(of: scope) { _, _ in selection = nil; search = ""; undo = nil }
     }
 
     private func takeRequests() {
@@ -232,6 +264,7 @@ struct PasswordsWindowView: View {
 
     private func startNew(_ kind: VaultItem.Kind) {
         guard draft == nil else { return }
+        if scope == .deleted { scope = .all }
         draft = PasswordDraft(kind: kind)
     }
 
@@ -258,7 +291,7 @@ struct PasswordsWindowView: View {
                 .accessibilityIdentifier("passwordsExportButton")
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            if draft == nil, let selected {
+            if draft == nil, scope != .deleted, let selected {
                 Button("Edit") { Task { await edit(selected) } }
                     .help("Edit this item")
                     .accessibilityIdentifier("passwordsEditButton")
@@ -300,6 +333,31 @@ struct PasswordsWindowView: View {
                 }
                 .padding(.horizontal, OrivSpacing.medium)
                 .padding(.vertical, OrivSpacing.small)
+                if scope != .all {
+                    PasswordsScopeHeader(scope: scope, back: { scope = .all }) {
+                        if scope == .deleted, !deletedEntries.isEmpty {
+                            Button("Delete All…", role: .destructive) { confirmsEmpty = true }
+                                .buttonStyle(.plain)
+                                .font(OrivType.detail)
+                                .foregroundStyle(theme.danger)
+                                .padding(.horizontal, OrivSpacing.xs)
+                                .frame(minHeight: OrivTarget.macMinimum.height)
+                                .contentShape(Rectangle())
+                                .help("Delete everything in Recently Deleted now")
+                                .accessibilityIdentifier("passwordsEmptyDeleted")
+                        }
+                        if scope == .security, selection != nil {
+                            Button { selection = nil } label: {
+                                Label("Overview", systemImage: "shield.lefthalf.filled").labelStyle(.iconOnly)
+                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            }
+                            .orivButton(.quiet)
+                            .help("Show the security overview and leak check")
+                            .accessibilityLabel("Security overview")
+                            .accessibilityIdentifier("passwordsSecurityOverview")
+                        }
+                    }
+                }
                 Divider()
                 list
                 Divider()
@@ -329,17 +387,70 @@ struct PasswordsWindowView: View {
         }
     }
 
+    /// Categories above the list, while nothing is searched.
+    @ViewBuilder private var scopeRows: some View {
+        if scope == .all, search.isBlank, draft == nil {
+            let deleted = deletedEntries.count
+            ForEach([PasswordsScope.security] + (deleted > 0 ? [.deleted] : []), id: \.self) { row in
+                Button { scope = row } label: {
+                    if row == .security {
+                        PasswordsScopeRow(scope: row, count: issues.count,
+                                          ink: issues.isEmpty ? theme.success : issues.hasLeaks ? theme.danger : theme.warning,
+                                          symbol: issues.isEmpty ? "checkmark.shield.fill" : nil,
+                                          countLabel: PasswordsSecurityText.count(issues), hovered: hoveredScope == row)
+                    } else {
+                        PasswordsScopeRow(scope: row, count: deleted, ink: theme.textSecondary,
+                                          countLabel: PasswordImportText.count(deleted, "item", "items"), hovered: hoveredScope == row)
+                    }
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveredScope = $0 ? row : (hoveredScope == row ? nil : hoveredScope) }
+                .accessibilityIdentifier("passwordsScope-\(row)")
+            }
+            Divider().padding(.vertical, OrivSpacing.xxs)
+        }
+    }
+
+    private var emptyListMessage: String {
+        if !search.isBlank { return "No results for “\(search.trimmingCharacters(in: .whitespaces))”." }
+        return switch scope {
+        case .all: "No passwords. Recover items from Recently Deleted or add a new one."
+        case .security: "No passwords need attention."
+        case .deleted: "Nothing here. Deleted items stay for 30 days."
+        }
+    }
+
+    /// The second line of a row: the warning, or when a deleted item goes.
+    private func rowDetail(_ entry: VaultEntry) -> String? {
+        switch scope {
+        case .all: nil
+        case .security: issues[entry.id]?.summary
+        case .deleted: entry.removalText()
+        }
+    }
+
+    /// The warning's icon and colour, in Security.
+    private func rowSymbol(_ entry: VaultEntry) -> (String, Color)? {
+        guard scope == .security, let issue = issues[entry.id] else { return nil }
+        return (issue.symbol, issue.isLeaked ? theme.danger : theme.warning)
+    }
+
     @ViewBuilder private var list: some View {
         if shown.isEmpty {
-            BrowserEmptyState("No results for “\(search.trimmingCharacters(in: .whitespaces))”.")
-                .frame(maxHeight: .infinity, alignment: .top)
+            VStack(spacing: .zero) {
+                if scope == .all, search.isBlank { VStack(spacing: OrivSpacing.xxs) { scopeRows }.padding(OrivSpacing.small) }
+                BrowserEmptyState(emptyListMessage)
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: OrivSpacing.xxs) {
+                        scopeRows
                         ForEach(shown) { entry in
                             Button { selection = entry.id; listFocused = true } label: {
-                                PasswordsListRow(entry: entry, selected: entry.id == selection, hovered: hovered == entry.id)
+                                PasswordsListRow(entry: entry, selected: entry.id == selection, hovered: hovered == entry.id,
+                                                 detail: rowDetail(entry), detailSymbol: rowSymbol(entry))
                             }
                             .buttonStyle(.plain)
                             .onHover { hovered = $0 ? entry.id : (hovered == entry.id ? nil : hovered) }
@@ -376,6 +487,15 @@ struct PasswordsWindowView: View {
     }
 
     @ViewBuilder private func rowMenu(_ entry: VaultEntry) -> some View {
+        if scope == .deleted {
+            Button("Recover") { recover(entry) }
+            Button("Delete Now…", role: .destructive) { selection = entry.id; pendingRemoval = entry }
+        } else {
+            activeRowMenu(entry)
+        }
+    }
+
+    @ViewBuilder private func activeRowMenu(_ entry: VaultEntry) -> some View {
         if entry.kind == .login {
             Button("Copy User Name") { SecretPasteboard.copy(entry.username, secret: false) }
                 .disabled(entry.username.isEmpty)
@@ -397,9 +517,14 @@ struct PasswordsWindowView: View {
                 self.draft = nil
                 if let id { selection = id; search = "" }
             }, delete: { entry in pendingDelete = entry })
+        } else if let selected, scope == .deleted {
+            PasswordsDeletedDetail(entry: selected, everywhere: PasswordsSecurityText.everywhere(passwords), recover: { recover(selected) }, deleteNow: { pendingRemoval = selected })
+                .id(selected.id)
         } else if let selected {
             PasswordDetailView(entry: selected, passwords: passwords, state: state)
                 .id(selected.id)
+        } else if scope == .security {
+            PasswordsSecurityOverview(passwords: passwords, issues: issues)
         } else {
             BrowserEmptyState(shown.isEmpty ? "" : "Select a password to see its details.")
                 .frame(maxHeight: .infinity)
@@ -426,6 +551,25 @@ struct PasswordsWindowView: View {
                     .accessibilityIdentifier("passwordsEmptyNew")
             }
         }
+    }
+
+    private func recover(_ entry: VaultEntry) {
+        let next = neighbor(of: entry)
+        guard passwords.restore(entry) else { return }
+        selection = next
+    }
+
+    private func removeForGood(_ entry: VaultEntry) {
+        let next = neighbor(of: entry)
+        guard passwords.deletePermanently(entry) else { return }
+        selection = next
+    }
+
+    /// The row to select once `entry` leaves the list.
+    private func neighbor(of entry: VaultEntry) -> UUID? {
+        let index = shown.firstIndex { $0.id == entry.id }
+        let remaining = shown.filter { $0.id != entry.id }
+        return index.flatMap { remaining.indices.contains($0) ? remaining[$0].id : remaining.last?.id }
     }
 
     private func deleted(_ entry: VaultEntry) {
@@ -457,6 +601,9 @@ struct PasswordsListRow: View {
     let entry: VaultEntry
     let selected: Bool
     var hovered = false
+    /// Replaces the user name line, for example with a security warning.
+    var detail: String? = nil
+    var detailSymbol: (String, Color)? = nil
 
     var body: some View {
         HStack(spacing: OrivSpacing.medium) {
@@ -465,9 +612,14 @@ struct PasswordsListRow: View {
                 Text(entry.displayTitle)
                     .font(selected ? OrivType.bodyEmphasized : OrivType.body)
                     .foregroundStyle(theme.text).lineLimit(1)
-                Text(entry.subtitle)
-                    .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                    .lineLimit(1).truncationMode(.middle)
+                HStack(spacing: OrivSpacing.xxs) {
+                    if let detailSymbol {
+                        Image(systemName: detailSymbol.0).foregroundStyle(detailSymbol.1).accessibilityHidden(true)
+                    }
+                    Text(detail ?? entry.subtitle)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }
             Spacer(minLength: 0)
         }
@@ -477,7 +629,7 @@ struct PasswordsListRow: View {
         .modifier(ListSelection(selected: selected))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(entry.displayTitle), \(entry.subtitle)")
+        .accessibilityLabel(detail.map { "\(entry.displayTitle), \(entry.subtitle), \($0)" } ?? "\(entry.displayTitle), \(entry.subtitle)")
     }
 }
 

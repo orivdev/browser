@@ -29,7 +29,12 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
         favicon = path.relative_to(root).as_posix() == 'Packages/BrowserKit/Sources/BrowserEngine/SiteIconStore.swift'
         if favicon and ('URLSessionConfiguration.ephemeral' not in text or 'configuration.urlCache = nil' not in text or 'URLSession.shared' in text):
             failures.append('Site icons must use an ephemeral, uncached page-derived transport')
-        if (not favicon and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(', text) or (not vault_keychain and re.search(r'SecItem(Add|CopyMatching|Update|Delete)\(', text)) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
+        # Oriv Passwords' opt-in leak check: k-anonymity range requests, no cookies or cache.
+        leak_check = relative_path == 'Apps/Shared/PasswordLeakService.swift'
+        if leak_check and ('URLSession(configuration: .ephemeral)' not in text or 'URLSession.shared' in text
+                           or 'api.pwnedpasswords.com' not in text or 'prefix.count == 5' not in text):
+            failures.append('The password leak check must send only 5-character prefixes over an ephemeral session')
+        if (not favicon and not leak_check and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(', text) or (not vault_keychain and re.search(r'SecItem(Add|CopyMatching|Update|Delete)\(', text)) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
             failures.append(f'{path.relative_to(root)} adds an app-owned service client or credential access requiring review')
 for relative in ('project.yml', 'Packages/BrowserKit/Package.swift'):
     text = (root / relative).read_text()
@@ -92,4 +97,4 @@ for platform in ('macOS', 'iOS'):
         failures.append(f'{path.relative_to(root)} has unexpected URL registrations: {schemes}')
 if failures:
     raise SystemExit('\n'.join(failures))
-print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; Sparkle updates only in the Developer ID beta; only the Oriv Passwords AutoFill extension; no AI/EventKit clients or retired entitlements.')
+print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; an opt-in k-anonymity password leak check; Sparkle updates only in the Developer ID beta; only the Oriv Passwords AutoFill extension; no AI/EventKit clients or retired entitlements.')

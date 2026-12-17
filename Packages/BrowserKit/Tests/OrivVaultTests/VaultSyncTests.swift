@@ -241,6 +241,53 @@ private final class Clock: Sendable {
         XCTAssertNil(phone.vault.entry(entry.id))
     }
 
+    func testDeleteNowRemovesTheItemFromICloudAndOtherDevices() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let phone = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(sites: ["example.com"], password: "x"))
+        let other = try mac.vault.add(VaultEdit(sites: ["other.example"], password: "y"))
+        try await mac.sync.sync()
+        try await phone.sync.sync()
+        try mac.vault.moveToRecentlyDeleted(entry.id)
+        try mac.vault.moveToRecentlyDeleted(other.id)
+        try await mac.sync.sync()
+        try await phone.sync.sync()
+
+        XCTAssertEqual(try mac.vault.emptyRecentlyDeleted(), 2)
+        let report = try await mac.sync.sync()
+        XCTAssertEqual(report.removed, 2)
+        XCTAssertNil(server.records[entry.id])
+        XCTAssertEqual(mac.vault.recentlyDeleted, [], "this device's own earlier upload doesn't bring them back")
+        try await phone.sync.sync()
+        XCTAssertEqual(phone.vault.recentlyDeleted, [])
+        let again = try await mac.sync.sync()
+        XCTAssertEqual(again.removed, 0, "each removal is sent once")
+    }
+
+    func testAdditionsMergeOnTheirOwnDatesAndSurviveAnOlderCopy() throws {
+        var mac = VaultItem(sites: ["example.com"], password: "x", createdAt: clock.now)
+        var phone = mac
+        mac.apply(VaultEdit(hidesSecurityWarnings: true), at: clock.now.addingTimeInterval(5))
+        phone.apply(VaultEdit(oneTimeCode: "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP"), at: clock.now.addingTimeInterval(10))
+        let merged = VaultItem.merge(mac, phone)
+        XCTAssertTrue(merged.hidesSecurityWarnings)
+        XCTAssertEqual(merged.oneTimeCode, "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP")
+        XCTAssertEqual(VaultItem.merge(phone, mac), merged)
+
+        // Oriv 0.30.28 and earlier drop fields they don't know when they save a copy.
+        var older = merged
+        older.additions = nil
+        XCTAssertEqual(VaultItem.merge(merged, older).additions, merged.additions)
+        XCTAssertEqual(VaultItem.merge(older, merged).additions, merged.additions)
+
+        // And they can still read an item that has them.
+        struct Old: Decodable { let id: UUID; let fieldDates: [String: Date] }
+        let data = try JSONEncoder().encode(merged)
+        XCTAssertEqual(try JSONDecoder().decode(Old.self, from: data).fieldDates.count, VaultItem.Field.allCases.count)
+        XCTAssertFalse(String(describing: merged).contains("JBSW"))
+    }
+
     func testAnotherAppleAccountStopsSyncBeforeAnythingIsSent() async throws {
         let mac = try makeDevice(key: .generate())
         try mac.vault.add(VaultEdit(sites: ["example.com"], password: "x"))

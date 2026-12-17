@@ -51,7 +51,7 @@ struct MobilePasswordsView: View {
     var body: some View {
         Group {
             if isOpen {
-                if entries.isEmpty { emptyVault } else { list }
+                if entries.isEmpty, passwords.vault.recentlyDeleted.isEmpty { emptyVault } else { list }
             } else {
                 ScrollView {
                     PasswordsGate(passwords: passwords, unlocksOnAppear: true)
@@ -197,6 +197,11 @@ struct MobilePasswordsView: View {
         let shown = entries.filter { $0.matches(search) }
         let forSite = picker.map { picker in passwords.entries(for: picker.origin) } ?? []
         return List {
+            if picker == nil, trimmedSearch.isEmpty {
+                MobilePasswordsCategoryRows(passwords: passwords, maskGeneration: maskGeneration, open: open,
+                                            edit: { draft in editor = EditorRequest(draft: draft) },
+                                            delete: { pendingDelete = $0 })
+            }
             if let picker, trimmedSearch.isEmpty, !forSite.isEmpty {
                 Section {
                     ForEach(forSite) { entry in pickerRow(entry) }
@@ -204,7 +209,8 @@ struct MobilePasswordsView: View {
                 .listRowBackground(theme.surfaceRaised)
             }
             if shown.isEmpty {
-                BrowserEmptyState("No results for “\(trimmedSearch)”.")
+                BrowserEmptyState(trimmedSearch.isEmpty ? "No passwords. Recover items from Recently Deleted or add a new one."
+                                  : "No results for “\(trimmedSearch)”.")
                     .listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden)
             } else if trimmedSearch.isEmpty, shown.count >= Self.sectionThreshold {
                 ForEach(Self.sections(shown), id: \.letter) { section in

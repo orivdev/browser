@@ -96,6 +96,8 @@ enum PasswordDevice {
         var autoFill: PasswordsAutoFillIdentities?
         /// Settings the AutoFill extension reads, such as whether Oriv Passwords is on.
         var shared: UserDefaults?
+        /// Asks a leak service which password hashes start with a 5-character prefix.
+        var leakRange: @Sendable (String) async throws -> String = PasswordLeakService.range
         var now: @Sendable () -> Date = { .now }
 
         @MainActor static func live() -> Configuration {
@@ -109,13 +111,16 @@ enum PasswordDevice {
                 shared: location.sharedDefaults)
         }
 
-        @MainActor static func testing(cloud: (any VaultCloudTransport)? = nil, presence: any PasswordPresence) -> Configuration {
-            Configuration(directory: nil, keychain: MemoryVaultKeychain(), cloud: cloud, defaults: nil, presence: presence)
+        @MainActor static func testing(cloud: (any VaultCloudTransport)? = nil, presence: any PasswordPresence,
+                                       leakRange: @escaping @Sendable (String) async throws -> String = { _ in "" }) -> Configuration {
+            Configuration(directory: nil, keychain: MemoryVaultKeychain(), cloud: cloud, defaults: nil, presence: presence,
+                          leakRange: leakRange)
         }
     }
 
     private static let enabledKey = "OrivPasswordsEnabled"
     private static let neverSaveKey = "OrivPasswordsNeverSave"
+    private static let leakCheckKey = "OrivPasswordsLeakCheck"
     static let promptLifetime: TimeInterval = 10 * 60
     static let usernameLifetime: TimeInterval = 5 * 60
 
@@ -149,7 +154,28 @@ enum PasswordDevice {
         }
     }
 
+    /// Checks passwords against known data leaks, sending only 5 characters of each hash.
+    /// Off until the person turns it on.
+    var leakCheckEnabled: Bool {
+        didSet {
+            guard leakCheckEnabled != oldValue else { return }
+            defaults?.set(leakCheckEnabled, forKey: Self.leakCheckKey)
+            leakTask?.cancel(); leakTask = nil
+            if leakCheckEnabled { checkForLeaks() } else { vault.clearLeakCheck(); leakCheck = .idle }
+        }
+    }
+
+    enum LeakCheckStatus: Equatable {
+        case idle
+        case checking
+        case checked(Date)
+        case failed
+    }
+
+    private(set) var leakCheck: LeakCheckStatus = .idle
+
     @ObservationIgnored private let configuration: Configuration
+    @ObservationIgnored private var leakTask: Task<Void, Never>?
     @ObservationIgnored private var defaults: UserDefaults? { configuration.defaults }
     @ObservationIgnored private var sync: VaultSync?
     @ObservationIgnored private var cloudPrepared = false
@@ -169,6 +195,7 @@ enum PasswordDevice {
         syncStatus = configuration.cloud == nil ? .thisDeviceOnly : .waiting
         neverSave = configuration.defaults?.stringArray(forKey: Self.neverSaveKey) ?? []
         isEnabled = configuration.defaults?.bool(forKey: Self.enabledKey) ?? false
+        leakCheckEnabled = configuration.defaults?.bool(forKey: Self.leakCheckKey) ?? false
         configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
     }
@@ -211,6 +238,8 @@ enum PasswordDevice {
         usernames = [:]
         proof = nil
         isWindowUnlocked = false
+        leakTask?.cancel(); leakTask = nil
+        leakCheck = .idle
         newRecoveryKey = nil
         status = .off
         configuration.autoFill?.clear()
@@ -428,6 +457,7 @@ enum PasswordDevice {
         proof = nil
         guard await freshProof(reason: "show your saved passwords") != nil, isReady else { return false }
         isWindowUnlocked = true
+        checkForLeaks()
         return true
     }
 
@@ -460,6 +490,7 @@ enum PasswordDevice {
     func add(_ edit: VaultEdit, kind: VaultItem.Kind) -> VaultEntry? {
         guard windowRequester != nil, let entry = try? vault.add(edit, kind: kind) else { return nil }
         syncSoon()
+        checkForLeaks()
         return entry
     }
 
@@ -467,6 +498,7 @@ enum PasswordDevice {
     func update(_ entry: VaultEntry, with edit: VaultEdit) -> Bool {
         guard windowRequester != nil, (try? vault.update(entry.id, with: edit)) != nil else { return false }
         syncSoon()
+        checkForLeaks()
         return true
     }
 
@@ -493,6 +525,7 @@ enum PasswordDevice {
     func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) -> VaultImportResult? {
         guard windowRequester != nil, let result = try? vault.apply(plan, replacingConflicts: replacingConflicts) else { return nil }
         syncSoon()
+        checkForLeaks()
         return result
     }
 
@@ -578,6 +611,68 @@ enum PasswordDevice {
         guard isReady, (try? vault.restore(entry.id)) != nil else { return false }
         syncSoon()
         return true
+    }
+
+    /// Removes an item in Recently Deleted for good, here and on every device.
+    @discardableResult
+    func deletePermanently(_ entry: VaultEntry) -> Bool {
+        guard windowRequester != nil, (try? vault.deletePermanently(entry.id)) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
+    @discardableResult
+    func emptyRecentlyDeleted() -> Bool {
+        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted()) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
+    // MARK: Security
+
+    /// Weak, reused and (with the leak check on) leaked passwords, while the window is open.
+    var securityIssues: [UUID: VaultSecurityIssue] {
+        guard isReady, isWindowUnlocked else { return [:] }
+        return vault.securityIssues
+    }
+
+    @discardableResult
+    func setHidesSecurityWarnings(_ hidden: Bool, for entry: VaultEntry) -> Bool {
+        update(entry, with: VaultEdit(hidesSecurityWarnings: hidden))
+    }
+
+    /// Checks passwords not yet checked this session. Each request names only a 5-character
+    /// hash prefix shared by many passwords; matching happens inside the vault.
+    func checkForLeaks() {
+        guard leakCheckEnabled, isReady, leakTask == nil else { return }
+        let prefixes = vault.leakCheckPrefixes()
+        guard !prefixes.isEmpty else {
+            if leakCheck == .idle { leakCheck = .checked(configuration.now()) }
+            return
+        }
+        leakCheck = .checking
+        let fetch = configuration.leakRange
+        leakTask = Task { [weak self] in
+            var ranges: [String: Set<String>] = [:]
+            var failed = false
+            let lookup: @Sendable (String) async -> (String, Set<String>?) = { prefix in
+                (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
+            }
+            await withTaskGroup(of: (String, Set<String>?).self) { group in
+                var pending = prefixes.sorted().makeIterator()
+                // A few requests at a time.
+                for _ in 0..<6 { if let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
+                for await (prefix, suffixes) in group {
+                    if let suffixes { ranges[prefix] = suffixes } else { failed = true }
+                    if let prefix = pending.next() { group.addTask { await lookup(prefix) } }
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            leakTask = nil
+            guard leakCheckEnabled, isReady else { return }
+            vault.recordLeakCheck(ranges)
+            leakCheck = failed ? .failed : .checked(configuration.now())
+        }
     }
 }
 

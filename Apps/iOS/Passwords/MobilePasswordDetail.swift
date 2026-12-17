@@ -63,6 +63,9 @@ struct MobilePasswordDetail: View {
                 .padding(.vertical, OrivSpacing.xs)
             }
             .listRowBackground(theme.surfaceRaised)
+            if entry.kind == .login, let issue = passwords.securityIssues[entry.id] {
+                MobilePasswordsSecuritySection(entry: entry, issue: issue, passwords: passwords, open: open)
+            }
             if entry.kind == .login {
                 Section { username(entry); password(entry) }
                     .listRowBackground(theme.surfaceRaised)
@@ -100,6 +103,15 @@ struct MobilePasswordDetail: View {
                 }
             }
             .listRowBackground(theme.surfaceRaised)
+            if entry.kind == .login, entry.hidesSecurityWarnings {
+                Section {
+                    Button("Show Security Warnings") { passwords.setHidesSecurityWarnings(false, for: entry) }
+                        .foregroundStyle(theme.accent)
+                } footer: {
+                    Text("Warnings about this password are hidden.")
+                }
+                .listRowBackground(theme.surfaceRaised)
+            }
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)

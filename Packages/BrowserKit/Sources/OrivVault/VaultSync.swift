@@ -70,12 +70,16 @@ struct VaultSyncState: Codable, Equatable {
             try saveState()
             try await pull(keyID, &report)
         }
-        let purged = try vault.purgeExpiredIDs()
+        _ = try vault.purgeExpiredIDs()
         try await push(keyID, &report)
-        if !purged.isEmpty {
-            try await transport.delete(purged)
-            for id in purged { state.tags[id] = nil; state.uploaded[id] = nil }
-            report.removed += purged.count
+        // Items removed for good here, by Delete Now or after 30 days in Recently Deleted.
+        let removed = vault.removedSinceSync
+        if !removed.isEmpty {
+            try await transport.delete(removed.sorted { $0.uuidString < $1.uuidString })
+            try requireKey(keyID)
+            vault.removedSinceSync.subtract(removed)
+            for id in removed { state.tags[id] = nil; state.uploaded[id] = nil }
+            report.removed += removed.count
             try saveState()
         }
         return report
@@ -91,6 +95,8 @@ struct VaultSyncState: Codable, Equatable {
         try requireKey(keyID)
         for cloud in changes.changed {
             let id = cloud.sealed.id
+            // Removed for good here and about to be deleted from iCloud; don't bring it back.
+            if vault.removedSinceSync.contains(id) { continue }
             guard cloud.sealed.keyID == keyID, let incoming = try? vault.open(cloud.sealed) else {
                 report.unreadable += 1
                 continue

@@ -33,6 +33,43 @@ import XCTest
         XCTAssertEqual(file.verificationCodes, 1)
     }
 
+    func testVerificationCodesComeInAndFillSavedLoginsThatLackOne() throws {
+        let vault = Vault(storage: MemoryVaultStorage())
+        try vault.unlock(with: .generate())
+        let saved = try vault.add(VaultEdit(sites: ["https://github.com"], username: "octo", password: "s3cret"))
+        let file = try read("""
+        Title,URL,Username,Password,Notes,OTPAuth
+        GitHub,https://github.com,octo,s3cret,,otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub
+        Bank,https://bank.example,ann,pw,,otpauth://totp/Bank?secret=KRSXG5CTMVRXEZLUKN2XAZLSKNSWG4TFOQ
+        Codes only,https://codes.example,me,,,JBSWY3DPEHPK3PXP
+        Steam,https://store.steampowered.com,me,pw,,steam://ABCDEFGHIJKL
+        """)
+        XCTAssertEqual(file.records.count, 4)
+        XCTAssertEqual(file.verificationCodes, 1, "the Steam code can't be read")
+        XCTAssertTrue(file.records[2].password.isEmpty, "a login with only a code still comes in")
+        let plan = try vault.importPlan(for: file)
+        XCTAssertEqual(plan.newCodes.map(\.existing), [saved.id])
+        XCTAssertEqual(plan.codesAdded, 3)
+        try vault.apply(plan, replacingConflicts: false)
+        let me = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        XCTAssertTrue(vault.entry(saved.id)!.hasOneTimeCode)
+        XCTAssertEqual(try vault.oneTimeCode(saved.id, for: me)?.code.count, 6)
+        XCTAssertEqual(vault.entries.filter(\.hasOneTimeCode).count, 3)
+        XCTAssertThrowsError(try vault.oneTimeCode(saved.id, for: .agent(id: "a"))) {
+            XCTAssertEqual($0 as? VaultAccessError, .agentsCannotReadSecrets)
+        }
+        let page = URL(string: "https://github.com/sessions/two-factor")!
+        XCTAssertEqual(vault.codeEntries(for: page).map(\.id), [saved.id])
+        XCTAssertNoThrow(try vault.oneTimeCode(saved.id, for: page, requester: me))
+        XCTAssertThrowsError(try vault.oneTimeCode(saved.id, for: URL(string: "https://evil.example")!, requester: me))
+        XCTAssertThrowsError(try vault.oneTimeCode(saved.id, for: page, requester: .person(PresenceProof(verifiedAt: .distantPast))))
+        XCTAssertThrowsError(try vault.update(saved.id, with: VaultEdit(oneTimeCode: "nope"))) {
+            XCTAssertEqual($0 as? VaultError, .invalidCode)
+        }
+        try vault.update(saved.id, with: VaultEdit(oneTimeCode: ""))
+        XCTAssertFalse(vault.entry(saved.id)!.hasOneTimeCode, "removing a code")
+    }
+
     func testChromeAndFirefoxExports() throws {
         let chrome = try read("name,url,username,password,note\naccounts.google.com,https://accounts.google.com/signin/v2,me@example.com,pw,\n")
         XCTAssertEqual(chrome.format, .chrome)

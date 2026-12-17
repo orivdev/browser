@@ -22,12 +22,18 @@ struct PasswordDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: OrivSpacing.large) {
                 header
+                if entry.kind == .login, let issue = passwords.securityIssues[entry.id] {
+                    PasswordsSecurityCard(entry: entry, issue: issue, passwords: passwords)
+                }
                 if entry.kind == .login { credentials }
                 if let notes = details?.notes, entry.kind == .note || !notes.isEmpty { notesCard(notes) }
                 if entry.kind == .login, let changes = details?.passwordChanges, !changes.isEmpty { historyCard(changes) }
                 if let details {
                     Text("Created \(details.createdAt.formatted(date: .abbreviated, time: .omitted)) · Changed \(entry.modifiedAt.recency)")
                         .font(OrivType.caption).foregroundStyle(theme.textTertiary)
+                }
+                if entry.kind == .login, entry.hidesSecurityWarnings {
+                    PasswordsHiddenWarningRow(entry: entry, passwords: passwords)
                 }
             }
             .padding(OrivSpacing.xl)

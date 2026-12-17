@@ -18,12 +18,13 @@ public enum VaultExchange {
             for item in account.items {
                 var logins: [ASImportableCredential.BasicAuthentication] = []
                 var notes: [String] = []
+                var code: ASImportableCredential.TOTP?
                 var hasCode = false, others = 0
                 for credential in item.credentials {
                     switch credential {
                     case .basicAuthentication(let login): logins.append(login)
                     case .note(let note): notes.append(note.content.value)
-                    case .totp: hasCode = true
+                    case .totp(let totp): hasCode = true; if code == nil { code = totp }
                     default: others += 1
                     }
                 }
@@ -33,7 +34,13 @@ public enum VaultExchange {
                     if !note.isEmpty, others == 0, !hasCode {
                         records.append(VaultImportRecord(kind: .note, title: item.title, notes: note))
                     } else if hasCode, others == 0 {
-                        codes += 1
+                        // A verification code on its own comes in as a login without a password.
+                        if let link = code.flatMap(oneTimeCodeLink), !(urls.isEmpty && item.scope?.androidApps.isEmpty == false) {
+                            records.append(VaultImportRecord(title: item.title, sites: urls, username: code?.userName ?? "",
+                                                             notes: note, oneTimeCode: link))
+                        } else {
+                            codes += 1
+                        }
                     } else {
                         unsupported += 1
                     }
@@ -41,13 +48,14 @@ public enum VaultExchange {
                 }
                 // A login only for Android apps has no website to fill.
                 if urls.isEmpty, item.scope?.androidApps.isEmpty == false { unsupported += 1; continue }
-                if hasCode { codes += 1 }
+                let link = code.flatMap(oneTimeCodeLink)
+                if hasCode, link == nil { codes += 1 }
                 if others > 0 { unsupported += 1 }
                 for login in logins {
                     let password = login.password?.value ?? ""
-                    guard !password.isEmpty else { withoutPassword += 1; continue }
+                    guard !password.isEmpty || link != nil else { withoutPassword += 1; continue }
                     records.append(VaultImportRecord(title: item.title, sites: urls, username: login.userName?.value ?? "",
-                                                     password: password, notes: note))
+                                                     password: password, notes: note, oneTimeCode: link ?? ""))
                 }
             }
         }
@@ -55,6 +63,29 @@ public enum VaultExchange {
         return VaultImportFile(format: .credentialExchange, records: records, withoutPassword: withoutPassword,
                                verificationCodes: codes, unsupported: unsupported,
                                sourceName: data.exporterDisplayName.isEmpty ? nil : data.exporterDisplayName)
+    }
+}
+
+extension VaultExchange {
+    static func oneTimeCodeLink(_ totp: ASImportableCredential.TOTP) -> String? {
+        let algorithm: OneTimeCodeSetup.Algorithm = switch totp.algorithm {
+        case .sha256: .sha256
+        case .sha512: .sha512
+        default: .sha1
+        }
+        return OneTimeCodeSetup(secret: totp.secret, algorithm: algorithm, digits: Int(totp.digits), period: Int(totp.period),
+                                issuer: totp.issuer ?? "", account: totp.userName ?? "")?.link
+    }
+
+    static func credential(_ setup: OneTimeCodeSetup, username: String) -> ASImportableCredential {
+        let algorithm: ASImportableCredential.TOTP.Algorithm = switch setup.algorithm {
+        case .sha1: .sha1
+        case .sha256: .sha256
+        case .sha512: .sha512
+        }
+        return .totp(.init(secret: setup.secret, period: UInt16(setup.period), digits: UInt16(setup.digits),
+                           userName: setup.account.isEmpty ? (username.isEmpty ? nil : username) : setup.account,
+                           algorithm: algorithm, issuer: setup.issuer.isEmpty ? nil : setup.issuer))
     }
 }
 
@@ -75,6 +106,9 @@ public extension Vault {
                 credentials.append(.basicAuthentication(.init(
                     userName: entry.username.isEmpty ? nil : .init(id: nil, fieldType: .string, value: entry.username),
                     password: .init(id: nil, fieldType: .concealedString, value: password))))
+                if let setup = item(entry.id).flatMap({ OneTimeCodeSetup($0.oneTimeCode) }) {
+                    credentials.append(VaultExchange.credential(setup, username: entry.username))
+                }
                 if !details.notes.isEmpty {
                     credentials.append(.note(.init(content: .init(id: nil, fieldType: .string, value: details.notes))))
                 }

@@ -97,6 +97,10 @@ import XCTest
         passwords.add(VaultEdit(title: "Example", sites: ["https://example.com"], username: "me@example.com", password: "s3cret", notes: ""), kind: .login)
         let example = try XCTUnwrap(passwords.vault.entries.first { $0.title == "Example" })
         _ = passwords.update(example, with: VaultEdit(title: "Example", sites: ["https://example.com"], username: "me@example.com", password: "newer-s3cret", notes: ""))
+        if let old = passwords.add(VaultEdit(title: "Old Forum", sites: ["https://forum.example.net"], username: "ann", password: "kodbyp-3exhuc-Fazhoq"), kind: .login) {
+            passwords.moveToRecentlyDeleted(old)
+        }
+        let atlas = try XCTUnwrap(passwords.vault.entries.first { $0.title == "Atlas" })
 
         let profiles = MobileProfiles(forceEphemeral: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -206,6 +210,17 @@ import XCTest
             }
             try await present("\(p)-16-off", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsView(passwords: OrivPasswords(.testing(presence: CapturePresence())), open: { _ in }) }
+            }
+            try await present("\(p)-17-security", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsSecurityView(passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in }) }
+            }
+            try await present("\(p)-18-security-detail", controller, siteIcons: icons) {
+                NavigationStack {
+                    MobilePasswordDetail(id: atlas.id, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
+                }
+            }
+            try await present("\(p)-19-deleted", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsDeletedView(passwords: passwords) }
             }
             session.closeTab(tab.id)
         }
