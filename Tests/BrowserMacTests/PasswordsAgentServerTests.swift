@@ -2,6 +2,7 @@ import AppKit
 import BrowserEngine
 import Darwin
 import OrivVault
+import SwiftUI
 import WebKit
 import XCTest
 @testable import PersonalBrowser
@@ -165,5 +166,51 @@ import XCTest
             return String(decoding: data, as: UTF8.self)
         }.value
         XCTAssertEqual(reply, #"{"id":1,"jsonrpc":"2.0","result":{}}"#)
+    }
+
+    /// Renders Settings → Passwords → AI agents for design review, with
+    /// `TEST_RUNNER_ORIV_PASSWORDS_CAPTURE_DIR`.
+    func testCaptureAgentSettings() async throws {
+        guard let path = ProcessInfo.processInfo.environment["ORIV_PASSWORDS_CAPTURE_DIR"] else {
+            throw XCTSkip("Set ORIV_PASSWORDS_CAPTURE_DIR to render the AI agents settings.")
+        }
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let server = try await makeServer(socketPath: FileManager.default.temporaryDirectory.appendingPathComponent("c.sock").path)
+        let passwords = server.passwords
+        let github = try XCTUnwrap(URL(string: "https://github.com"))
+        passwords.submitted(PasswordFormSubmission(kind: .login, username: "octocat", password: "x-pw", origin: github), tabID: UUID())
+        passwords.accept(try XCTUnwrap(passwords.prompts.values.first))
+        let entry = try XCTUnwrap(passwords.entries(for: github).first)
+        _ = await passwords.grantAgent("Claude", page: github)
+        _ = await passwords.grantAgent("Claude", page: try XCTUnwrap(URL(string: "https://linear.app")), for: 4 * 3600)
+        _ = passwords.agentCredential("Claude", entry: entry.id, for: github)
+        _ = passwords.agentCredential("Other agent", entry: entry.id, for: github)
+
+        for (name, enabled) in [("off", false), ("on", true)] {
+            server.isEnabled = enabled
+            for dark in [false, true] {
+                let view = ScrollView {
+                    VStack(alignment: .leading, spacing: OrivSpacing.large) { PasswordsAgentSettings(server: server) }
+                        .padding(OrivSpacing.large)
+                }
+                let host = NSHostingView(rootView: view.frame(width: 640, height: enabled ? 720 : 260)
+                    .background(Color(nsColor: .windowBackgroundColor)))
+                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 640, height: enabled ? 720 : 260),
+                                                     styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = host
+                BackgroundUIMode.show(window, key: true)
+                try await Task.sleep(for: .milliseconds(800))
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    .write(to: directory.appendingPathComponent("mac-agents-\(dark ? "dark" : "light")-\(name).png"))
+                window.close()
+            }
+        }
+        server.isEnabled = false
     }
 }

@@ -37,13 +37,13 @@ struct PasswordsAgentSettings: View {
     private var connect: some View {
         SettingRow(detail: "Add this to your agent’s MCP settings. Only apps running as you on this Mac can connect.") {
             VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                LabeledContent {
+                HStack(spacing: OrivSpacing.small) {
+                    Text("Connect an agent").font(OrivType.body)
+                    Spacer(minLength: OrivSpacing.small)
                     Button(copied ? "Copied" : "Copy") { copy() }
                         .orivButton(.secondary)
                         .accessibilityLabel("Copy the MCP settings")
                         .accessibilityIdentifier("orivPasswordsAgentCopy")
-                } label: {
-                    Text("Connect an agent").font(OrivType.body)
                 }
                 Text(server.configuration)
                     .font(OrivType.caption.monospaced())
@@ -60,16 +60,16 @@ struct PasswordsAgentSettings: View {
         let grants = passwords.agentGrants
         if !grants.isEmpty {
             ForEach(grants) { grant in
-                LabeledContent {
+                HStack(spacing: OrivSpacing.small) {
+                    VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                        Text("\(grant.agent) on \(Self.host(grant.site))").font(OrivType.body).lineLimit(1)
+                        Text("Allowed until \(grant.expiresAt.formatted(date: .omitted, time: .shortened))")
+                            .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                    }
+                    Spacer(minLength: OrivSpacing.small)
                     Button("Revoke") { passwords.revokeAgentGrant(grant.id) }
                         .orivButton(.secondary)
                         .accessibilityLabel("Stop \(grant.agent) signing in on \(Self.host(grant.site))")
-                } label: {
-                    VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                        Text("\(grant.agent) on \(Self.host(grant.site))").font(OrivType.body).lineLimit(1)
-                        Text("Until \(grant.expiresAt.formatted(date: .omitted, time: .shortened))")
-                            .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                    }
                 }
             }
         }
@@ -80,12 +80,12 @@ struct PasswordsAgentSettings: View {
         if !events.isEmpty {
             SettingRow(detail: nil) {
                 VStack(alignment: .leading, spacing: OrivSpacing.xs) {
-                    LabeledContent {
+                    HStack(spacing: OrivSpacing.small) {
+                        Text("Recent activity").font(OrivType.body)
+                        Spacer(minLength: OrivSpacing.small)
                         Button("Clear") { passwords.clearAgentLog() }
                             .orivButton(.secondary)
                             .accessibilityLabel("Clear agent activity")
-                    } label: {
-                        Text("Recent activity").font(OrivType.body)
                     }
                     ForEach(Array(events)) { event in
                         Text(Self.describe(event)).font(OrivType.caption)
@@ -112,10 +112,12 @@ struct PasswordsAgentSettings: View {
     static func describe(_ event: VaultAgentEvent) -> String {
         let time = event.date.formatted(date: .omitted, time: .shortened)
         let host = host(event.site)
+        // A login titled after its site needn't be named twice.
+        let login = event.item.flatMap { $0.isEmpty || $0.caseInsensitiveCompare(host) == .orderedSame ? nil : "“\($0)”" }
         let what = switch event.action {
         case .granted: "allowed on \(host)"
-        case .filled: "filled \(event.item ?? "a login") on \(host)"
-        case .filledCode: "filled a code for \(event.item ?? "a login") on \(host)"
+        case .filled: "filled \(login ?? "a login") on \(host)"
+        case .filledCode: "filled a code for \(login ?? "a login") on \(host)"
         case .refused: "refused on \(host)"
         case .revoked: "stopped on \(host)"
         }
