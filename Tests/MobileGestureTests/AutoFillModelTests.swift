@@ -104,6 +104,7 @@ import XCTest
     func testAnAppWithoutAWebsiteFillsAfterFaceID() async {
         let model = model()
         model.open(for: [])
+        XCTAssertEqual(model.state, .ready)
         XCTAssertNil(model.site)
         XCTAssertEqual(model.filtered.others.count, 2)
         let login = await model.choose(github)

@@ -140,12 +140,16 @@ import OrivVault
     nonisolated static func presence() -> String {
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        #if os(macOS)
+        return context.biometryType == .touchID ? "Touch ID or your Mac password" : "your Mac password"
+        #else
         return switch context.biometryType {
         case .faceID: "Face ID or your passcode"
         case .touchID: "Touch ID or your passcode"
         case .opticID: "Optic ID or your passcode"
         default: "your passcode"
         }
+        #endif
     }
 
     static func deviceOwner(_ reason: String) async -> Bool {

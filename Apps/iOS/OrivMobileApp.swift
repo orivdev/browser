@@ -35,6 +35,8 @@ import BrowserCore
         MobileRootView(controller: profiles.current, profiles: profiles).id(profiles.current.profileID).browserAppearance(profiles.current.appearance, followsPage: true)
             .modifier(BrowserHandoff(continuity: profiles.continuity, session: profiles.current.session,
                 profile: profiles.profiles.first { $0.id == profiles.current.profileID } ?? .personal, open: profiles.openContinuityPage))
+            .modifier(PasswordsExchangeReceiver())
+            .modifier(MobilePasswordsExchangeSheet())
             .onAppear {
                 profiles.foreground()
                 #if DEBUG && targetEnvironment(simulator)

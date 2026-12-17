@@ -2,18 +2,19 @@ import AuthenticationServices
 import SwiftUI
 
 /// Oriv's AutoFill extension: the system calls it when the person picks an Oriv login above the
-/// keyboard, or chooses Oriv from the key menu, in Safari and other apps.
+/// keyboard or in a login field's passwords menu, or chooses Oriv from that menu, in Safari and
+/// other apps on iPhone and Mac.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private let model = AutoFillModel()
 
-    /// The person tapped the key menu and chose Oriv: show the list for these websites.
+    /// The person chose Oriv from the key menu: show the list for these websites.
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         model.open(for: serviceIdentifiers)
         show(AutoFillListView(model: model, fill: complete, cancel: cancel))
     }
 
-    /// The person picked an Oriv suggestion above the keyboard. Oriv always asks for Face ID
-    /// first, so the system has to show this extension's interface.
+    /// The person picked an Oriv suggestion. Oriv always asks for Face ID or Touch ID first, so
+    /// the system has to show this extension's interface.
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
         extensionContext.cancelRequest(withError: Self.error(.userInteractionRequired))
     }
@@ -43,6 +44,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         extensionContext.cancelRequest(withError: Self.error(.userCanceled))
     }
 
+    #if os(iOS)
     private func show(_ view: some View) {
         children.forEach { $0.willMove(toParent: nil); $0.view.removeFromSuperview(); $0.removeFromParent() }
         let host = UIHostingController(rootView: view)
@@ -52,6 +54,18 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         self.view.addSubview(host.view)
         host.didMove(toParent: self)
     }
+    #else
+    private func show(_ view: some View) {
+        children.forEach { $0.view.removeFromSuperview(); $0.removeFromParent() }
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = [.preferredContentSize]
+        addChild(host)
+        host.view.frame = self.view.bounds
+        host.view.autoresizingMask = [.width, .height]
+        self.view.addSubview(host.view)
+        preferredContentSize = host.view.fittingSize
+    }
+    #endif
 
     private static func error(_ code: ASExtensionError.Code) -> NSError {
         NSError(domain: ASExtensionErrorDomain, code: code.rawValue)

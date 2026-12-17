@@ -65,7 +65,7 @@ for path in (root / 'Apps').rglob('*.entitlements'):
             expected = environment if key.endswith('environment') else ['CloudKit'] if key.endswith('services') else ['iCloud.com.santhoshbalaji.oriv.browser.dev']
             if values[key] != expected: failures.append(f'{path.relative_to(root)} has an unexpected continuity capability')
             continue
-        if environment and key == 'com.apple.developer.authentication-services.autofill-credential-provider' and values[key] is True and '/iOS/' in path.as_posix():
+        if environment and key == 'com.apple.developer.authentication-services.autofill-credential-provider' and values[key] is True:
             continue
         if environment and key in ('com.apple.security.application-groups', 'keychain-access-groups'):
             # Oriv Passwords' storage, shared only with Oriv's own AutoFill extension.

@@ -2,6 +2,13 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.28 — public beta (2026-12-17)
+
+- **Oriv Passwords in Safari and other apps on Mac.** Choose **Turn On…** next to **Use in Safari and other apps** in **Settings → Passwords**, or choose Oriv in **System Settings → General → AutoFill & Passwords**. Your Oriv logins appear in login fields' passwords menu; each fill asks for Touch ID or your Mac password. Pick **Oriv Passwords…** to search all your logins, and use the arrow keys and Return to fill.
+- **Import without a file.** In Apple Passwords, choose **Export Data to Another App**, then **Oriv**. Other password managers that support Credential Exchange work the same way. You review what arrives before anything is saved, and nothing is written to disk.
+- **Export to another app.** **Export to Another App…** in the Passwords window (Mac) or **⋯** on the Passwords screen (iPhone) sends your logins and secure notes to the password manager you pick, after Touch ID or Face ID.
+- **Fix:** development builds of Oriv without a signing team can find their Oriv Passwords key again after a restart.
+
 ## 0.30.27 — public beta (2026-12-17)
 
 - **Oriv Passwords in Safari and other apps on iPhone.** Oriv can now fill your passwords outside Oriv, like Apple Passwords does. In Oriv, open **Settings → Passwords** and tap **Turn On** next to **Use in Other Apps**, or choose Oriv in the iPhone's **Settings → General → AutoFill & Passwords**.

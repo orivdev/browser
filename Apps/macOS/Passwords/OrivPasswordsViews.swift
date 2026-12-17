@@ -1,4 +1,5 @@
 import AppKit
+import AuthenticationServices
 import OrivVault
 import SwiftUI
 
@@ -97,6 +98,7 @@ struct OrivPasswordsSettings: View {
                         Text(count == 0 ? "Saved passwords" : "Saved passwords (\(count))").font(OrivType.body)
                     }
                 }
+                if passwords.offersAutoFill { PasswordsAutoFillRow() }
             }
         }
         if passwords.isEnabled, !passwords.neverSave.isEmpty {
@@ -176,6 +178,59 @@ struct OrivPasswordsSettings: View {
             recoveryError = await passwords.recover(with: recoveryText)
             if recoveryError == nil { recoveryText = "" }
             recovering = false
+        }
+    }
+}
+
+/// Whether Oriv fills passwords outside Oriv, in Safari and other apps, with a way to turn it on.
+/// macOS keeps the switch in System Settings → General → AutoFill & Passwords; Oriv can only ask.
+struct PasswordsAutoFillRow: View {
+    @Environment(\.browserTheme) private var theme
+    @State private var isOn: Bool?
+    @State private var requesting = false
+
+    var body: some View {
+        SettingRow(detail: detail) {
+            LabeledContent {
+                switch isOn {
+                case true?: Text("On").foregroundStyle(theme.textSecondary)
+                case false?:
+                    Button("Turn On…", action: turnOn)
+                        .orivButton(.secondary, busy: requesting)
+                        .disabled(requesting)
+                        .accessibilityLabel("Turn on Oriv Passwords in Safari and other apps")
+                        .accessibilityIdentifier("orivPasswordsAutoFillButton")
+                case nil: EmptyView()
+                }
+            } label: {
+                Text("Use in Safari and other apps").font(OrivType.body)
+            }
+        }
+        .accessibilityIdentifier("orivPasswordsAutoFillRow")
+        .task { await refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await refresh() }
+        }
+    }
+
+    private var detail: String? {
+        switch isOn {
+        case true?: "Your Oriv passwords appear in login fields in Safari and other apps. Turn this off in System Settings → General → AutoFill & Passwords."
+        case false?: "Your Oriv passwords can appear in login fields in Safari and other apps."
+        case nil: nil
+        }
+    }
+
+    private func refresh() async { isOn = await PasswordsAutoFillIdentities.isProviderEnabled() }
+
+    private func turnOn() {
+        guard !requesting else { return }
+        requesting = true
+        Task {
+            // Shows macOS's own prompt to allow Oriv; System Settings stays the place to turn it off.
+            _ = await ASSettingsHelper.requestToTurnOnCredentialProviderExtension()
+            await refresh()
+            requesting = false
         }
     }
 }

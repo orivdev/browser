@@ -30,6 +30,8 @@ extension VaultImportRecord: CustomStringConvertible, CustomDebugStringConvertib
 
 public enum VaultImportFormat: String, Sendable, Equatable {
     case applePasswords, chrome, firefox, bitwardenCSV, bitwardenJSON, csv
+    /// Sent directly by another app with Credential Exchange; `VaultImportFile.sourceName` names it.
+    case credentialExchange
 
     /// Where the file came from, for the import summary.
     public var displayName: String {
@@ -39,6 +41,7 @@ public enum VaultImportFormat: String, Sendable, Equatable {
         case .firefox: "Firefox"
         case .bitwardenCSV, .bitwardenJSON: "Bitwarden"
         case .csv: "CSV file"
+        case .credentialExchange: "another app"
         }
     }
 }
@@ -62,8 +65,20 @@ public struct VaultImportFile: Sendable, Equatable {
     public let withoutPassword: Int
     /// Logins whose verification code setup didn't come in: Oriv Passwords doesn't store codes yet.
     public let verificationCodes: Int
-    /// Cards, identities, keys, and logins only for apps.
+    /// Cards, identities, keys, passkeys, and logins only for apps.
     public let unsupported: Int
+    /// The app that sent a Credential Exchange import, such as "Passwords".
+    public var sourceName: String? = nil
+
+    public init(format: VaultImportFormat, records: [VaultImportRecord], withoutPassword: Int,
+                verificationCodes: Int, unsupported: Int, sourceName: String? = nil) {
+        self.format = format
+        self.records = records
+        self.withoutPassword = withoutPassword
+        self.verificationCodes = verificationCodes
+        self.unsupported = unsupported
+        self.sourceName = sourceName
+    }
 }
 
 /// Reads exports from Apple Passwords, Chrome and other Chromium browsers, Firefox, and
