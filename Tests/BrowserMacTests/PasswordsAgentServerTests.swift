@@ -103,6 +103,10 @@ import XCTest
         let denied = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
         XCTAssertTrue(denied.isError)
         presence.approves = true
+        let again = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
+        XCTAssertTrue(again.isError, "no new prompt right after the person said no")
+        XCTAssertEqual(presence.requests.count, 1)
+        server.declinedPause = 0
         let allowed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
         XCTAssertFalse(allowed.isError, allowed.text)
         XCTAssertEqual(presence.requests.last, "let “Claude” sign in on 127.0.0.1 for 30 minutes")

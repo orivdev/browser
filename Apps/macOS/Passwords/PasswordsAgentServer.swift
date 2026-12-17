@@ -18,6 +18,11 @@ import OrivVault
     /// The name each connected agent gave, by connection.
     @ObservationIgnored private var agents: [Int32: String] = [:]
     @ObservationIgnored private let defaults: UserDefaults
+    /// One Touch ID request at a time, and a pause after the person says no, so an agent can't
+    /// keep putting prompts in front of them.
+    @ObservationIgnored private var asking = false
+    @ObservationIgnored private var declined: [String: Date] = [:]
+    @ObservationIgnored var declinedPause: TimeInterval = 60
     private(set) var failure: String?
 
     var isEnabled: Bool {
@@ -194,9 +199,19 @@ import OrivVault
             return Outcome(text: "\(host): \(field); \(access).")
         case "request_sign_in_access":
             let minutes = min(max((arguments["minutes"] as? NSNumber)?.intValue ?? 60, 5), 480)
-            guard let grant = await passwords.grantAgent(agent, page: target.site, for: TimeInterval(minutes * 60)) else {
+            let key = "\(agent)|\(host)"
+            guard !asking else { return .error("Oriv is already asking the person. Wait for their answer.") }
+            if let date = declined[key], Date.now.timeIntervalSince(date) < declinedPause {
+                return .error("The person just said no. Don't ask again for a minute.")
+            }
+            asking = true
+            let grant = await passwords.grantAgent(agent, page: target.site, for: TimeInterval(minutes * 60))
+            asking = false
+            guard let grant else {
+                declined[key] = .now
                 return .error("The person didn't allow it.")
             }
+            declined[key] = nil
             return Outcome(text: "Allowed on \(host) until \(grant.expiresAt.formatted(date: .omitted, time: .shortened)).")
         case "list_logins":
             guard hasGrant(agent, on: target.site) else { return refused(host) }
