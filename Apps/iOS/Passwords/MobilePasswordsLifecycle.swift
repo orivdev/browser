@@ -19,6 +19,7 @@ struct MobilePasswordsLifecycle: ViewModifier {
                 MobileRecoveryKeyPresenter.shared.appearance = { [weak profiles] in profiles?.current.appearance ?? .system }
                 MobileRecoveryKeyPresenter.shared.start()
                 OrivPasswords.shared.launch()
+                PasswordsCodeScan.currentPage = { [weak profiles] in profiles?.current.session.selectedTab?.webViewIfLoaded }
             }
             .onReceive(NotificationCenter.default.publisher(for: OrivPasswords.enabledDidChange)) { _ in
                 if !OrivPasswords.shared.isEnabled { MobilePasswordAssistant.shared.hide() }

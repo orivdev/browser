@@ -29,6 +29,20 @@ import Testing
         #expect(VaultAutoFill.identities(for: vault.entries + vault.recentlyDeleted).isEmpty)
     }
 
+    @Test func codeIdentitiesNameTheLoginAndSkipLoginsWithoutCodes() throws {
+        let vault = try vault()
+        let key = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+        let named = try vault.add(VaultEdit(title: "GitHub", sites: ["github.com"], username: "ann", password: "pw", oneTimeCode: key))
+        let bare = try vault.add(VaultEdit(sites: ["example.com"], oneTimeCode: key))
+        _ = try vault.add(VaultEdit(sites: ["example.org"], username: "plain", password: "pw"))
+        let gone = try vault.add(VaultEdit(sites: ["example.net"], oneTimeCode: key))
+        try vault.moveToRecentlyDeleted(gone.id)
+        #expect(Set(VaultAutoFill.codeIdentities(for: vault.entries + vault.recentlyDeleted)) == [
+            .init(host: "github.com", label: "GitHub (ann)", itemID: named.id),
+            .init(host: "example.com", label: "example.com", itemID: bare.id),
+        ])
+    }
+
     @Test func requestsBecomePages() {
         #expect(VaultAutoFill.page(for: "example.com", isURL: false)?.absoluteString == "https://example.com")
         #expect(VaultAutoFill.page(for: "https://example.com/login", isURL: true)?.absoluteString == "https://example.com/login")

@@ -96,6 +96,8 @@ enum PasswordDevice {
         var autoFill: PasswordsAutoFillIdentities?
         /// Settings the AutoFill extension reads, such as whether Oriv Passwords is on.
         var shared: UserDefaults?
+        /// Asks a leak service which password hashes start with a 5-character prefix.
+        var leakRange: @Sendable (String) async throws -> String = PasswordLeakService.range
         var now: @Sendable () -> Date = { .now }
 
         @MainActor static func live() -> Configuration {
@@ -109,13 +111,16 @@ enum PasswordDevice {
                 shared: location.sharedDefaults)
         }
 
-        @MainActor static func testing(cloud: (any VaultCloudTransport)? = nil, presence: any PasswordPresence) -> Configuration {
-            Configuration(directory: nil, keychain: MemoryVaultKeychain(), cloud: cloud, defaults: nil, presence: presence)
+        @MainActor static func testing(cloud: (any VaultCloudTransport)? = nil, presence: any PasswordPresence,
+                                       leakRange: @escaping @Sendable (String) async throws -> String = { _ in "" }) -> Configuration {
+            Configuration(directory: nil, keychain: MemoryVaultKeychain(), cloud: cloud, defaults: nil, presence: presence,
+                          leakRange: leakRange)
         }
     }
 
     private static let enabledKey = "OrivPasswordsEnabled"
     private static let neverSaveKey = "OrivPasswordsNeverSave"
+    private static let leakCheckKey = "OrivPasswordsLeakCheck"
     static let promptLifetime: TimeInterval = 10 * 60
     static let usernameLifetime: TimeInterval = 5 * 60
 
@@ -149,7 +154,28 @@ enum PasswordDevice {
         }
     }
 
+    /// Checks passwords against known data leaks, sending only 5 characters of each hash.
+    /// Off until the person turns it on.
+    var leakCheckEnabled: Bool {
+        didSet {
+            guard leakCheckEnabled != oldValue else { return }
+            defaults?.set(leakCheckEnabled, forKey: Self.leakCheckKey)
+            leakTask?.cancel(); leakTask = nil
+            if leakCheckEnabled { checkForLeaks() } else { vault.clearLeakCheck(); leakCheck = .idle }
+        }
+    }
+
+    enum LeakCheckStatus: Equatable {
+        case idle
+        case checking
+        case checked(Date)
+        case failed
+    }
+
+    private(set) var leakCheck: LeakCheckStatus = .idle
+
     @ObservationIgnored private let configuration: Configuration
+    @ObservationIgnored private var leakTask: Task<Void, Never>?
     @ObservationIgnored private var defaults: UserDefaults? { configuration.defaults }
     @ObservationIgnored private var sync: VaultSync?
     @ObservationIgnored private var cloudPrepared = false
@@ -169,6 +195,7 @@ enum PasswordDevice {
         syncStatus = configuration.cloud == nil ? .thisDeviceOnly : .waiting
         neverSave = configuration.defaults?.stringArray(forKey: Self.neverSaveKey) ?? []
         isEnabled = configuration.defaults?.bool(forKey: Self.enabledKey) ?? false
+        leakCheckEnabled = configuration.defaults?.bool(forKey: Self.leakCheckKey) ?? false
         configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
     }
@@ -211,6 +238,8 @@ enum PasswordDevice {
         usernames = [:]
         proof = nil
         isWindowUnlocked = false
+        leakTask?.cancel(); leakTask = nil
+        leakCheck = .idle
         newRecoveryKey = nil
         status = .off
         configuration.autoFill?.clear()
@@ -408,6 +437,20 @@ enum PasswordDevice {
         return try? vault.credential(entry.id, for: origin, requester: .person(proof))
     }
 
+    /// Logins with verification codes to offer in a code field.
+    func codeEntries(for origin: URL) -> [VaultEntry] {
+        isReady ? vault.codeEntries(for: origin) : []
+    }
+
+    /// Asks for Touch ID or Face ID (reusing a check from the last minute, such as the one that
+    /// just filled the password) and returns the code for the frame.
+    func oneTimeCode(_ entry: VaultEntry, for origin: URL) async -> VaultOneTimeCode? {
+        guard isReady else { return nil }
+        let host = origin.host(percentEncoded: false).map(SavePrompt.displayHost) ?? "this website"
+        guard let proof = await freshProof(reason: "fill your verification code for \(host)") else { return nil }
+        return try? vault.oneTimeCode(entry.id, for: origin, requester: .person(proof))
+    }
+
     /// A Touch ID check from the last minute, or a new one.
     private func freshProof(reason: String) async -> PresenceProof? {
         if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
@@ -428,6 +471,7 @@ enum PasswordDevice {
         proof = nil
         guard await freshProof(reason: "show your saved passwords") != nil, isReady else { return false }
         isWindowUnlocked = true
+        checkForLeaks()
         return true
     }
 
@@ -451,6 +495,18 @@ enum PasswordDevice {
         return try? vault.reveal(entry.id, for: .person(proof))
     }
 
+    /// The current verification code, while the window is open.
+    func oneTimeCode(_ entry: VaultEntry) -> VaultOneTimeCode? {
+        guard let requester = windowRequester else { return nil }
+        return (try? vault.oneTimeCode(entry.id, for: requester)) ?? nil
+    }
+
+    /// The code's setup link, for editing. Same check as showing a password.
+    func oneTimeCodeLink(_ entry: VaultEntry) async -> String? {
+        guard windowRequester != nil, let proof = await freshProof(reason: "edit the verification code for \(entry.title)") else { return nil }
+        return try? vault.oneTimeCodeLink(entry.id, for: .person(proof))
+    }
+
     func revealHistory(_ entry: VaultEntry, at index: Int) async -> String? {
         guard windowRequester != nil, let proof = await freshProof(reason: "show an old password for \(entry.title)") else { return nil }
         return try? vault.revealHistory(entry.id, at: index, for: .person(proof))
@@ -460,6 +516,7 @@ enum PasswordDevice {
     func add(_ edit: VaultEdit, kind: VaultItem.Kind) -> VaultEntry? {
         guard windowRequester != nil, let entry = try? vault.add(edit, kind: kind) else { return nil }
         syncSoon()
+        checkForLeaks()
         return entry
     }
 
@@ -467,6 +524,7 @@ enum PasswordDevice {
     func update(_ entry: VaultEntry, with edit: VaultEdit) -> Bool {
         guard windowRequester != nil, (try? vault.update(entry.id, with: edit)) != nil else { return false }
         syncSoon()
+        checkForLeaks()
         return true
     }
 
@@ -493,6 +551,7 @@ enum PasswordDevice {
     func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) -> VaultImportResult? {
         guard windowRequester != nil, let result = try? vault.apply(plan, replacingConflicts: replacingConflicts) else { return nil }
         syncSoon()
+        checkForLeaks()
         return result
     }
 
@@ -579,6 +638,68 @@ enum PasswordDevice {
         syncSoon()
         return true
     }
+
+    /// Removes an item in Recently Deleted for good, here and on every device.
+    @discardableResult
+    func deletePermanently(_ entry: VaultEntry) -> Bool {
+        guard windowRequester != nil, (try? vault.deletePermanently(entry.id)) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
+    @discardableResult
+    func emptyRecentlyDeleted() -> Bool {
+        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted()) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
+    // MARK: Security
+
+    /// Weak, reused and (with the leak check on) leaked passwords, while the window is open.
+    var securityIssues: [UUID: VaultSecurityIssue] {
+        guard isReady, isWindowUnlocked else { return [:] }
+        return vault.securityIssues
+    }
+
+    @discardableResult
+    func setHidesSecurityWarnings(_ hidden: Bool, for entry: VaultEntry) -> Bool {
+        update(entry, with: VaultEdit(hidesSecurityWarnings: hidden))
+    }
+
+    /// Checks passwords not yet checked this session. Each request names only a 5-character
+    /// hash prefix shared by many passwords; matching happens inside the vault.
+    func checkForLeaks() {
+        guard leakCheckEnabled, isReady, leakTask == nil else { return }
+        let prefixes = vault.leakCheckPrefixes()
+        guard !prefixes.isEmpty else {
+            if leakCheck == .idle { leakCheck = .checked(configuration.now()) }
+            return
+        }
+        leakCheck = .checking
+        let fetch = configuration.leakRange
+        leakTask = Task { [weak self] in
+            var ranges: [String: Set<String>] = [:]
+            var failed = false
+            let lookup: @Sendable (String) async -> (String, Set<String>?) = { prefix in
+                (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
+            }
+            await withTaskGroup(of: (String, Set<String>?).self) { group in
+                var pending = prefixes.sorted().makeIterator()
+                // A few requests at a time.
+                for _ in 0..<6 { if let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
+                for await (prefix, suffixes) in group {
+                    if let suffixes { ranges[prefix] = suffixes } else { failed = true }
+                    if let prefix = pending.next() { group.addTask { await lookup(prefix) } }
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            leakTask = nil
+            guard leakCheckEnabled, isReady else { return }
+            vault.recordLeakCheck(ranges)
+            leakCheck = failed ? .failed : .checked(configuration.now())
+        }
+    }
 }
 
 /// One choice offered for a focused login field: a saved login, or a strong password for a
@@ -586,11 +707,14 @@ enum PasswordDevice {
 enum PasswordSuggestion: Identifiable, Equatable {
     case login(VaultEntry)
     case strongPassword(String)
+    /// A login's verification code, for a code field. The code itself is made only after Touch ID or Face ID.
+    case code(VaultEntry)
 
     var id: String {
         switch self {
         case .login(let entry): entry.id.uuidString
         case .strongPassword: "strong-password"
+        case .code(let entry): "code-" + entry.id.uuidString
         }
     }
 }

@@ -20,7 +20,10 @@ Open it from **Library → Passwords…**, **Settings → Passwords → Open Pas
 - **See a password** by clicking the dots or the eye. It hides again after a minute, or as soon as the window loses focus. Showing or copying a password after that minute asks for Touch ID again. Copied passwords are marked so clipboard managers that honor it skip them, and are cleared from the clipboard after 90 seconds.
 - **Edit** a login's title, user name, password, websites and notes, or a secure note. **Suggest Strong Password** fills a new one; the replaced password moves to the login's **Password History**, which shows each old password after Touch ID.
 - **Add** a password or secure note with **+** or ⌘N.
-- **Delete** moves an item to Recently Deleted for 30 days, with **Undo** for a few seconds. A Recently Deleted screen comes in stage 2.
+- **Verification codes:** edit a login and paste the site's setup key or `otpauth://` link into **Verification Code**. The login then shows its current code with the seconds left, and a copy button. On the site, click the code field and pick **Verification Code** in the list under it; Oriv fills it after Touch ID, including sites that split the code into one box per digit. A login can hold only a verification code, with no password.
+- **Delete** moves an item to Recently Deleted for 30 days, with **Undo** for a few seconds.
+- **Security** (above the list) shows logins whose password is weak, used on more than one login, or, once you turn on **Detect Compromised Passwords**, found in a known data leak. Each login's details explain the warning, with **Change Password on Website** (the site's `/.well-known/change-password` page, opened in Oriv) and **Hide Warning**. The shield button in the Security header goes back to the overview and the leak check switch.
+- **Recently Deleted** (above the list, while it has items) shows each item and how many days it has left, with **Recover**, **Delete Now…** and **Delete All…**. Deleting now removes the item from iCloud and your other devices too. ⌘[ goes back to all passwords.
 
 The bottom of the list shows the iCloud sync state. Settings → Passwords keeps the on/off switch, the sync state and the **Never** list, with buttons to open the window or import.
 
@@ -39,7 +42,7 @@ Choose **+ → Import…** (⇧⌘I) or **Settings → Passwords → Import…**
 
 **Moving to another password manager:** the **Export to Another App…** button in the Passwords window's toolbar sends all your logins and secure notes to the app you pick, after Touch ID. Items in Recently Deleted stay behind, and no file is created.
 
-Other CSV files with a password column also work. Oriv reads the file on the Mac and shows what it found before saving anything: new items, ones already saved, and logins whose password differs from the saved one. For those, choose **Keep saved passwords** (the default) or **Use imported passwords**, which moves the saved ones into each login's history. Logins without a password, cards and identities, logins only for apps, and verification code setups aren't imported; the summary counts them. Afterwards, **Move Export File to Trash** removes the unencrypted export.
+Other CSV files with a password column also work. Oriv reads the file on the Mac and shows what it found before saving anything: new items, ones already saved, and logins whose password differs from the saved one. For those, choose **Keep saved passwords** (the default) or **Use imported passwords**, which moves the saved ones into each login's history. Verification codes come in with their login (Apple Passwords' `OTPAuth` column and Bitwarden's `totp`), and fill in saved logins that don't have one yet. Cards and identities, logins only for apps, and codes Oriv can't read aren't imported; the summary counts them. Afterwards, **Move Export File to Trash** removes the unencrypted export.
 
 ### Safari and other apps
 
@@ -48,8 +51,9 @@ Oriv can also fill your passwords outside Oriv, like Apple Passwords does.
 1. In Oriv, open **Settings → Passwords** and choose **Turn On…** next to **Use in Safari and other apps**. macOS asks to allow Oriv; you can also turn it on in **System Settings → General → AutoFill & Passwords**.
 2. **Click a login field in Safari or an app.** Your Oriv logins for that website appear in its passwords menu. Pick one and confirm with Touch ID or your Mac password. Every fill asks.
 3. **Choose Oriv Passwords…** in that menu to see all your logins, with the website's at the top. A login saved for a different website asks before it fills.
+4. **Verification code fields** offer your Oriv codes for the website the same way, labeled with the login's name.
 
-macOS's suggestion list holds only websites and user names; passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv. Development builds signed without a team can't offer the extension.
+macOS's suggestion list holds only websites and user names (and, for codes, the login's name); passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv. Development builds signed without a team can't offer the extension.
 
 ### What the form script sees
 
@@ -58,7 +62,7 @@ Oriv Passwords runs a script in its own isolated world on each page, separate fr
 ### Known limits in this stage
 
 - Fields inside a cross-origin frame show the Mac list at the top of the page instead of under the field.
-- Imports don't bring in verification codes; Oriv Passwords stores them from stage 2. Keep using your current app for those codes until then.
+- Verification codes are set up by pasting the setup key or link; scanning a QR code comes later.
 - The **Never** list stays on each device; it doesn't sync.
 - If iCloud refuses Oriv Passwords' records, for example in a build without iCloud, Oriv keeps passwords on the device and says sync isn't available yet. It uploads them once sync works.
 - If two Macs each start a vault while neither can reach iCloud, the second one to sync keeps its passwords but doesn't sync, and says so. Merging them comes later.
@@ -80,6 +84,8 @@ Open it from **Library → Passwords**, **Settings → Passwords**, or **Passwor
 - **Tap a login** to see its details. Tap the dots to show the password; it hides again after a minute. Copied passwords stay on this iPhone (no Universal Clipboard) and are cleared from the clipboard after 90 seconds.
 - **Swipe** a login to copy its password or delete it; touch and hold for Copy User Name, Edit and the rest. Deleting moves it to Recently Deleted with **Undo**.
 - **Edit**, **+** (new password or secure note) and **Import…** work as on the Mac. Import reads a CSV or JSON file from Files.
+- **Verification codes** work as on the Mac: paste the setup key or link into **Verification Code** while editing a login, tap the code to copy it, and pick **Verification Code** above the keyboard on the site's code field.
+- **Security** and **Recently Deleted** sit at the top of the list and work as on the Mac. In Recently Deleted, swipe right to recover, swipe left to delete now, or tap an item for both.
 
 The **Never** list is in **Settings → Passwords → Never saved**, and stays on this iPhone.
 
@@ -92,8 +98,9 @@ Oriv can also fill your passwords outside Oriv, like Apple Passwords does.
 1. In Oriv, open **Settings → Passwords** and tap **Turn On** next to **Use in Other Apps**. iOS asks to allow Oriv; you can also turn it on in the iPhone's **Settings → General → AutoFill & Passwords**.
 2. **In Safari or an app, tap a login field.** Your Oriv logins for that website appear above the keyboard. Tap one and confirm with Face ID, Touch ID or your passcode. Every fill asks.
 3. **Tap the key** above the keyboard and choose **Oriv** to see all your logins, with the website's at the top. A login saved for a different website asks before it fills.
+4. **Verification code fields** offer your Oriv codes for the website above the keyboard too.
 
-iOS's suggestion list holds only websites and user names; passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv.
+iOS's suggestion list holds only websites and user names (and, for codes, the login's name); passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv.
 
 ## Rules
 
@@ -115,6 +122,10 @@ iOS's suggestion list holds only websites and user names; passwords stay in Oriv
 | Keys | This device keeps the vault key in its keychain (never synced, readable after first unlock). iCloud keeps one copy in an end-to-end encrypted field that only the person's devices can read, and one copy wrapped by the recovery key. Touch ID guards each reveal and fill, not the key, so opening Oriv doesn't ask twice. If two devices set up at once, the first key saved wins and the other adopts it. A device whose key differs from iCloud's stops syncing instead of mixing keys. |
 | iCloud layout | Private database, Oriv's existing container. Zone `OrivVaultV1` holds items (`OrivVaultItemV1`, field `sealed`) and the recovery copy (`OrivVaultRecoveryV1`) in ordinary fields; it's already ciphertext. Zone `OrivVaultKeyV1` holds only the key (`OrivVaultKeyV1`: end-to-end encrypted field `key`, plus the key's fingerprint in `keyID`). An iCloud encryption reset deletes zones with encrypted fields, so it removes only the key zone: devices that still have the key put it back, and new devices ask for the recovery key. |
 | Sync | Downloads changes and merges them field by field, then uploads items whose keyed fingerprint differs from what iCloud last had. That survives quitting between a save and an upload. Uploads carry CloudKit's change tag, so a stale upload turns into a merge rather than an overwrite. A remote deletion removes only items already in Recently Deleted here; anything else is uploaded again. Sync stops if a different Apple account signs in. Items under another key or from a newer Oriv stay in iCloud untouched. |
+| Security warnings | Worked out inside the vault, which hands the app only flags: weak (short, common, a keyboard or alphabet run, a repeated piece, or under about 45 bits for its length and character mix), reused (the same password on another active login), and leaked. The leak check is off until the person turns it on. It sends the 5-character SHA-1 prefix of each password, never the password or full hash, to Have I Been Pwned's range API over an ephemeral session with padding on, a few requests at a time, and matches the returned suffixes inside the vault. Results stay in memory while the vault is open; each password is checked once per session. **Hide Warning** syncs with the item. |
+| Fields added later | Fields added after 0.30.28, such as hidden warnings and verification codes, live in a separate `additions` map, each with its own date. Oriv 0.30.28 and earlier can still read these items and skip the new fields; if such a version saves its copy without them, the merge keeps the newer device's values. |
+| Verification codes | TOTP (RFC 6238): SHA-1, SHA-256 or SHA-512, 6 to 8 digits, a 10 to 120 second period, and a secret of at least 80 bits. Whatever the person pastes is stored as one canonical `otpauth://totp` link in the sealed item; counter-based (HOTP) codes are refused. Codes leave the vault through `Vault.oneTimeCode(_:for:requester:)`, with the same site match and fresh Touch ID or Face ID check as a password; agents are refused until per-site agent grants exist. The page script fills only digits, at most 10, into the field the person picked or across a row of single-digit boxes, and skips card security codes. |
+| Permanent deletes | **Delete Now** and the 30-day purge remember which items left this device; the next sync deletes them from iCloud and ignores the device's own earlier upload of them, so they don't come back. |
 | Backups | Once a day, a copy of the sealed files into a dated folder on the device, keeping the newest seven. Restoring brings back only items the vault no longer has. |
 
 ## Stages
@@ -126,7 +137,8 @@ iOS's suggestion list holds only websites and user names; passwords stay in Oriv
 | 1c | **Done, beta.** The vault in the app: off by default, setup, the recovery key window, sync at launch, after changes, when Oriv comes back to the front and every 15 minutes. Mac pages: login detection in an isolated script world, the suggestion list under the field, Touch ID before filling, save and update prompts, Never for this site, strong passwords on sign-up forms. Tested against the form fixtures in `scripts/qa-server.py`. |
 | 1d | **Done, beta.** The Passwords window: Touch ID to open, locks on close, screen lock, sleep or 5 minutes in the background; search, details, show and copy passwords with a fresh check each minute, password history, edit, add logins and secure notes, delete with undo. Import from Apple Passwords, Chrome and other Chromium browsers, Firefox and Bitwarden (CSV or unencrypted JSON), reviewed before saving. `Vault.details` gives the window notes and history dates (never to agents); `Vault.revealHistory` follows `reveal`'s rules. |
 | 1e | **Done, beta.** iPhone: the suggestion strip above the keyboard, Face ID before filling, the save prompt, strong passwords on sign-up forms, and a Passwords screen with search, details, edit, add, delete with undo and import. Copied passwords are local-only. The screen hides in the app switcher and locks in the background. |
-| 2 | Verification codes, security warnings (weak, reused, and an opt-in leaked-password check that sends only a 5-character hash prefix), Recently Deleted screen, export. |
+| 2a | **Done, beta.** Security warnings (weak, reused, and the opt-in leak check), Hide Warning, Change Password on Website; Recently Deleted with Recover, Delete Now and Delete All on Mac and iPhone. Export shipped in 3d. |
+| 2b | **Done, beta.** Verification codes: set up from a setup key or an `otpauth://` link, show and copy codes, fill them in Oriv (Mac list, iPhone strip) and through AutoFill in Safari and other apps (`ProvidesOneTimeCodes`), and import them from CSV, Bitwarden and Credential Exchange. QR code setup comes later. |
 | 3a | Shared storage for Oriv and its AutoFill extension (see Local storage). Oriv stays the only part that syncs. Sync messages show iCloud's error number, and Settings says "Synced with iCloud" only while sync works. |
 | 3b | iPhone AutoFill: Oriv as a password provider in **Settings → General → AutoFill & Passwords**, with logins above the keyboard in Safari and other apps, and Face ID before each fill. Oriv keeps iOS's suggestion list (websites and user names) in step with the vault; the extension opens the shared vault read-only, releases a login only for a page on its sites unless the person confirms another site's login, and refuses while Oriv Passwords is off. |
 | 3c | Mac AutoFill: the same in **System Settings → General → AutoFill & Passwords**, with Touch ID or the Mac password before each fill, and **Use in Safari and other apps** in Oriv's Settings. Mac builds signed without a team now keep the device key in the login keychain for every keychain operation, not only when saving. |

@@ -51,7 +51,7 @@ struct MobilePasswordsView: View {
     var body: some View {
         Group {
             if isOpen {
-                if entries.isEmpty { emptyVault } else { list }
+                if entries.isEmpty, passwords.vault.recentlyDeleted.isEmpty { emptyVault } else { list }
             } else {
                 ScrollView {
                     PasswordsGate(passwords: passwords, unlocksOnAppear: true)
@@ -197,6 +197,11 @@ struct MobilePasswordsView: View {
         let shown = entries.filter { $0.matches(search) }
         let forSite = picker.map { picker in passwords.entries(for: picker.origin) } ?? []
         return List {
+            if picker == nil, trimmedSearch.isEmpty {
+                MobilePasswordsCategoryRows(passwords: passwords, maskGeneration: maskGeneration, open: open,
+                                            edit: { draft in editor = EditorRequest(draft: draft) },
+                                            delete: { pendingDelete = $0 })
+            }
             if let picker, trimmedSearch.isEmpty, !forSite.isEmpty {
                 Section {
                     ForEach(forSite) { entry in pickerRow(entry) }
@@ -204,7 +209,8 @@ struct MobilePasswordsView: View {
                 .listRowBackground(theme.surfaceRaised)
             }
             if shown.isEmpty {
-                BrowserEmptyState("No results for “\(trimmedSearch)”.")
+                BrowserEmptyState(trimmedSearch.isEmpty ? "No passwords. Recover items from Recently Deleted or add a new one."
+                                  : "No results for “\(trimmedSearch)”.")
                     .listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden)
             } else if trimmedSearch.isEmpty, shown.count >= Self.sectionThreshold {
                 ForEach(Self.sections(shown), id: \.letter) { section in
@@ -378,8 +384,13 @@ struct MobilePasswordsView: View {
             guard let revealed = await passwords.reveal(entry) else { return nil }
             password = revealed
         }
+        var code = ""
+        if entry.hasOneTimeCode {
+            guard let link = await passwords.oneTimeCodeLink(entry) else { return nil }
+            code = link
+        }
         guard passwords.isWindowUnlocked else { return nil }
-        return PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "")
+        return PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "", oneTimeCode: code)
     }
 
     private func delete(_ entry: VaultEntry) {

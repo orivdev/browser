@@ -59,13 +59,27 @@ import Testing
         #expect(file.unsupported == 2, "the passkey and the Android-only login")
     }
 
+    @Test func codesComeInWithTheirLoginOrOnTheirOwn() throws {
+        let secret = Data("12345678901234567890".utf8)
+        let totp = ASImportableCredential.totp(.init(secret: secret, period: 30, digits: 6, userName: "ann", algorithm: .sha256, issuer: "Bank"))
+        let file = try VaultExchange.file(from: export([
+            item("Bank", urls: ["https://bank.example.org"], [login("ann", "pw2"), totp]),
+            item("Codes only", urls: ["https://codes.example"], [totp]),
+        ]))
+        #expect(file.verificationCodes == 0)
+        #expect(file.records.count == 2)
+        #expect(file.records.allSatisfy { OneTimeCodeSetup($0.oneTimeCode)?.algorithm == .sha256 })
+        #expect(file.records.first { $0.title == "Codes only" }?.password == "")
+    }
+
     @Test func anEmptyExportIsRefused() {
         #expect(throws: VaultImportError.empty) { try VaultExchange.file(from: export([])) }
     }
 
     @Test func exportsEveryLoginAndNoteOnlyToThePerson() throws {
         let vault = try vault()
-        _ = try vault.add(VaultEdit(title: "Example", sites: ["https://example.com"], username: "ann", password: "pw", notes: "hint"))
+        _ = try vault.add(VaultEdit(title: "Example", sites: ["https://example.com"], username: "ann", password: "pw", notes: "hint",
+                                    oneTimeCode: "otpauth://totp/Example:ann?secret=JBSWY3DPEHPK3PXP&issuer=Example&digits=8"))
         _ = try vault.add(VaultEdit(title: "Wi-Fi", notes: "router"), kind: .note)
         let gone = try vault.add(VaultEdit(sites: ["https://example.net"], username: "old", password: "x"))
         try vault.moveToRecentlyDeleted(gone.id)
@@ -84,6 +98,8 @@ import Testing
         #expect(login.username == "ann")
         #expect(login.password == "pw")
         #expect(login.notes == "hint")
+        #expect(OneTimeCodeSetup(login.oneTimeCode)?.digits == 8, "verification codes travel too")
+        #expect(OneTimeCodeSetup(login.oneTimeCode)?.issuer == "Example")
         #expect(file.records.contains { $0.kind == .note && $0.title == "Wi-Fi" && $0.notes == "router" })
     }
 

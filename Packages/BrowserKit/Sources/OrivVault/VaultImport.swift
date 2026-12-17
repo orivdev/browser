@@ -10,9 +10,12 @@ public struct VaultImportRecord: Sendable, Equatable {
     public var username: String
     public var password: String
     public var notes: String
+    /// The login's verification code setup as a canonical `otpauth://` link, or empty.
+    public var oneTimeCode: String
 
     public init(kind: VaultItem.Kind = .login, title: String = "", sites: [String] = [],
-                username: String = "", password: String = "", notes: String = "") {
+                username: String = "", password: String = "", notes: String = "", oneTimeCode: String = "") {
+        self.oneTimeCode = oneTimeCode
         self.kind = kind
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.sites = VaultSite.normalized(sites)
@@ -63,7 +66,7 @@ public struct VaultImportFile: Sendable, Equatable {
     public let records: [VaultImportRecord]
     /// Logins without a password.
     public let withoutPassword: Int
-    /// Logins whose verification code setup didn't come in: Oriv Passwords doesn't store codes yet.
+    /// Verification code setups that couldn't be read, such as counter-based or Steam codes.
     public let verificationCodes: Int
     /// Cards, identities, keys, passkeys, and logins only for apps.
     public let unsupported: Int
@@ -142,13 +145,22 @@ public enum VaultImporter {
                 : [value(.url)]
             guard let sites = webSites(urls) else { unsupported += 1; continue }
             let password = value(.password)
-            guard !password.isEmpty else { withoutPassword += 1; continue }
-            if !value(.code).trimmingCharacters(in: .whitespaces).isEmpty { codes += 1 }
+            let code = oneTimeCode(value(.code))
+            // A login with only a verification code still comes in, for its codes.
+            guard !password.isEmpty || code?.isEmpty == false else { withoutPassword += 1; continue }
+            if code == nil { codes += 1 }
             records.append(VaultImportRecord(title: value(.title), sites: sites, username: value(.username),
-                                             password: password, notes: value(.notes)))
+                                             password: password, notes: value(.notes), oneTimeCode: code ?? ""))
         }
         return VaultImportFile(format: format, records: records, withoutPassword: withoutPassword,
                                verificationCodes: codes, unsupported: unsupported)
+    }
+
+    /// A verification code setup in canonical form; "" when there's none, nil when it can't be read.
+    static func oneTimeCode(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return OneTimeCodeSetup(trimmed)?.link
     }
 
     private static func detect(_ names: [String]) -> VaultImportFormat {
@@ -192,10 +204,11 @@ public enum VaultImporter {
                 let uris = (login["uris"] as? [[String: Any]] ?? []).compactMap { $0["uri"] as? String }
                 guard let sites = webSites(uris) else { unsupported += 1; continue }
                 let password = login["password"] as? String ?? ""
-                guard !password.isEmpty else { withoutPassword += 1; continue }
-                if let code = login["totp"] as? String, !code.isEmpty { codes += 1 }
+                let code = oneTimeCode(login["totp"] as? String ?? "")
+                guard !password.isEmpty || code?.isEmpty == false else { withoutPassword += 1; continue }
+                if code == nil { codes += 1 }
                 records.append(VaultImportRecord(title: name, sites: sites, username: login["username"] as? String ?? "",
-                                                 password: password, notes: notes))
+                                                 password: password, notes: notes, oneTimeCode: code ?? ""))
             case 2:
                 records.append(VaultImportRecord(kind: .note, title: name, notes: notes))
             default:
@@ -258,6 +271,11 @@ public struct VaultImportPlan: Sendable, Equatable {
     public let alreadySaved: Int
     /// Same account, different password.
     public let conflicts: [Conflict]
+    /// Saved logins that get the file's verification code, because they have none yet.
+    public let newCodes: [Conflict]
+
+    /// New logins and saved ones that come in with a verification code.
+    public var codesAdded: Int { new.filter { !$0.oneTimeCode.isEmpty }.count + newCodes.count }
 }
 
 public struct VaultImportResult: Sendable, Equatable {
@@ -277,6 +295,7 @@ public extension Vault {
         var new: [VaultImportRecord] = []
         var conflicts: [VaultImportPlan.Conflict] = []
         var alreadySaved = 0
+        var newCodes: [VaultImportPlan.Conflict] = []
         func sameAccount(_ siteList: [String], _ username: String, _ record: VaultImportRecord) -> Bool {
             username.compare(record.username, options: .caseInsensitive) == .orderedSame
                 && (siteList.isEmpty && record.sites.isEmpty || !Set(siteList).isDisjoint(with: record.sites))
@@ -289,6 +308,10 @@ public extension Vault {
                 if duplicate { alreadySaved += 1 } else { new.append(record) }
             case .login:
                 let logins = saved.filter { $0.kind == .login && sameAccount($0.sites, $0.username, record) }
+                if !record.oneTimeCode.isEmpty, let login = logins.max(by: { $0.modifiedAt < $1.modifiedAt }), login.oneTimeCode.isEmpty,
+                   !newCodes.contains(where: { $0.existing == login.id }) {
+                    newCodes.append(.init(existing: login.id, record: record))
+                }
                 let pending = new.filter { $0.kind == .login && sameAccount($0.sites, $0.username, record) }
                 if logins.contains(where: { $0.password == record.password })
                     || pending.contains(where: { $0.password == record.password })
@@ -302,7 +325,7 @@ public extension Vault {
                 }
             }
         }
-        return VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts)
+        return VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts, newCodes: newCodes)
     }
 
     /// Saves a reviewed import. With `replacingConflicts`, the imported password becomes current
@@ -313,8 +336,12 @@ public extension Vault {
         var added = 0, updated = 0
         for record in plan.new {
             try add(VaultEdit(title: record.title, sites: record.sites, username: record.username,
-                              password: record.password, notes: record.notes), kind: record.kind)
+                              password: record.password, notes: record.notes,
+                              oneTimeCode: record.oneTimeCode.isEmpty ? nil : record.oneTimeCode), kind: record.kind)
             added += 1
+        }
+        for code in plan.newCodes where item(code.existing)?.oneTimeCode.isEmpty == true {
+            try update(code.existing, with: VaultEdit(oneTimeCode: code.record.oneTimeCode))
         }
         if replacingConflicts {
             for conflict in plan.conflicts where item(conflict.existing) != nil {

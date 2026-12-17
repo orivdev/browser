@@ -6,6 +6,8 @@ public enum VaultError: Error, Equatable, Sendable {
     case locked
     case notFound
     case wrongKey
+    /// Not a verification code setup key or `otpauth://totp/` link.
+    case invalidCode
 }
 
 /// Why a secret was withheld.
@@ -46,6 +48,9 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
     public let hasPassword: Bool
     public let modifiedAt: Date
     public let deletedAt: Date?
+    public let hidesSecurityWarnings: Bool
+    /// The login shows verification codes.
+    public let hasOneTimeCode: Bool
 
     init(_ item: VaultItem) {
         id = item.id
@@ -56,6 +61,8 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
         hasPassword = !item.password.isEmpty
         modifiedAt = item.modifiedAt
         deletedAt = item.deletedAt
+        hidesSecurityWarnings = item.hidesSecurityWarnings
+        hasOneTimeCode = !item.oneTimeCode.isEmpty
     }
 }
 
@@ -93,7 +100,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 @MainActor @Observable public final class Vault {
     /// How long one Touch ID check covers revealing or filling.
     public static let presenceLifetime: TimeInterval = 60
-    public static let recentlyDeletedLifetime: TimeInterval = 30 * 24 * 60 * 60
+    public nonisolated static let recentlyDeletedLifetime: TimeInterval = 30 * 24 * 60 * 60
 
     @ObservationIgnored private let storage: any VaultStorage
     @ObservationIgnored private let now: @Sendable () -> Date
@@ -102,6 +109,12 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     /// Stored items this key or app version can't open. They stay on disk untouched.
     public private(set) var unreadableCount = 0
     public private(set) var isLocked = true
+    /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
+    /// Kept in memory only, like the passwords themselves.
+    var leakedHashes: Set<String> = []
+    @ObservationIgnored var checkedLeakHashes: Set<String> = []
+    /// Items removed for good on this device that iCloud still has. Sync deletes them there.
+    @ObservationIgnored var removedSinceSync: Set<UUID> = []
 
     public init(storage: any VaultStorage, now: @escaping @Sendable () -> Date = { .now }) {
         self.storage = storage
@@ -128,6 +141,9 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         key = nil
         items = [:]
         unreadableCount = 0
+        leakedHashes = []
+        checkedLeakHashes = []
+        removedSinceSync = []
         isLocked = true
     }
 
@@ -154,7 +170,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         try requireUnlocked()
         let date = now()
         var item = VaultItem(kind: kind, createdAt: date)
-        item.apply(edit, at: date)
+        item.apply(try Self.normalized(edit), at: date)
         if item.title.isEmpty, let host = item.sites.first.flatMap(URL.init(string:))?.host {
             item.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
@@ -164,8 +180,17 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     public func update(_ id: UUID, with edit: VaultEdit) throws {
         var item = try existing(id)
-        item.apply(edit, at: now())
+        item.apply(try Self.normalized(edit), at: now())
         try persist(item)
+    }
+
+    /// Stores verification codes in one canonical form, and refuses ones that can't work.
+    static func normalized(_ edit: VaultEdit) throws -> VaultEdit {
+        guard let code = edit.oneTimeCode, !code.isEmpty else { return edit }
+        guard let setup = OneTimeCodeSetup(code) else { throw VaultError.invalidCode }
+        var edit = edit
+        edit.oneTimeCode = setup.link
+        return edit
     }
 
     public func moveToRecentlyDeleted(_ id: UUID) throws {
@@ -186,6 +211,15 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         guard item.isDeleted else { return }
         try storage.remove(id: id)
         items[id] = nil
+        removedSinceSync.insert(id)
+    }
+
+    /// Removes everything in Recently Deleted for good. Returns how many went.
+    @discardableResult
+    public func emptyRecentlyDeleted() throws -> Int {
+        let deleted = recentlyDeleted
+        for entry in deleted { try deletePermanently(entry.id) }
+        return deleted.count
     }
 
     /// Removes items that have been in Recently Deleted for 30 days. Returns how many went.
@@ -227,6 +261,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     }
 
     func item(_ id: UUID) -> VaultItem? { items[id] }
+    var allItems: Dictionary<UUID, VaultItem>.Values { items.values }
 
     /// A keyed digest of an item's whole content, so sync can tell which items changed since
     /// they were last uploaded without keeping plaintext or a guessable hash.
@@ -276,6 +311,47 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         }
         guard item.passwordHistory.indices.contains(index) else { throw VaultError.notFound }
         return item.passwordHistory[index].password
+    }
+
+    /// The current verification code, for the person's open Passwords window. Agents are refused.
+    public func oneTimeCode(_ id: UUID, for requester: VaultRequester) throws -> VaultOneTimeCode? {
+        let item = try existing(id)
+        guard case .person = requester else { throw VaultAccessError.agentsCannotReadSecrets }
+        return Self.code(for: item, at: now())
+    }
+
+    /// The setup link, to edit or move a login's codes. Same rules as `reveal`.
+    public func oneTimeCodeLink(_ id: UUID, for requester: VaultRequester) throws -> String {
+        let item = try existing(id)
+        switch requester {
+        case .agent: throw VaultAccessError.agentsCannotReadSecrets
+        case .person(let proof): try requireFresh(proof)
+        }
+        return item.oneTimeCode
+    }
+
+    /// Logins with verification codes to offer on a page, best match first.
+    public func codeEntries(for page: URL) -> [VaultEntry] {
+        entries(for: page).filter(\.hasOneTimeCode)
+    }
+
+    /// Releases a verification code for filling into `page`: the same site and presence rules
+    /// as `credential`, and agents are refused until per-site agent grants exist.
+    public func oneTimeCode(_ id: UUID, for page: URL, requester: VaultRequester) throws -> VaultOneTimeCode {
+        let item = try existing(id)
+        guard item.kind == .login, !item.isDeleted else { throw VaultAccessError.notALogin }
+        guard VaultSite.bestMatch(item.sites, page: page) != nil else { throw VaultAccessError.siteMismatch }
+        switch requester {
+        case .agent: throw VaultAccessError.agentAccessNotGranted
+        case .person(let proof): try requireFresh(proof)
+        }
+        guard let code = Self.code(for: item, at: now()) else { throw VaultError.notFound }
+        return code
+    }
+
+    private static func code(for item: VaultItem, at date: Date) -> VaultOneTimeCode? {
+        guard let setup = OneTimeCodeSetup(item.oneTimeCode) else { return nil }
+        return VaultOneTimeCode(code: setup.code(at: date), expiresAt: setup.expiry(after: date), period: setup.period)
     }
 
     /// Releases a login for filling into `page`, only if the page is on one of its sites.

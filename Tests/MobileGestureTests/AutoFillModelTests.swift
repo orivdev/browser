@@ -24,7 +24,8 @@ import XCTest
         let vault = Vault(storage: DirectoryVaultStorage(directory: location.items))
         try vault.unlock(with: key)
         example = try vault.add(VaultEdit(sites: ["https://www.example.com"], username: "ann@example.com", password: "example-pw"))
-        github = try vault.add(VaultEdit(title: "Work", sites: ["github.com"], username: "octo", password: "github-pw"))
+        github = try vault.add(VaultEdit(title: "Work", sites: ["github.com"], username: "octo", password: "github-pw",
+                                         oneTimeCode: Self.codeKey))
         _ = try vault.add(VaultEdit(title: "Wi-Fi", notes: "secret"), kind: .note)
         defaults.set(true, forKey: PasswordsLocation.enabledKey)
     }
@@ -39,6 +40,14 @@ import XCTest
             reasons.append(reason)
             return approves
         }
+    }
+
+    private static let codeKey = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+    /// The code now or a moment ago, in case the test crossed into a new 30-second period.
+    private func expectedCodes() -> Set<String> {
+        let setup = OneTimeCodeSetup(Self.codeKey)!
+        return [setup.code(at: .now), setup.code(at: .now - 5)]
     }
 
     private func domain(_ host: String) -> ASCredentialServiceIdentifier { .init(identifier: host, type: .domain) }
@@ -120,4 +129,35 @@ import XCTest
         let refused = await model().credential(for: wrongSite)
         XCTAssertNil(refused, "the vault's site rule still applies")
     }
+
+    func testCodeRequestsListOnlyLoginsWithCodesAndFillTheCode() async throws {
+        let model = model()
+        model.open(for: [domain("github.com")], mode: .codes)
+        XCTAssertEqual(model.suggested.map(\.id), [github.id])
+        XCTAssertEqual(model.all.map(\.id), [github.id], "logins without codes stay out of the code list")
+        let filled = await model.choose(github)
+        XCTAssertTrue(expectedCodes().contains(try XCTUnwrap(filled?.code)))
+        XCTAssertNil(filled?.password)
+        XCTAssertTrue(reasons.last?.contains("verification code") == true)
+    }
+
+    func testACodeSuggestionFillsOnlyOnItsSiteAndAfterFaceID() async throws {
+        let identity = ASOneTimeCodeCredentialIdentity(serviceIdentifier: domain("github.com"), label: "Work (octo)", recordIdentifier: github.id.uuidString)
+        let code = await model().credential(for: identity)
+        XCTAssertTrue(expectedCodes().contains(try XCTUnwrap(code?.code)))
+
+        let wrongSite = ASOneTimeCodeCredentialIdentity(serviceIdentifier: domain("example.com"), label: "Work (octo)", recordIdentifier: github.id.uuidString)
+        let refused = await model().credential(for: wrongSite)
+        XCTAssertNil(refused, "the vault's site rule still applies")
+
+        approves = false
+        let declined = await model().credential(for: identity)
+        XCTAssertNil(declined)
+    }
+}
+
+private extension AutoFillModel.Credential {
+    var user: String? { if case .password(let login) = self { login.user } else { nil } }
+    var password: String? { if case .password(let login) = self { login.password } else { nil } }
+    var code: String? { if case .code(let code) = self { code.code } else { nil } }
 }

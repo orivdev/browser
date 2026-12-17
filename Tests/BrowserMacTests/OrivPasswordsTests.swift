@@ -24,6 +24,13 @@ import XCTest
     func passwordFormsDidType(_ forms: PasswordForms, in tab: BrowserTab) {}
 }
 
+private final class LeakRequests: @unchecked Sendable {
+    private let lock = NSLock()
+    private var prefixes: [String] = []
+    func append(_ prefix: String) { lock.withLock { prefixes.append(prefix) } }
+    var all: [String] { lock.withLock { prefixes } }
+}
+
 @MainActor final class OrivPasswordsTests: BackgroundUITestCase {
     private let site = URL(string: "https://github.com")!
     private let fixture = "http://127.0.0.1:8768"
@@ -154,6 +161,62 @@ import XCTest
         XCTAssertEqual(passwords.vault.entries.first?.username, "new-user")
     }
 
+    func testLeakCheckIsOptInSendsOnlyHashPrefixesAndForgetsResultsWhenOff() async throws {
+        restoreFormsAfterTest()
+        let requests = LeakRequests()
+        let passwords = OrivPasswords(.testing(presence: ApprovingPresence(), leakRange: { prefix in
+            requests.append(prefix)
+            // SHA-1 of "password" is 5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8.
+            return prefix == "5BAA6" ? "1E4C9B93F3F0682250B6CF8331B7EE68FD8:12\r\nFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF:0\r\n" : ""
+        }))
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let unlocked = await passwords.unlockWindow()
+        XCTAssertTrue(unlocked)
+        let leaked = try XCTUnwrap(passwords.add(VaultEdit(sites: ["a.example"], password: "password"), kind: .login))
+        passwords.add(VaultEdit(sites: ["b.example"], password: "kodbyp-3exhuc-Fazhoq"), kind: .login)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(requests.all, [], "nothing is sent until the person turns the check on")
+        XCTAssertEqual(passwords.securityIssues[leaked.id], VaultSecurityIssue(isWeak: true))
+
+        passwords.leakCheckEnabled = true
+        try await eventually("leak check finishes") { if case .checked = passwords.leakCheck { true } else { false } }
+        XCTAssertEqual(requests.all.count, 2)
+        XCTAssertTrue(requests.all.allSatisfy { $0.count == 5 && $0.allSatisfy(\.isHexDigit) })
+        XCTAssertEqual(passwords.securityIssues[leaked.id]?.isLeaked, true)
+
+        XCTAssertTrue(passwords.setHidesSecurityWarnings(true, for: leaked))
+        XCTAssertNil(passwords.securityIssues[leaked.id])
+        XCTAssertTrue(passwords.setHidesSecurityWarnings(false, for: leaked))
+
+        passwords.leakCheckEnabled = false
+        XCTAssertEqual(passwords.securityIssues[leaked.id]?.isLeaked, false)
+        XCTAssertEqual(passwords.leakCheck, .idle)
+        passwords.lockWindow()
+        XCTAssertEqual(passwords.securityIssues, [:], "warnings show only in the unlocked window")
+    }
+
+    func testDeleteNowNeedsTheUnlockedWindowAndOnlyTakesDeletedItems() async throws {
+        let passwords = try await makePasswords()
+        let unlocked = await passwords.unlockWindow()
+        XCTAssertTrue(unlocked)
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(sites: ["a.example"], password: "pw"), kind: .login))
+        let other = try XCTUnwrap(passwords.add(VaultEdit(sites: ["b.example"], password: "pw"), kind: .login))
+        XCTAssertTrue(passwords.deletePermanently(entry))
+        XCTAssertNotNil(passwords.vault.entry(entry.id), "an item not in Recently Deleted stays")
+        XCTAssertTrue(passwords.moveToRecentlyDeleted(entry))
+        XCTAssertTrue(passwords.moveToRecentlyDeleted(other))
+        passwords.lockWindow()
+        XCTAssertFalse(passwords.deletePermanently(entry))
+        XCTAssertFalse(passwords.emptyRecentlyDeleted())
+        let again = await passwords.unlockWindow()
+        XCTAssertTrue(again)
+        XCTAssertTrue(passwords.deletePermanently(entry))
+        XCTAssertNil(passwords.vault.entry(entry.id))
+        XCTAssertTrue(passwords.emptyRecentlyDeleted())
+        XCTAssertEqual(passwords.vault.recentlyDeleted, [])
+    }
+
     func testRecoveryKeyIsShownOnceForANewICloudVault() async throws {
         restoreFormsAfterTest()
         let passwords = OrivPasswords(.testing(cloud: MemoryCloud(), presence: ApprovingPresence()))
@@ -278,12 +341,37 @@ import XCTest
         XCTAssertEqual(recorder.submissions.first?.password, "")
     }
 
-    func testOneTimeCodeFieldsAreLeftAlone() async throws {
+    func testCodeFieldsReportAsCodesAndTakeOnlyDigits() async throws {
         let (controller, tab, window, recorder) = try await open("/otp", title: "Verification code")
         defer { tab.close(); window.close(); controller.shutdown() }
         _ = try await page(tab, "document.querySelector('input').focus()")
+        try await eventually("code focus", scaleForWebKit: true) { recorder.focus?.kind == .code }
+        let origin = try XCTUnwrap(recorder.focus?.origin)
+        let wrongOrigin = await tab.passwordForms.fillCode("123456", origin: URL(string: "https://example.com")!)
+        XCTAssertFalse(wrongOrigin)
+        let letters = await tab.passwordForms.fillCode("12ab56", origin: origin)
+        XCTAssertFalse(letters, "only digits go into a code field")
+        let filled = await tab.passwordForms.fillCode("123456", origin: origin)
+        XCTAssertTrue(filled)
+        let value = try await page(tab, "return document.querySelector('input').value") as? String
+        XCTAssertEqual(value, "123456")
+    }
+
+    func testCodeBoxesTakeADigitEachAndCardSecurityCodesAreLeftAlone() async throws {
+        let (controller, tab, window, recorder) = try await open("/otp-boxes", title: "Verification code boxes")
+        defer { tab.close(); window.close(); controller.shutdown() }
+        _ = try await page(tab, "document.querySelector('input').focus()")
+        try await eventually("code focus", scaleForWebKit: true) { recorder.focus?.kind == .code }
+        let filled = await tab.passwordForms.fillCode("654321", origin: try XCTUnwrap(recorder.focus?.origin))
+        XCTAssertTrue(filled)
+        let values = try await page(tab, "return [...document.querySelectorAll('input')].map(i => i.value).join('')") as? String
+        XCTAssertEqual(values, "654321")
+
+        let (cardController, card, cardWindow, cardRecorder) = try await open("/card", title: "Card")
+        defer { card.close(); cardWindow.close(); cardController.shutdown() }
+        _ = try await page(card, "document.querySelector('input[name=cvc]').focus()")
         try await Task.sleep(for: .milliseconds(400))
-        XCTAssertNil(recorder.focus)
+        XCTAssertNil(cardRecorder.focus, "a card's security code isn't a verification code")
     }
 
     func testSuggestionsLineUpWithTheFieldUnderTheToolbarAndAtAnyZoom() async throws {

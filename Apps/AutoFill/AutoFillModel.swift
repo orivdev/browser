@@ -14,6 +14,18 @@ import OrivVault
         case unavailable(title: String, message: String, symbol: String)
     }
 
+    /// What the system asked for: a login's password, or one of its verification codes.
+    enum Mode: Equatable {
+        case passwords
+        case codes
+    }
+
+    /// What the extension hands back to the system.
+    enum Credential {
+        case password(ASPasswordCredential)
+        case code(ASOneTimeCodeCredential)
+    }
+
     /// A login that belongs to another website, waiting for the person to confirm using it here.
     struct Mismatch: Identifiable, Equatable {
         let entry: VaultEntry
@@ -22,6 +34,7 @@ import OrivVault
     }
 
     private(set) var state: State = .loading
+    private(set) var mode: Mode = .passwords
     private(set) var suggested: [VaultEntry] = []
     private(set) var all: [VaultEntry] = []
     /// The website the request is for, such as `example.com`. Nil for an app without a website.
@@ -53,13 +66,15 @@ import OrivVault
     // MARK: Opening
 
     /// Opens the vault for a request naming these websites (the first one that's a web page wins).
-    func open(for services: [ASCredentialServiceIdentifier]) {
+    func open(for services: [ASCredentialServiceIdentifier], mode: Mode = .passwords) {
+        self.mode = mode
         page = services.lazy.compactMap { VaultAutoFill.page(for: $0.identifier, isURL: $0.type == .URL) }.first
         site = page?.host(percentEncoded: false).map(Self.displayHost)
         guard let vault = openVault() else { return }
         self.vault = vault
-        all = vault.entries.filter { $0.kind == .login && $0.hasPassword }
-        suggested = page.map { page in vault.entries(for: page).filter(\.hasPassword) } ?? []
+        let fits: (VaultEntry) -> Bool = mode == .codes ? { $0.hasOneTimeCode } : { $0.hasPassword }
+        all = vault.entries.filter { $0.kind == .login && fits($0) }
+        suggested = page.map { page in vault.entries(for: page).filter(fits) } ?? []
         state = .ready
     }
 
@@ -90,16 +105,16 @@ import OrivVault
 
     // MARK: Filling
 
-    /// The login for a system suggestion the person picked above the keyboard.
-    func credential(for identity: ASPasswordCredentialIdentity) async -> ASPasswordCredential? {
-        open(for: [identity.serviceIdentifier])
+    /// The password or code for a system suggestion the person picked above the keyboard.
+    func credential(for identity: any ASCredentialIdentity) async -> Credential? {
+        open(for: [identity.serviceIdentifier], mode: identity is ASOneTimeCodeCredentialIdentity ? .codes : .passwords)
         guard let id = identity.recordIdentifier.flatMap(UUID.init(uuidString:)),
               let entry = vault?.entry(id) else { return nil }
         return await credential(for: entry, confirmedElsewhere: false)
     }
 
     /// The login the person chose in the list. A login for another website asks first.
-    func choose(_ entry: VaultEntry) async -> ASPasswordCredential? {
+    func choose(_ entry: VaultEntry) async -> Credential? {
         if let page, let site, !(vault?.entries(for: page).contains { $0.id == entry.id } ?? false) {
             mismatch = Mismatch(entry: entry, site: site)
             return nil
@@ -108,25 +123,31 @@ import OrivVault
     }
 
     /// After the person confirmed using another website's login here.
-    func useAnyway(_ mismatch: Mismatch) async -> ASPasswordCredential? {
+    func useAnyway(_ mismatch: Mismatch) async -> Credential? {
         self.mismatch = nil
         return await credential(for: mismatch.entry, confirmedElsewhere: true)
     }
 
-    private func credential(for entry: VaultEntry, confirmedElsewhere: Bool) async -> ASPasswordCredential? {
+    private func credential(for entry: VaultEntry, confirmedElsewhere: Bool) async -> Credential? {
         guard let vault, !isFilling else { return nil }
         isFilling = true
         defer { isFilling = false }
         let place = site.map { " on \($0)" } ?? ""
-        guard await authenticate("Fill your password for \(entry.autoFillTitle)\(place).") else { return nil }
+        let what = mode == .codes ? "verification code" : "password"
+        guard await authenticate("Fill your \(what) for \(entry.autoFillTitle)\(place).") else { return nil }
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        if mode == .codes {
+            let code = if let page, !confirmedElsewhere { try? vault.oneTimeCode(entry.id, for: page, requester: person) }
+                       else { try? vault.oneTimeCode(entry.id, for: person) }
+            return code.map { .code(ASOneTimeCodeCredential(code: $0.code)) }
+        }
         do {
             if let page, !confirmedElsewhere {
                 let login = try vault.credential(entry.id, for: page, requester: person)
-                return ASPasswordCredential(user: login.username, password: login.password)
+                return .password(ASPasswordCredential(user: login.username, password: login.password))
             }
             // No website to check against (an app), or the person chose another site's login.
-            return ASPasswordCredential(user: entry.username, password: try vault.reveal(entry.id, for: person))
+            return .password(ASPasswordCredential(user: entry.username, password: try vault.reveal(entry.id, for: person)))
         } catch {
             return nil
         }

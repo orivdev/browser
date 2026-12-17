@@ -4,6 +4,8 @@ import WebKit
 public struct PasswordFormFocus: Equatable, Sendable {
     public enum Kind: String, Sendable {
         case username, password, newPassword
+        /// A field for a verification code from an authenticator app.
+        case code
     }
 
     public let kind: Kind
@@ -189,6 +191,15 @@ public enum PasswordFormKey: String, Sendable {
                    arguments: ["password": password, "origin": Self.originString(origin)]) as? String
     }
 
+    /// Puts a verification code into the focused code field, or the one focused last, spreading
+    /// it across one-digit boxes when the page uses them. The frame must still be on `origin`.
+    public func fillCode(_ code: String, origin: URL, lastField: Bool = false) async -> Bool {
+        guard code.count <= 10, code.allSatisfy(\.isNumber) else { return false }
+        return await call("return window.__orivPasswordForms?.fillCode(code, origin, last) === true;",
+                          arguments: ["code": code, "origin": Self.originString(origin), "last": lastField],
+                          frame: lastField ? frame ?? lastFrame : frame) as? Bool == true
+    }
+
     /// While suggestions show, the script hands arrow keys and Escape to Oriv, and Return too
     /// once a row is selected; otherwise Return still sends the form.
     public func setSuggestionsOpen(_ open: Bool, selected: Bool = false) {
@@ -270,6 +281,16 @@ public enum PasswordFormKey: String, Sendable {
             return list.filter(element => element instanceof HTMLInputElement);
         }
         function isPassword(input) { return input.type === "password"; }
+        // A field for an authenticator app's code: marked one-time-code, or named like one.
+        // Card security codes and phone numbers are never codes.
+        function isCode(input) {
+            if (!["text", "tel", "number"].includes(input.type)) return false;
+            const marks = tokens(input);
+            if (marks.includes("one-time-code")) return true;
+            if (marks.some(token => token.startsWith("cc-") || token.startsWith("tel"))) return false;
+            const hint = [input.name, input.id, input.placeholder, input.getAttribute("aria-label") ?? ""].join(" ").toLowerCase();
+            return /(^|[^a-z])(otp|totp|2fa|mfa|one[-_ ]?time[-_ ]?(code|password)|verification[-_ ]?code|authenticator|two[-_ ]?factor|auth[-_ ]?code)([^a-z]|$)/.test(hint);
+        }
         function isUsernameType(input) { return ["text", "email", "tel"].includes(input.type); }
 
         // Which password fields are current and which are new, using autocomplete hints first
@@ -303,6 +324,7 @@ public enum PasswordFormKey: String, Sendable {
             if (!editable(input)) return null;
             const scope = scopeOf(input);
             if (isPassword(input)) return shape(scope).created.includes(input) ? "newPassword" : "password";
+            if (isCode(input)) return "code";
             if (!isUsernameType(input) || tokens(input).includes("one-time-code")) return null;
             const form = shape(scope);
             if (tokens(input).includes("username")) return "username";
@@ -429,6 +451,22 @@ public enum PasswordFormKey: String, Sendable {
                 if (!target && !user) return false;
                 if (user && username && editable(user)) write(user, username);
                 if (target && password) write(target, password);
+                suggesting = 0;
+                return true;
+            },
+            fillCode(code, origin, last) {
+                const field = focused ?? (last && editable(lastField) ? lastField : null);
+                if (location.origin !== origin || !field || !field.isConnected || !isCode(field)) return false;
+                if (field.maxLength === 1) {
+                    const boxes = inputsIn(scopeOf(field)).filter(input => editable(input) && input.maxLength === 1 &&
+                        ["text", "tel", "number"].includes(input.type));
+                    if (boxes.length >= code.length) {
+                        Array.from(code).forEach((digit, index) => write(boxes[index], digit));
+                        suggesting = 0;
+                        return true;
+                    }
+                }
+                write(field, code);
                 suggesting = 0;
                 return true;
             },

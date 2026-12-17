@@ -80,6 +80,13 @@ PASSWORD_FORMS = {
     '/otp': ('Verification code', """
         <p><label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code"></label></p>
     """),
+    '/otp-boxes': ('Verification code boxes', """
+        <p>""" + "".join(f'<input name="digit{i}" inputmode="numeric" maxlength="1" size="1"{" autocomplete=one-time-code" if i == 0 else ""}>' for i in range(6)) + """</p>
+    """),
+    '/card': ('Card', """
+        <p><label>Card number <input name="cardnumber" autocomplete="cc-number"></label></p>
+        <p><label>Security code <input name="cvc" autocomplete="cc-csc" placeholder="Security code"></label></p>
+    """),
 }
 
 

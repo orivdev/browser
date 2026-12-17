@@ -16,6 +16,21 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         public let replacedAt: Date
     }
 
+    /// Fields added after the first release. They live apart from `fieldDates` because Oriv
+    /// 0.30.28 and earlier refuse an item whose `fieldDates` has a key they don't know, but
+    /// skip unknown top-level keys. Each one still merges on its own date.
+    public enum Addition: String, Codable, CaseIterable, Sendable {
+        /// The secret behind a login's verification codes, as an `otpauth://` link. Empty when removed.
+        case oneTimeCode = "otp"
+        /// "1" when the person chose to hide this login's security warnings.
+        case hidesSecurityWarnings = "hideWarnings"
+    }
+
+    public struct AdditionValue: Codable, Sendable, Equatable {
+        public var value: String
+        public var date: Date
+    }
+
     public static let historyLimit = 20
 
     public let id: UUID
@@ -31,6 +46,8 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
     public var fieldDates: [Field: Date]
     public var passwordHistory: [PasswordRecord]
     public var deletedAt: Date?
+    /// Keyed by `Addition` raw values; unknown keys from newer versions are kept and merged.
+    public var additions: [String: AdditionValue]?
 
     public init(id: UUID = UUID(), kind: Kind = .login, title: String = "", sites: [String] = [],
                 username: String = "", password: String = "", notes: String = "", createdAt: Date = .now) {
@@ -50,6 +67,19 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
 
     public var isDeleted: Bool { deletedAt != nil }
 
+    public func value(_ addition: Addition) -> String { additions?[addition.rawValue]?.value ?? "" }
+
+    public var oneTimeCode: String { value(.oneTimeCode) }
+    public var hidesSecurityWarnings: Bool { value(.hidesSecurityWarnings) == "1" }
+
+    private mutating func set(_ addition: Addition, _ value: String, at date: Date) {
+        guard value != self.value(addition) else { return }
+        var values = additions ?? [:]
+        values[addition.rawValue] = AdditionValue(value: value, date: date)
+        additions = values
+        modifiedAt = max(modifiedAt, date)
+    }
+
     /// Applies an edit, stamping only the fields whose values change. A replaced password moves
     /// into the history, so an edit made on another device can always be recovered.
     public mutating func apply(_ edit: VaultEdit, at date: Date) {
@@ -63,6 +93,8 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
             touch(.password, date)
         }
         if let notes = edit.notes, notes != self.notes { self.notes = notes; touch(.notes, date) }
+        if let code = edit.oneTimeCode { set(.oneTimeCode, code, at: date) }
+        if let hides = edit.hidesSecurityWarnings { set(.hidesSecurityWarnings, hides ? "1" : "", at: date) }
     }
 
     mutating func setDeleted(_ deleted: Bool, at date: Date) {
@@ -89,6 +121,18 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         let aDeleted = a.deletedAt.map { "\($0.timeIntervalSinceReferenceDate)" } ?? ""
         let bDeleted = b.deletedAt.map { "\($0.timeIntervalSinceReferenceDate)" } ?? ""
         if newer(.deleted, aDeleted, bDeleted) { result.deletedAt = b.deletedAt; take(.deleted) }
+
+        let keys = Set((a.additions ?? [:]).keys).union((b.additions ?? [:]).keys)
+        if !keys.isEmpty {
+            var merged: [String: AdditionValue] = [:]
+            for key in keys {
+                switch (a.additions?[key], b.additions?[key]) {
+                case let (x?, y?): merged[key] = y.date != x.date ? (y.date > x.date ? y : x) : (y.value > x.value ? y : x)
+                case let (x, y): merged[key] = x ?? y
+                }
+            }
+            result.additions = merged
+        }
 
         var history = a.passwordHistory + b.passwordHistory
         if newer(.password, a.password, b.password) {
@@ -145,19 +189,26 @@ public struct VaultEdit: Sendable, Equatable {
     public var username: String?
     public var password: String?
     public var notes: String?
+    public var oneTimeCode: String?
+    public var hidesSecurityWarnings: Bool?
 
     public init(title: String? = nil, sites: [String]? = nil, username: String? = nil,
-                password: String? = nil, notes: String? = nil) {
+                password: String? = nil, notes: String? = nil, oneTimeCode: String? = nil,
+                hidesSecurityWarnings: Bool? = nil) {
         self.title = title
         self.sites = sites
         self.username = username
         self.password = password
         self.notes = notes
+        self.oneTimeCode = oneTimeCode
+        self.hidesSecurityWarnings = hidesSecurityWarnings
     }
 }
 
 extension VaultEdit: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public var description: String { "VaultEdit(sites: \(sites.map { "\($0)" } ?? "unchanged"), password: \(password == nil ? "unchanged" : "<redacted>"))" }
+    public var description: String {
+        "VaultEdit(sites: \(sites.map { "\($0)" } ?? "unchanged"), password: \(password == nil ? "unchanged" : "<redacted>"), code: \(oneTimeCode == nil ? "unchanged" : "<redacted>"))"
+    }
     public var debugDescription: String { description }
     public var customMirror: Mirror { Mirror(self, children: ["sites": sites as Any], displayStyle: .struct) }
 }

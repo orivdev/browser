@@ -15,19 +15,25 @@ struct PasswordDetailView: View {
     @State private var copied: Copied?
     @State private var revealCount = 0
 
-    private enum Copied: Equatable { case username, password, history(Int) }
+    private enum Copied: Equatable { case username, password, code, history(Int) }
 
     var body: some View {
         let details = passwords.details(entry.id)
         ScrollView {
             VStack(alignment: .leading, spacing: OrivSpacing.large) {
                 header
+                if entry.kind == .login, let issue = passwords.securityIssues[entry.id] {
+                    PasswordsSecurityCard(entry: entry, issue: issue, passwords: passwords)
+                }
                 if entry.kind == .login { credentials }
                 if let notes = details?.notes, entry.kind == .note || !notes.isEmpty { notesCard(notes) }
                 if entry.kind == .login, let changes = details?.passwordChanges, !changes.isEmpty { historyCard(changes) }
                 if let details {
                     Text("Created \(details.createdAt.formatted(date: .abbreviated, time: .omitted)) · Changed \(entry.modifiedAt.recency)")
                         .font(OrivType.caption).foregroundStyle(theme.textTertiary)
+                }
+                if entry.kind == .login, entry.hidesSecurityWarnings {
+                    PasswordsHiddenWarningRow(entry: entry, passwords: passwords)
                 }
             }
             .padding(OrivSpacing.xl)
@@ -116,6 +122,20 @@ struct PasswordDetailView: View {
                         }
                     }
                     .accessibilityIdentifier("passwordsCopyPassword")
+                }
+            }
+            if entry.hasOneTimeCode {
+                SettingsRowDivider()
+                field("Verification Code") {
+                    OneTimeCodeView(entry: entry, passwords: passwords)
+                } actions: {
+                    copyButton(.code, label: "Copy verification code") {
+                        guard let code = passwords.oneTimeCode(entry) else { return }
+                        SecretPasteboard.copy(code.code, secret: true)
+                        copied = .code
+                        announce("Verification code copied")
+                    }
+                    .accessibilityIdentifier("passwordsCopyCode")
                 }
             }
             if !entry.sites.isEmpty {
@@ -267,6 +287,10 @@ struct PasswordEditor: View {
     @State private var replacedPassword = false
     @State private var confirmDiscard = false
     @State private var failed = false
+    @State private var scanNote: String?
+    /// The saved setup key is as secret as a password, so it starts hidden.
+    @State private var showsCode = false
+    @State private var scanning = false
     @FocusState private var titleFocused: Bool
 
     var body: some View {
@@ -310,6 +334,7 @@ struct PasswordEditor: View {
         }
         .onAppear {
             showsPassword = draft.isNew
+            showsCode = draft.oneTimeCode.isEmpty
             if draft.isNew { titleFocused = true }
         }
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard) {
@@ -366,6 +391,33 @@ struct PasswordEditor: View {
                             Text("The previous password moves to this login’s history.")
                                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         }
+                    }
+                }
+                SettingsRowDivider()
+                labeled("Verification Code") {
+                    VStack(alignment: .leading, spacing: OrivSpacing.xs) {
+                        HStack(spacing: OrivSpacing.small) {
+                            Group {
+                                if showsCode { TextField("Verification Code", text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
+                                else { SecureField("Verification Code", text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
+                            }
+                            .font(OrivType.body.monospaced())
+                            .accessibilityIdentifier("passwordsCodeField")
+                            Button { showsCode.toggle() } label: {
+                                Image(systemName: showsCode ? "eye.slash" : "eye")
+                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            }
+                            .orivButton(.quiet)
+                            .help(showsCode ? "Hide setup key" : "Show setup key")
+                            .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
+                        }
+                        Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
+                            .orivButton(.secondary)
+                            .disabled(scanning)
+                            .accessibilityIdentifier("passwordsScanCodeButton")
+                        Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote ?? PasswordsCodeText.help)
+                            .font(OrivType.caption).foregroundStyle(draft.invalidCode ? theme.danger : theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 SettingsRowDivider()
@@ -439,6 +491,24 @@ struct PasswordEditor: View {
         } else {
             guard let entry = passwords.add(draft.edit, kind: draft.kind) else { failed = true; return }
             saved(entry.id)
+        }
+    }
+}
+
+extension PasswordEditor {
+    /// Reads the setup QR code from the page open in the front browser window.
+    fileprivate func scan() {
+        scanning = true
+        Task {
+            defer { scanning = false }
+            switch await PasswordsCodeScan.fromCurrentPage() {
+            case .found(let link, let site):
+                draft.oneTimeCode = link
+                showsCode = false
+                scanNote = PasswordsCodeText.scanned(site)
+            case .noPage: scanNote = PasswordsCodeText.noPage
+            case .notFound(let site): scanNote = PasswordsCodeText.notFound(site)
+            }
         }
     }
 }

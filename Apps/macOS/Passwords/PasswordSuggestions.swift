@@ -99,13 +99,18 @@ struct PasswordSuggestionList: View {
     }
 
     private func icon(_ item: PasswordSuggestion) -> String {
-        if case .strongPassword = item { "key.horizontal.fill" } else { "key.fill" }
+        switch item {
+        case .strongPassword: "key.horizontal.fill"
+        case .code: "lock.rotation"
+        case .login: "key.fill"
+        }
     }
 
     private func title(_ item: PasswordSuggestion) -> String {
         switch item {
-        case .login(let entry): entry.username.isEmpty ? "No username" : entry.username
+        case .login(let entry): entry.username.isEmpty ? "No user name" : entry.username
         case .strongPassword: "Use Strong Password"
+        case .code: "Verification Code"
         }
     }
 
@@ -113,6 +118,7 @@ struct PasswordSuggestionList: View {
         switch item {
         case .login(let entry): entry.title
         case .strongPassword(let password): password
+        case .code(let entry): entry.username.isEmpty ? entry.displayTitle : "\(entry.displayTitle) · \(entry.username)"
         }
     }
 }
@@ -282,8 +288,11 @@ private struct ThemedList: View {
             items = [.strongPassword(password)]
         case .username, .password:
             items = passwords.entries(for: focus.origin).map(PasswordSuggestion.login)
+        case .code:
+            items = passwords.codeEntries(for: focus.origin).map(PasswordSuggestion.code)
         }
-        if automatic, focus.rect == nil || recentlyFilled(tab, focus.origin) { items = [] }
+        // The code page often follows a fill on the same site, so it isn't held back.
+        if automatic, focus.rect == nil || (focus.kind != .code && recentlyFilled(tab, focus.origin)) { items = [] }
         guard !items.isEmpty else { hide(); return false }
         panel.model.items = items
         panel.model.hovered = nil
@@ -380,6 +389,12 @@ private struct ThemedList: View {
                 guard let username = await forms.fillNewPassword(password, origin: focus.origin) else { return }
                 lastFill = (ObjectIdentifier(tab), focus.origin, .now)
                 passwords.saveGenerated(password, username: username, origin: focus.origin)
+            }
+        case .code(let entry):
+            Task { @MainActor in
+                guard let code = await passwords.oneTimeCode(entry, for: focus.origin),
+                      forms.focus?.origin == focus.origin || forms.lastFocus?.origin == focus.origin else { return }
+                _ = await forms.fillCode(code.code, origin: focus.origin, lastField: true)
             }
         }
     }

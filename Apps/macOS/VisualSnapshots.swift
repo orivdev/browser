@@ -345,7 +345,11 @@ import WebKit
     }
 
     private static func renderPasswordsWindow(into directory: URL) async {
-        let passwords = OrivPasswords(.testing(presence: SnapshotPresence()))
+        // The leak service knows "sample", so the Security captures show a compromised password.
+        let passwords = OrivPasswords(.testing(presence: SnapshotPresence(), leakRange: { prefix in
+            let hash = Insecure.SHA1.hash(data: Data("sample".utf8)).map { String(format: "%02X", $0) }.joined()
+            return hash.hasPrefix(prefix) ? "\(hash.dropFirst(5)):42\r\n" : ""
+        }))
         passwords.isEnabled = true
         for _ in 0..<50 where !passwords.isReady { try? await Task.sleep(for: .milliseconds(20)) }
         guard passwords.isReady else { manifest.failures.append("Passwords window vault didn't open"); return }
@@ -363,7 +367,8 @@ import WebKit
         let github = passwords.add(VaultEdit(title: "GitHub", sites: ["https://github.com", "https://gist.github.com"],
                                              username: "octocat@example.com", password: "first-sample",
                                              notes: "Personal account. Recovery codes are in the safe."), kind: .login)
-        if let github { passwords.update(github, with: VaultEdit(password: "second-sample")) }
+        let githubCode = "otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=GitHub"
+        if let github { passwords.update(github, with: VaultEdit(password: "second-sample", oneTimeCode: githubCode)) }
         passwords.add(VaultEdit(sites: ["https://www.wikipedia.org"], username: "ann", password: "sample"), kind: .login)
         passwords.add(VaultEdit(sites: ["https://news.example.org"], username: "reader@example.org", password: "sample"), kind: .login)
         passwords.add(VaultEdit(title: "Stripe", sites: ["https://dashboard.stripe.com"], username: "billing@example.com", password: "sample"), kind: .login)
@@ -374,9 +379,27 @@ import WebKit
                 PasswordsWindowView(passwords: passwords, state: state, selection: github.id)
             }
             await capture("mac-passwords-window-\(name)-edit", directory, CGSize(width: 600, height: 760), key: false, settle: 300, appearance: appearance) {
-                PasswordEditor(draft: .constant(PasswordDraft(entry: entry, password: "second-sample", notes: "Personal account.")),
+                PasswordEditor(draft: .constant(PasswordDraft(entry: entry, password: "second-sample", notes: "Personal account.", oneTimeCode: githubCode)),
                                passwords: passwords, cancel: {}, saved: { _ in }, delete: { _ in })
                     .background(appearance.theme.canvas)
+            }
+        }
+        // Security and Recently Deleted.
+        passwords.add(VaultEdit(title: "Figma", sites: ["https://figma.com"], username: "ann@example.com", password: "summer2024"), kind: .login)
+        let old = passwords.add(VaultEdit(title: "Old Forum", sites: ["https://forum.example.net"], username: "ann", password: "kodbyp-3exhuc-Fazhoq"), kind: .login)
+        if let old { passwords.moveToRecentlyDeleted(old) }
+        passwords.leakCheckEnabled = true
+        for _ in 0..<100 where passwords.leakCheck == .checking { try? await Task.sleep(for: .milliseconds(20)) }
+        let stripe = passwords.vault.entries.first { $0.title == "Stripe" }
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", BrowserAppearance.dark)] {
+            await capture("mac-passwords-window-\(name)-security", directory, size, key: false, settle: 400, appearance: appearance) {
+                PasswordsWindowView(passwords: passwords, state: state, scope: .security)
+            }
+            await capture("mac-passwords-window-\(name)-security-detail", directory, size, key: false, settle: 400, appearance: appearance) {
+                PasswordsWindowView(passwords: passwords, state: state, selection: stripe?.id, scope: .security)
+            }
+            await capture("mac-passwords-window-\(name)-deleted", directory, size, key: false, settle: 400, appearance: appearance) {
+                PasswordsWindowView(passwords: passwords, state: state, selection: old?.id, scope: .deleted)
             }
         }
         let csv = "Title,URL,Username,Password,Notes,OTPAuth\nGitHub,https://github.com,octocat@example.com,other,,otpauth://totp/x\nFigma,https://figma.com,ann,pw,,\nLinear,https://linear.app,ann,pw,,\n,https://nopass.example,bo,,,\n"
