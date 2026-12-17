@@ -151,6 +151,10 @@ struct PasswordsWindowView: View {
     @State private var search = ""
     @State private var draft: PasswordDraft?
     @State private var showImport = false
+    @State private var importStep = PasswordsImportSheet.Step.choose
+    @State private var importError: String?
+    @State private var exportError: String?
+    @State private var exporting = false
     @State private var undo: VaultEntry?
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
@@ -180,12 +184,18 @@ struct PasswordsWindowView: View {
         .navigationTitle("Passwords")
         .background(theme.canvas)
         .toolbar { if isOpen { toolbar } }
-        .sheet(isPresented: $showImport) { PasswordsImportSheet(passwords: passwords) }
+        .sheet(isPresented: $showImport, onDismiss: { importStep = .choose; importError = nil }) {
+            PasswordsImportSheet(passwords: passwords, step: importStep, error: importError)
+        }
+        .alert("Export Didn’t Finish", isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
+            Button("OK") { exportError = nil }
+        } message: { Text(exportError ?? "") }
         .confirmDelete($pendingDelete, passwords: passwords, deleted: deleted)
         .onChange(of: isOpen, initial: true) { _, open in
             if open { takeRequests() } else { draft = nil; showImport = false; undo = nil }
         }
         .onChange(of: state.importRequested) { _, _ in takeRequests() }
+        .onChange(of: PasswordsExchange.shared.hasPending) { _, _ in takeRequests() }
         .onChange(of: state.newItemRequest) { _, _ in takeRequests() }
         .onChange(of: state.searchFocusRequest) { _, _ in if isOpen, draft == nil { searchFocused = true } }
         .onChange(of: entries.map(\.id)) { _, ids in if let id = selection, !ids.contains(id) { selection = nil } }
@@ -194,7 +204,30 @@ struct PasswordsWindowView: View {
     private func takeRequests() {
         guard isOpen else { return }
         if state.importRequested { state.importRequested = false; draft = nil; showImport = true }
+        if PasswordsExchange.shared.hasPending, !showImport {
+            // Another app sent its passwords with Credential Exchange: review them like a file.
+            let (file, error) = PasswordsExchange.shared.take()
+            draft = nil
+            if let file, let plan = try? passwords.importPlan(for: file) {
+                importStep = .review(plan, source: .app(file.sourceName))
+                importError = nil
+            } else {
+                importStep = .choose
+                importError = error ?? "Oriv couldn’t receive the passwords. Export them again from the other app."
+            }
+            showImport = true
+        }
         if let kind = state.newItemRequest { state.newItemRequest = nil; startNew(kind) }
+    }
+
+    /// Sends every login and note to the password manager the person picks in macOS's sheet.
+    private func exportToAnotherApp() {
+        guard let window = PasswordsWindowPresenter.shared.window, !exporting else { return }
+        exporting = true
+        Task {
+            exportError = await PasswordsExchange.shared.export(from: passwords, anchor: window)
+            exporting = false
+        }
     }
 
     private func startNew(_ kind: VaultItem.Kind) {
@@ -216,6 +249,13 @@ struct PasswordsWindowView: View {
             .disabled(draft != nil)
             .accessibilityLabel("Add password or note")
             .accessibilityIdentifier("passwordsAddMenu")
+        }
+        ToolbarItem(placement: .navigation) {
+            Button("Export to Another App…", systemImage: "square.and.arrow.up") { exportToAnotherApp() }
+                .tint(theme.text)
+                .help("Send all your passwords and notes to another password manager")
+                .disabled(entries.isEmpty || exporting || draft != nil)
+                .accessibilityIdentifier("passwordsExportButton")
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if draft == nil, let selected {

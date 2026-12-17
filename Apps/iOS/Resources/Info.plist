@@ -52,6 +52,7 @@
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>$(ORIV_HANDOFF_ACTIVITY)</string>
+		<string>ASCredentialExchangeActivity</string>
 	</array>
 	<key>OrivBuildChannel</key>
 	<string>$(ORIV_BUILD_CHANNEL)</string>

@@ -36,6 +36,7 @@ struct PersonalBrowserApp: App {
                     appDelegate.controller = controller; appDelegate.profiles = profiles
                 }
                 .modifier(BrowserHandoff(continuity: profiles.continuity, session: controller.session, profile: profiles.active, open: profiles.openContinuityPage))
+                .modifier(PasswordsExchangeReceiver())
                 .onChange(of: phase, initial: true) { _, value in
                     if value != .active { profiles.saveAll() }
                     profiles.continuity.setForeground(value == .active)
@@ -156,6 +157,7 @@ struct PersonalBrowserApp: App {
         RecoveryKeyPresenter.shared.start()
         PasswordsWindowPresenter.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
         PasswordsWindowPresenter.shared.start()
+        PasswordsExchange.shared.present = { PasswordsWindowPresenter.shared.show() }
         OrivPasswords.shared.launch()
         NotificationCenter.default.addObserver(forName: OrivPasswords.enabledDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {

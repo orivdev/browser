@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 struct PasswordsImportSheet: View {
     enum Step: Equatable {
         case choose
-        case review(VaultImportPlan, file: URL)
-        case done(VaultImportResult, file: URL)
+        case review(VaultImportPlan, source: PasswordImportSource)
+        case done(VaultImportResult, source: PasswordImportSource)
     }
 
     enum ConflictChoice: Hashable { case keepSaved, useImported }
@@ -24,17 +24,18 @@ struct PasswordsImportSheet: View {
     @State private var trashed = false
     @State private var trashFailed = false
 
-    init(passwords: OrivPasswords, step: Step = .choose) {
+    init(passwords: OrivPasswords, step: Step = .choose, error: String? = nil) {
         self.passwords = passwords
         _step = State(initialValue: step)
+        _error = State(initialValue: error)
     }
 
     var body: some View {
         Group {
             switch step {
             case .choose: choose
-            case .review(let plan, let file): review(plan, file: file)
-            case .done(let result, let file): done(result, file: file)
+            case .review(let plan, let source): review(plan, source: source)
+            case .done(let result, let source): done(result, source: source)
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .json, .plainText]) { result in
@@ -57,6 +58,9 @@ struct PasswordsImportSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .settingsGroupSurface()
+            Label("No file needed from Apple Passwords and apps that support it: choose File → Export Data to Another App there, then Oriv.", systemImage: "arrow.right.arrow.left")
+                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Label("The file is read on this Mac. Passwords are encrypted before they’re saved.", systemImage: "lock.shield")
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
         } actions: {
@@ -69,10 +73,10 @@ struct PasswordsImportSheet: View {
         }
     }
 
-    private func review(_ plan: VaultImportPlan, file: URL) -> some View {
+    private func review(_ plan: VaultImportPlan, source: PasswordImportSource) -> some View {
         let total = plan.new.count + plan.alreadySaved + plan.conflicts.count
         let saving = plan.new.count + (conflictChoice == .useImported ? plan.conflicts.count : 0)
-        return OrivSheet(title: "Review Import", subtitle: "From \(file.lastPathComponent) (\(plan.file.format.displayName))", error: error) {
+        return OrivSheet(title: "Review Import", subtitle: source.subtitle(plan.file), error: error) {
             VStack(alignment: .leading, spacing: OrivSpacing.medium) {
                 Text("Found \(PasswordImportText.count(total, "item", "items"))").font(OrivType.headline).foregroundStyle(theme.text)
                 SettingsRowDivider()
@@ -115,13 +119,13 @@ struct PasswordsImportSheet: View {
                 }
             }
             if saving == 0 {
-                Text("Everything in this file is already in Oriv Passwords.")
+                Text("Everything here is already in Oriv Passwords.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }
         } actions: {
             OrivSheetCancel(isDefault: saving == 0) { dismiss() }
             if saving > 0 {
-                Button("Import \(PasswordImportText.count(saving, "Item", "Items"))") { apply(plan, file: file) }
+                Button("Import \(PasswordImportText.count(saving, "Item", "Items"))") { apply(plan, source: source) }
                     .orivButton(.primary)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("passwordsImportConfirmButton")
@@ -129,37 +133,41 @@ struct PasswordsImportSheet: View {
         }
     }
 
-    private func done(_ result: VaultImportResult, file: URL) -> some View {
+    private func done(_ result: VaultImportResult, source: PasswordImportSource) -> some View {
         OrivSheet(title: "Import Complete", subtitle: PasswordImportText.summary(result)) {
-            HStack(alignment: .top, spacing: OrivSpacing.medium) {
-                Image(systemName: trashed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(OrivType.title).foregroundStyle(trashed ? theme.success : theme.warning)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                    Text(trashed ? "Export file moved to the Trash" : "Delete your export file")
-                        .font(OrivType.headline).foregroundStyle(theme.text)
-                    Text(trashed ? "Empty the Trash when you’re ready to remove it for good."
-                         : "\(file.lastPathComponent) isn’t encrypted. Move it to the Trash so your passwords don’t stay readable on this Mac.")
-                        .font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !trashed {
-                        Button("Move Export File to Trash", systemImage: "trash") { trash(file) }
-                            .orivButton(.secondary)
-                            .accessibilityIdentifier("passwordsImportTrashButton")
-                    }
-                    if trashFailed {
-                        Text("Oriv couldn’t move the file to the Trash. Delete it in Finder.")
-                            .font(OrivType.caption).foregroundStyle(theme.danger)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .settingsGroupSurface()
+            if let file = source.exportFile { exportFileCard(file) }
         } actions: {
             Button("Done") { dismiss() }
                 .orivButton(.primary)
                 .keyboardShortcut(.defaultAction)
         }
+    }
+
+    private func exportFileCard(_ file: URL) -> some View {
+        HStack(alignment: .top, spacing: OrivSpacing.medium) {
+            Image(systemName: trashed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(OrivType.title).foregroundStyle(trashed ? theme.success : theme.warning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: OrivSpacing.small) {
+                Text(trashed ? "Export file moved to the Trash" : "Delete your export file")
+                    .font(OrivType.headline).foregroundStyle(theme.text)
+                Text(trashed ? "Empty the Trash when you’re ready to remove it for good."
+                     : "\(file.lastPathComponent) isn’t encrypted. Move it to the Trash so your passwords don’t stay readable on this Mac.")
+                    .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !trashed {
+                    Button("Move Export File to Trash", systemImage: "trash") { trash(file) }
+                        .orivButton(.secondary)
+                        .accessibilityIdentifier("passwordsImportTrashButton")
+                }
+                if trashFailed {
+                    Text("Oriv couldn’t move the file to the Trash. Delete it in Finder.")
+                        .font(OrivType.caption).foregroundStyle(theme.danger)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGroupSurface()
     }
 
     private func countRow(_ label: String, _ value: Int, ink: Color) -> some View {
@@ -181,19 +189,19 @@ struct PasswordsImportSheet: View {
             let data = try Data(contentsOf: url, options: .uncached)
             let plan = try passwords.importPlan(for: data)
             conflictChoice = .keepSaved
-            step = .review(plan, file: url)
+            step = .review(plan, source: .file(url))
         } catch {
             self.error = PasswordImportText.message(for: error)
         }
     }
 
-    private func apply(_ plan: VaultImportPlan, file: URL) {
+    private func apply(_ plan: VaultImportPlan, source: PasswordImportSource) {
         guard let result = passwords.apply(plan, replacingConflicts: conflictChoice == .useImported) else {
             error = "Oriv couldn’t save the imported passwords. Nothing was changed."
             return
         }
         error = nil
-        step = .done(result, file: file)
+        step = .done(result, source: source)
     }
 
     private func trash(_ url: URL) {

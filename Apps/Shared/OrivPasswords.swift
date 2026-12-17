@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import BrowserEngine
 import LocalAuthentication
@@ -473,6 +474,20 @@ enum PasswordDevice {
     func importPlan(for data: Data) throws -> VaultImportPlan {
         guard windowRequester != nil else { throw VaultError.locked }
         return try vault.importPlan(for: VaultImporter.read(data))
+    }
+
+    /// Reads what another app sent with Credential Exchange.
+    func importPlan(for file: VaultImportFile) throws -> VaultImportPlan {
+        guard windowRequester != nil else { throw VaultError.locked }
+        return try vault.importPlan(for: file)
+    }
+
+    /// Every login and note, with passwords, for the app the person chose in the system's export
+    /// sheet. Always asks for Touch ID or Face ID again, even with the Passwords screen open.
+    func exchangeExport(version: ASExportedCredentialData.FormatVersion) async -> ASExportedCredentialData? {
+        guard windowRequester != nil,
+              let proof = await configuration.presence.verify(reason: "export all your passwords to another app") else { return nil }
+        return try? vault.exchangeExport(for: .person(proof), version: version)
     }
 
     func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) -> VaultImportResult? {

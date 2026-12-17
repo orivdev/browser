@@ -22,6 +22,8 @@ struct MobilePasswordsView: View {
     @State private var search = ""
     @State private var editor: EditorRequest?
     @State private var importing = false
+    @State private var exporting = false
+    @State private var exportError: String?
     @State private var pendingDelete: VaultEntry?
     @State private var undo: VaultEntry?
     @State private var toast: String?
@@ -70,6 +72,9 @@ struct MobilePasswordsView: View {
             }
             .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
+        .alert("Export Didn’t Finish", isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
+            Button("OK") { exportError = nil }
+        } message: { Text(exportError ?? "") }
         .sheet(isPresented: $importing) {
             NavigationStack { MobilePasswordsImport(passwords: passwords) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
@@ -112,8 +117,29 @@ struct MobilePasswordsView: View {
                 Button("Lock", systemImage: "lock") { passwords.lockWindow() }
                     .accessibilityLabel("Lock Oriv Passwords")
                     .accessibilityIdentifier("passwordsLockButton")
+                moreMenu
                 addMenu
             }
+        }
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button("Export to Another App…", systemImage: "square.and.arrow.up") { exportToAnotherApp() }
+                .disabled(passwords.vault.entries.isEmpty || exporting)
+                .accessibilityIdentifier("passwordsExportButton")
+        } label: { Label("More", systemImage: "ellipsis") }
+            .accessibilityLabel("More")
+            .accessibilityIdentifier("passwordsMoreMenu")
+    }
+
+    /// Sends every login and note to the password manager the person picks in iOS's sheet.
+    private func exportToAnotherApp() {
+        guard let window = passwordsPresentationAnchor(), !exporting else { return }
+        exporting = true
+        Task {
+            exportError = await PasswordsExchange.shared.export(from: passwords, anchor: window)
+            exporting = false
         }
     }
 

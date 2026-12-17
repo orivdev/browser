@@ -86,6 +86,23 @@ extension String {
     var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
+/// Where an import came from: an export file the person chose, or another app that sent its
+/// passwords directly with Credential Exchange ("Export Data to Another App").
+enum PasswordImportSource: Equatable {
+    case file(URL)
+    case app(String?)
+
+    func subtitle(_ file: VaultImportFile) -> String {
+        switch self {
+        case .file(let url): "From \(url.lastPathComponent) (\(file.format.displayName))"
+        case .app(let name): "From \(name ?? "another app")"
+        }
+    }
+
+    /// The unencrypted export to offer deleting afterwards. Nothing is left behind by an app.
+    var exportFile: URL? { if case .file(let url) = self { url } else { nil } }
+}
+
 /// Words for the import review, shared by Mac and iPhone.
 enum PasswordImportText {
 
@@ -104,7 +121,7 @@ enum PasswordImportText {
         var lines: [String] = []
         if file.withoutPassword > 0 { lines.append("\(count(file.withoutPassword, "login", "logins")) without a password") }
         if file.unsupported > 0 {
-            lines.append("\(count(file.unsupported, "item", "items")) Oriv Passwords can’t hold yet, such as cards or app-only logins")
+            lines.append("\(count(file.unsupported, "item", "items")) Oriv Passwords can’t hold yet, such as passkeys, cards or app-only logins")
         }
         if file.verificationCodes > 0 {
             lines.append(file.verificationCodes == 1

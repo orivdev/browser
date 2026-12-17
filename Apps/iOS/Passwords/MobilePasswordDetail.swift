@@ -499,8 +499,8 @@ struct MobilePasswordEditor: View {
 struct MobilePasswordsImport: View {
     enum Step: Equatable {
         case choose
-        case review(VaultImportPlan, file: URL)
-        case done(VaultImportResult, file: URL)
+        case review(VaultImportPlan, source: PasswordImportSource)
+        case done(VaultImportResult, source: PasswordImportSource)
     }
 
     @Environment(\.browserTheme) private var theme
@@ -525,8 +525,8 @@ struct MobilePasswordsImport: View {
         Group {
             switch step {
             case .choose: choose
-            case .review(let plan, let file): review(plan, file: file)
-            case .done(let result, let file): done(result, file: file)
+            case .review(let plan, let source): review(plan, source: source)
+            case .done(let result, let source): done(result, source: source)
             }
         }
         .orivListStyle(theme)
@@ -571,7 +571,10 @@ struct MobilePasswordsImport: View {
                     }
                 }
             } header: { Text("Supported exports") } footer: {
-                Label("The file is read on this iPhone. Passwords are encrypted before they’re saved.", systemImage: "lock.shield")
+                VStack(alignment: .leading, spacing: OrivSpacing.small) {
+                    Label("No file needed from Apple Passwords and apps that support it: choose Export Data to Another App there, then Oriv.", systemImage: "arrow.right.arrow.left")
+                    Label("The file is read on this iPhone. Passwords are encrypted before they’re saved.", systemImage: "lock.shield")
+                }
             }
             .listRowBackground(theme.surfaceRaised)
         }
@@ -582,7 +585,7 @@ struct MobilePasswordsImport: View {
         }
     }
 
-    private func review(_ plan: VaultImportPlan, file: URL) -> some View {
+    private func review(_ plan: VaultImportPlan, source: PasswordImportSource) -> some View {
         let total = plan.new.count + plan.alreadySaved + plan.conflicts.count
         let saving = plan.new.count + (useImported ? plan.conflicts.count : 0)
         let one = plan.conflicts.count == 1
@@ -620,27 +623,30 @@ struct MobilePasswordsImport: View {
                 .listRowBackground(theme.surfaceRaised)
             }
             if saving == 0 {
-                Section {} footer: { Text("Everything in this file is already in Oriv Passwords.") }
+                Section {} footer: { Text("Everything here is already in Oriv Passwords.") }
             }
         }
         .navigationTitle("Review Import")
         .navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Back") { error = nil; step = .choose } }
+            ToolbarItem(placement: .cancellationAction) {
+                if source.exportFile == nil { Button("Cancel") { dismiss() } }
+                else { Button("Back") { error = nil; step = .choose } }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             if saving > 0 {
                 bottomButton("Import \(PasswordImportText.count(saving, "Item", "Items"))", id: "passwordsImportConfirmButton") {
-                    apply(plan, file: file)
+                    apply(plan, source: source)
                 }
             } else {
                 bottomButton("Done", id: "passwordsImportDoneButton") { dismiss() }
             }
         }
-        .navigationSubtitle("From \(file.lastPathComponent) (\(plan.file.format.displayName))")
+        .navigationSubtitle(source.subtitle(plan.file))
     }
 
-    private func done(_ result: VaultImportResult, file: URL) -> some View {
+    private func done(_ result: VaultImportResult, source: PasswordImportSource) -> some View {
         Form {
             Section {
                 Label {
@@ -650,6 +656,7 @@ struct MobilePasswordsImport: View {
                 }
             }
             .listRowBackground(theme.surfaceRaised)
+            if let file = source.exportFile {
             Section {
                 switch trash {
                 case .trashed:
@@ -679,6 +686,7 @@ struct MobilePasswordsImport: View {
                 }
             }
             .listRowBackground(theme.surfaceRaised)
+            }
         }
         .navigationTitle("Import Complete")
         .navigationBarBackButtonHidden()
@@ -718,14 +726,14 @@ struct MobilePasswordsImport: View {
             let data = try Data(contentsOf: url, options: .uncached)
             let plan = try passwords.importPlan(for: data)
             useImported = false
-            step = .review(plan, file: url)
+            step = .review(plan, source: .file(url))
         } catch {
             self.error = PasswordImportText.message(for: error)
             failures += 1
         }
     }
 
-    private func apply(_ plan: VaultImportPlan, file: URL) {
+    private func apply(_ plan: VaultImportPlan, source: PasswordImportSource) {
         guard let result = passwords.apply(plan, replacingConflicts: useImported) else {
             error = "Oriv couldn’t save the imported passwords. Nothing was changed."
             failures += 1
@@ -733,7 +741,7 @@ struct MobilePasswordsImport: View {
         }
         error = nil
         applied += 1
-        step = .done(result, file: file)
+        step = .done(result, source: source)
     }
 
     private func moveToTrash(_ url: URL) {

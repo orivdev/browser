@@ -159,6 +159,8 @@ targets:
         SUAutomaticallyUpdate: true
         NSUserActivityTypes:
         - "$(ORIV_HANDOFF_ACTIVITY)"
+        # Credential Exchange imports arrive as this activity.
+        - ASCredentialExchangeActivity
         NSPrincipalClass: NSApplication
         UTExportedTypeDeclarations:
         - UTTypeIdentifier: com.oriv.browser.sidebar-tab
@@ -258,6 +260,8 @@ targets:
         - remote-notification
         NSUserActivityTypes:
         - "$(ORIV_HANDOFF_ACTIVITY)"
+        # Credential Exchange imports arrive as this activity.
+        - ASCredentialExchangeActivity
         UISupportedInterfaceOrientations:
         - UIInterfaceOrientationPortrait
         - UIInterfaceOrientationLandscapeLeft
@@ -384,6 +388,10 @@ targets:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
               ShowsConfigurationUI: true
+              # Credential Exchange: Apple Passwords' "Export Data to Another App" lists Oriv.
+              SupportsCredentialExchange: true
+              SupportedCredentialExchangeVersions:
+              - '1.0'
   OrivAutoFillMac:
     type: app-extension
     platform: macOS
@@ -435,6 +443,10 @@ targets:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
               ShowsConfigurationUI: true
+              # Credential Exchange: Apple Passwords' "Export Data to Another App" lists Oriv.
+              SupportsCredentialExchange: true
+              SupportedCredentialExchangeVersions:
+              - '1.0'
 schemes:
   OrivAccessibilityMac:
     build:
