@@ -211,17 +211,10 @@ struct PasswordsWindowView: View {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
         .confirmDelete($pendingDelete, passwords: passwords, deleted: deleted)
-        .confirmationDialog(pendingRemoval.map { "Delete “\($0.displayTitle)” now?" } ?? "",
-                            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
-                            presenting: pendingRemoval) { entry in
-            Button("Delete Now", role: .destructive) { removeForGood(entry) }
-                .accessibilityIdentifier("passwordsConfirmDeleteNow")
-        } message: { _ in Text("It’s removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.") }
-        .confirmationDialog("Delete everything in Recently Deleted now?", isPresented: $confirmsEmpty) {
-            Button("Delete All", role: .destructive) {
-                if passwords.emptyRecentlyDeleted() { selection = nil }
-            }
-        } message: { Text("\(PasswordImportText.count(deletedEntries.count, "item is", "items are")) removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.") }
+        .modifier(PasswordsDeleteNowDialogs(pendingRemoval: $pendingRemoval, confirmsEmpty: $confirmsEmpty,
+                                            everywhere: PasswordsSecurityText.everywhere(passwords),
+                                            deletedCount: deletedEntries.count, removeForGood: removeForGood,
+                                            emptyAll: { if passwords.emptyRecentlyDeleted() { selection = nil } }))
         .onChange(of: isOpen, initial: true) { _, open in
             if open { takeRequests() } else { draft = nil; showImport = false; undo = nil }
         }
@@ -687,5 +680,37 @@ struct PasswordsSyncFooter: View {
         .frame(minHeight: OrivLayout.sidebarFooterHeight)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("passwordsSyncStatus")
+    }
+}
+
+/// The Delete Now and Delete All confirmations for Recently Deleted. Kept apart from the window's
+/// body so the compiler checks them on their own.
+private struct PasswordsDeleteNowDialogs: ViewModifier {
+    @Binding var pendingRemoval: VaultEntry?
+    @Binding var confirmsEmpty: Bool
+    let everywhere: String
+    let deletedCount: Int
+    let removeForGood: (VaultEntry) -> Void
+    let emptyAll: () -> Void
+
+    private var title: String { pendingRemoval.map { "Delete “\($0.displayTitle)” now?" } ?? "" }
+    private var removing: Binding<Bool> { Binding { pendingRemoval != nil } set: { if !$0 { pendingRemoval = nil } } }
+    private var allMessage: String {
+        "\(PasswordImportText.count(deletedCount, "item is", "items are")) removed from \(everywhere). This can’t be undone."
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(title, isPresented: removing, presenting: pendingRemoval) { entry in
+                Button("Delete Now", role: .destructive) { removeForGood(entry) }
+                    .accessibilityIdentifier("passwordsConfirmDeleteNow")
+            } message: { _ in
+                Text("It’s removed from \(everywhere). This can’t be undone.")
+            }
+            .confirmationDialog("Delete everything in Recently Deleted now?", isPresented: $confirmsEmpty) {
+                Button("Delete All", role: .destructive, action: emptyAll)
+            } message: {
+                Text(allMessage)
+            }
     }
 }
