@@ -367,7 +367,8 @@ import WebKit
         let github = passwords.add(VaultEdit(title: "GitHub", sites: ["https://github.com", "https://gist.github.com"],
                                              username: "octocat@example.com", password: "first-sample",
                                              notes: "Personal account. Recovery codes are in the safe."), kind: .login)
-        if let github { passwords.update(github, with: VaultEdit(password: "second-sample")) }
+        let githubCode = "otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=GitHub"
+        if let github { passwords.update(github, with: VaultEdit(password: "second-sample", oneTimeCode: githubCode)) }
         passwords.add(VaultEdit(sites: ["https://www.wikipedia.org"], username: "ann", password: "sample"), kind: .login)
         passwords.add(VaultEdit(sites: ["https://news.example.org"], username: "reader@example.org", password: "sample"), kind: .login)
         passwords.add(VaultEdit(title: "Stripe", sites: ["https://dashboard.stripe.com"], username: "billing@example.com", password: "sample"), kind: .login)
@@ -378,7 +379,7 @@ import WebKit
                 PasswordsWindowView(passwords: passwords, state: state, selection: github.id)
             }
             await capture("mac-passwords-window-\(name)-edit", directory, CGSize(width: 600, height: 760), key: false, settle: 300, appearance: appearance) {
-                PasswordEditor(draft: .constant(PasswordDraft(entry: entry, password: "second-sample", notes: "Personal account.")),
+                PasswordEditor(draft: .constant(PasswordDraft(entry: entry, password: "second-sample", notes: "Personal account.", oneTimeCode: githubCode)),
                                passwords: passwords, cancel: {}, saved: { _ in }, delete: { _ in })
                     .background(appearance.theme.canvas)
             }

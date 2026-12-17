@@ -310,8 +310,13 @@ struct PasswordsWindowView: View {
             guard let revealed = await passwords.reveal(entry) else { return }
             password = revealed
         }
+        var code = ""
+        if entry.hasOneTimeCode {
+            guard let link = await passwords.oneTimeCodeLink(entry) else { return }
+            code = link
+        }
         guard passwords.isWindowUnlocked else { return }
-        draft = PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "")
+        draft = PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "", oneTimeCode: code)
     }
 
     // MARK: Panes

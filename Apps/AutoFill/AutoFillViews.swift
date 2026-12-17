@@ -7,7 +7,7 @@ import SwiftUI
 /// passwords menu of a login field (Mac).
 struct AutoFillListView: View {
     @Bindable var model: AutoFillModel
-    let fill: (ASPasswordCredential) -> Void
+    let fill: (AutoFillModel.Credential) -> Void
     let cancel: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     private let presence = AutoFillModel.presence()
@@ -20,11 +20,13 @@ struct AutoFillListView: View {
         chrome
             .alert(confirmTitle, isPresented: confirming, presenting: model.mismatch) { mismatch in
                 Button("Cancel", role: .cancel) { model.mismatch = nil }
-                Button("Use Password") { Task { if let login = await model.useAnyway(mismatch) { fill(login) } } }
+                Button(text.use) { Task { if let login = await model.useAnyway(mismatch) { fill(login) } } }
             } message: { mismatch in
                 Text(confirmMessage(mismatch))
             }
     }
+
+    private var text: AutoFillListText { AutoFillListText(mode: model.mode) }
 
     private var hasList: Bool { model.state == .ready && !model.all.isEmpty }
     private var searching: Bool { !model.search.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -59,7 +61,7 @@ struct AutoFillListView: View {
                 if hasList {
                     // While a search is typed, Escape clears it first.
                     Button("Cancel", action: cancel).keyboardShortcut(model.search.isEmpty ? .cancelAction : nil)
-                    Button("Use Password", action: fillSelection)
+                    Button(text.use, action: fillSelection)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(selection == nil || model.isFilling)
@@ -80,7 +82,7 @@ struct AutoFillListView: View {
     private var searchField: some View {
         HStack(spacing: OrivSpacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Search Passwords", text: $model.search, prompt: Text("Search Passwords"))
+            TextField(text.search, text: $model.search, prompt: Text(text.search))
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
@@ -143,14 +145,14 @@ struct AutoFillListView: View {
 
     @ViewBuilder private var list: some View {
         if model.all.isEmpty {
-            ContentUnavailableView("No Passwords", systemImage: "key",
-                                   description: Text("Passwords you save in Oriv appear here."))
+            ContentUnavailableView(text.emptyTitle, systemImage: model.mode == .codes ? "lock.rotation" : "key",
+                                   description: Text(text.emptyMessage))
         } else {
             let lists = model.filtered
             let noResults = searching && lists.suggested.isEmpty && lists.others.isEmpty
             #if os(iOS)
             List { sections(lists) }
-                .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Passwords")
+                .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(text.search))
                 .overlay { if noResults { ContentUnavailableView.search(text: model.search) } }
                 // Blocks a second tap while Face ID runs, without dimming the list.
                 .allowsHitTesting(!model.isFilling)
@@ -173,7 +175,7 @@ struct AutoFillListView: View {
         if (model.site != nil && !searching) || !lists.suggested.isEmpty {
             Section {
                 if lists.suggested.isEmpty {
-                    Text("No passwords saved for this website.")
+                    Text(text.noneForSite)
                         .font(OrivType.detail)
                         .foregroundStyle(.secondary)
                         #if os(macOS)
@@ -187,7 +189,7 @@ struct AutoFillListView: View {
             }
         }
         if !lists.others.isEmpty {
-            Section(lists.suggested.isEmpty ? "All Passwords" : "Other Passwords") {
+            Section(lists.suggested.isEmpty ? text.all : text.others) {
                 ForEach(lists.others) { row($0) }
             }
         }
@@ -223,7 +225,7 @@ struct AutoFillListView: View {
             // Keeps the system's tap highlight; a List button otherwise tints its whole label blue.
             .tint(.primary)
             .accessibilityLabel(rowLabel(entry))
-            .accessibilityHint("Confirms with \(presence), then fills this password")
+            .accessibilityHint("Confirms with \(presence), then fills \(text.this)")
         #else
         rowContent(entry)
             .padding(.vertical, OrivSpacing.xxs)
@@ -231,7 +233,7 @@ struct AutoFillListView: View {
             .tag(entry.id)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(rowLabel(entry))
-            .accessibilityHint("Press Return to confirm with \(presence) and fill this password")
+            .accessibilityHint("Press Return to confirm with \(presence) and fill \(text.this)")
         #endif
     }
 
@@ -240,18 +242,36 @@ struct AutoFillListView: View {
     }
 
     private var confirmTitle: String {
-        model.mismatch.map { "Use Password on \($0.site)?" } ?? ""
+        model.mismatch.map { "\(text.use) on \($0.site)?" } ?? ""
     }
 
     private func confirmMessage(_ mismatch: AutoFillModel.Mismatch) -> String {
         let savedFor = mismatch.entry.autoFillHost ?? "another website"
-        let what = mismatch.entry.autoFillTitle == savedFor ? "This password" : "The password for \(mismatch.entry.autoFillTitle)"
+        let noun = model.mode == .codes ? "code" : "password"
+        let what = mismatch.entry.autoFillTitle == savedFor ? "This \(noun)" : "The \(noun) for \(mismatch.entry.autoFillTitle)"
         return "\(what) was saved for \(savedFor). Only use it on \(mismatch.site) if you trust this site."
     }
 
     private var confirming: Binding<Bool> {
         Binding { model.mismatch != nil } set: { if !$0 { model.mismatch = nil } }
     }
+}
+
+/// The list's words for passwords or for verification codes.
+struct AutoFillListText {
+    let mode: AutoFillModel.Mode
+    private var codes: Bool { mode == .codes }
+
+    var use: String { codes ? "Use Code" : "Use Password" }
+    var search: String { codes ? "Search Codes" : "Search Passwords" }
+    var emptyTitle: String { codes ? "No Verification Codes" : "No Passwords" }
+    var emptyMessage: String {
+        codes ? "Add a verification code to a login in Oriv, and it appears here." : "Passwords you save in Oriv appear here."
+    }
+    var noneForSite: String { codes ? "No verification codes saved for this website." : "No passwords saved for this website." }
+    var all: String { codes ? "All Verification Codes" : "All Passwords" }
+    var others: String { codes ? "Other Verification Codes" : "Other Passwords" }
+    var this: String { codes ? "this verification code" : "this password" }
 }
 
 /// The site's first letter on a tinted square. Extensions never fetch site icons.

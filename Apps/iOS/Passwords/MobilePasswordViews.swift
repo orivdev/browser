@@ -84,10 +84,11 @@ struct MobilePasswordStrip: View {
 
     private func chip(_ item: PasswordSuggestion, index: Int) -> some View {
         let strong = if case .strongPassword = item { true } else { false }
+        let isCode = if case .code = item { true } else { false }
         let peeks = assistant.items.count > 1
         return Button { taps += 1; assistant.choose(item) } label: {
             HStack(spacing: OrivSpacing.small) {
-                Image(systemName: strong ? "key.horizontal.fill" : "key.fill")
+                Image(systemName: strong ? "key.horizontal.fill" : isCode ? "lock.rotation" : "key.fill")
                     .font(OrivType.body).foregroundStyle(theme.accent)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: .zero) {
@@ -111,7 +112,7 @@ struct MobilePasswordStrip: View {
         .buttonStyle(.plain)
         .modifier(OrivMaterial.control())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(strong ? "Use strong password" : "Fill \(title(item)) for \(detail(item))")
+        .accessibilityLabel(strong ? "Use strong password" : isCode ? "Fill verification code for \(detail(item))" : "Fill \(title(item)) for \(detail(item))")
         .accessibilityValue(strong ? detail(item) : "")
         .accessibilityHint(strong ? "Fills and saves a new strong password to Oriv Passwords" : "Confirms with \(presence), then fills the form")
         .accessibilityIdentifier(strong ? "passwordSuggestionStrong" : "passwordSuggestion-\(index)")
@@ -121,6 +122,7 @@ struct MobilePasswordStrip: View {
         switch item {
         case .login(let entry): entry.username.isEmpty ? "No user name" : entry.username
         case .strongPassword: "Use Strong Password"
+        case .code: "Verification Code"
         }
     }
 
@@ -128,6 +130,7 @@ struct MobilePasswordStrip: View {
         switch item {
         case .login(let entry): entry.displayHost ?? entry.displayTitle
         case .strongPassword(let password): password
+        case .code(let entry): entry.username.isEmpty ? entry.displayTitle : "\(entry.displayTitle) · \(entry.username)"
         }
     }
 }

@@ -27,8 +27,11 @@ import XCTest
         _ = try vault.add(VaultEdit(title: "Example (work)", sites: ["https://example.com"], username: "work@example.com", password: "b"))
         for (title, site, user) in [("Atlas", "atlas.example.org", "ann"), ("Bank of Example", "bank.example.org", "ann.lee"),
                                     ("Garden Club", "garden.example.org", "ann@example.com"), ("Library", "library.example.org", "alee")] {
-            _ = try vault.add(VaultEdit(title: title, sites: [site], username: user, password: "c"))
+            _ = try vault.add(VaultEdit(title: title, sites: [site], username: user, password: "c",
+                                        oneTimeCode: title == "Bank of Example" ? "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" : nil))
         }
+        _ = try vault.add(VaultEdit(title: "Example", sites: ["https://www.example.com"], username: "me@example.com",
+                                    oneTimeCode: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXQ"))
         defaults.set(true, forKey: PasswordsLocation.enabledKey)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -69,6 +72,13 @@ import XCTest
             off.open(for: [ASCredentialServiceIdentifier(identifier: "www.example.com", type: .domain)])
             try await shot("\(mode)-04-off", dark: dark, AutoFillListView(model: off, fill: { _ in }, cancel: {}))
             defaults.set(true, forKey: PasswordsLocation.enabledKey)
+
+            let codes = AutoFillModel(location: location) { _ in true }
+            codes.open(for: [ASCredentialServiceIdentifier(identifier: "www.example.com", type: .domain)], mode: .codes)
+            try await shot("\(mode)-07-codes", dark: dark, AutoFillListView(model: codes, fill: { _ in }, cancel: {}))
+            let noCodes = AutoFillModel(location: location) { _ in true }
+            noCodes.open(for: [ASCredentialServiceIdentifier(identifier: "www.example.net", type: .domain)], mode: .codes)
+            try await shot("\(mode)-08-no-codes", dark: dark, AutoFillListView(model: noCodes, fill: { _ in }, cancel: {}))
 
             try await shot("\(mode)-05-configuration", dark: dark,
                            AutoFillConfigurationView(isOnInOriv: true, presence: "Face ID or your passcode") {})

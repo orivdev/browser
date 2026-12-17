@@ -79,7 +79,8 @@ import UniformTypeIdentifiers
     // MARK: Showing
 
     private func present() {
-        guard let tab, let focus, passwords.isReady, !dismissed, !recentlyFilled(tab, focus.origin) else { hide(); return }
+        guard let tab, let focus, passwords.isReady, !dismissed,
+              focus.kind == .code || !recentlyFilled(tab, focus.origin) else { hide(); return }
         switch focus.kind {
         case .newPassword:
             // A generated password is saved the moment it's used, which private tabs never do.
@@ -89,6 +90,8 @@ import UniformTypeIdentifiers
             items = [.strongPassword(password)]
         case .username, .password:
             items = passwords.entries(for: focus.origin).map(PasswordSuggestion.login)
+        case .code:
+            items = passwords.codeEntries(for: focus.origin).map(PasswordSuggestion.code)
         }
         tabID = items.isEmpty ? nil : tab.id
     }
@@ -140,6 +143,12 @@ import UniformTypeIdentifiers
                 lastFill = (ObjectIdentifier(tab), focus.origin, .now)
                 fills += 1
                 passwords.saveGenerated(password, username: username, origin: focus.origin)
+            }
+        case .code(let entry):
+            Task { @MainActor in
+                guard let code = await passwords.oneTimeCode(entry, for: focus.origin) else { return }
+                // Face ID can take the keyboard away, so the field may have lost focus by now.
+                if await forms.fillCode(code.code, origin: focus.origin, lastField: true) { fills += 1 }
             }
         }
     }

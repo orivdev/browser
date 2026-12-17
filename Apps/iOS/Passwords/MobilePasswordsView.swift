@@ -384,8 +384,13 @@ struct MobilePasswordsView: View {
             guard let revealed = await passwords.reveal(entry) else { return nil }
             password = revealed
         }
+        var code = ""
+        if entry.hasOneTimeCode {
+            guard let link = await passwords.oneTimeCodeLink(entry) else { return nil }
+            code = link
+        }
         guard passwords.isWindowUnlocked else { return nil }
-        return PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "")
+        return PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "", oneTimeCode: code)
     }
 
     private func delete(_ entry: VaultEntry) {

@@ -437,6 +437,20 @@ enum PasswordDevice {
         return try? vault.credential(entry.id, for: origin, requester: .person(proof))
     }
 
+    /// Logins with verification codes to offer in a code field.
+    func codeEntries(for origin: URL) -> [VaultEntry] {
+        isReady ? vault.codeEntries(for: origin) : []
+    }
+
+    /// Asks for Touch ID or Face ID (reusing a check from the last minute, such as the one that
+    /// just filled the password) and returns the code for the frame.
+    func oneTimeCode(_ entry: VaultEntry, for origin: URL) async -> VaultOneTimeCode? {
+        guard isReady else { return nil }
+        let host = origin.host(percentEncoded: false).map(SavePrompt.displayHost) ?? "this website"
+        guard let proof = await freshProof(reason: "fill your verification code for \(host)") else { return nil }
+        return try? vault.oneTimeCode(entry.id, for: origin, requester: .person(proof))
+    }
+
     /// A Touch ID check from the last minute, or a new one.
     private func freshProof(reason: String) async -> PresenceProof? {
         if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
@@ -479,6 +493,18 @@ enum PasswordDevice {
     func reveal(_ entry: VaultEntry) async -> String? {
         guard windowRequester != nil, let proof = await freshProof(reason: "show the password for \(entry.title)") else { return nil }
         return try? vault.reveal(entry.id, for: .person(proof))
+    }
+
+    /// The current verification code, while the window is open.
+    func oneTimeCode(_ entry: VaultEntry) -> VaultOneTimeCode? {
+        guard let requester = windowRequester else { return nil }
+        return (try? vault.oneTimeCode(entry.id, for: requester)) ?? nil
+    }
+
+    /// The code's setup link, for editing. Same check as showing a password.
+    func oneTimeCodeLink(_ entry: VaultEntry) async -> String? {
+        guard windowRequester != nil, let proof = await freshProof(reason: "edit the verification code for \(entry.title)") else { return nil }
+        return try? vault.oneTimeCodeLink(entry.id, for: .person(proof))
     }
 
     func revealHistory(_ entry: VaultEntry, at index: Int) async -> String? {
@@ -681,11 +707,14 @@ enum PasswordDevice {
 enum PasswordSuggestion: Identifiable, Equatable {
     case login(VaultEntry)
     case strongPassword(String)
+    /// A login's verification code, for a code field. The code itself is made only after Touch ID or Face ID.
+    case code(VaultEntry)
 
     var id: String {
         switch self {
         case .login(let entry): entry.id.uuidString
         case .strongPassword: "strong-password"
+        case .code(let entry): "code-" + entry.id.uuidString
         }
     }
 }

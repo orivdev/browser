@@ -6,6 +6,7 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 
 - **Security recommendations in Oriv Passwords.** Open **Security** at the top of the Passwords window (Mac) or screen (iPhone) to see logins whose password is weak or used on more than one login. Each one explains the risk, with **Change Password on Website** to go straight to the site's password page, and **Hide Warning** if you've decided it's fine.
 - **Detect compromised passwords (optional).** Turn on **Detect Compromised Passwords** in Security, and Oriv checks your passwords against known data leaks from Have I Been Pwned. Your passwords and websites never leave your device: Oriv sends only the first 5 characters of each password's one-way hash, which thousands of passwords share, and looks for matches itself.
+- **Verification codes in Oriv Passwords.** Edit a login and paste the site's setup key or `otpauth://` link into **Verification Code**. Oriv shows the current code with a countdown, fills it on the site's code field after Touch ID or Face ID (even when the code is split into one box per digit), and offers it in Safari and other apps through AutoFill. Imports from Apple Passwords, Bitwarden and Credential Exchange bring codes along.
 - **Recently Deleted.** Deleted logins and notes now have their own place for 30 days, with **Recover**, **Delete Now** and **Delete All**. Deleting now also removes the item from iCloud and your other devices.
 
 ## 0.30.28 — public beta (2026-12-17)

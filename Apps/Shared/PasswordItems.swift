@@ -36,17 +36,20 @@ struct PasswordDraft: Equatable {
     var password: String
     var sites: [String]
     var notes: String
+    /// A setup key or `otpauth://` link for verification codes; empty for none.
+    var oneTimeCode: String
     private var original: [String] = []
 
     init(kind: VaultItem.Kind) {
         entry = nil
         self.kind = kind
-        title = ""; username = ""; password = ""; notes = ""
+        title = ""; username = ""; password = ""; notes = ""; oneTimeCode = ""
         sites = kind == .login ? [""] : []
     }
 
-    init(entry: VaultEntry, password: String, notes: String) {
+    init(entry: VaultEntry, password: String, notes: String, oneTimeCode: String = "") {
         self.entry = entry
+        self.oneTimeCode = oneTimeCode
         kind = entry.kind
         title = entry.title
         username = entry.username
@@ -57,13 +60,17 @@ struct PasswordDraft: Equatable {
         original = snapshot
     }
 
-    private var snapshot: [String] { [title, username, password, notes] + sites }
+    private var snapshot: [String] { [title, username, password, notes, oneTimeCode] + sites }
     var isNew: Bool { entry == nil }
     var isDirty: Bool { isNew ? snapshot.contains { !$0.isEmpty } : snapshot != original }
     var canSave: Bool {
         kind == .note ? !(title.isBlank && notes.isBlank)
-            : !(title.isBlank && username.isBlank && password.isEmpty && sites.allSatisfy(\.isBlank))
+            : !(title.isBlank && username.isBlank && password.isEmpty && oneTimeCode.isBlank && sites.allSatisfy(\.isBlank))
+                && !invalidCode
     }
+
+    /// Something typed for verification codes that isn't a setup key or `otpauth://totp/` link.
+    var invalidCode: Bool { !oneTimeCode.isBlank && OneTimeCodeSetup(oneTimeCode) == nil }
 
     /// Typed addresses that aren't websites.
     var invalidSites: [String] { sites.filter { !$0.isBlank && VaultSite.normalize($0) == nil } }
@@ -73,7 +80,8 @@ struct PasswordDraft: Equatable {
         return kind == .note
             ? VaultEdit(title: trimmedTitle, notes: notes)
             : VaultEdit(title: trimmedTitle, sites: sites.filter { !$0.isBlank },
-                        username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password, notes: notes)
+                        username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password, notes: notes,
+                        oneTimeCode: oneTimeCode.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// An origin as people type it: no `https://`.

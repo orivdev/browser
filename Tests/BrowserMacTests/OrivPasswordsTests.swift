@@ -341,12 +341,37 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(recorder.submissions.first?.password, "")
     }
 
-    func testOneTimeCodeFieldsAreLeftAlone() async throws {
+    func testCodeFieldsReportAsCodesAndTakeOnlyDigits() async throws {
         let (controller, tab, window, recorder) = try await open("/otp", title: "Verification code")
         defer { tab.close(); window.close(); controller.shutdown() }
         _ = try await page(tab, "document.querySelector('input').focus()")
+        try await eventually("code focus", scaleForWebKit: true) { recorder.focus?.kind == .code }
+        let origin = try XCTUnwrap(recorder.focus?.origin)
+        let wrongOrigin = await tab.passwordForms.fillCode("123456", origin: URL(string: "https://example.com")!)
+        XCTAssertFalse(wrongOrigin)
+        let letters = await tab.passwordForms.fillCode("12ab56", origin: origin)
+        XCTAssertFalse(letters, "only digits go into a code field")
+        let filled = await tab.passwordForms.fillCode("123456", origin: origin)
+        XCTAssertTrue(filled)
+        let value = try await page(tab, "return document.querySelector('input').value") as? String
+        XCTAssertEqual(value, "123456")
+    }
+
+    func testCodeBoxesTakeADigitEachAndCardSecurityCodesAreLeftAlone() async throws {
+        let (controller, tab, window, recorder) = try await open("/otp-boxes", title: "Verification code boxes")
+        defer { tab.close(); window.close(); controller.shutdown() }
+        _ = try await page(tab, "document.querySelector('input').focus()")
+        try await eventually("code focus", scaleForWebKit: true) { recorder.focus?.kind == .code }
+        let filled = await tab.passwordForms.fillCode("654321", origin: try XCTUnwrap(recorder.focus?.origin))
+        XCTAssertTrue(filled)
+        let values = try await page(tab, "return [...document.querySelectorAll('input')].map(i => i.value).join('')") as? String
+        XCTAssertEqual(values, "654321")
+
+        let (cardController, card, cardWindow, cardRecorder) = try await open("/card", title: "Card")
+        defer { card.close(); cardWindow.close(); cardController.shutdown() }
+        _ = try await page(card, "document.querySelector('input[name=cvc]').focus()")
         try await Task.sleep(for: .milliseconds(400))
-        XCTAssertNil(recorder.focus)
+        XCTAssertNil(cardRecorder.focus, "a card's security code isn't a verification code")
     }
 
     func testSuggestionsLineUpWithTheFieldUnderTheToolbarAndAtAnyZoom() async throws {

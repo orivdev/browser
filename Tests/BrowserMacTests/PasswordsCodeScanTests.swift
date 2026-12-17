@@ -1,0 +1,77 @@
+import AppKit
+import CoreImage
+import OrivVault
+import WebKit
+import XCTest
+@testable import PersonalBrowser
+
+/// Setting up verification codes from the QR code on the page open in Oriv.
+@MainActor final class PasswordsCodeScanTests: XCTestCase {
+    private static let link = "otpauth://totp/Example:ann?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Example"
+
+    private func qr(_ text: String) throws -> CGImage {
+        let filter = try XCTUnwrap(CIFilter(name: "CIQRCodeGenerator"))
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        let output = try XCTUnwrap(filter.outputImage).transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        return try XCTUnwrap(CIContext().createCGImage(output, from: output.extent))
+    }
+
+    private func png(_ image: CGImage) throws -> String {
+        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        return data.base64EncodedString()
+    }
+
+    func testOnlyTOTPSetupLinksComeOutOfAPicture() throws {
+        let links = PasswordsCodeScan.links(in: try qr(Self.link))
+        XCTAssertEqual(links, [try XCTUnwrap(OneTimeCodeSetup(Self.link)).link])
+        XCTAssertEqual(PasswordsCodeScan.links(in: try qr("https://example.com/JBSWY3DPEHPK3PXP")), [])
+        XCTAssertEqual(PasswordsCodeScan.links(in: try qr("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")), [], "a bare key in a QR code isn't a setup code")
+        XCTAssertEqual(PasswordsCodeScan.links(in: try qr("otpauth://hotp/Example?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&counter=1")), [])
+    }
+
+    func testTheCurrentPagesQRCodeSetsUpCodes() async throws {
+        let previous = PasswordsCodeScan.currentPage
+        defer { PasswordsCodeScan.currentPage = previous }
+        PasswordsCodeScan.currentPage = { nil }
+        let none = await PasswordsCodeScan.fromCurrentPage()
+        XCTAssertEqual(none, .noPage)
+
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 500)) // oriv:raw-metric
+        let window = BackgroundUIMode.Window(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = webView
+        defer { window.close() }
+        PasswordsCodeScan.currentPage = { webView }
+
+        func show(_ body: String) async throws {
+            let delegate = LoadWaiter()
+            webView.navigationDelegate = delegate
+            webView.loadHTMLString("<html><body style='background:white'>\(body)</body></html>", baseURL: URL(string: "https://www.example.com/2fa")!)
+            try await delegate.wait()
+        }
+
+        try await show("<p>Scan this code</p><img width=264 height=264 src='data:image/png;base64,\(try png(try qr(Self.link)))'>")
+        let found = await PasswordsCodeScan.fromCurrentPage()
+        XCTAssertEqual(found, .found(link: try XCTUnwrap(OneTimeCodeSetup(Self.link)).link, site: "example.com"))
+
+        try await show("<p>No code here</p>")
+        let missing = await PasswordsCodeScan.fromCurrentPage()
+        XCTAssertEqual(missing, .notFound(site: "example.com"))
+    }
+}
+
+@MainActor private final class LoadWaiter: NSObject, WKNavigationDelegate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var done = false
+
+    func wait() async throws {
+        if !done { await withCheckedContinuation { continuation = $0 } }
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        done = true
+        continuation?.resume()
+        continuation = nil
+    }
+}

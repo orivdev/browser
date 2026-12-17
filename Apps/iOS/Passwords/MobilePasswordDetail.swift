@@ -22,7 +22,7 @@ struct MobilePasswordDetail: View {
     @State private var copies = 0
     @State private var presence = PasswordDevice.presence
 
-    private enum Copied: Equatable { case username, password, history(Int) }
+    private enum Copied: Equatable { case username, password, code, history(Int) }
 
     private var entry: VaultEntry? { passwords.vault.entries.first { $0.id == id } }
 
@@ -67,7 +67,10 @@ struct MobilePasswordDetail: View {
                 MobilePasswordsSecuritySection(entry: entry, issue: issue, passwords: passwords, open: open)
             }
             if entry.kind == .login {
-                Section { username(entry); password(entry) }
+                Section {
+                    username(entry); password(entry)
+                    if entry.hasOneTimeCode { code(entry) }
+                }
                     .listRowBackground(theme.surfaceRaised)
                 if !entry.sites.isEmpty {
                     Section(entry.sites.count == 1 ? "Website" : "Websites") {
@@ -191,6 +194,18 @@ struct MobilePasswordDetail: View {
                 }
                 Button("Copy Password", systemImage: "doc.on.doc") { copyPassword(entry) }
             }
+        }
+    }
+
+    private func code(_ entry: VaultEntry) -> some View {
+        field("Verification Code") {
+            OneTimeCodeView(entry: entry, passwords: passwords)
+        } actions: {
+            copyButton(.code, label: "Copy verification code") {
+                guard let code = passwords.oneTimeCode(entry) else { return }
+                SecretPasteboard.copy(code.code, secret: true)
+            }
+            .accessibilityIdentifier("passwordsCopyCode")
         }
     }
 
@@ -330,6 +345,10 @@ struct MobilePasswordEditor: View {
     @State private var confirmDiscard = false
     @State private var failed = false
     @State private var suggestions = 0
+    @State private var scanNote: String?
+    /// The saved setup key is as secret as a password, so it starts hidden.
+    @State private var showsCode = false
+    @State private var scanning = false
     @FocusState private var titleFocused: Bool
 
     var body: some View {
@@ -383,6 +402,37 @@ struct MobilePasswordEditor: View {
                 }
                 .listRowBackground(theme.surfaceRaised)
                 if draft.kind == .login {
+                    Section {
+                        HStack(spacing: OrivSpacing.small) {
+                            Group {
+                                if showsCode { TextField("Verification Code", text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
+                                else { SecureField("Verification Code", text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
+                            }
+                            .font(OrivType.body.monospaced())
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .frame(minHeight: OrivTarget.touch.height)
+                            .accessibilityIdentifier("passwordsCodeField")
+                            Button { showsCode.toggle() } label: {
+                                Image(systemName: showsCode ? "eye.slash" : "eye")
+                                    .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(theme.textSecondary)
+                            .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
+                        }
+                        Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
+                            .frame(minHeight: OrivTarget.touch.height)
+                            .disabled(scanning)
+                            .accessibilityIdentifier("passwordsScanCodeButton")
+                    } header: {
+                        Text("Verification Code")
+                    } footer: {
+                        Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote ?? PasswordsCodeText.help)
+                            .foregroundStyle(draft.invalidCode ? theme.danger : theme.textSecondary)
+                    }
+                    .listRowBackground(theme.surfaceRaised)
                     Section {
                         ForEach(draft.sites.indices, id: \.self) { index in
                             HStack(spacing: OrivSpacing.small) {
@@ -450,7 +500,10 @@ struct MobilePasswordEditor: View {
         .interactiveDismissDisabled(draft.isDirty)
         .sensoryFeedback(.selection, trigger: suggestions)
         .sensoryFeedback(.error, trigger: failed) { _, now in now }
-        .onAppear { if draft.isNew { titleFocused = true } }
+        .onAppear {
+            showsCode = draft.oneTimeCode.isEmpty
+            if draft.isNew { titleFocused = true }
+        }
     }
 
     /// A field with its name on the left, like Contacts. At accessibility text sizes the name
@@ -766,6 +819,24 @@ struct MobilePasswordsImport: View {
             applied += 1
         } catch {
             trash = .failed
+        }
+    }
+}
+
+extension MobilePasswordEditor {
+    /// Reads the setup QR code from the page open in the current tab.
+    fileprivate func scan() {
+        scanning = true
+        Task {
+            defer { scanning = false }
+            switch await PasswordsCodeScan.fromCurrentPage() {
+            case .found(let link, let site):
+                draft.oneTimeCode = link
+                showsCode = false
+                scanNote = PasswordsCodeText.scanned(site)
+            case .noPage: scanNote = PasswordsCodeText.noPage
+            case .notFound(let site): scanNote = PasswordsCodeText.notFound(site)
+            }
         }
     }
 }

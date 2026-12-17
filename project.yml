@@ -387,6 +387,7 @@ targets:
           NSExtensionAttributes:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
+              ProvidesOneTimeCodes: true
               ShowsConfigurationUI: true
               # Credential Exchange: Apple Passwords' "Export Data to Another App" lists Oriv.
               SupportsCredentialExchange: true
@@ -442,6 +443,7 @@ targets:
           NSExtensionAttributes:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
+              ProvidesOneTimeCodes: true
               ShowsConfigurationUI: true
               # Credential Exchange: Apple Passwords' "Export Data to Another App" lists Oriv.
               SupportsCredentialExchange: true

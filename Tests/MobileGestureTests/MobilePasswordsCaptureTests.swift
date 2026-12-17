@@ -96,7 +96,8 @@ import XCTest
         }
         passwords.add(VaultEdit(title: "Example", sites: ["https://example.com"], username: "me@example.com", password: "s3cret", notes: ""), kind: .login)
         let example = try XCTUnwrap(passwords.vault.entries.first { $0.title == "Example" })
-        _ = passwords.update(example, with: VaultEdit(title: "Example", sites: ["https://example.com"], username: "me@example.com", password: "newer-s3cret", notes: ""))
+        _ = passwords.update(example, with: VaultEdit(title: "Example", sites: ["https://example.com"], username: "me@example.com", password: "newer-s3cret", notes: "",
+                                                              oneTimeCode: "otpauth://totp/Example:me@example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Example"))
         if let old = passwords.add(VaultEdit(title: "Old Forum", sites: ["https://forum.example.net"], username: "ann", password: "kodbyp-3exhuc-Fazhoq"), kind: .login) {
             passwords.moveToRecentlyDeleted(old)
         }
@@ -168,7 +169,8 @@ import XCTest
                     MobilePasswordDetail(id: example.id, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
                 }
             }
-            let draft = PasswordDraft(entry: example, password: "newer-s3cret", notes: "")
+            let draft = PasswordDraft(entry: example, password: "newer-s3cret", notes: "",
+                                      oneTimeCode: "otpauth://totp/Example:me@example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Example")
             try await present("\(p)-08-editor", controller, siteIcons: icons) {
                 MobilePasswordEditor(draft: draft, passwords: passwords) { _ in }
             }

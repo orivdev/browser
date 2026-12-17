@@ -13,6 +13,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         show(AutoFillListView(model: model, fill: complete, cancel: cancel))
     }
 
+    /// The person chose Oriv from a verification code field's menu: the logins with codes.
+    override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        model.open(for: serviceIdentifiers, mode: .codes)
+        show(AutoFillListView(model: model, fill: complete, cancel: cancel))
+    }
+
     /// The person picked an Oriv suggestion. Oriv always asks for Face ID or Touch ID first, so
     /// the system has to show this extension's interface.
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
@@ -21,12 +27,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         show(AutoFillProgressView())
-        guard let identity = credentialRequest.credentialIdentity as? ASPasswordCredentialIdentity else {
+        let identity = credentialRequest.credentialIdentity
+        guard identity is ASPasswordCredentialIdentity || identity is ASOneTimeCodeCredentialIdentity else {
             extensionContext.cancelRequest(withError: Self.error(.credentialIdentityNotFound))
             return
         }
         Task {
-            if let login = await model.credential(for: identity) { complete(login) }
+            if let credential = await model.credential(for: identity) { complete(credential) }
             else { extensionContext.cancelRequest(withError: Self.error(.userCanceled)) }
         }
     }
@@ -36,8 +43,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         show(AutoFillConfigurationView(isOnInOriv: model.isOnInOriv, presence: AutoFillModel.presence()) { [weak self] in self?.extensionContext.completeExtensionConfigurationRequest() })
     }
 
-    private func complete(_ login: ASPasswordCredential) {
-        extensionContext.completeRequest(withSelectedCredential: login, completionHandler: nil)
+    private func complete(_ credential: AutoFillModel.Credential) {
+        switch credential {
+        case .password(let login): extensionContext.completeRequest(withSelectedCredential: login, completionHandler: nil)
+        case .code(let code): extensionContext.completeOneTimeCodeRequest(using: code, completionHandler: nil)
+        }
     }
 
     private func cancel() {
