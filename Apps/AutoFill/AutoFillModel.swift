@@ -18,12 +18,31 @@ import OrivVault
     enum Mode: Equatable {
         case passwords
         case codes
+        /// Signing in with a passkey for one website.
+        case passkeys
+    }
+
+    /// A website's passkey sign-in: which site, what to sign, and which passkeys it accepts.
+    struct PasskeyRequest: Equatable {
+        let relyingParty: String
+        let clientDataHash: Data
+        /// Empty means any of the site's passkeys.
+        let allowed: [Data]
+    }
+
+    /// Why a new passkey wasn't saved.
+    enum RegistrationFailure: Error, Equatable {
+        case unavailable
+        case alreadySaved
+        case unsupported
+        case canceled
     }
 
     /// What the extension hands back to the system.
     enum Credential {
         case password(ASPasswordCredential)
         case code(ASOneTimeCodeCredential)
+        case passkey(ASPasskeyAssertionCredential)
     }
 
     /// A login that belongs to another website, waiting for the person to confirm using it here.
@@ -44,6 +63,9 @@ import OrivVault
     private(set) var isFilling = false
 
     @ObservationIgnored private var vault: Vault?
+    /// Passkeys this extension created that Oriv hasn't taken in yet.
+    @ObservationIgnored private var inbox: Vault?
+    @ObservationIgnored private var passkeyRequest: PasskeyRequest?
     @ObservationIgnored private var page: URL?
     @ObservationIgnored private let location: PasswordsLocation?
     @ObservationIgnored private let authenticate: @MainActor (String) async -> Bool
@@ -72,6 +94,16 @@ import OrivVault
         site = page?.host(percentEncoded: false).map(Self.displayHost)
         guard let vault = openVault() else { return }
         self.vault = vault
+        if mode == .passkeys {
+            let request = passkeyRequest
+            site = request.map { Self.displayHost($0.relyingParty) }
+            let held = passkeys(for: request?.relyingParty ?? "")
+                .filter { entry in request.map { $0.allowed.isEmpty || $0.allowed.contains(entry.passkey?.credentialID ?? Data()) } ?? false }
+            all = held
+            suggested = held
+            state = .ready
+            return
+        }
         let fits: (VaultEntry) -> Bool = mode == .codes ? { $0.hasOneTimeCode } : { $0.hasPassword }
         all = vault.entries.filter { $0.kind == .login && fits($0) }
         suggested = page.map { page in vault.entries(for: page).filter(fits) } ?? []
@@ -94,6 +126,9 @@ import OrivVault
             }
             let vault = Vault(storage: DirectoryVaultStorage(directory: location.items))
             try vault.unlock(with: key)
+            let inbox = Vault(storage: DirectoryVaultStorage(directory: location.inbox))
+            try inbox.unlock(with: key)
+            self.inbox = inbox
             return vault
         } catch {
             state = .unavailable(title: "Passwords Couldn’t Be Opened",
@@ -104,6 +139,70 @@ import OrivVault
     }
 
     // MARK: Filling
+
+    // MARK: Passkeys
+
+    /// A website's passkeys, in the vault and in the inbox, newest first.
+    private func passkeys(for relyingParty: String) -> [VaultEntry] {
+        let saved = vault?.passkeyEntries(for: relyingParty) ?? []
+        let savedIDs = Set(saved.map(\.id))
+        return (inbox?.passkeyEntries(for: relyingParty) ?? []).filter { !savedIDs.contains($0.id) } + saved
+    }
+
+    /// Lists the website's passkeys for a sign-in the person started from Oriv in the system's list.
+    func openPasskeys(_ request: PasskeyRequest) {
+        passkeyRequest = request
+        open(for: [], mode: .passkeys)
+    }
+
+    /// Creates a passkey for a website after Face ID or Touch ID, and leaves it in the inbox for
+    /// Oriv to take in and sync.
+    func register(relyingParty: String, userName: String, userHandle: Data, clientDataHash: Data,
+                  algorithms: [Int], excluded: [Data]) async -> Result<ASPasskeyRegistrationCredential, RegistrationFailure> {
+        guard algorithms.isEmpty || algorithms.contains(-7) else { return .failure(.unsupported) }
+        guard let vault = openVault() else { return .failure(.unavailable) }
+        self.vault = vault
+        guard let inbox else { return .failure(.unavailable) }
+        if vault.holdsPasskey(excluded) || inbox.holdsPasskey(excluded) { return .failure(.alreadySaved) }
+        guard await authenticate("Save a passkey for \(Self.displayHost(relyingParty)) in Oriv Passwords.") else { return .failure(.canceled) }
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        guard let made = try? inbox.createPasskey(relyingParty: relyingParty, userName: userName, userHandle: userHandle, requester: person) else {
+            return .failure(.unsupported)
+        }
+        Self.announceInbox()
+        return .success(ASPasskeyRegistrationCredential(relyingParty: relyingParty, clientDataHash: clientDataHash,
+                                                        credentialID: made.credentialID, attestationObject: made.attestationObject))
+    }
+
+    /// Tells a running Oriv to take in the new passkey now.
+    nonisolated static func announceInbox() {
+        guard let name = PasswordsLocation.inboxNotification() else { return }
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
+    }
+
+    private func assertion(for entry: VaultEntry, person: VaultRequester) -> Credential? {
+        guard let request = passkeyRequest else { return nil }
+        let holder = (inbox?.entry(entry.id) != nil && vault?.entry(entry.id) == nil) ? inbox : vault
+        guard let signed = try? holder?.passkeyAssertion(entry.id, relyingParty: request.relyingParty,
+                                                          clientDataHash: request.clientDataHash, requester: person) else { return nil }
+        return .passkey(ASPasskeyAssertionCredential(userHandle: signed.userHandle, relyingParty: request.relyingParty,
+                                                     signature: signed.signature, clientDataHash: request.clientDataHash,
+                                                     authenticatorData: signed.authenticatorData, credentialID: signed.credentialID))
+    }
+
+    // MARK: Suggestions
+
+    /// The password, code or passkey for a system suggestion the person picked.
+    func credential(for request: any ASCredentialRequest) async -> Credential? {
+        if let passkey = request as? ASPasskeyCredentialRequest, let identity = passkey.credentialIdentity as? ASPasskeyCredentialIdentity {
+            openPasskeys(PasskeyRequest(relyingParty: identity.relyingPartyIdentifier, clientDataHash: passkey.clientDataHash,
+                                        allowed: [identity.credentialID]))
+            guard let id = identity.recordIdentifier.flatMap(UUID.init(uuidString:)),
+                  let entry = all.first(where: { $0.id == id }) else { return nil }
+            return await credential(for: entry, confirmedElsewhere: false)
+        }
+        return await credential(for: request.credentialIdentity)
+    }
 
     /// The password or code for a system suggestion the person picked above the keyboard.
     func credential(for identity: any ASCredentialIdentity) async -> Credential? {
@@ -133,9 +232,14 @@ import OrivVault
         isFilling = true
         defer { isFilling = false }
         let place = site.map { " on \($0)" } ?? ""
-        let what = mode == .codes ? "verification code" : "password"
-        guard await authenticate("Fill your \(what) for \(entry.autoFillTitle)\(place).") else { return nil }
+        let reason = switch mode {
+        case .passwords: "Fill your password for \(entry.autoFillTitle)\(place)."
+        case .codes: "Fill your verification code for \(entry.autoFillTitle)\(place)."
+        case .passkeys: "Sign in\(place) with your passkey."
+        }
+        guard await authenticate(reason) else { return nil }
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        if mode == .passkeys { return assertion(for: entry, person: person) }
         if mode == .codes {
             let code = if let page, !confirmedElsewhere { try? vault.oneTimeCode(entry.id, for: page, requester: person) }
                        else { try? vault.oneTimeCode(entry.id, for: person) }

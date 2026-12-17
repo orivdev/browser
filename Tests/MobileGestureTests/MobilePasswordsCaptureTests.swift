@@ -102,6 +102,8 @@ import XCTest
             passwords.moveToRecentlyDeleted(old)
         }
         let atlas = try XCTUnwrap(passwords.vault.entries.first { $0.title == "Atlas" })
+        let passkeyLogin = try passwords.vault.createPasskey(relyingParty: "github.com", userName: "octocat@example.com",
+                                                            userHandle: Data("octocat".utf8), requester: .person(PresenceProof(verifiedAt: .now)))
 
         let profiles = MobileProfiles(forceEphemeral: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -223,6 +225,16 @@ import XCTest
             }
             try await present("\(p)-19-deleted", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsDeletedView(passwords: passwords) }
+            }
+            try await present("\(p)-20-passkey", controller, siteIcons: icons) {
+                NavigationStack {
+                    MobilePasswordDetail(id: passkeyLogin.itemID, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
+                }
+            }
+            if let passkeyEntry = passwords.vault.entry(passkeyLogin.itemID) {
+                try await present("\(p)-21-passkey-edit", controller, siteIcons: icons) {
+                    MobilePasswordEditor(draft: PasswordDraft(entry: passkeyEntry, password: "", notes: ""), passwords: passwords) { _ in }
+                }
             }
             session.closeTab(tab.id)
         }

@@ -66,8 +66,9 @@ struct PasswordDetailView: View {
             VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                 Text(entry.displayTitle).font(OrivType.windowTitle).foregroundStyle(theme.text)
                     .textSelection(.enabled)
-                Text(entry.kind == .note ? "Secure note" : entry.displayHost ?? "No website")
-                    .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                if let subtitle = PasswordsPasskeyText.subtitle(entry) {
+                    Text(subtitle).font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                }
             }
         }
     }
@@ -84,44 +85,47 @@ struct PasswordDetailView: View {
                         .accessibilityIdentifier("passwordsCopyUsername")
                 }
             }
-            SettingsRowDivider()
-            field("Password") {
-                if !entry.hasPassword {
-                    Text("Not set").font(OrivType.body).foregroundStyle(theme.textTertiary)
-                } else if let revealed {
-                    Text(revealed).font(OrivType.body.monospaced()).foregroundStyle(theme.text)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("passwordsPasswordValue")
-                } else {
-                    // A fixed mask, so the length isn't shown before Touch ID.
-                    Button { Task { await reveal() } } label: {
-                        Text("••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Show password")
-                    .accessibilityLabel("Password, hidden")
-                    .accessibilityHint("Shows the password after Touch ID")
-                    .accessibilityIdentifier("passwordsPasswordValue")
-                }
-            } actions: {
-                if entry.hasPassword {
-                    Button { if revealed == nil { Task { await reveal() } } else { revealed = nil } } label: {
-                        Image(systemName: revealed == nil ? "eye" : "eye.slash")
-                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
-                    }
-                    .orivButton(.quiet)
-                    .help(revealed == nil ? "Show password" : "Hide password")
-                    .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
-                    .accessibilityIdentifier("passwordsRevealButton")
-                    copyButton(.password, label: "Copy password") {
-                        Task {
-                            guard let password = await passwords.reveal(entry) else { return }
-                            SecretPasteboard.copy(password, secret: true)
-                            copied = .password
-                            announce("Password copied")
+            // A login that signs in with a passkey alone has no password to show.
+            if entry.hasPassword || entry.passkey == nil {
+                SettingsRowDivider()
+                field("Password") {
+                    if !entry.hasPassword {
+                        Text("Not set").font(OrivType.body).foregroundStyle(theme.textTertiary)
+                    } else if let revealed {
+                        Text(revealed).font(OrivType.body.monospaced()).foregroundStyle(theme.text)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("passwordsPasswordValue")
+                    } else {
+                        // A fixed mask, so the length isn't shown before Touch ID.
+                        Button { Task { await reveal() } } label: {
+                            Text("••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
                         }
+                        .buttonStyle(.plain)
+                        .help("Show password")
+                        .accessibilityLabel("Password, hidden")
+                        .accessibilityHint("Shows the password after Touch ID")
+                        .accessibilityIdentifier("passwordsPasswordValue")
                     }
-                    .accessibilityIdentifier("passwordsCopyPassword")
+                } actions: {
+                    if entry.hasPassword {
+                        Button { if revealed == nil { Task { await reveal() } } else { revealed = nil } } label: {
+                            Image(systemName: revealed == nil ? "eye" : "eye.slash")
+                                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                        }
+                        .orivButton(.quiet)
+                        .help(revealed == nil ? "Show password" : "Hide password")
+                        .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
+                        .accessibilityIdentifier("passwordsRevealButton")
+                        copyButton(.password, label: "Copy password") {
+                            Task {
+                                guard let password = await passwords.reveal(entry) else { return }
+                                SecretPasteboard.copy(password, secret: true)
+                                copied = .password
+                                announce("Password copied")
+                            }
+                        }
+                        .accessibilityIdentifier("passwordsCopyPassword")
+                    }
                 }
             }
             if entry.hasOneTimeCode {
@@ -137,6 +141,10 @@ struct PasswordDetailView: View {
                     }
                     .accessibilityIdentifier("passwordsCopyCode")
                 }
+            }
+            if let passkey = entry.passkey {
+                SettingsRowDivider()
+                field("Passkey") { PasskeySummary(passkey: passkey, username: entry.username) } actions: { EmptyView() }
             }
             if !entry.sites.isEmpty {
                 SettingsRowDivider()
@@ -287,7 +295,7 @@ struct PasswordEditor: View {
     @State private var replacedPassword = false
     @State private var confirmDiscard = false
     @State private var failed = false
-    @State private var scanNote: String?
+    @State private var scanNote: PasswordsScanNote?
     /// The saved setup key is as secret as a password, so it starts hidden.
     @State private var showsCode = false
     @State private var scanning = false
@@ -322,7 +330,7 @@ struct PasswordEditor: View {
                         Text("Oriv couldn’t save this item. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
                     }
                     if let entry = draft.entry {
-                        Button(entry.kind == .note ? "Delete Note…" : "Delete Password…", role: .destructive) { delete(entry) }
+                        Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
                             .orivButton(.destructive)
                             .accessibilityIdentifier("passwordsDeleteButton")
                     }
@@ -395,7 +403,7 @@ struct PasswordEditor: View {
                 }
                 SettingsRowDivider()
                 labeled("Verification Code") {
-                    VStack(alignment: .leading, spacing: OrivSpacing.xs) {
+                    VStack(alignment: .leading, spacing: OrivSpacing.small) {
                         HStack(spacing: OrivSpacing.small) {
                             Group {
                                 if showsCode { TextField("Verification Code", text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
@@ -403,6 +411,7 @@ struct PasswordEditor: View {
                             }
                             .font(OrivType.body.monospaced())
                             .accessibilityIdentifier("passwordsCodeField")
+                            if !draft.oneTimeCode.isEmpty {
                             Button { showsCode.toggle() } label: {
                                 Image(systemName: showsCode ? "eye.slash" : "eye")
                                     .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
@@ -410,14 +419,40 @@ struct PasswordEditor: View {
                             .orivButton(.quiet)
                             .help(showsCode ? "Hide setup key" : "Show setup key")
                             .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
+                            Button { draft.oneTimeCode = ""; scanNote = nil } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            }
+                            .orivButton(.quiet)
+                            .help("Remove verification code")
+                            .accessibilityLabel("Remove verification code")
+                            }
                         }
                         Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
-                            .orivButton(.secondary)
+                            .orivButton(.secondary, busy: scanning)
                             .disabled(scanning)
                             .accessibilityIdentifier("passwordsScanCodeButton")
-                        Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote ?? PasswordsCodeText.help)
-                            .font(OrivType.caption).foregroundStyle(draft.invalidCode ? theme.danger : theme.textSecondary)
+                        Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote?.text ?? PasswordsCodeText.help)
+                            .font(OrivType.caption).foregroundStyle(codeNoteInk)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let passkey = draft.entry?.passkey {
+                    SettingsRowDivider()
+                    labeled("Passkey") {
+                        VStack(alignment: .leading, spacing: OrivSpacing.xs) {
+                            PasskeySummary(passkey: passkey, username: draft.username)
+                            if draft.removesPasskey {
+                                Text(PasswordsPasskeyText.removing).font(OrivType.caption).foregroundStyle(theme.danger)
+                                Button("Keep Passkey") { draft.removesPasskey = false }.orivButton(.secondary)
+                            } else {
+                                Button(PasswordsPasskeyText.remove, role: .destructive) { draft.removesPasskey = true }
+                                    .orivButton(.destructive)
+                                    .accessibilityIdentifier("passwordsRemovePasskey")
+                                Text(PasswordsPasskeyText.removeHelp).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
                 SettingsRowDivider()
@@ -501,14 +536,20 @@ extension PasswordEditor {
         scanning = true
         Task {
             defer { scanning = false }
-            switch await PasswordsCodeScan.fromCurrentPage() {
-            case .found(let link, let site):
+            let outcome = await PasswordsCodeScan.fromCurrentPage()
+            if case .found(let link, _) = outcome {
                 draft.oneTimeCode = link
                 showsCode = false
-                scanNote = PasswordsCodeText.scanned(site)
-            case .noPage: scanNote = PasswordsCodeText.noPage
-            case .notFound(let site): scanNote = PasswordsCodeText.notFound(site)
             }
+            let note = PasswordsScanNote(outcome, action: draft.isNew ? "Save" : "Done")
+            scanNote = note
+            AccessibilityNotification.Announcement(note.text).post()
         }
+    }
+
+    fileprivate var codeNoteInk: Color {
+        if draft.invalidCode { return theme.danger }
+        guard let scanNote else { return theme.textSecondary }
+        return scanNote.isProblem ? theme.warning : theme.success
     }
 }

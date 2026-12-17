@@ -202,8 +202,29 @@ enum PasswordDevice {
 
     /// Called once at launch.
     func launch() {
+        observeInbox()
         guard isEnabled, status == .off else { return }
         start()
+    }
+
+    // MARK: The AutoFill extension's inbox
+
+    /// Takes in passkeys the AutoFill extension created in Safari or another app since the last
+    /// look, then syncs them. The extension seals them with the vault key into its own inbox.
+    func absorbInbox() {
+        guard status == .ready, let directory = configuration.directory, let key = try? configuration.keychain.load() else { return }
+        let inbox = Vault(storage: DirectoryVaultStorage(directory: PasswordsLocation.inbox(in: directory)), now: configuration.now)
+        guard (try? inbox.unlock(with: key)) != nil, !(inbox.entries.isEmpty && inbox.recentlyDeleted.isEmpty) else { return }
+        if let count = try? vault.absorb(inbox), count > 0 { syncSoon(delay: 0) }
+    }
+
+    /// The extension posts a Darwin notification after it saves a passkey, so a running Oriv
+    /// takes it in right away.
+    private func observeInbox() {
+        guard configuration.directory != nil, !Self.isTesting, let name = PasswordsLocation.inboxNotification() else { return }
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            Task { @MainActor in OrivPasswords.shared.absorbInbox() }
+        }, name as CFString, nil, .deliverImmediately)
     }
 
     var hasCloud: Bool { configuration.cloud != nil }
@@ -303,6 +324,8 @@ enum PasswordDevice {
             }
         }
         status = .ready
+        restoreAgentLog()
+        absorbInbox()
         trackEntriesForAutoFill()
         syncSoon(delay: 0)
     }
@@ -379,6 +402,7 @@ enum PasswordDevice {
     /// When Oriv comes back to the front after a while, catch up with other devices.
     func appDidBecomeActive() {
         // Oriv may just have been turned on in Settings → General → AutoFill & Passwords.
+        absorbInbox()
         if status == .ready { configuration.autoFill?.refresh(vault.entries) }
         if case .synced(let date) = syncStatus, configuration.now().timeIntervalSince(date) < 5 * 60 { return }
         syncSoon(delay: 0)
@@ -424,9 +448,11 @@ enum PasswordDevice {
 
     // MARK: Pages
 
-    /// Logins to offer in a frame. Empty unless Oriv Passwords is on and open.
+    /// Logins to offer in a frame's login fields: those with a password. Logins that hold only a
+    /// verification code or a passkey are offered where those are used. Empty unless Oriv
+    /// Passwords is on and open.
     func entries(for origin: URL) -> [VaultEntry] {
-        isReady ? vault.entries(for: origin) : []
+        isReady ? vault.entries(for: origin).filter(\.hasPassword) : []
     }
 
     /// Asks for Touch ID (reusing a check from the last minute) and returns the login for the frame.
@@ -449,6 +475,70 @@ enum PasswordDevice {
         let host = origin.host(percentEncoded: false).map(SavePrompt.displayHost) ?? "this website"
         guard let proof = await freshProof(reason: "fill your verification code for \(host)") else { return nil }
         return try? vault.oneTimeCode(entry.id, for: origin, requester: .person(proof))
+    }
+
+    // MARK: Agents
+
+    /// Asks the person, with a new Touch ID check, to let an agent sign in on a page's site for
+    /// a while. The agent never sees a password or code; Oriv fills them for it.
+    func grantAgent(_ agent: String, page: URL, for duration: TimeInterval = Vault.defaultAgentGrant) async -> VaultAgentGrant? {
+        guard isReady, let host = page.host(percentEncoded: false).map(SavePrompt.displayHost) else { return nil }
+        let span = Duration.seconds(duration).formatted(.units(allowed: [.hours, .minutes], width: .wide))
+        guard let proof = await configuration.presence.verify(reason: "let “\(agent)” sign in on \(host) for \(span)") else { return nil }
+        defer { saveAgentLog() }
+        return try? vault.grantAgent(agent, site: page, for: duration, requester: .person(proof))
+    }
+
+    func agentGrant(_ agent: String, for page: URL) -> VaultAgentGrant? {
+        isReady ? vault.agentGrant(for: agent, page: page) : nil
+    }
+
+    func agentEntries(_ agent: String, for page: URL) -> [VaultEntry] {
+        isReady ? vault.agentEntries(for: agent, page: page) : []
+    }
+
+    /// The login for Oriv to fill on the agent's behalf, if a grant covers the page.
+    func agentCredential(_ agent: String, entry: UUID, for page: URL) -> VaultCredential? {
+        guard isReady else { return nil }
+        defer { saveAgentLog() }
+        return try? vault.credential(entry, for: page, requester: .agent(id: agent))
+    }
+
+    func agentOneTimeCode(_ agent: String, entry: UUID, for page: URL) -> VaultOneTimeCode? {
+        guard isReady else { return nil }
+        defer { saveAgentLog() }
+        return try? vault.oneTimeCode(entry, for: page, requester: .agent(id: agent))
+    }
+
+    var agentGrants: [VaultAgentGrant] { isReady ? vault.agentGrants : [] }
+    var agentLog: [VaultAgentEvent] { isReady ? vault.agentLog : [] }
+
+    func revokeAgentGrant(_ id: UUID) {
+        vault.revokeAgentGrant(id)
+        saveAgentLog()
+    }
+
+    func revokeAllAgentGrants() {
+        guard isReady else { return }
+        vault.revokeAllAgentGrants()
+        saveAgentLog()
+    }
+
+    func clearAgentLog() {
+        vault.clearAgentLog()
+        saveAgentLog()
+    }
+
+    private var agentLogURL: URL? { configuration.directory?.appendingPathComponent("agent-log.sealed") }
+
+    private func saveAgentLog() {
+        guard let url = agentLogURL, let data = try? vault.sealedAgentLog() else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func restoreAgentLog() {
+        guard let url = agentLogURL, let data = try? Data(contentsOf: url) else { return }
+        vault.restoreAgentLog(data)
     }
 
     /// A Touch ID check from the last minute, or a new one.

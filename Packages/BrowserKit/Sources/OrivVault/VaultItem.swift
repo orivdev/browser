@@ -24,6 +24,8 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         case oneTimeCode = "otp"
         /// "1" when the person chose to hide this login's security warnings.
         case hidesSecurityWarnings = "hideWarnings"
+        /// The login's passkey, as JSON with its private key. Empty when removed.
+        case passkey
     }
 
     public struct AdditionValue: Codable, Sendable, Equatable {
@@ -71,6 +73,9 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
 
     public var oneTimeCode: String { value(.oneTimeCode) }
     public var hidesSecurityWarnings: Bool { value(.hidesSecurityWarnings) == "1" }
+    public var passkey: VaultPasskey? { VaultPasskey(encoded: value(.passkey)) }
+
+    mutating func setPasskey(_ passkey: VaultPasskey?, at date: Date) { set(.passkey, passkey?.encoded ?? "", at: date) }
 
     private mutating func set(_ addition: Addition, _ value: String, at date: Date) {
         guard value != self.value(addition) else { return }
@@ -95,6 +100,7 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         if let notes = edit.notes, notes != self.notes { self.notes = notes; touch(.notes, date) }
         if let code = edit.oneTimeCode { set(.oneTimeCode, code, at: date) }
         if let hides = edit.hidesSecurityWarnings { set(.hidesSecurityWarnings, hides ? "1" : "", at: date) }
+        if edit.removesPasskey == true { set(.passkey, "", at: date) }
     }
 
     mutating func setDeleted(_ deleted: Bool, at date: Date) {
@@ -191,10 +197,12 @@ public struct VaultEdit: Sendable, Equatable {
     public var notes: String?
     public var oneTimeCode: String?
     public var hidesSecurityWarnings: Bool?
+    /// True removes the login's passkey. Passkeys are only ever created by a website's request.
+    public var removesPasskey: Bool?
 
     public init(title: String? = nil, sites: [String]? = nil, username: String? = nil,
                 password: String? = nil, notes: String? = nil, oneTimeCode: String? = nil,
-                hidesSecurityWarnings: Bool? = nil) {
+                hidesSecurityWarnings: Bool? = nil, removesPasskey: Bool? = nil) {
         self.title = title
         self.sites = sites
         self.username = username
@@ -202,6 +210,7 @@ public struct VaultEdit: Sendable, Equatable {
         self.notes = notes
         self.oneTimeCode = oneTimeCode
         self.hidesSecurityWarnings = hidesSecurityWarnings
+        self.removesPasskey = removesPasskey
     }
 }
 

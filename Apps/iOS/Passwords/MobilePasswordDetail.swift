@@ -56,8 +56,9 @@ struct MobilePasswordDetail: View {
                     VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                         Text(entry.displayTitle).font(OrivType.title).foregroundStyle(theme.text)
                             .textSelection(.enabled)
-                        Text(entry.kind == .note ? "Secure note" : entry.displayHost ?? "No website")
-                            .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                        if let subtitle = PasswordsPasskeyText.subtitle(entry) {
+                            Text(subtitle).font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                        }
                     }
                 }
                 .padding(.vertical, OrivSpacing.xs)
@@ -68,8 +69,13 @@ struct MobilePasswordDetail: View {
             }
             if entry.kind == .login {
                 Section {
-                    username(entry); password(entry)
+                    username(entry)
+                    // A login that signs in with a passkey alone has no password to show.
+                    if entry.hasPassword || entry.passkey == nil { password(entry) }
                     if entry.hasOneTimeCode { code(entry) }
+                    if let passkey = entry.passkey {
+                        field("Passkey") { PasskeySummary(passkey: passkey, username: entry.username) } actions: { EmptyView() }
+                    }
                 }
                     .listRowBackground(theme.surfaceRaised)
                 if !entry.sites.isEmpty {
@@ -97,7 +103,7 @@ struct MobilePasswordDetail: View {
                     .listRowBackground(theme.surfaceRaised)
             }
             Section {
-                Button(entry.kind == .note ? "Delete Note…" : "Delete Password…", role: .destructive) { delete(entry) }
+                Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
                     .foregroundStyle(theme.danger)
                     .accessibilityIdentifier("passwordsDeleteButton")
             } footer: {
@@ -201,12 +207,20 @@ struct MobilePasswordDetail: View {
         field("Verification Code") {
             OneTimeCodeView(entry: entry, passwords: passwords)
         } actions: {
-            copyButton(.code, label: "Copy verification code") {
-                guard let code = passwords.oneTimeCode(entry) else { return }
-                SecretPasteboard.copy(code.code, secret: true)
-            }
-            .accessibilityIdentifier("passwordsCopyCode")
+            checkedCopyButton(.code, label: "Copy verification code") { copyCode(entry) }
+                .accessibilityIdentifier("passwordsCopyCode")
         }
+        .contextMenu {
+            Button("Copy Verification Code", systemImage: "doc.on.doc") { copyCode(entry) }
+        }
+    }
+
+    @discardableResult
+    private func copyCode(_ entry: VaultEntry) -> Bool {
+        guard let code = passwords.oneTimeCode(entry) else { return false }
+        SecretPasteboard.copy(code.code, secret: true)
+        announce("Verification code copied")
+        return true
     }
 
     private func website(_ site: String) -> some View {
@@ -274,8 +288,13 @@ struct MobilePasswordDetail: View {
     }
 
     private func copyButton(_ kind: Copied, label: String, action: @escaping () -> Void) -> some View {
+        checkedCopyButton(kind, label: label) { action(); return true }
+    }
+
+    /// Shows the checkmark only when something was copied.
+    private func checkedCopyButton(_ kind: Copied, label: String, action: @escaping () -> Bool) -> some View {
         Button {
-            action()
+            guard action() else { return }
             copied = kind
             copies += 1
         } label: {
@@ -345,7 +364,7 @@ struct MobilePasswordEditor: View {
     @State private var confirmDiscard = false
     @State private var failed = false
     @State private var suggestions = 0
-    @State private var scanNote: String?
+    @State private var scanNote: PasswordsScanNote?
     /// The saved setup key is as secret as a password, so it starts hidden.
     @State private var showsCode = false
     @State private var scanning = false
@@ -411,8 +430,10 @@ struct MobilePasswordEditor: View {
                             .font(OrivType.body.monospaced())
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
                             .frame(minHeight: OrivTarget.touch.height)
                             .accessibilityIdentifier("passwordsCodeField")
+                            if !draft.oneTimeCode.isEmpty {
                             Button { showsCode.toggle() } label: {
                                 Image(systemName: showsCode ? "eye.slash" : "eye")
                                     .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
@@ -421,18 +442,49 @@ struct MobilePasswordEditor: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(theme.textSecondary)
                             .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
+                            Button { draft.oneTimeCode = ""; scanNote = nil } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(theme.textTertiary)
+                            .accessibilityLabel("Remove verification code")
+                            }
                         }
-                        Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
-                            .frame(minHeight: OrivTarget.touch.height)
-                            .disabled(scanning)
-                            .accessibilityIdentifier("passwordsScanCodeButton")
+                        HStack(spacing: OrivSpacing.small) {
+                            Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
+                                .disabled(scanning)
+                                .accessibilityIdentifier("passwordsScanCodeButton")
+                            if scanning { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                        }
+                        .frame(minHeight: OrivTarget.touch.height)
                     } header: {
                         Text("Verification Code")
                     } footer: {
-                        Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote ?? PasswordsCodeText.help)
-                            .foregroundStyle(draft.invalidCode ? theme.danger : theme.textSecondary)
+                        Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote?.text ?? PasswordsCodeText.help)
+                            .foregroundStyle(draft.invalidCode ? theme.danger : scanNote.map { $0.isProblem ? theme.warning : theme.success } ?? theme.textSecondary)
                     }
                     .listRowBackground(theme.surfaceRaised)
+                    if let passkey = draft.entry?.passkey {
+                        Section {
+                            PasskeySummary(passkey: passkey, username: draft.username)
+                            if draft.removesPasskey {
+                                Button("Keep Passkey") { draft.removesPasskey = false }
+                                    .frame(minHeight: OrivTarget.touch.height)
+                            } else {
+                                Button(PasswordsPasskeyText.remove, role: .destructive) { draft.removesPasskey = true }
+                                    .frame(minHeight: OrivTarget.touch.height)
+                                    .accessibilityIdentifier("passwordsRemovePasskey")
+                            }
+                        } header: {
+                            Text("Passkey")
+                        } footer: {
+                            Text(draft.removesPasskey ? PasswordsPasskeyText.removing : PasswordsPasskeyText.removeHelp)
+                                .foregroundStyle(draft.removesPasskey ? theme.danger : theme.textSecondary)
+                        }
+                        .listRowBackground(theme.surfaceRaised)
+                    }
                     Section {
                         ForEach(draft.sites.indices, id: \.self) { index in
                             HStack(spacing: OrivSpacing.small) {
@@ -500,6 +552,7 @@ struct MobilePasswordEditor: View {
         .interactiveDismissDisabled(draft.isDirty)
         .sensoryFeedback(.selection, trigger: suggestions)
         .sensoryFeedback(.error, trigger: failed) { _, now in now }
+        .sensoryFeedback(trigger: scanNote) { _, note in note.map { $0.isProblem ? .error : .success } }
         .onAppear {
             showsCode = draft.oneTimeCode.isEmpty
             if draft.isNew { titleFocused = true }
@@ -532,7 +585,7 @@ struct MobilePasswordEditor: View {
         case (true, .note): "New Secure Note"
         case (true, _): "New Password"
         case (false, .note): "Edit Note"
-        case (false, _): "Edit Password"
+        case (false, _): draft.entry.map(PasswordsPasskeyText.isPasskeyOnly) == true ? "Edit Passkey" : "Edit Password"
         }
     }
 
@@ -829,14 +882,14 @@ extension MobilePasswordEditor {
         scanning = true
         Task {
             defer { scanning = false }
-            switch await PasswordsCodeScan.fromCurrentPage() {
-            case .found(let link, let site):
+            let outcome = await PasswordsCodeScan.fromCurrentPage()
+            if case .found(let link, _) = outcome {
                 draft.oneTimeCode = link
                 showsCode = false
-                scanNote = PasswordsCodeText.scanned(site)
-            case .noPage: scanNote = PasswordsCodeText.noPage
-            case .notFound(let site): scanNote = PasswordsCodeText.notFound(site)
             }
+            let note = PasswordsScanNote(outcome, action: draft.isNew ? "Save" : "Done")
+            scanNote = note
+            AccessibilityNotification.Announcement(note.text).post()
         }
     }
 }

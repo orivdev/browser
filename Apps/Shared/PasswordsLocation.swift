@@ -34,6 +34,16 @@ struct PasswordsLocation {
     /// The Items folder inside a vault directory, as `OrivPasswords` lays it out.
     var items: URL { directory.appendingPathComponent("Items", isDirectory: true) }
 
+    /// Where the AutoFill extension leaves passkeys it creates, sealed with the vault key. Oriv
+    /// takes them into the vault and syncs them; the extension never writes to Items.
+    var inbox: URL { Self.inbox(in: directory) }
+    static func inbox(in directory: URL) -> URL { directory.appendingPathComponent("Inbox", isDirectory: true) }
+
+    /// Posted (as a Darwin notification) when the extension leaves something in the inbox.
+    static func inboxNotification(bundle: Bundle = .main) -> String? {
+        value(groupKey, in: bundle).map { "\($0).inbox" }
+    }
+
     /// The shared place, or nil when this build has no app group or keychain group.
     static func shared(bundle: Bundle = .main) -> PasswordsLocation? {
         guard let group = value(groupKey, in: bundle), let keychainGroup = value(keychainGroupKey, in: bundle),

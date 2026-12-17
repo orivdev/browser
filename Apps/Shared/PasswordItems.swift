@@ -38,6 +38,8 @@ struct PasswordDraft: Equatable {
     var notes: String
     /// A setup key or `otpauth://` link for verification codes; empty for none.
     var oneTimeCode: String
+    /// Set when the person chose Remove Passkey; saving removes it from every device.
+    var removesPasskey = false
     private var original: [String] = []
 
     init(kind: VaultItem.Kind) {
@@ -60,7 +62,9 @@ struct PasswordDraft: Equatable {
         original = snapshot
     }
 
-    private var snapshot: [String] { [title, username, password, notes, oneTimeCode] + sites }
+    private var snapshot: [String] { [title, username, password, notes, oneTimeCode, removesPasskey ? "1" : ""] + sites }
+    /// The login has a passkey that stays when saved.
+    var keepsPasskey: Bool { entry?.passkey != nil && !removesPasskey }
     var isNew: Bool { entry == nil }
     var isDirty: Bool { isNew ? snapshot.contains { !$0.isEmpty } : snapshot != original }
     var canSave: Bool {
@@ -81,7 +85,8 @@ struct PasswordDraft: Equatable {
             ? VaultEdit(title: trimmedTitle, notes: notes)
             : VaultEdit(title: trimmedTitle, sites: sites.filter { !$0.isBlank },
                         username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password, notes: notes,
-                        oneTimeCode: oneTimeCode.trimmingCharacters(in: .whitespacesAndNewlines))
+                        oneTimeCode: oneTimeCode.trimmingCharacters(in: .whitespacesAndNewlines),
+                        removesPasskey: removesPasskey ? true : nil)
     }
 
     /// An origin as people type it: no `https://`.
@@ -129,7 +134,7 @@ enum PasswordImportText {
         var lines: [String] = []
         if file.withoutPassword > 0 { lines.append("\(count(file.withoutPassword, "login", "logins")) without a password") }
         if file.unsupported > 0 {
-            lines.append("\(count(file.unsupported, "item", "items")) Oriv Passwords can’t hold yet, such as passkeys, cards or app-only logins")
+            lines.append("\(count(file.unsupported, "item", "items")) Oriv Passwords can’t hold yet, such as cards or app-only logins")
         }
         if file.verificationCodes > 0 {
             lines.append(file.verificationCodes == 1

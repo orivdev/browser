@@ -51,6 +51,8 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
     public let hidesSecurityWarnings: Bool
     /// The login shows verification codes.
     public let hasOneTimeCode: Bool
+    /// The login's passkey, without its private key.
+    public let passkey: VaultPasskeyInfo?
 
     init(_ item: VaultItem) {
         id = item.id
@@ -63,6 +65,7 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
         deletedAt = item.deletedAt
         hidesSecurityWarnings = item.hidesSecurityWarnings
         hasOneTimeCode = !item.oneTimeCode.isEmpty
+        passkey = item.passkey?.info
     }
 }
 
@@ -102,8 +105,8 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public static let presenceLifetime: TimeInterval = 60
     public nonisolated static let recentlyDeletedLifetime: TimeInterval = 30 * 24 * 60 * 60
 
-    @ObservationIgnored private let storage: any VaultStorage
-    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored let storage: any VaultStorage
+    @ObservationIgnored let now: @Sendable () -> Date
     @ObservationIgnored private var key: VaultKey?
     private var items: [UUID: VaultItem] = [:]
     /// Stored items this key or app version can't open. They stay on disk untouched.
@@ -115,6 +118,10 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     @ObservationIgnored var checkedLeakHashes: Set<String> = []
     /// Items removed for good on this device that iCloud still has. Sync deletes them there.
     @ObservationIgnored var removedSinceSync: Set<UUID> = []
+    /// What the person allowed agents to do, and what agents did. Grants live only while the
+    /// vault is open; the log is kept by the app, sealed with the vault key.
+    public internal(set) var agentGrantList: [VaultAgentGrant] = []
+    public internal(set) var agentLog: [VaultAgentEvent] = []
 
     public init(storage: any VaultStorage, now: @escaping @Sendable () -> Date = { .now }) {
         self.storage = storage
@@ -144,6 +151,8 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         leakedHashes = []
         checkedLeakHashes = []
         removedSinceSync = []
+        agentGrantList = []
+        agentLog = []
         isLocked = true
     }
 
@@ -255,6 +264,20 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     var itemIDs: Set<UUID> { Set(items.keys) }
     var keyIdentifier: String? { key?.identifier }
 
+    /// Seals the agent log with the vault key, bound to its purpose.
+    func sealAgentLog(_ plaintext: Data) throws -> Data {
+        guard let key else { throw VaultError.locked }
+        let box = try AES.GCM.seal(plaintext, using: key.key, authenticating: Data("oriv.vault.agent-log|\(key.identifier)".utf8))
+        guard let combined = box.combined else { throw VaultCryptoError.damaged }
+        return combined
+    }
+
+    func openAgentLog(_ data: Data) throws -> Data {
+        guard let key else { throw VaultError.locked }
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: key.key,
+                                authenticating: Data("oriv.vault.agent-log|\(key.identifier)".utf8))
+    }
+
     func open(_ sealed: SealedItem) throws -> VaultItem {
         guard let key else { throw VaultError.locked }
         return try sealed.open(with: key)
@@ -342,7 +365,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         guard item.kind == .login, !item.isDeleted else { throw VaultAccessError.notALogin }
         guard VaultSite.bestMatch(item.sites, page: page) != nil else { throw VaultAccessError.siteMismatch }
         switch requester {
-        case .agent: throw VaultAccessError.agentAccessNotGranted
+        case .agent(let agent): try requireGrant(agent, page: page, item: item, action: .filledCode)
         case .person(let proof): try requireFresh(proof)
         }
         guard let code = Self.code(for: item, at: now()) else { throw VaultError.notFound }
@@ -363,7 +386,8 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
             throw VaultAccessError.siteMismatch
         }
         switch requester {
-        case .agent: throw VaultAccessError.agentAccessNotGranted
+        // Oriv fills the login into the agent's page itself; the agent is only told it worked.
+        case .agent(let agent): try requireGrant(agent, page: page, item: item, action: .filled)
         case .person(let proof): try requireFresh(proof)
         }
         return VaultCredential(itemID: id, origin: origin, username: item.username, password: item.password)
@@ -371,21 +395,21 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     // MARK: Private
 
-    private func requireUnlocked() throws { if isLocked { throw VaultError.locked } }
+    func requireUnlocked() throws { if isLocked { throw VaultError.locked } }
 
-    private func existing(_ id: UUID) throws -> VaultItem {
+    func existing(_ id: UUID) throws -> VaultItem {
         try requireUnlocked()
         guard let item = items[id] else { throw VaultError.notFound }
         return item
     }
 
-    private func requireFresh(_ proof: PresenceProof) throws {
+    func requireFresh(_ proof: PresenceProof) throws {
         let age = now().timeIntervalSince(proof.verifiedAt)
         guard age >= -5, age <= Self.presenceLifetime else { throw VaultAccessError.presenceRequired }
     }
 
     /// Writes first, then updates memory, so a failed write never leaves the two different.
-    private func persist(_ item: VaultItem) throws {
+    func persist(_ item: VaultItem) throws {
         guard let key else { throw VaultError.locked }
         try storage.save(SealedItem.seal(item, with: key))
         items[item.id] = item

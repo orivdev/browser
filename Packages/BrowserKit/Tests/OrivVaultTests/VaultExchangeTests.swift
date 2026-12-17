@@ -72,6 +72,28 @@ import Testing
         #expect(file.records.first { $0.title == "Codes only" }?.password == "")
     }
 
+    @Test func passkeysMoveBetweenPasswordManagersAndStillSignIn() throws {
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        let source = try vault()
+        let made = try source.createPasskey(relyingParty: "example.com", userName: "ann", userHandle: Data("ann".utf8), requester: person)
+        let exported = try source.exchangeExport(for: person)
+        let credentials = exported.accounts.flatMap(\.items).flatMap(\.credentials)
+        #expect(credentials.count == 1, "a passkey-only login sends no empty password")
+
+        let target = try vault()
+        let saved = try target.add(VaultEdit(sites: ["https://example.com"], username: "ann", password: "pw"))
+        let file = try VaultExchange.file(from: exported)
+        #expect(file.passkeys.count == 1)
+        #expect(file.unsupported == 0)
+        let plan = try target.importPlan(for: file)
+        #expect(plan.newPasskeys.count == 1)
+        #expect(try target.apply(plan, replacingConflicts: false).added == 1)
+        #expect(target.entry(saved.id)?.passkey?.credentialID == made.credentialID, "joins the saved login for that account")
+        let signed = try target.passkeyAssertion(saved.id, relyingParty: "example.com", clientDataHash: Data(count: 32), requester: person)
+        #expect(signed.credentialID == made.credentialID)
+        #expect(try target.importPlan(for: file).newPasskeys.isEmpty, "importing again adds nothing")
+    }
+
     @Test func anEmptyExportIsRefused() {
         #expect(throws: VaultImportError.empty) { try VaultExchange.file(from: export([])) }
     }

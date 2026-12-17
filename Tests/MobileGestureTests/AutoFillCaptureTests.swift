@@ -51,6 +51,9 @@ import XCTest
             try XCTUnwrap(image.pngData()).write(to: directory.appendingPathComponent("autofill-\(name).png"))
         }
 
+        let maker = AutoFillModel(location: location) { _ in true }
+        _ = await maker.register(relyingParty: "example.com", userName: "me@example.com", userHandle: Data("me".utf8),
+                                 clientDataHash: Data(count: 32), algorithms: [-7], excluded: [])
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
             let model = AutoFillModel(location: location) { _ in true }
@@ -78,6 +81,9 @@ import XCTest
             try await shot("\(mode)-07-codes", dark: dark, AutoFillListView(model: codes, fill: { _ in }, cancel: {}))
             let noCodes = AutoFillModel(location: location) { _ in true }
             noCodes.open(for: [ASCredentialServiceIdentifier(identifier: "www.example.net", type: .domain)], mode: .codes)
+            let passkeys = AutoFillModel(location: location) { _ in true }
+            passkeys.openPasskeys(.init(relyingParty: "example.com", clientDataHash: Data(count: 32), allowed: []))
+            try await shot("\(mode)-09-passkeys", dark: dark, AutoFillListView(model: passkeys, fill: { _ in }, cancel: {}))
             try await shot("\(mode)-08-no-codes", dark: dark, AutoFillListView(model: noCodes, fill: { _ in }, cancel: {}))
 
             try await shot("\(mode)-05-configuration", dark: dark,

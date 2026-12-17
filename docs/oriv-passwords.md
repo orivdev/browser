@@ -2,7 +2,7 @@
 
 Oriv's own password manager. It fills, saves and suggests strong passwords inside Oriv, keeps everything in your iCloud, and is designed so AI agents can sign in for you without ever seeing a password. Apple Passwords AutoFill ([passwords.md](passwords.md)) keeps working alongside it.
 
-Status: **stage 1e, beta on Mac and iPhone**. Turn it on in **Settings → Passwords → Save and fill passwords with Oriv** on each device. It's off by default.
+Status: **stages 1–4, beta on Mac and iPhone** (agent access on Mac). Turn it on in **Settings → Passwords → Save and fill passwords with Oriv** on each device. It's off by default.
 
 ## Using it on Mac
 
@@ -38,9 +38,9 @@ Choose **+ → Import…** (⇧⌘I) or **Settings → Passwords → Import…**
 | Firefox | Passwords → ⋯ → Export Passwords (CSV) |
 | Bitwarden | Tools → Export vault, as CSV or JSON. Encrypted exports aren't supported. |
 
-**No file needed:** in Apple Passwords, choose **File → Export Data to Another App**, pick your passwords, then choose **Oriv**. Other password managers that support Credential Exchange (Bitwarden, 1Password, Dashlane) have the same option. Oriv opens the Passwords window, asks for Touch ID, and shows the same review as a file import; nothing is written to disk. Passkeys, cards and other kinds Oriv Passwords can't hold yet are counted and left behind.
+**No file needed:** in Apple Passwords, choose **File → Export Data to Another App**, pick your passwords, then choose **Oriv**. Other password managers that support Credential Exchange (Bitwarden, 1Password, Dashlane) have the same option. Oriv opens the Passwords window, asks for Touch ID, and shows the same review as a file import; nothing is written to disk. Passkeys and verification codes come along with their logins. Cards and other kinds Oriv Passwords can't hold yet are counted and left behind.
 
-**Moving to another password manager:** the **Export to Another App…** button in the Passwords window's toolbar sends all your logins and secure notes to the app you pick, after Touch ID. Items in Recently Deleted stay behind, and no file is created.
+**Moving to another password manager:** the **Export to Another App…** button in the Passwords window's toolbar sends all your logins, secure notes, verification codes and passkeys to the app you pick, after Touch ID. Items in Recently Deleted stay behind, and no file is created.
 
 Other CSV files with a password column also work. Oriv reads the file on the Mac and shows what it found before saving anything: new items, ones already saved, and logins whose password differs from the saved one. For those, choose **Keep saved passwords** (the default) or **Use imported passwords**, which moves the saved ones into each login's history. Verification codes come in with their login (Apple Passwords' `OTPAuth` column and Bitwarden's `totp`), and fill in saved logins that don't have one yet. Cards and identities, logins only for apps, and codes Oriv can't read aren't imported; the summary counts them. Afterwards, **Move Export File to Trash** removes the unencrypted export.
 
@@ -52,8 +52,9 @@ Oriv can also fill your passwords outside Oriv, like Apple Passwords does.
 2. **Click a login field in Safari or an app.** Your Oriv logins for that website appear in its passwords menu. Pick one and confirm with Touch ID or your Mac password. Every fill asks.
 3. **Choose Oriv Passwords…** in that menu to see all your logins, with the website's at the top. A login saved for a different website asks before it fills.
 4. **Verification code fields** offer your Oriv codes for the website the same way, labeled with the login's name.
+5. **Passkeys:** when a website in Safari or an app offers to create a passkey, choose Oriv Passwords to keep it. Oriv asks for Touch ID, saves it and syncs it to your other devices. Next time, pick it in the website's sign-in sheet. A passkey shows in its login's details in the Passwords window, where **Edit → Remove Passkey** deletes it everywhere.
 
-macOS's suggestion list holds only websites and user names (and, for codes, the login's name); passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv. Development builds signed without a team can't offer the extension.
+macOS's suggestion list holds only websites and user names (and, for codes, the login's name; for passkeys, the credential ID); passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv. Development builds signed without a team can't offer the extension.
 
 ### What the form script sees
 
@@ -62,7 +63,7 @@ Oriv Passwords runs a script in its own isolated world on each page, separate fr
 ### Known limits in this stage
 
 - Fields inside a cross-origin frame show the Mac list at the top of the page instead of under the field.
-- Verification codes are set up by pasting the setup key or link; scanning a QR code comes later.
+- Inside Oriv's own tabs, websites can't use Oriv's passkeys yet: WebKit lets a browser handle passkeys only with an entitlement Apple hasn't granted Oriv. Safari and other apps can use them now.
 - The **Never** list stays on each device; it doesn't sync.
 - If iCloud refuses Oriv Passwords' records, for example in a build without iCloud, Oriv keeps passwords on the device and says sync isn't available yet. It uploads them once sync works.
 - If two Macs each start a vault while neither can reach iCloud, the second one to sync keeps its passwords but doesn't sync, and says so. Merging them comes later.
@@ -99,6 +100,7 @@ Oriv can also fill your passwords outside Oriv, like Apple Passwords does.
 2. **In Safari or an app, tap a login field.** Your Oriv logins for that website appear above the keyboard. Tap one and confirm with Face ID, Touch ID or your passcode. Every fill asks.
 3. **Tap the key** above the keyboard and choose **Oriv** to see all your logins, with the website's at the top. A login saved for a different website asks before it fills.
 4. **Verification code fields** offer your Oriv codes for the website above the keyboard too.
+5. **Passkeys** work as on the Mac: choose Oriv Passwords when a website or app offers to create one, and pick it in the sign-in sheet later. Each one asks for Face ID.
 
 iOS's suggestion list holds only websites and user names (and, for codes, the login's name); passwords stay in Oriv's encrypted vault until you pick one. The AutoFill extension reads the vault but never changes it, and fills nothing while Oriv Passwords is off in Oriv.
 
@@ -124,7 +126,8 @@ iOS's suggestion list holds only websites and user names (and, for codes, the lo
 | Sync | Downloads changes and merges them field by field, then uploads items whose keyed fingerprint differs from what iCloud last had. That survives quitting between a save and an upload. Uploads carry CloudKit's change tag, so a stale upload turns into a merge rather than an overwrite. A remote deletion removes only items already in Recently Deleted here; anything else is uploaded again. Sync stops if a different Apple account signs in. Items under another key or from a newer Oriv stay in iCloud untouched. |
 | Security warnings | Worked out inside the vault, which hands the app only flags: weak (short, common, a keyboard or alphabet run, a repeated piece, or under about 45 bits for its length and character mix), reused (the same password on another active login), and leaked. The leak check is off until the person turns it on. It sends the 5-character SHA-1 prefix of each password, never the password or full hash, to Have I Been Pwned's range API over an ephemeral session with padding on, a few requests at a time, and matches the returned suffixes inside the vault. Results stay in memory while the vault is open; each password is checked once per session. **Hide Warning** syncs with the item. |
 | Fields added later | Fields added after 0.30.28, such as hidden warnings and verification codes, live in a separate `additions` map, each with its own date. Oriv 0.30.28 and earlier can still read these items and skip the new fields; if such a version saves its copy without them, the merge keeps the newer device's values. |
-| Verification codes | TOTP (RFC 6238): SHA-1, SHA-256 or SHA-512, 6 to 8 digits, a 10 to 120 second period, and a secret of at least 80 bits. Whatever the person pastes is stored as one canonical `otpauth://totp` link in the sealed item; counter-based (HOTP) codes are refused. Codes leave the vault through `Vault.oneTimeCode(_:for:requester:)`, with the same site match and fresh Touch ID or Face ID check as a password; agents are refused until per-site agent grants exist. The page script fills only digits, at most 10, into the field the person picked or across a row of single-digit boxes, and skips card security codes. |
+| Verification codes | TOTP (RFC 6238): SHA-1, SHA-256 or SHA-512, 6 to 8 digits, a 10 to 120 second period, and a secret of at least 80 bits. Whatever the person pastes is stored as one canonical `otpauth://totp` link in the sealed item; counter-based (HOTP) codes are refused. Codes leave the vault through `Vault.oneTimeCode(_:for:requester:)`, with the same site match and fresh Touch ID or Face ID check as a password; agents get a code only through a per-site grant, and only Oriv fills it. The page script fills only digits, at most 10, into the field the person picked or across a row of single-digit boxes, and skips card security codes. |
+| Passkeys | WebAuthn ES256 (P-256) only. The extension creates the key pair after Touch ID or Face ID, answers with a "none" attestation (zero AAGUID, so sites can't tell which app holds it) and flags the passkey as backed up, with a signature counter of 0 like other synced passkeys. The private key lives in the login's sealed item and only ever signs inside the vault (`Vault.passkeyAssertion`), for the passkey's own relying party, after a fresh check; agents are refused. The extension never writes to the vault: it seals new passkeys with the vault key into an `Inbox` folder and posts a Darwin notification; Oriv takes them in (joining the login with the same website and user name, or replacing an older passkey for the same account) and syncs them. Credential Exchange imports and exports passkeys with their keys as PKCS #8. |
 | Permanent deletes | **Delete Now** and the 30-day purge remember which items left this device; the next sync deletes them from iCloud and ignores the device's own earlier upload of them, so they don't come back. |
 | Backups | Once a day, a copy of the sealed files into a dated folder on the device, keeping the newest seven. Restoring brings back only items the vault no longer has. |
 
@@ -143,13 +146,22 @@ iOS's suggestion list holds only websites and user names (and, for codes, the lo
 | 3b | iPhone AutoFill: Oriv as a password provider in **Settings → General → AutoFill & Passwords**, with logins above the keyboard in Safari and other apps, and Face ID before each fill. Oriv keeps iOS's suggestion list (websites and user names) in step with the vault; the extension opens the shared vault read-only, releases a login only for a page on its sites unless the person confirms another site's login, and refuses while Oriv Passwords is off. |
 | 3c | Mac AutoFill: the same in **System Settings → General → AutoFill & Passwords**, with Touch ID or the Mac password before each fill, and **Use in Safari and other apps** in Oriv's Settings. Mac builds signed without a team now keep the device key in the login keychain for every keychain operation, not only when saving. |
 | 3d | Credential Exchange: import from Apple Passwords and other password managers with **Export Data to Another App**, no file needed, and export from Oriv the same way. The AutoFill extensions declare `SupportsCredentialExchange` (format 1.0) and the apps accept the `ASCredentialExchangeActivity`. `VaultExchange` reads the data into the usual import review; `Vault.exchangeExport` is for the person only, with a fresh Touch ID or Face ID check, and always refuses agents. |
-| 3e | Passkeys: Oriv creates and keeps passkeys, synced like passwords, for Safari and other apps, and handles them itself on websites inside Oriv until Apple approves the browser passkey entitlement. |
-| 4 | Agent access: a local MCP interface; per-site, time-limited grants approved with Touch ID; an audit log; fills that check the page's site again just before filling; password and code fields hidden from anything an agent reads. |
+| 3e | **Done, beta, for Safari and other apps.** Passkeys: created and used through the AutoFill extension (`ProvidesPasskeys`), kept in their login and synced like passwords, shown in the details with Remove Passkey, and moved in and out with Credential Exchange. Inside Oriv's tabs, passkeys wait for Apple's browser passkey entitlement (issue #29). |
+| 4 | **Done, beta, on Mac.** Agent access: a local MCP server (`PasswordsAgentServer`) on a Unix socket only this user can open; per-agent, per-site grants for 5 minutes to 8 hours, approved with Touch ID (`Vault.grantAgent`); fills done by Oriv after the page's site is checked again; a log sealed with the vault key. Agents never receive a password, code or passkey. |
 | 5 | Hosting Safari web extensions such as Bitwarden as optional providers, family sharing, and an outside security review before Oriv Passwords becomes the default. |
 
 ## Agent access (stage 4)
 
-Agents get references to entries and a fill action, never secrets. `VaultRequester.agent` already can't `reveal` anything, and its fills are refused until grants exist. A grant names one agent, one site and an expiry, and the person approves it with Touch ID. Agents that only control the screen see what a person sees. Revealing and filling still need Touch ID, which an agent can't provide.
+AI agents that speak MCP, such as Claude, can sign in for you on Mac without ever seeing a password or code.
+
+1. Turn on **Settings → Passwords → AI agents → Let AI agents sign in for you**. It's off by default.
+2. Choose **Copy** under **Connect an agent** and add it to the agent's MCP settings. It runs `/usr/bin/nc -U <socket>`; the socket lives in Oriv's own container, is readable only by your macOS user, and Oriv also checks that each connecting process runs as you. macOS may ask once whether the agent's app may access data from other apps.
+3. In Oriv, open the website and click its user name or password field (or have the agent do it). The agent calls `request_sign_in_access`; Touch ID asks to let it sign in on that site for the time it asked for (1 hour unless it says otherwise, 8 hours at most).
+4. The agent calls `list_logins` (ids, titles and user names only) and `fill_login`, then sends the form. For two-factor sign-ins it clicks the code field and calls `fill_verification_code`.
+
+Tools: `current_site`, `request_sign_in_access`, `list_logins`, `fill_login`, `fill_verification_code`. They work only on the front window's selected tab, never in private windows, and only while Oriv Passwords is unlocked.
+
+Design: a grant (`VaultAgentGrant`) names one agent (the name it gave when connecting), one site and an expiry. Grants live in memory only, so they end when the vault locks, when Oriv quits, when you turn agent access off, or with **Revoke**. Every grant, fill and refusal goes into the activity log (`VaultAgentEvent`, titles and sites only), sealed with the vault key in `agent-log.sealed` on this Mac; Settings shows the latest entries with **Clear**. `VaultRequester.agent` can never `reveal`, read notes or history, export, or use a passkey. Fills go through the same page script as the person's, which checks the frame's origin again just before writing. Agents that control the screen instead still see only what a person sees: masked fields, and Touch ID they can't pass.
 
 ## CloudKit schema
 
