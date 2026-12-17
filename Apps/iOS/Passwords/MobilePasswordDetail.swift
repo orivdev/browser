@@ -70,6 +70,9 @@ struct MobilePasswordDetail: View {
                 Section {
                     username(entry); password(entry)
                     if entry.hasOneTimeCode { code(entry) }
+                    if let passkey = entry.passkey {
+                        field("Passkey") { PasskeySummary(passkey: passkey) } actions: { EmptyView() }
+                    }
                 }
                     .listRowBackground(theme.surfaceRaised)
                 if !entry.sites.isEmpty {
@@ -433,6 +436,25 @@ struct MobilePasswordEditor: View {
                             .foregroundStyle(draft.invalidCode ? theme.danger : theme.textSecondary)
                     }
                     .listRowBackground(theme.surfaceRaised)
+                    if let passkey = draft.entry?.passkey {
+                        Section {
+                            PasskeySummary(passkey: passkey)
+                            if draft.removesPasskey {
+                                Button("Keep Passkey") { draft.removesPasskey = false }
+                                    .frame(minHeight: OrivTarget.touch.height)
+                            } else {
+                                Button(PasswordsPasskeyText.remove, role: .destructive) { draft.removesPasskey = true }
+                                    .frame(minHeight: OrivTarget.touch.height)
+                                    .accessibilityIdentifier("passwordsRemovePasskey")
+                            }
+                        } header: {
+                            Text("Passkey")
+                        } footer: {
+                            Text(draft.removesPasskey ? PasswordsPasskeyText.removing : PasswordsPasskeyText.removeHelp)
+                                .foregroundStyle(draft.removesPasskey ? theme.danger : theme.textSecondary)
+                        }
+                        .listRowBackground(theme.surfaceRaised)
+                    }
                     Section {
                         ForEach(draft.sites.indices, id: \.self) { index in
                             HStack(spacing: OrivSpacing.small) {

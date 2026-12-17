@@ -51,6 +51,8 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
     public let hidesSecurityWarnings: Bool
     /// The login shows verification codes.
     public let hasOneTimeCode: Bool
+    /// The login's passkey, without its private key.
+    public let passkey: VaultPasskeyInfo?
 
     init(_ item: VaultItem) {
         id = item.id
@@ -63,6 +65,7 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
         deletedAt = item.deletedAt
         hidesSecurityWarnings = item.hidesSecurityWarnings
         hasOneTimeCode = !item.oneTimeCode.isEmpty
+        passkey = item.passkey?.info
     }
 }
 
@@ -102,8 +105,8 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public static let presenceLifetime: TimeInterval = 60
     public nonisolated static let recentlyDeletedLifetime: TimeInterval = 30 * 24 * 60 * 60
 
-    @ObservationIgnored private let storage: any VaultStorage
-    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored let storage: any VaultStorage
+    @ObservationIgnored let now: @Sendable () -> Date
     @ObservationIgnored private var key: VaultKey?
     private var items: [UUID: VaultItem] = [:]
     /// Stored items this key or app version can't open. They stay on disk untouched.
@@ -371,21 +374,21 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     // MARK: Private
 
-    private func requireUnlocked() throws { if isLocked { throw VaultError.locked } }
+    func requireUnlocked() throws { if isLocked { throw VaultError.locked } }
 
-    private func existing(_ id: UUID) throws -> VaultItem {
+    func existing(_ id: UUID) throws -> VaultItem {
         try requireUnlocked()
         guard let item = items[id] else { throw VaultError.notFound }
         return item
     }
 
-    private func requireFresh(_ proof: PresenceProof) throws {
+    func requireFresh(_ proof: PresenceProof) throws {
         let age = now().timeIntervalSince(proof.verifiedAt)
         guard age >= -5, age <= Self.presenceLifetime else { throw VaultAccessError.presenceRequired }
     }
 
     /// Writes first, then updates memory, so a failed write never leaves the two different.
-    private func persist(_ item: VaultItem) throws {
+    func persist(_ item: VaultItem) throws {
         guard let key else { throw VaultError.locked }
         try storage.save(SealedItem.seal(item, with: key))
         items[item.id] = item

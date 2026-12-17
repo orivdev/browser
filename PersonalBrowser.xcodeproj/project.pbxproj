@@ -40,6 +40,7 @@
 		1D93592B01B1DC1D1B222B91 /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = FC3144A9E8E4182209400E53 /* THIRD_PARTY_NOTICES.md */; };
 		1DBD7C42E51BF827B29ADBED /* MobilePasswordAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA31CF69F9950DC356EA23E7 /* MobilePasswordAssistant.swift */; };
 		1E0D6B2F47C7D1F9C4D3DF9B /* OrivVault in Frameworks */ = {isa = PBXBuildFile; productRef = 47DD004B6C20DD341B5C91AC /* OrivVault */; };
+		1ED3667B2B9F5A09BFB166A7 /* PasswordsPasskeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7292C8E61A364D416C8D497E /* PasswordsPasskeys.swift */; };
 		1F656D3BE3CF9AFE71AE3369 /* OrivBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E670E02ED561956B29736333 /* OrivBanner.swift */; };
 		1FE0E7385D3E55529B23F2EB /* PasswordsImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4FD39DB7DEF14C0A1CF9D30 /* PasswordsImport.swift */; };
 		21E636ACA0868A563DDFCE51 /* AutoFillViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2F44411BEF0F336D17722E /* AutoFillViews.swift */; };
@@ -276,6 +277,7 @@
 		F829BCE34F861D97EE360717 /* BrowserEmptyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AB34479A1E7CE5ED2732599 /* BrowserEmptyState.swift */; };
 		FA2F6146E260B8C8E3599B96 /* BrowserMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E72309073859AFEA5D96F2 /* BrowserMigrationTests.swift */; };
 		FA5346ECB8A28BCC21C28CC0 /* NativeSidebarTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36877C393B3085F23A50E040 /* NativeSidebarTabs.swift */; };
+		FB47CA6D9A562EAA217B08D1 /* PasswordsPasskeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7292C8E61A364D416C8D497E /* PasswordsPasskeys.swift */; };
 		FCF760999DE5767561FB3975 /* WebPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120F9B0C7EEA13735FE3C076 /* WebPlatformTests.swift */; };
 		FDB129D8DAA7B4FFDAF78FA7 /* Eventually.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33574558F88C2351D8CE0A3A /* Eventually.swift */; };
 /* End PBXBuildFile section */
@@ -444,6 +446,7 @@
 		6A31186A1360C82D5189A5F7 /* SplitViewChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitViewChrome.swift; sourceTree = "<group>"; };
 		6B45444A4BA34A62AA3C0A13 /* BrowserSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSidebar.swift; sourceTree = "<group>"; };
 		6FB76D8DF92E50B12564B1B4 /* WebPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPageView.swift; sourceTree = "<group>"; };
+		7292C8E61A364D416C8D497E /* PasswordsPasskeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsPasskeys.swift; sourceTree = "<group>"; };
 		7461202644629BDE4F81AB96 /* BrowserCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserCommands.swift; sourceTree = "<group>"; };
 		7622F7FBAC0AAE69DD3B8871 /* MobilePasswordsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordsView.swift; sourceTree = "<group>"; };
 		77112F5272BD8CB1F8016434 /* AdBlockingPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdBlockingPopover.swift; sourceTree = "<group>"; };
@@ -985,6 +988,7 @@
 				A7E7FC20C3FA825049780F42 /* PasswordsCodeScan.swift */,
 				56E174710A0B94A5E2059C40 /* PasswordsExchange.swift */,
 				9002C967003B6E2F30351C4E /* PasswordsLocation.swift */,
+				7292C8E61A364D416C8D497E /* PasswordsPasskeys.swift */,
 				3CB2C3C4D83C040B67FE50EC /* PasswordsSecurity.swift */,
 				A1C12F4D60141AD2EBD2A81C /* PasswordsShared.swift */,
 				4AD8CF1CCF6E199AC31D49CE /* PrivacyControls.swift */,
@@ -1390,6 +1394,7 @@
 				106A42F99B3A5EF44311ECB5 /* PasswordsGuide.swift in Sources */,
 				1FE0E7385D3E55529B23F2EB /* PasswordsImport.swift in Sources */,
 				850953201BDE6783DBE6B55E /* PasswordsLocation.swift in Sources */,
+				FB47CA6D9A562EAA217B08D1 /* PasswordsPasskeys.swift in Sources */,
 				A8B479C228144A8A5086CC67 /* PasswordsScopes.swift in Sources */,
 				4A225CFCE2C8309791F5E5B0 /* PasswordsSecurity.swift in Sources */,
 				68BD35F3BC98F95CF9736BFE /* PasswordsShared.swift in Sources */,
@@ -1491,6 +1496,7 @@
 				2D6E1746AA695DC974DD9A91 /* PasswordsCodes.swift in Sources */,
 				54CA4A28D96BCFC940DF2720 /* PasswordsExchange.swift in Sources */,
 				B6E7D4FCDB898249131E013C /* PasswordsLocation.swift in Sources */,
+				1ED3667B2B9F5A09BFB166A7 /* PasswordsPasskeys.swift in Sources */,
 				BE69A9038FA939439AAA0A96 /* PasswordsSecurity.swift in Sources */,
 				996F2CFB5CA61E6BD73BCEB0 /* PasswordsShared.swift in Sources */,
 				0E9F629759C09AE4FD6E0C67 /* PrivacyControls.swift in Sources */,

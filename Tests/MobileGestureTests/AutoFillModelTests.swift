@@ -156,7 +156,79 @@ import XCTest
     }
 }
 
+extension AutoFillModelTests {
+    private func register(_ model: AutoFillModel, excluded: [Data] = [], algorithms: [Int] = [-7, -257])
+        async -> Result<ASPasskeyRegistrationCredential, AutoFillModel.RegistrationFailure> {
+        await model.register(relyingParty: "example.com", userName: "ann@example.com", userHandle: Data("ann".utf8),
+                             clientDataHash: Data(repeating: 1, count: 32), algorithms: algorithms, excluded: excluded)
+    }
+
+    private func failure(_ result: Result<ASPasskeyRegistrationCredential, AutoFillModel.RegistrationFailure>) -> AutoFillModel.RegistrationFailure? {
+        if case .failure(let failure) = result { failure } else { nil }
+    }
+
+    func testCreatingAPasskeyAsksFirstAndLeavesItInTheInbox() async throws {
+        let made = try await register(model()).get()
+        XCTAssertEqual(made.relyingParty, "example.com")
+        XCTAssertEqual(made.clientDataHash, Data(repeating: 1, count: 32))
+        XCTAssertEqual(made.credentialID.count, 16)
+        XCTAssertFalse(made.attestationObject.isEmpty)
+        XCTAssertTrue(reasons.last?.contains("Save a passkey for example.com") == true)
+        let files = try FileManager.default.contentsOfDirectory(at: location.inbox, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 1, "the passkey waits in the inbox for Oriv")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(at: location.items, includingPropertiesForKeys: nil).count, 3,
+                       "the extension never writes to the vault itself")
+
+        let again = await register(model(), excluded: [made.credentialID])
+        XCTAssertEqual(failure(again), (.alreadySaved))
+        let rsaOnly = await register(model(), algorithms: [-257])
+        XCTAssertEqual(failure(rsaOnly), (.unsupported))
+        approves = false
+        let declined = await register(model())
+        XCTAssertEqual(failure(declined), (.canceled))
+        defaults.set(false, forKey: PasswordsLocation.enabledKey)
+        let off = await register(model())
+        XCTAssertEqual(failure(off), (.unavailable))
+    }
+
+    func testSigningInWithAPasskeyListsTheSitesPasskeysAndSigns() async throws {
+        let made = try await register(model()).get()
+        let model = self.model()
+        let challenge = Data(repeating: 7, count: 32)
+        model.openPasskeys(.init(relyingParty: "example.com", clientDataHash: challenge, allowed: []))
+        XCTAssertEqual(model.mode, .passkeys)
+        XCTAssertEqual(model.all.count, 1)
+        XCTAssertEqual(model.site, "example.com")
+        let entry = try XCTUnwrap(model.all.first)
+        let signed = await model.choose(entry)
+        let assertion = try XCTUnwrap(signed?.passkey)
+        XCTAssertEqual(assertion.credentialID, made.credentialID)
+        XCTAssertEqual(assertion.userHandle, Data("ann".utf8))
+        XCTAssertEqual(assertion.relyingParty, "example.com")
+        XCTAssertEqual(assertion.clientDataHash, challenge)
+        XCTAssertFalse(assertion.signature.isEmpty)
+        XCTAssertTrue(reasons.last?.contains("passkey") == true)
+
+        let other = self.model()
+        other.openPasskeys(.init(relyingParty: "example.org", clientDataHash: challenge, allowed: []))
+        XCTAssertTrue(other.all.isEmpty, "a passkey is only offered to its own website")
+        let unlisted = self.model()
+        unlisted.openPasskeys(.init(relyingParty: "example.com", clientDataHash: challenge, allowed: [Data(count: 16)]))
+        XCTAssertTrue(unlisted.all.isEmpty, "the site asked for other passkeys")
+
+        let identity = ASPasskeyCredentialIdentity(relyingPartyIdentifier: "example.com", userName: "ann@example.com",
+                                                   credentialID: made.credentialID, userHandle: Data("ann".utf8),
+                                                   recordIdentifier: entry.id.uuidString)
+        let request = ASPasskeyCredentialRequest(credentialIdentity: identity, clientDataHash: challenge,
+                                                 userVerificationPreference: .required,
+                                                 supportedAlgorithms: [ASCOSEAlgorithmIdentifier.ES256])
+        let suggested = await self.model().credential(for: request)
+        XCTAssertEqual(suggested?.passkey?.credentialID, made.credentialID)
+    }
+}
+
 private extension AutoFillModel.Credential {
+    var passkey: ASPasskeyAssertionCredential? { if case .passkey(let passkey) = self { passkey } else { nil } }
     var user: String? { if case .password(let login) = self { login.user } else { nil } }
     var password: String? { if case .password(let login) = self { login.password } else { nil } }
     var code: String? { if case .code(let code) = self { code.code } else { nil } }

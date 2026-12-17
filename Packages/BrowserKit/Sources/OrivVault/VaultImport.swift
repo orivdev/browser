@@ -68,13 +68,16 @@ public struct VaultImportFile: Sendable, Equatable {
     public let withoutPassword: Int
     /// Verification code setups that couldn't be read, such as counter-based or Steam codes.
     public let verificationCodes: Int
-    /// Cards, identities, keys, passkeys, and logins only for apps.
+    /// Cards, identities, keys, passkeys Oriv can't use, and logins only for apps.
     public let unsupported: Int
+    /// Passkeys sent with Credential Exchange, with their private keys.
+    public var passkeys: [VaultPasskey] = []
     /// The app that sent a Credential Exchange import, such as "Passwords".
     public var sourceName: String? = nil
 
     public init(format: VaultImportFormat, records: [VaultImportRecord], withoutPassword: Int,
-                verificationCodes: Int, unsupported: Int, sourceName: String? = nil) {
+                verificationCodes: Int, unsupported: Int, sourceName: String? = nil, passkeys: [VaultPasskey] = []) {
+        self.passkeys = passkeys
         self.format = format
         self.records = records
         self.withoutPassword = withoutPassword
@@ -273,6 +276,8 @@ public struct VaultImportPlan: Sendable, Equatable {
     public let conflicts: [Conflict]
     /// Saved logins that get the file's verification code, because they have none yet.
     public let newCodes: [Conflict]
+    /// Passkeys not saved yet.
+    public var newPasskeys: [VaultPasskey] = []
 
     /// New logins and saved ones that come in with a verification code.
     public var codesAdded: Int { new.filter { !$0.oneTimeCode.isEmpty }.count + newCodes.count }
@@ -325,7 +330,10 @@ public extension Vault {
                 }
             }
         }
-        return VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts, newCodes: newCodes)
+        var plan = VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts, newCodes: newCodes)
+        var seen = Set<Data>()
+        plan.newPasskeys = file.passkeys.filter { !holdsPasskey([$0.credentialID]) && seen.insert($0.credentialID).inserted }
+        return plan
     }
 
     /// Saves a reviewed import. With `replacingConflicts`, the imported password becomes current
@@ -338,6 +346,10 @@ public extension Vault {
             try add(VaultEdit(title: record.title, sites: record.sites, username: record.username,
                               password: record.password, notes: record.notes,
                               oneTimeCode: record.oneTimeCode.isEmpty ? nil : record.oneTimeCode), kind: record.kind)
+            added += 1
+        }
+        for passkey in plan.newPasskeys where !holdsPasskey([passkey.credentialID]) {
+            try adopt(passkey)
             added += 1
         }
         for code in plan.newCodes where item(code.existing)?.oneTimeCode.isEmpty == true {

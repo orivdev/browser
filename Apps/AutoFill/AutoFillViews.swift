@@ -145,7 +145,7 @@ struct AutoFillListView: View {
 
     @ViewBuilder private var list: some View {
         if model.all.isEmpty {
-            ContentUnavailableView(text.emptyTitle, systemImage: model.mode == .codes ? "lock.rotation" : "key",
+            ContentUnavailableView(text.emptyTitle, systemImage: text.symbol,
                                    description: Text(text.emptyMessage))
         } else {
             let lists = model.filtered
@@ -247,7 +247,7 @@ struct AutoFillListView: View {
 
     private func confirmMessage(_ mismatch: AutoFillModel.Mismatch) -> String {
         let savedFor = mismatch.entry.autoFillHost ?? "another website"
-        let noun = model.mode == .codes ? "code" : "password"
+        let noun = model.mode == .codes ? "code" : model.mode == .passkeys ? "passkey" : "password"
         let what = mismatch.entry.autoFillTitle == savedFor ? "This \(noun)" : "The \(noun) for \(mismatch.entry.autoFillTitle)"
         return "\(what) was saved for \(savedFor). Only use it on \(mismatch.site) if you trust this site."
     }
@@ -260,18 +260,30 @@ struct AutoFillListView: View {
 /// The list's words for passwords or for verification codes.
 struct AutoFillListText {
     let mode: AutoFillModel.Mode
-    private var codes: Bool { mode == .codes }
 
-    var use: String { codes ? "Use Code" : "Use Password" }
-    var search: String { codes ? "Search Codes" : "Search Passwords" }
-    var emptyTitle: String { codes ? "No Verification Codes" : "No Passwords" }
-    var emptyMessage: String {
-        codes ? "Add a verification code to a login in Oriv, and it appears here." : "Passwords you save in Oriv appear here."
+    private func pick(_ password: String, _ code: String, _ passkey: String) -> String {
+        switch mode {
+        case .passwords: password
+        case .codes: code
+        case .passkeys: passkey
+        }
     }
-    var noneForSite: String { codes ? "No verification codes saved for this website." : "No passwords saved for this website." }
-    var all: String { codes ? "All Verification Codes" : "All Passwords" }
-    var others: String { codes ? "Other Verification Codes" : "Other Passwords" }
-    var this: String { codes ? "this verification code" : "this password" }
+
+    var use: String { pick("Use Password", "Use Code", "Use Passkey") }
+    var search: String { pick("Search Passwords", "Search Codes", "Search Passkeys") }
+    var emptyTitle: String { pick("No Passwords", "No Verification Codes", "No Passkeys") }
+    var emptyMessage: String {
+        pick("Passwords you save in Oriv appear here.",
+             "Add a verification code to a login in Oriv, and it appears here.",
+             "Passkeys you create with Oriv Passwords appear here.")
+    }
+    var noneForSite: String {
+        pick("No passwords saved for this website.", "No verification codes saved for this website.", "No passkeys saved for this website.")
+    }
+    var all: String { pick("All Passwords", "All Verification Codes", "Passkeys") }
+    var others: String { pick("Other Passwords", "Other Verification Codes", "Other Passkeys") }
+    var this: String { pick("this password", "this verification code", "this passkey") }
+    var symbol: String { pick("key", "lock.rotation", "person.badge.key") }
 }
 
 /// The site's first letter on a tinted square. Extensions never fetch site icons.

@@ -52,6 +52,23 @@ public enum VaultAutoFill {
             .filter { seen.insert($0).inserted }
     }
 
+    /// A login's passkey as the system suggests it.
+    public struct PasskeyIdentity: Hashable, Sendable {
+        public let relyingParty: String
+        public let userName: String
+        public let credentialID: Data
+        public let userHandle: Data
+        public let itemID: UUID
+    }
+
+    public static func passkeyIdentities(for entries: [VaultEntry]) -> [PasskeyIdentity] {
+        entries.compactMap { entry in
+            guard entry.kind == .login, entry.deletedAt == nil, let passkey = entry.passkey else { return nil }
+            return PasskeyIdentity(relyingParty: passkey.relyingParty, userName: passkey.userName,
+                                   credentialID: passkey.credentialID, userHandle: passkey.userHandle, itemID: entry.id)
+        }
+    }
+
     /// The page a system request names: a web address as given, or a bare domain as HTTPS.
     /// Returns nil for anything else, such as an app's own identifier.
     public static func page(for identifier: String, isURL: Bool) -> URL? {

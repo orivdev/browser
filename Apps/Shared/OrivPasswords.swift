@@ -202,8 +202,29 @@ enum PasswordDevice {
 
     /// Called once at launch.
     func launch() {
+        observeInbox()
         guard isEnabled, status == .off else { return }
         start()
+    }
+
+    // MARK: The AutoFill extension's inbox
+
+    /// Takes in passkeys the AutoFill extension created in Safari or another app since the last
+    /// look, then syncs them. The extension seals them with the vault key into its own inbox.
+    func absorbInbox() {
+        guard status == .ready, let directory = configuration.directory, let key = try? configuration.keychain.load() else { return }
+        let inbox = Vault(storage: DirectoryVaultStorage(directory: PasswordsLocation.inbox(in: directory)), now: configuration.now)
+        guard (try? inbox.unlock(with: key)) != nil, !(inbox.entries.isEmpty && inbox.recentlyDeleted.isEmpty) else { return }
+        if let count = try? vault.absorb(inbox), count > 0 { syncSoon(delay: 0) }
+    }
+
+    /// The extension posts a Darwin notification after it saves a passkey, so a running Oriv
+    /// takes it in right away.
+    private func observeInbox() {
+        guard configuration.directory != nil, !Self.isTesting, let name = PasswordsLocation.inboxNotification() else { return }
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            Task { @MainActor in OrivPasswords.shared.absorbInbox() }
+        }, name as CFString, nil, .deliverImmediately)
     }
 
     var hasCloud: Bool { configuration.cloud != nil }
@@ -303,6 +324,7 @@ enum PasswordDevice {
             }
         }
         status = .ready
+        absorbInbox()
         trackEntriesForAutoFill()
         syncSoon(delay: 0)
     }
@@ -379,6 +401,7 @@ enum PasswordDevice {
     /// When Oriv comes back to the front after a while, catch up with other devices.
     func appDidBecomeActive() {
         // Oriv may just have been turned on in Settings → General → AutoFill & Passwords.
+        absorbInbox()
         if status == .ready { configuration.autoFill?.refresh(vault.entries) }
         if case .synced(let date) = syncStatus, configuration.now().timeIntervalSince(date) < 5 * 60 { return }
         syncSoon(delay: 0)
@@ -424,9 +447,11 @@ enum PasswordDevice {
 
     // MARK: Pages
 
-    /// Logins to offer in a frame. Empty unless Oriv Passwords is on and open.
+    /// Logins to offer in a frame's login fields: those with a password. Logins that hold only a
+    /// verification code or a passkey are offered where those are used. Empty unless Oriv
+    /// Passwords is on and open.
     func entries(for origin: URL) -> [VaultEntry] {
-        isReady ? vault.entries(for: origin) : []
+        isReady ? vault.entries(for: origin).filter(\.hasPassword) : []
     }
 
     /// Asks for Touch ID (reusing a check from the last minute) and returns the login for the frame.

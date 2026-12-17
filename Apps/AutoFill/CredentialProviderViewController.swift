@@ -13,6 +13,46 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         show(AutoFillListView(model: model, fill: complete, cancel: cancel))
     }
 
+    /// The person chose Oriv in a website's sign-in sheet: the site's passkeys, or its passwords
+    /// when Oriv holds no passkey for it.
+    override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier],
+                                        requestParameters: ASPasskeyCredentialRequestParameters) {
+        model.openPasskeys(AutoFillModel.PasskeyRequest(relyingParty: requestParameters.relyingPartyIdentifier,
+                                                        clientDataHash: requestParameters.clientDataHash,
+                                                        allowed: requestParameters.allowedCredentials))
+        if model.state == .ready, model.all.isEmpty { model.open(for: serviceIdentifiers) }
+        show(AutoFillListView(model: model, fill: complete, cancel: cancel))
+    }
+
+    /// A website asked to create a passkey and the person chose Oriv to keep it.
+    override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
+        show(AutoFillProgressView())
+        guard let request = registrationRequest as? ASPasskeyCredentialRequest,
+              let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else {
+            extensionContext.cancelRequest(withError: Self.error(.failed))
+            return
+        }
+        Task {
+            let result = await model.register(relyingParty: identity.relyingPartyIdentifier, userName: identity.userName,
+                                              userHandle: identity.userHandle, clientDataHash: request.clientDataHash,
+                                              algorithms: request.supportedAlgorithms.map(\.rawValue),
+                                              excluded: request.excludedCredentials?.map(\.credentialID) ?? [])
+            switch result {
+            case .success(let credential):
+                extensionContext.completeRegistrationRequest(using: credential, completionHandler: nil)
+            case .failure(.alreadySaved):
+                extensionContext.cancelRequest(withError: Self.error(.matchedExcludedCredential))
+            case .failure(.canceled):
+                extensionContext.cancelRequest(withError: Self.error(.userCanceled))
+            case .failure(.unavailable):
+                // Explains that Oriv Passwords is off or not set up, with a button to close.
+                show(AutoFillListView(model: model, fill: complete, cancel: cancel))
+            case .failure(.unsupported):
+                extensionContext.cancelRequest(withError: Self.error(.failed))
+            }
+        }
+    }
+
     /// The person chose Oriv from a verification code field's menu: the logins with codes.
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         model.open(for: serviceIdentifiers, mode: .codes)
@@ -28,12 +68,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         show(AutoFillProgressView())
         let identity = credentialRequest.credentialIdentity
-        guard identity is ASPasswordCredentialIdentity || identity is ASOneTimeCodeCredentialIdentity else {
+        guard identity is ASPasswordCredentialIdentity || identity is ASOneTimeCodeCredentialIdentity
+                || identity is ASPasskeyCredentialIdentity else {
             extensionContext.cancelRequest(withError: Self.error(.credentialIdentityNotFound))
             return
         }
         Task {
-            if let credential = await model.credential(for: identity) { complete(credential) }
+            if let credential = await model.credential(for: credentialRequest) { complete(credential) }
             else { extensionContext.cancelRequest(withError: Self.error(.userCanceled)) }
         }
     }
@@ -47,6 +88,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         switch credential {
         case .password(let login): extensionContext.completeRequest(withSelectedCredential: login, completionHandler: nil)
         case .code(let code): extensionContext.completeOneTimeCodeRequest(using: code, completionHandler: nil)
+        case .passkey(let passkey): extensionContext.completeAssertionRequest(using: passkey, completionHandler: nil)
         }
     }
 

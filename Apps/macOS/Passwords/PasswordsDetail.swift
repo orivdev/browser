@@ -138,6 +138,10 @@ struct PasswordDetailView: View {
                     .accessibilityIdentifier("passwordsCopyCode")
                 }
             }
+            if let passkey = entry.passkey {
+                SettingsRowDivider()
+                field("Passkey") { PasskeySummary(passkey: passkey) } actions: { EmptyView() }
+            }
             if !entry.sites.isEmpty {
                 SettingsRowDivider()
                 field(entry.sites.count == 1 ? "Website" : "Websites") {
@@ -418,6 +422,24 @@ struct PasswordEditor: View {
                         Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote ?? PasswordsCodeText.help)
                             .font(OrivType.caption).foregroundStyle(draft.invalidCode ? theme.danger : theme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let passkey = draft.entry?.passkey {
+                    SettingsRowDivider()
+                    labeled("Passkey") {
+                        VStack(alignment: .leading, spacing: OrivSpacing.xs) {
+                            PasskeySummary(passkey: passkey)
+                            if draft.removesPasskey {
+                                Text(PasswordsPasskeyText.removing).font(OrivType.caption).foregroundStyle(theme.danger)
+                                Button("Keep Passkey") { draft.removesPasskey = false }.orivButton(.secondary)
+                            } else {
+                                Button(PasswordsPasskeyText.remove, role: .destructive) { draft.removesPasskey = true }
+                                    .orivButton(.secondary)
+                                    .accessibilityIdentifier("passwordsRemovePasskey")
+                                Text(PasswordsPasskeyText.removeHelp).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
                 SettingsRowDivider()

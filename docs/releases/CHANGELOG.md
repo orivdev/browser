@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.30 — public beta (2026-12-17)
+
+- **Passkeys in Oriv Passwords, for Safari and other apps.** When a website or app offers to create a passkey, choose Oriv Passwords: it's saved after Touch ID or Face ID and syncs to your other devices through iCloud. Sign in later by picking it in the website's sign-in sheet. Each passkey shows in its login's details, with **Remove Passkey** in Edit. Passkeys also move in and out with **Export Data to Another App**. Websites inside Oriv's own tabs can't use them yet; that needs a permission from Apple that Oriv is still waiting for.
+- Logins that hold only a verification code or a passkey are no longer offered in password fields inside Oriv.
+
 ## 0.30.29 — public beta (2026-12-17)
 
 - **Security recommendations in Oriv Passwords.** Open **Security** at the top of the Passwords window (Mac) or screen (iPhone) to see logins whose password is weak or used on more than one login. Each one explains the risk, with **Change Password on Website** to go straight to the site's password page, and **Hide Warning** if you've decided it's fine.

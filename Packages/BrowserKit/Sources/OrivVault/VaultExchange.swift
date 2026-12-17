@@ -9,22 +9,32 @@ public enum VaultExchange {
     /// Oriv's identifier as an exporter, as the format asks for: a domain Oriv controls.
     public static let exporterIdentifier = "oriv.dev"
 
-    /// Reads what another app sent. Logins and notes come in; codes, passkeys, cards and other
-    /// kinds are counted so the review can say what was left behind.
+    /// Reads what another app sent. Logins, notes, verification codes and P-256 passkeys come
+    /// in; cards and other kinds are counted so the review can say what was left behind.
     public static func file(from data: ASExportedCredentialData) throws -> VaultImportFile {
         var records: [VaultImportRecord] = []
+        var passkeys: [VaultPasskey] = []
         var withoutPassword = 0, codes = 0, unsupported = 0
         for account in data.accounts {
             for item in account.items {
                 var logins: [ASImportableCredential.BasicAuthentication] = []
                 var notes: [String] = []
                 var code: ASImportableCredential.TOTP?
-                var hasCode = false, others = 0
+                var hasCode = false, others = 0, heldPasskeys = 0
                 for credential in item.credentials {
                     switch credential {
                     case .basicAuthentication(let login): logins.append(login)
                     case .note(let note): notes.append(note.content.value)
                     case .totp(let totp): hasCode = true; if code == nil { code = totp }
+                    case .passkey(let passkey):
+                        if let saved = VaultPasskey(credentialID: passkey.credentialID, relyingParty: passkey.relyingPartyIdentifier,
+                                                    userName: passkey.userName, userHandle: passkey.userHandle, pkcs8: passkey.key,
+                                                    createdAt: item.created ?? .now) {
+                            passkeys.append(saved)
+                            heldPasskeys += 1
+                        } else {
+                            others += 1
+                        }
                     default: others += 1
                     }
                 }
@@ -41,7 +51,7 @@ public enum VaultExchange {
                         } else {
                             codes += 1
                         }
-                    } else {
+                    } else if heldPasskeys == 0 || others > 0 || !note.isEmpty {
                         unsupported += 1
                     }
                     continue
@@ -59,10 +69,10 @@ public enum VaultExchange {
                 }
             }
         }
-        guard !records.isEmpty || withoutPassword + codes + unsupported > 0 else { throw VaultImportError.empty }
+        guard !records.isEmpty || !passkeys.isEmpty || withoutPassword + codes + unsupported > 0 else { throw VaultImportError.empty }
         return VaultImportFile(format: .credentialExchange, records: records, withoutPassword: withoutPassword,
                                verificationCodes: codes, unsupported: unsupported,
-                               sourceName: data.exporterDisplayName.isEmpty ? nil : data.exporterDisplayName)
+                               sourceName: data.exporterDisplayName.isEmpty ? nil : data.exporterDisplayName, passkeys: passkeys)
     }
 }
 
@@ -103,9 +113,17 @@ public extension Vault {
             var credentials: [ASImportableCredential] = []
             switch entry.kind {
             case .login:
-                credentials.append(.basicAuthentication(.init(
-                    userName: entry.username.isEmpty ? nil : .init(id: nil, fieldType: .string, value: entry.username),
-                    password: .init(id: nil, fieldType: .concealedString, value: password))))
+                let passkey = item(entry.id)?.passkey
+                if !password.isEmpty || passkey == nil {
+                    credentials.append(.basicAuthentication(.init(
+                        userName: entry.username.isEmpty ? nil : .init(id: nil, fieldType: .string, value: entry.username),
+                        password: .init(id: nil, fieldType: .concealedString, value: password))))
+                }
+                if let passkey, let key = passkey.pkcs8 {
+                    credentials.append(.passkey(.init(credentialID: passkey.credentialID, relyingPartyIdentifier: passkey.relyingParty,
+                                                      userName: passkey.userName, userDisplayName: passkey.userName,
+                                                      userHandle: passkey.userHandle, key: key)))
+                }
                 if let setup = item(entry.id).flatMap({ OneTimeCodeSetup($0.oneTimeCode) }) {
                     credentials.append(VaultExchange.credential(setup, username: entry.username))
                 }
