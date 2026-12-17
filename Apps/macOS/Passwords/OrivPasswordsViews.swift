@@ -98,8 +98,8 @@ struct OrivPasswordsSettings: View {
                         Text(count == 0 ? "Saved passwords" : "Saved passwords (\(count))").font(OrivType.body)
                     }
                 }
+                if passwords.offersAutoFill { PasswordsAutoFillRow() }
             }
-            if passwords.isEnabled, passwords.offersAutoFill { PasswordsAutoFillRow() }
         }
         if passwords.isEnabled, !passwords.neverSave.isEmpty {
             SettingsGroup("Never saved", detail: "Oriv won’t offer to save passwords on these websites. This list stays on this Mac.") {
@@ -198,6 +198,7 @@ struct PasswordsAutoFillRow: View {
                     Button("Turn On…", action: turnOn)
                         .orivButton(.secondary, busy: requesting)
                         .disabled(requesting)
+                        .accessibilityLabel("Turn on Oriv Passwords in Safari and other apps")
                         .accessibilityIdentifier("orivPasswordsAutoFillButton")
                 case nil: EmptyView()
                 }
@@ -215,7 +216,7 @@ struct PasswordsAutoFillRow: View {
     private var detail: String? {
         switch isOn {
         case true?: "Your Oriv passwords appear in login fields in Safari and other apps. Turn this off in System Settings → General → AutoFill & Passwords."
-        case false?: "Offer your Oriv passwords in login fields in Safari and other apps, too."
+        case false?: "Your Oriv passwords can appear in login fields in Safari and other apps."
         case nil: nil
         }
     }

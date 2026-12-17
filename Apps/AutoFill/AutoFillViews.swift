@@ -11,6 +11,10 @@ struct AutoFillListView: View {
     let cancel: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     private let presence = AutoFillModel.presence()
+    #if os(macOS)
+    @State private var selection: UUID?
+    @FocusState private var searchFocused: Bool
+    #endif
 
     var body: some View {
         chrome
@@ -21,6 +25,9 @@ struct AutoFillListView: View {
                 Text(confirmMessage(mismatch))
             }
     }
+
+    private var hasList: Bool { model.state == .ready && !model.all.isEmpty }
+    private var searching: Bool { !model.search.trimmingCharacters(in: .whitespaces).isEmpty }
 
     #if os(iOS)
     private var chrome: some View {
@@ -34,29 +41,87 @@ struct AutoFillListView: View {
         }
     }
     #else
-    /// The Mac sheet: a title and search field on top, the list, and Cancel at the bottom.
+    /// The Mac sheet: a title and search field on top, the list, and the buttons at the bottom.
+    /// Arrow keys move through the list from the search field; Return or a double-click fills.
     private var chrome: some View {
         VStack(spacing: .zero) {
             VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                Text("Oriv Passwords").font(OrivType.title)
-                if model.state == .ready, !model.all.isEmpty {
-                    TextField("Search Passwords", text: $model.search, prompt: Text("Search Passwords"))
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Search Passwords")
-                }
+                Text("Oriv Passwords").font(OrivType.title).accessibilityAddTraits(.isHeader)
+                if hasList { searchField }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(OrivSpacing.large)
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            HStack {
+            HStack(spacing: OrivSpacing.small) {
                 Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                if hasList {
+                    // While a search is typed, Escape clears it first.
+                    Button("Cancel", action: cancel).keyboardShortcut(model.search.isEmpty ? .cancelAction : nil)
+                    Button("Use Password", action: fillSelection)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(selection == nil || model.isFilling)
+                } else {
+                    Button("Done", action: cancel)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
             .padding(OrivSpacing.large)
         }
+        .onExitCommand(perform: hasList ? nil : cancel)
+        .onAppear(perform: selectFirst)
+        .onChange(of: model.search) { selectFirst() }
         .frame(minWidth: 420, idealWidth: 460, minHeight: 420, idealHeight: 520) // oriv:raw-metric (sheet size)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: OrivSpacing.xs) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Search Passwords", text: $model.search, prompt: Text("Search Passwords"))
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
+                .onKeyPress(.upArrow) { moveSelection(by: -1); return .handled }
+                .onKeyPress(.escape) {
+                    guard !model.search.isEmpty else { return .ignored }
+                    model.search = ""
+                    return .handled
+                }
+            if !model.search.isEmpty {
+                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, OrivSpacing.small)
+        .padding(.vertical, OrivSpacing.xs)
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: OrivRadius.control))
+        .onAppear { searchFocused = true }
+    }
+
+    private var visible: [VaultEntry] { let lists = model.filtered; return lists.suggested + lists.others }
+
+    /// Picks the website's first login, or the first search result, so Return fills it. Nothing
+    /// is picked when the website has no login, so Return never offers another site's password.
+    private func selectFirst() {
+        let lists = model.filtered
+        selection = (lists.suggested.first ?? (searching ? lists.others.first : nil))?.id
+    }
+
+    private func moveSelection(by step: Int) {
+        let ids = visible.map(\.id)
+        guard !ids.isEmpty else { return }
+        let index = selection.flatMap(ids.firstIndex) ?? (step > 0 ? -1 : ids.count)
+        selection = ids[min(max(index + step, 0), ids.count - 1)]
+    }
+
+    private func fillSelection() {
+        guard let selection, let entry = model.all.first(where: { $0.id == selection }) else { return }
+        choose(entry)
     }
     #endif
 
@@ -82,72 +147,96 @@ struct AutoFillListView: View {
                                    description: Text("Passwords you save in Oriv appear here."))
         } else {
             let lists = model.filtered
-            let searching = !model.search.trimmingCharacters(in: .whitespaces).isEmpty
-            List {
-                if (model.site != nil && !searching) || !lists.suggested.isEmpty {
-                    Section {
-                        if lists.suggested.isEmpty {
-                            Text("No passwords saved for this website.")
-                                .font(OrivType.detail)
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(lists.suggested) { row($0) }
-                    } header: {
-                        Text(model.site.map { "For \($0)" } ?? "Suggested")
-                    }
-                }
-                if !lists.others.isEmpty {
-                    Section(lists.suggested.isEmpty ? "All Passwords" : "Other Passwords") {
-                        ForEach(lists.others) { row($0) }
-                    }
-                }
-            }
+            let noResults = searching && lists.suggested.isEmpty && lists.others.isEmpty
             #if os(iOS)
-            .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Passwords")
+            List { sections(lists) }
+                .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Passwords")
+                .overlay { if noResults { ContentUnavailableView.search(text: model.search) } }
+                // Blocks a second tap while Face ID runs, without dimming the list.
+                .allowsHitTesting(!model.isFilling)
             #else
-            .listStyle(.inset)
-            #endif
-            .overlay {
-                if searching && lists.suggested.isEmpty && lists.others.isEmpty {
-                    ContentUnavailableView.search(text: model.search)
-                }
+            if noResults {
+                ContentUnavailableView.search(text: model.search)
+            } else {
+                List(selection: $selection) { sections(lists) }
+                    .listStyle(.inset)
+                    .contextMenu(forSelectionType: UUID.self) { _ in } primaryAction: { ids in
+                        if let id = ids.first, let entry = model.all.first(where: { $0.id == id }) { choose(entry) }
+                    }
+                    .allowsHitTesting(!model.isFilling)
             }
-            // Blocks a second tap while Face ID or Touch ID runs, without dimming the list.
-            .allowsHitTesting(!model.isFilling)
+            #endif
         }
     }
 
-    private func row(_ entry: VaultEntry) -> some View {
-        Button {
-            Task { if let login = await model.choose(entry) { fill(login) } }
-        } label: {
-            HStack(spacing: OrivSpacing.medium) {
-                AutoFillMonogram(entry: entry)
-                VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                    Text(entry.autoFillTitle)
-                        .font(OrivType.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    Text(entry.autoFillSubtitle)
+    @ViewBuilder private func sections(_ lists: (suggested: [VaultEntry], others: [VaultEntry])) -> some View {
+        if (model.site != nil && !searching) || !lists.suggested.isEmpty {
+            Section {
+                if lists.suggested.isEmpty {
+                    Text("No passwords saved for this website.")
                         .font(OrivType.detail)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        #if os(macOS)
+                        .selectionDisabled()
+                        .listRowSeparator(.hidden)
+                        #endif
                 }
-                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                Spacer(minLength: .zero)
+                ForEach(lists.suggested) { row($0) }
+            } header: {
+                Text(model.site.map { "For \($0)" } ?? "Suggested")
             }
-            .contentShape(Rectangle())
         }
+        if !lists.others.isEmpty {
+            Section(lists.suggested.isEmpty ? "All Passwords" : "Other Passwords") {
+                ForEach(lists.others) { row($0) }
+            }
+        }
+    }
+
+    private func choose(_ entry: VaultEntry) {
+        Task { if let login = await model.choose(entry) { fill(login) } }
+    }
+
+    private func rowContent(_ entry: VaultEntry) -> some View {
+        HStack(spacing: OrivSpacing.medium) {
+            AutoFillMonogram(entry: entry)
+            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                Text(entry.autoFillTitle)
+                    .font(OrivType.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                Text(entry.autoFillSubtitle)
+                    .font(OrivType.detail)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            Spacer(minLength: .zero)
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func row(_ entry: VaultEntry) -> some View {
         #if os(iOS)
-        // Keeps the system's tap highlight; a List button otherwise tints its whole label blue.
-        .tint(.primary)
+        Button { choose(entry) } label: { rowContent(entry) }
+            // Keeps the system's tap highlight; a List button otherwise tints its whole label blue.
+            .tint(.primary)
+            .accessibilityLabel(rowLabel(entry))
+            .accessibilityHint("Confirms with \(presence), then fills this password")
         #else
-        .buttonStyle(.plain)
+        rowContent(entry)
+            .padding(.vertical, OrivSpacing.xxs)
+            .listRowSeparator(.hidden)
+            .tag(entry.id)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(rowLabel(entry))
+            .accessibilityHint("Press Return to confirm with \(presence) and fill this password")
         #endif
-        .accessibilityLabel(entry.autoFillSubtitle == entry.autoFillTitle
-                            ? entry.autoFillTitle : "\(entry.autoFillTitle), \(entry.autoFillSubtitle)")
-        .accessibilityHint("Confirms with \(presence), then fills this password")
+    }
+
+    private func rowLabel(_ entry: VaultEntry) -> String {
+        entry.autoFillSubtitle == entry.autoFillTitle ? entry.autoFillTitle : "\(entry.autoFillTitle), \(entry.autoFillSubtitle)"
     }
 
     private var confirmTitle: String {
@@ -186,6 +275,9 @@ struct AutoFillProgressView: View {
     var body: some View {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityLabel("Unlocking Oriv Passwords")
+            #if os(macOS)
+            .frame(minWidth: 260, minHeight: 140) // oriv:raw-metric (sheet size while Touch ID runs)
+            #endif
     }
 }
 
@@ -220,10 +312,12 @@ struct AutoFillConfigurationView: View {
                 Button("Done", action: done)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
             }
             .containerRelativeFrame(.vertical, alignment: .center)
         }
         #if os(macOS)
+        .onExitCommand(perform: done)
         .frame(minWidth: 420, minHeight: 360) // oriv:raw-metric (sheet size)
         #endif
     }
