@@ -240,7 +240,11 @@ struct PasswordDetailView: View {
             action()
             if kind == .username { copied = .username; announce("User name copied") }
         } label: {
-            Label(copied == kind ? "Copied" : "Copy", systemImage: copied == kind ? "checkmark" : "doc.on.doc")
+            // Sized for “Copied” so the buttons beside it stay put when it changes.
+            ZStack(alignment: .leading) {
+                Label("Copied", systemImage: "checkmark").hidden()
+                Label(copied == kind ? "Copied" : "Copy", systemImage: copied == kind ? "checkmark" : "doc.on.doc")
+            }
                 .font(OrivType.detail)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, OrivSpacing.small)
