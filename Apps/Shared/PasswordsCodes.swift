@@ -14,7 +14,7 @@ struct OneTimeCodeView: View {
                 let remaining = max(0, code.expiresAt.timeIntervalSince(context.date))
                 HStack(spacing: OrivSpacing.small) {
                     Text(Self.grouped(code.code))
-                        .font(OrivType.body.monospacedDigit())
+                        .font(OrivType.body.monospacedDigit().weight(.medium))
                         .foregroundStyle(remaining <= 5 ? theme.warning : theme.text)
                         .textSelection(.enabled)
                     OneTimeCodeRing(fraction: remaining / Double(code.period),
@@ -40,6 +40,7 @@ struct OneTimeCodeView: View {
 
 struct OneTimeCodeRing: View {
     @Environment(\.browserTheme) private var theme
+    @ScaledMetric(relativeTo: .body) private var size = OrivSpacing.large
     let fraction: Double
     let ink: Color
 
@@ -51,7 +52,7 @@ struct OneTimeCodeRing: View {
                 .stroke(ink, style: StrokeStyle(lineWidth: OrivOutline.enhanced, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
-        .frame(width: OrivSpacing.large, height: OrivSpacing.large)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }

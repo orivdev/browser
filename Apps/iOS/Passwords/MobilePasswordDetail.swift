@@ -420,6 +420,8 @@ struct MobilePasswordEditor: View {
                     if replacedPassword { Text("The previous password moves to this login’s history.") }
                 }
                 .listRowBackground(theme.surfaceRaised)
+                // A passkey-only login keeps its passkey in view, above the code.
+                if let passkey = draft.entry?.passkey, passkeyFirst { passkeySection(passkey) }
                 if draft.kind == .login {
                     Section {
                         HStack(spacing: OrivSpacing.small) {
@@ -466,25 +468,7 @@ struct MobilePasswordEditor: View {
                             .foregroundStyle(draft.invalidCode ? theme.danger : scanNote.map { $0.isProblem ? theme.warning : theme.success } ?? theme.textSecondary)
                     }
                     .listRowBackground(theme.surfaceRaised)
-                    if let passkey = draft.entry?.passkey {
-                        Section {
-                            PasskeySummary(passkey: passkey, username: draft.username)
-                            if draft.removesPasskey {
-                                Button("Keep Passkey") { draft.removesPasskey = false }
-                                    .frame(minHeight: OrivTarget.touch.height)
-                            } else {
-                                Button(PasswordsPasskeyText.remove, role: .destructive) { draft.removesPasskey = true }
-                                    .frame(minHeight: OrivTarget.touch.height)
-                                    .accessibilityIdentifier("passwordsRemovePasskey")
-                            }
-                        } header: {
-                            Text("Passkey")
-                        } footer: {
-                            Text(draft.removesPasskey ? PasswordsPasskeyText.removing : PasswordsPasskeyText.removeHelp)
-                                .foregroundStyle(draft.removesPasskey ? theme.danger : theme.textSecondary)
-                        }
-                        .listRowBackground(theme.surfaceRaised)
-                    }
+                    if let passkey = draft.entry?.passkey, !passkeyFirst { passkeySection(passkey) }
                     Section {
                         ForEach(draft.sites.indices, id: \.self) { index in
                             HStack(spacing: OrivSpacing.small) {
@@ -578,6 +562,28 @@ struct MobilePasswordEditor: View {
             }
             .frame(minHeight: OrivTarget.touch.height)
         }
+    }
+
+    private var passkeyFirst: Bool { draft.entry.map(PasswordsPasskeyText.isPasskeyOnly) == true }
+
+    private func passkeySection(_ passkey: VaultPasskeyInfo) -> some View {
+        Section {
+            PasskeySummary(passkey: passkey, username: draft.username)
+            if draft.removesPasskey {
+                Button("Keep Passkey") { draft.removesPasskey = false }
+                    .frame(minHeight: OrivTarget.touch.height)
+            } else {
+                Button(PasswordsPasskeyText.remove, role: .destructive) { draft.removesPasskey = true }
+                    .frame(minHeight: OrivTarget.touch.height)
+                    .accessibilityIdentifier("passwordsRemovePasskey")
+            }
+        } header: {
+            Text("Passkey")
+        } footer: {
+            Text(draft.removesPasskey ? PasswordsPasskeyText.removing : PasswordsPasskeyText.removeHelp)
+                .foregroundStyle(draft.removesPasskey ? theme.danger : theme.textSecondary)
+        }
+        .listRowBackground(theme.surfaceRaised)
     }
 
     private var title: String {
