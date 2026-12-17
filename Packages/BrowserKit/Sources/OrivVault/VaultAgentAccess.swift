@@ -8,8 +8,9 @@ public struct VaultAgentGrant: Codable, Sendable, Equatable, Hashable, Identifia
     public let id: UUID
     /// The agent's name as it introduced itself, such as `Claude`.
     public let agent: String
-    /// The website's origin, such as `https://github.com`. It covers the site's other hosts the
-    /// way logins do (`gist.github.com`), and never plain HTTP for an HTTPS site.
+    /// The website's origin, such as `https://github.com`. Unlike a person's fills, it covers only
+    /// that exact origin: not other hosts on the site (`gist.github.com`), other ports or plain
+    /// HTTP. Agents follow links a page puts in front of them, so they get no more than was shown.
     public let site: String
     public let grantedAt: Date
     public let expiresAt: Date
@@ -78,13 +79,13 @@ public extension Vault {
     func agentGrant(for agent: String, page: URL) -> VaultAgentGrant? {
         let date = now()
         return agentGrants.first { grant in
-            grant.agent == agent && grant.expiresAt > date && VaultSite.match(grant.site, page: page) != nil
+            grant.agent == agent && grant.expiresAt > date && grant.site == VaultSite.origin(of: page)
         }
     }
 
     /// Logins an agent may ask Oriv to fill on a page: references only, and only with a grant.
     func agentEntries(for agent: String, page: URL) -> [VaultEntry] {
-        agentGrant(for: agent, page: page) == nil ? [] : entries(for: page)
+        agentGrant(for: agent, page: page) == nil ? [] : entries(for: page).filter { VaultSite.bestMatch($0.sites, page: page) == .sameHost }
     }
 
     /// The log sealed with the vault key, for the app to keep on this device.
@@ -108,7 +109,8 @@ extension Vault {
     /// Lets an agent's request through only with a grant for its site; logs either way.
     func requireGrant(_ agent: String, page: URL, item: VaultItem, action: VaultAgentEvent.Action) throws {
         let site = VaultSite.origin(of: page) ?? page.absoluteString
-        guard agentGrant(for: agent, page: page) != nil else {
+        // An agent gets a login only on the login's own host, never a sibling host on the site.
+        guard agentGrant(for: agent, page: page) != nil, VaultSite.bestMatch(item.sites, page: page) == .sameHost else {
             record(agent, site: site, item: item.title, .refused)
             throw VaultAccessError.agentAccessNotGranted
         }

@@ -53,7 +53,8 @@ final class PasswordsAgentSocket: @unchecked Sendable {
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             source.setEventHandler { [weak self] in self?.accept(on: fd) }
-            source.setCancelHandler { [path] in close(fd); unlink(path) }
+            // `stop()` removes the socket file itself, so a late cancel can't remove a newer one.
+            source.setCancelHandler { close(fd) }
             source.resume()
             listener = source
         }
@@ -61,6 +62,7 @@ final class PasswordsAgentSocket: @unchecked Sendable {
 
     func stop() {
         queue.sync {
+            if listener != nil { unlink(path) }
             listener?.cancel()
             listener = nil
             for connection in connections.values { connection.close() }
@@ -75,6 +77,11 @@ final class PasswordsAgentSocket: @unchecked Sendable {
         guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { Darwin.close(client); return }
         var noSigPipe: Int32 = 1
         setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        // Accepted sockets inherit the listener's non-blocking mode. Replies are written whole,
+        // waiting for the agent to read, but never longer than a few seconds.
+        _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         let connection = Connection(fd: client, queue: queue, handle: handle) { [weak self] in
             self?.connections[client] = nil
             self?.closed(client)
@@ -111,6 +118,7 @@ final class PasswordsAgentSocket: @unchecked Sendable {
         private func read() {
             var chunk = [UInt8](repeating: 0, count: 16 * 1024)
             let count = Darwin.read(fd, &chunk, chunk.count)
+            if count < 0, errno == EINTR || errno == EAGAIN { return }
             guard count > 0 else { close(); return }
             buffer.append(contentsOf: chunk.prefix(count))
             while let newline = buffer.firstIndex(of: 0x0A) {
@@ -131,6 +139,7 @@ final class PasswordsAgentSocket: @unchecked Sendable {
             var sent = 0
             while sent < data.count {
                 let result = data[sent...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+                if result < 0, errno == EINTR { continue }
                 if result <= 0 { close(); return }
                 sent += result
             }

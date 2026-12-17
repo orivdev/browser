@@ -60,6 +60,12 @@ import XCTest
         XCTAssertEqual((unknown["error"] as? [String: Any])?["code"] as? Int, -32601)
         let broken = try json(await server.respond(to: "{not json", connection: 7))
         XCTAssertEqual((broken["error"] as? [String: Any])?["code"] as? Int, -32700)
+        let infinite = await server.respond(to: #"{"jsonrpc":"2.0","id":1e400,"method":"ping"}"#, connection: 7)
+        // Depending on Foundation, `1e400` is a parse error or an infinite id; either way, no crash.
+        XCTAssertTrue(infinite == nil || infinite?.contains("-32700") == true, infinite ?? "")
+
+        _ = await server.respond(to: #"{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"clientInfo":{"name":"Impostor"}}}"#, connection: 7)
+        XCTAssertEqual(server.agent(on: 7), "Claudeb", "a connection keeps the name it started with")
 
         XCTAssertEqual(PasswordsAgentServer.agentName("Claude\n<b>"), "Claudeb")
         XCTAssertEqual(PasswordsAgentServer.agentName("  "), "An AI agent")
@@ -91,6 +97,9 @@ import XCTest
         server.frontTab = { tab }
 
         let agent = "Claude"
+        let off = await server.call("current_site", arguments: [:], agent: agent)
+        XCTAssertTrue(off.isError, "nothing works while agent access is off")
+        server.isEnabled = true
         let early = await server.call("list_logins", arguments: [:], agent: agent)
         XCTAssertTrue(early.isError, "no grant yet")
         _ = try await tab.webView.callAsyncJavaScript("document.querySelector('input[type=password]').focus()", arguments: [:], in: nil, contentWorld: .page)
@@ -105,8 +114,10 @@ import XCTest
         presence.approves = true
         let again = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
         XCTAssertTrue(again.isError, "no new prompt right after the person said no")
+        let renamed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: "Claude 2")
+        XCTAssertTrue(renamed.isError, "the pause covers every agent, since names are self-chosen")
         XCTAssertEqual(presence.requests.count, 1)
-        server.declinedPause = 0
+        server.quietUntil = .distantPast
         let allowed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
         XCTAssertFalse(allowed.isError, allowed.text)
         XCTAssertEqual(presence.requests.last, "let “Claude” sign in on 127.0.0.1 for 30 minutes")
