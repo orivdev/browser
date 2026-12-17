@@ -48,7 +48,21 @@ import WebKit
 
 extension PasswordsCodeText {
     static let scanCurrentPage = "Scan QR Code on Current Page"
-    static func scanned(_ site: String) -> String { "Set up from the QR code on \(site). Save to start using the codes." }
+    static func scanned(_ site: String, action: String) -> String { "Set up from the QR code on \(site). Choose \(action) to start using the codes." }
     static let noPage = "Open the website’s two-factor setup page in Oriv first, with its QR code showing."
     static func notFound(_ site: String) -> String { "No setup QR code is showing on \(site). Scroll it into view, or paste the setup key." }
+}
+
+/// What the last QR code scan found, shown under the setup key field.
+struct PasswordsScanNote: Equatable {
+    let text: String
+    let isProblem: Bool
+
+    init(_ outcome: PasswordsCodeScan.Outcome, action: String) {
+        switch outcome {
+        case .found(_, let site): text = PasswordsCodeText.scanned(site, action: action); isProblem = false
+        case .noPage: text = PasswordsCodeText.noPage; isProblem = true
+        case .notFound(let site): text = PasswordsCodeText.notFound(site); isProblem = true
+        }
+    }
 }

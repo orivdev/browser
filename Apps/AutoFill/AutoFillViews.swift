@@ -35,7 +35,7 @@ struct AutoFillListView: View {
     private var chrome: some View {
         NavigationStack {
             content
-                .navigationTitle("Oriv Passwords")
+                .navigationTitle(text.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
@@ -48,7 +48,7 @@ struct AutoFillListView: View {
     private var chrome: some View {
         VStack(spacing: .zero) {
             VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                Text("Oriv Passwords").font(OrivType.title).accessibilityAddTraits(.isHeader)
+                Text(text.title).font(OrivType.title).accessibilityAddTraits(.isHeader)
                 if hasList { searchField }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -131,7 +131,7 @@ struct AutoFillListView: View {
         switch model.state {
         case .loading:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel("Loading passwords")
+                .accessibilityLabel(text.loading)
         case .unavailable(let title, let message, let symbol):
             ContentUnavailableView {
                 Label(title, systemImage: symbol)
@@ -202,12 +202,14 @@ struct AutoFillListView: View {
     private func rowContent(_ entry: VaultEntry) -> some View {
         HStack(spacing: OrivSpacing.medium) {
             AutoFillMonogram(entry: entry)
+            // A passkey row leads with the account: a site's passkeys differ only by it.
+            let leadsWithAccount = model.mode == .passkeys && !entry.username.isEmpty
             VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                Text(entry.autoFillTitle)
+                Text(leadsWithAccount ? entry.username : entry.autoFillTitle)
                     .font(OrivType.body)
                     .foregroundStyle(.primary)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                Text(entry.autoFillSubtitle)
+                Text(leadsWithAccount ? entry.autoFillHost ?? entry.autoFillTitle : entry.autoFillSubtitle)
                     .font(OrivType.detail)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -215,6 +217,9 @@ struct AutoFillListView: View {
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: .zero)
+            if model.mode != .passwords {
+                Image(systemName: text.symbol).foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
         }
         .contentShape(Rectangle())
     }
@@ -280,7 +285,9 @@ struct AutoFillListText {
     var noneForSite: String {
         pick("No passwords saved for this website.", "No verification codes saved for this website.", "No passkeys saved for this website.")
     }
-    var all: String { pick("All Passwords", "All Verification Codes", "Passkeys") }
+    var all: String { pick("All Passwords", "All Verification Codes", "All Passkeys") }
+    var title: String { pick("Oriv Passwords", "Verification Codes", "Passkeys") }
+    var loading: String { pick("Loading passwords", "Loading verification codes", "Loading passkeys") }
     var others: String { pick("Other Passwords", "Other Verification Codes", "Other Passkeys") }
     var this: String { pick("this password", "this verification code", "this passkey") }
     var symbol: String { pick("key", "lock.rotation", "person.badge.key") }

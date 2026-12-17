@@ -21,7 +21,7 @@ struct OneTimeCodeView: View {
                                     ink: remaining <= 5 ? theme.warning : theme.accent)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Verification code \(code.code.map(String.init).joined(separator: " "))")
+                .accessibilityLabel(code.code.map(String.init).joined(separator: " "))
                 .accessibilityValue("\(Int(remaining.rounded(.up))) seconds left")
                 .accessibilityIdentifier("passwordsCodeValue")
             } else {
@@ -57,7 +57,7 @@ struct OneTimeCodeRing: View {
 }
 
 enum PasswordsCodeText {
-    static let fieldPrompt = "Setup key or otpauth:// link"
-    static let help = "When a website offers two-factor authentication with an authenticator app, paste its setup key here, or open its setup page in Oriv and scan the QR code. Oriv then shows the codes and fills them for you."
+    static let fieldPrompt = "Enter setup key"
+    static let help = "Paste the setup key from the website’s authenticator app setup, or scan the QR code on the open page."
     static let invalid = "This isn’t a setup key or an otpauth://totp link."
 }
