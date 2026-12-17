@@ -194,10 +194,7 @@ import XCTest
         for (name, enabled) in [("off", false), ("on", true)] {
             server.isEnabled = enabled
             for dark in [false, true] {
-                let view = ScrollView {
-                    VStack(alignment: .leading, spacing: OrivSpacing.large) { PasswordsAgentSettings(server: server) }
-                        .padding(OrivSpacing.large)
-                }
+                let view = SettingsForm { PasswordsAgentSettings(server: server) }
                 let host = NSHostingView(rootView: view.frame(width: 640, height: enabled ? 720 : 260)
                     .background(Color(nsColor: .windowBackgroundColor)))
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
