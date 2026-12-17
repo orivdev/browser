@@ -101,6 +101,7 @@ struct OrivPasswordsSettings: View {
                 if passwords.offersAutoFill { PasswordsAutoFillRow() }
             }
         }
+        if passwords.isReady { PasswordsAgentSettings(server: .shared) }
         if passwords.isEnabled, !passwords.neverSave.isEmpty {
             SettingsGroup("Never saved", detail: "Oriv won’t offer to save passwords on these websites. This list stays on this Mac.") {
                 ForEach(passwords.neverSave, id: \.self) { origin in

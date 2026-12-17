@@ -324,6 +324,7 @@ enum PasswordDevice {
             }
         }
         status = .ready
+        restoreAgentLog()
         absorbInbox()
         trackEntriesForAutoFill()
         syncSoon(delay: 0)
@@ -474,6 +475,70 @@ enum PasswordDevice {
         let host = origin.host(percentEncoded: false).map(SavePrompt.displayHost) ?? "this website"
         guard let proof = await freshProof(reason: "fill your verification code for \(host)") else { return nil }
         return try? vault.oneTimeCode(entry.id, for: origin, requester: .person(proof))
+    }
+
+    // MARK: Agents
+
+    /// Asks the person, with a new Touch ID check, to let an agent sign in on a page's site for
+    /// a while. The agent never sees a password or code; Oriv fills them for it.
+    func grantAgent(_ agent: String, page: URL, for duration: TimeInterval = Vault.defaultAgentGrant) async -> VaultAgentGrant? {
+        guard isReady, let host = page.host(percentEncoded: false).map(SavePrompt.displayHost) else { return nil }
+        let span = Duration.seconds(duration).formatted(.units(allowed: [.hours, .minutes], width: .wide))
+        guard let proof = await configuration.presence.verify(reason: "let “\(agent)” sign in on \(host) for \(span)") else { return nil }
+        defer { saveAgentLog() }
+        return try? vault.grantAgent(agent, site: page, for: duration, requester: .person(proof))
+    }
+
+    func agentGrant(_ agent: String, for page: URL) -> VaultAgentGrant? {
+        isReady ? vault.agentGrant(for: agent, page: page) : nil
+    }
+
+    func agentEntries(_ agent: String, for page: URL) -> [VaultEntry] {
+        isReady ? vault.agentEntries(for: agent, page: page) : []
+    }
+
+    /// The login for Oriv to fill on the agent's behalf, if a grant covers the page.
+    func agentCredential(_ agent: String, entry: UUID, for page: URL) -> VaultCredential? {
+        guard isReady else { return nil }
+        defer { saveAgentLog() }
+        return try? vault.credential(entry, for: page, requester: .agent(id: agent))
+    }
+
+    func agentOneTimeCode(_ agent: String, entry: UUID, for page: URL) -> VaultOneTimeCode? {
+        guard isReady else { return nil }
+        defer { saveAgentLog() }
+        return try? vault.oneTimeCode(entry, for: page, requester: .agent(id: agent))
+    }
+
+    var agentGrants: [VaultAgentGrant] { isReady ? vault.agentGrants : [] }
+    var agentLog: [VaultAgentEvent] { isReady ? vault.agentLog : [] }
+
+    func revokeAgentGrant(_ id: UUID) {
+        vault.revokeAgentGrant(id)
+        saveAgentLog()
+    }
+
+    func revokeAllAgentGrants() {
+        guard isReady else { return }
+        vault.revokeAllAgentGrants()
+        saveAgentLog()
+    }
+
+    func clearAgentLog() {
+        vault.clearAgentLog()
+        saveAgentLog()
+    }
+
+    private var agentLogURL: URL? { configuration.directory?.appendingPathComponent("agent-log.sealed") }
+
+    private func saveAgentLog() {
+        guard let url = agentLogURL, let data = try? vault.sealedAgentLog() else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func restoreAgentLog() {
+        guard let url = agentLogURL, let data = try? Data(contentsOf: url) else { return }
+        vault.restoreAgentLog(data)
     }
 
     /// A Touch ID check from the last minute, or a new one.

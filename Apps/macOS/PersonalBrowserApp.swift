@@ -160,6 +160,8 @@ struct PersonalBrowserApp: App {
         PasswordsCodeScan.currentPage = { [weak self] in self?.profiles?.controller.session.selectedTab?.webViewIfLoaded }
         PasswordsExchange.shared.present = { PasswordsWindowPresenter.shared.show() }
         OrivPasswords.shared.launch()
+        PasswordsAgentServer.shared.frontTab = { [weak self] in self?.profiles?.controller.session.selectedTab }
+        PasswordsAgentServer.shared.launch()
         NotificationCenter.default.addObserver(forName: OrivPasswords.enabledDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if !OrivPasswords.shared.isEnabled { PasswordAssistant.shared.hide() }

@@ -5,7 +5,10 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 ## 0.30.30 — public beta (2026-12-17)
 
 - **Passkeys in Oriv Passwords, for Safari and other apps.** When a website or app offers to create a passkey, choose Oriv Passwords: it's saved after Touch ID or Face ID and syncs to your other devices through iCloud. Sign in later by picking it in the website's sign-in sheet. Each passkey shows in its login's details, with **Remove Passkey** in Edit. Passkeys also move in and out with **Export Data to Another App**. Websites inside Oriv's own tabs can't use them yet; that needs a permission from Apple that Oriv is still waiting for.
+- **Let AI agents sign in for you (Mac, beta).** Turn on **Let AI agents sign in for you** in **Settings → Passwords → AI agents** and add the shown MCP settings to an agent such as Claude. The agent can ask to sign in on the website in Oriv's front tab; you allow it with Touch ID for up to 8 hours, and Oriv fills the login or verification code itself. Agents never see a password or code. Settings lists what's allowed, with **Revoke**, and what agents did.
 - Logins that hold only a verification code or a passkey are no longer offered in password fields inside Oriv.
+- **Scan a verification code's QR code** from the setup page open in Oriv with **Scan QR Code on Current Page**, and remove a code with the clear button. The setup key stays hidden until you show it.
+- Passkey-only logins read as passkeys (**Edit Passkey**, **Delete Passkey…**), AutoFill sheets for codes and passkeys say what they fill, and VoiceOver reads verification codes once.
 
 ## 0.30.29 — public beta (2026-12-17)
 
