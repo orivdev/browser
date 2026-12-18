@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.33 — public beta (2026-12-18)
+
+- Fixed: on Mac, choosing Oriv in Apple Passwords' **Export Data to Another App** did nothing. Oriv now opens its Passwords window straight away, asks for Touch ID, and shows what arrived for you to review, even if no browser window is open or Oriv wasn't running. If the transfer fails, Oriv now says so instead of doing nothing.
+
 ## 0.30.32 — public beta (2026-12-17)
 
 - **Tighter AI agent sign-in.** Allowing an agent on a website now covers exactly that website, not its other subdomains or ports, and agents are offered only logins saved for that exact site. After you decline, agents can't ask again for a minute (longer if you keep declining), and a request approved just as you turn agent access off is dropped.

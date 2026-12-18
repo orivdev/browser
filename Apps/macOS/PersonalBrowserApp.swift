@@ -1,3 +1,4 @@
+import AuthenticationServices
 import BrowserCore
 import BrowserEngine
 import SwiftUI
@@ -159,6 +160,8 @@ struct PersonalBrowserApp: App {
         PasswordsWindowPresenter.shared.start()
         PasswordsCodeScan.currentPage = { [weak self] in self?.profiles?.controller.session.selectedTab?.webViewIfLoaded }
         PasswordsExchange.shared.present = { PasswordsWindowPresenter.shared.show() }
+        // An export that launched Oriv can arrive before this point.
+        if PasswordsExchange.shared.isReceiving || PasswordsExchange.shared.hasPending { PasswordsExchange.shared.present() }
         OrivPasswords.shared.launch()
         PasswordsAgentServer.shared.frontTab = { [weak self] in self?.profiles?.controller.session.selectedTab }
         PasswordsAgentServer.shared.launch()
@@ -170,6 +173,18 @@ struct PersonalBrowserApp: App {
                 }
             }
         }
+    }
+    /// Apple Passwords' "Export Data to Another App" launches or wakes Oriv with this activity.
+    /// SwiftUI only hands activities to a window that's already open, so a cold launch or a
+    /// closed browser window would drop it: take it here instead.
+    func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
+        userActivityType == ASCredentialExchangeActivity
+    }
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == ASCredentialExchangeActivity else { return false }
+        PasswordsExchange.shared.receive(userActivity)
+        return true
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         if OrivPasswords.shared.isReady { OrivPasswords.shared.appDidBecomeActive() }
