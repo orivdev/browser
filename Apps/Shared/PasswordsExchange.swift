@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Observation
+import os
 import OrivVault
 import SwiftUI
 
@@ -13,28 +14,57 @@ import SwiftUI
     var received: VaultImportFile?
     /// Why the last import couldn't be read, for the person.
     var receiveError: String?
+    /// Whether an import is still on its way from the other app.
+    private(set) var isReceiving = false
     /// Whether something waits to be shown.
     var hasPending: Bool { received != nil || receiveError != nil }
     /// Set by the Mac app: opens the Passwords window so the person can review what arrived.
     /// iPhone shows a sheet from the browser instead.
     @ObservationIgnored var present: () -> Void = {}
+    /// Imports already taken. The system can hand the same activity over more than one route.
+    @ObservationIgnored private var tokens: Set<UUID> = []
+    private static let log = Logger(subsystem: "Oriv", category: "PasswordsExchange")
 
     /// The system launched or woke Oriv because another app exported to it.
     func receive(_ activity: NSUserActivity) {
-        guard let token = activity.userInfo?[ASCredentialImportToken] as? UUID else { return }
+        guard activity.activityType == ASCredentialExchangeActivity else { return }
+        guard let token = Self.token(in: activity.userInfo) else {
+            let found = activity.userInfo?[ASCredentialImportToken].map { String(describing: type(of: $0)) } ?? "nothing"
+            Self.log.error("Credential Exchange activity without a usable token: \(found, privacy: .public)")
+            received = nil
+            receiveError = "Oriv couldn’t receive the passwords. Export them again from the other app."
+            present()
+            return
+        }
+        guard tokens.insert(token).inserted else { return }
+        Self.log.notice("Receiving passwords with Credential Exchange")
+        isReceiving = true
+        // Show the Passwords window now, so it can unlock while the other app sends.
+        present()
         Task {
+            defer { isReceiving = false }
             do {
                 let data = try await ASCredentialImportManager().importCredentials(token: token)
                 received = try VaultExchange.file(from: data)
                 receiveError = nil
+                Self.log.notice("Received \(data.accounts.count, privacy: .public) accounts with Credential Exchange")
             } catch VaultImportError.empty {
                 received = nil
                 receiveError = "The other app didn’t send any logins or notes Oriv Passwords can hold."
             } catch {
+                Self.log.error("Credential Exchange import failed: \(String(describing: error), privacy: .public)")
                 received = nil
                 receiveError = "Oriv couldn’t receive the passwords. Export them again from the other app."
             }
-            present()
+        }
+    }
+
+    /// The import token, however the system packed it.
+    nonisolated static func token(in userInfo: [AnyHashable: Any]?) -> UUID? {
+        switch userInfo?[ASCredentialImportToken] {
+        case let token as UUID: token
+        case let token as String: UUID(uuidString: token)
+        default: nil
         }
     }
 
