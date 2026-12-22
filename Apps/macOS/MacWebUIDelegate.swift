@@ -16,6 +16,26 @@ import WebKit
         WebInspector.keepInOwnWindow(inspector)
     }
 
+    /// WebKit's private delegate call as the pointer moves over the page. It already knows the link
+    /// under the pointer, in every frame, so no script has to watch the mouse.
+    @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
+    func webView(_ webView: WKWebView, mouseDidMoveOverElement element: NSObject, flags: NSEvent.ModifierFlags, userInfo: Any?) {
+        let key = "absoluteLinkURL"
+        guard element.responds(to: NSSelectorFromString(key)), let url = element.value(forKey: key) as? URL else {
+            tab?.hoverLink(nil); return
+        }
+        tab?.hoverLink(url, occupied: webView.window.flatMap {
+            Self.occupiedCorner(webView.convert($0.mouseLocationOutsideOfEventStream, from: nil), in: webView)
+        })
+    }
+
+    /// The bottom corner of the page a point is in, wide enough for the longest link address.
+    static func occupiedCorner(_ point: NSPoint, in view: NSView) -> BrowserTab.HoveredLink.Edge? {
+        let height = view.isFlipped ? view.bounds.height - point.y : point.y
+        guard height < 56, view.bounds.width > 0 else { return nil }
+        return point.x < view.bounds.width / 2 ? .left : .right
+    }
+
     func authenticate(_ challenge: URLAuthenticationChallenge,
                       completion: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard let tab, session?.isProfileActive == true, session?.selectedTabID == tab.id, challenge.previousFailureCount < 3,

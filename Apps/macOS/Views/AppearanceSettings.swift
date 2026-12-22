@@ -159,9 +159,17 @@ struct AppearanceSettings: View {
                 SettingRow(detail: "Pinned tabs always return. Private tabs are never restored. This takes effect on the next launch.") {
                     Toggle("Restore tabs when Oriv starts", isOn: $settings.restoreTabs)
                 }
-                SettingRow(detail: "Applies to newly opened tabs.") {
+                SettingRow(detail: "Sites you zoom keep their own size on this Mac.") {
                     BrowsingPreferencePicker(title: "Default page zoom", selection: $settings.defaultZoom,
-                                             options: [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2], label: { "\(Int($0 * 100))%" })
+                                             options: [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2], label: { "\(Int(($0 * 100).rounded()))%" })
+                }
+                if !settings.siteZooms.isEmpty {
+                    LabeledContent("Sites with their own zoom: \(settings.siteZooms.count)") {
+                        Button("Reset All") { settings.clearZooms() }
+                            .orivButton(.secondary)
+                            .accessibilityLabel("Reset zoom for all sites")
+                            .accessibilityIdentifier("resetSiteZoomsButton")
+                    }
                 }
             }
             if let profiles {

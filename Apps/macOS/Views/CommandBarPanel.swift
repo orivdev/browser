@@ -232,6 +232,7 @@ struct CommandBarPanel: View {
                             if inside { hoveredID = row.id } else if hoveredID == row.id { hoveredID = nil }
                         }
                         .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("commandBarRow-\(index)")
                         .accessibilityAddTraits(index == model.selected ? [.isSelected] : [])
                         .id(row.id)
                     }

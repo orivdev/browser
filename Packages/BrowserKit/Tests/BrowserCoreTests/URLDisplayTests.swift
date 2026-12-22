@@ -54,6 +54,26 @@ struct URLDisplayTests {
         #expect(URLDisplay.secondaryLine(title: "App", url: rows[0].url, peers: rows) == "localhost:3000")
     }
 
+    @Test func linkTextKeepsTheHostApart() {
+        let link = URLDisplay.linkText(url("https://www.example.com/a%20b/c?q=1#top"))
+        #expect(link == .init(prefix: "", host: "example.com", rest: "/a%20b/c?q=1#top"))
+        #expect(URLDisplay.linkText(url("https://example.com/"))?.full == "example.com")
+        #expect(URLDisplay.linkText(url("http://localhost:3000/x"))?.full == "http://localhost:3000/x")
+        #expect(URLDisplay.linkText(url("https://example.com/%E0%AE%A4"))?.rest == "/த")
+        #expect(URLDisplay.linkText(url("mailto:someone@example.com?subject=Hi"))?.full == "Email someone@example.com")
+        #expect(URLDisplay.linkText(url("sms:+123"))?.full == "Message +123")
+        #expect(URLDisplay.linkText(url("javascript:void(0)")) == nil)
+        #expect(URLDisplay.linkText(url("data:text/html,hi")) == nil)
+    }
+
+    @Test func linkTextCannotBeMadeToReadAsAnotherAddress() {
+        // The part before @ is a user name, not where the link goes.
+        #expect(URLDisplay.linkText(url("https://bank.test@example.com/login"))?.full == "example.com/login")
+        // A right-to-left override and a line break stay escaped.
+        #expect(URLDisplay.linkText(url("https://evil.test/%E2%80%AEmoc.knab%0Ax"))?.rest == "/%E2%80%AEmoc.knab%0Ax")
+        #expect(URLDisplay.linkText(url("https://evil.test/" + String(repeating: "a", count: 5_000)))!.full.count < 500)
+    }
+
     @Test func addressActionSaysWhereReturnGoes() {
         #expect(AddressAction.title(for: "  swift tabs ", engine: .duckDuckGo) == "Search DuckDuckGo for “swift tabs”")
         #expect(AddressAction.title(for: "swift tabs", engine: .duckDuckGo, compact: true) == "Search “swift tabs”")

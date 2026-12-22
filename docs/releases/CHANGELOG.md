@@ -2,6 +2,14 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.38 — public beta (2026-12-22)
+
+- **See where a link goes on Mac.** Point at a link and its address appears at the bottom of the page, with the site's name standing out. It moves aside when the pointer is in its corner.
+- **Zoom is remembered for each site.** Zoom in on a site once and it opens at that size next time, in every tab, on Mac and iPhone. Private tabs forget it. A new default zoom now applies to open pages straight away. The zoom choices are kept on this device and cleared with site permissions or Forget Site.
+- **A notice when a page fills the screen on Mac.** It names the site and shows that esc exits, then fades.
+- **Clearer help with addresses on Mac.** An address Oriv can't open now gets a short message under the address field instead of an alert. What you typed stays there to correct, or you can search for it.
+- **Zoom percentages are exact.** 115% no longer shows as 114%.
+
 ## 0.30.37 — public beta (2026-12-22)
 
 - **Links open sooner when Oriv isn't running.** Oriv on Mac prepares more in the background as it starts, and the link uses the empty tab instead of leaving a blank one behind.

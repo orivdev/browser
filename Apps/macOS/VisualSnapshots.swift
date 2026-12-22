@@ -85,6 +85,7 @@ import WebKit
         else if environment["ORIV_GLASS_SCENE"] == "design-system" { await renderDesignSystem(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-contrast" { await renderSidebarContrastScenes(into: directory, activate: activate) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-v3" { await renderSidebarV3(into: directory) }
+        else if environment["ORIV_GLASS_SCENE"] == "page-notices" { await renderPageNotices(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "private-v3" { await renderPrivateV3(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-pins" { await renderSidebarV3(into: directory, pinsOnly: true) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-width" { await renderSidebarWidthScenes(into: directory) }
@@ -1143,6 +1144,46 @@ import WebKit
     }
 
     // Phase 7: Private Browsing (Amethyst Dusk chrome + external-private handoff bar + Q5 mixed window).
+    /// The hovered link's address, the message under the address field and the full-screen notice.
+    /// The page itself stays blank: a page picture is pasted in last and would cover them.
+    private static func renderPageNotices(into directory: URL) async {
+        let link = URL(string: "https://www.example.com/articles/2026/a-long-address-that-does-not-fit?section=reading&source=home#comments")!
+        for (name, appearance, isPrivate, occupied, direction, width) in [
+            ("light", BrowserAppearance.light, false, BrowserTab.HoveredLink.Edge?.none, LayoutDirection.leftToRight, 1100.0),
+            ("dark", .dark, false, nil, .leftToRight, 1100),
+            ("black-narrow", .t3Code, false, nil, .leftToRight, 760),
+            ("private-moved", .light, true, .left, .leftToRight, 1100),
+            ("light-rtl", .light, false, nil, .rightToLeft, 1100)
+        ] {
+            let profiles = seededProfiles()
+            let controller = profiles.controller
+            controller.appearance = appearance
+            let tab = controller.session.addTab(isPrivate: isPrivate, select: true, load: false)
+            tab.webView.loadHTMLString(fixturePage(scheme: "https"), baseURL: URL(string: "https://fixture.example/notices"))
+            for _ in 0..<150 where tab.isLoading || !tab.hasRenderedContent { try? await Task.sleep(for: .milliseconds(100)) }
+            tab.zoomIn(); tab.zoomIn()
+            tab.hoverLink(link, occupied: occupied)
+            await capture("mac-glass-page-notices-link-\(name)", directory, CGSize(width: width, height: 640), key: false, appearance: appearance) {
+                BrowserWindow(controller: controller, profiles: profiles).environment(\.layoutDirection, direction)
+            }
+            tab.hoverLink(nil)
+            // Shown as if just submitted, without focus, which off-screen windows can't take.
+            controller.navigate("ftp://files.example.com")
+            await capture("mac-glass-page-notices-address-\(name)", directory, CGSize(width: width, height: 640), key: false, appearance: appearance) {
+                BrowserWindow(controller: controller, profiles: profiles).environment(\.layoutDirection, direction)
+            }
+            profiles.shutdown()
+        }
+        for (name, colors) in [("dark", [Color.black, .gray]), ("light", [.white, .yellow])] {
+            await capture("mac-glass-page-notices-fullscreen-\(name)", directory, CGSize(width: 720, height: 220), key: false, appearance: .light) {
+                ZStack(alignment: .top) {
+                    LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    FullscreenNoticeView(site: "video.example.com").padding(.top, OrivSpacing.xl)
+                }
+            }
+        }
+    }
+
     private static func renderPrivateV3(into directory: URL) async {
         let size = CGSize(width: 1250, height: 820)
         let profiles = seededProfiles()

@@ -226,7 +226,8 @@ final class BrowserController {
         return tab.passwordFields.kind?.supportsPasswordFill == true
     }
     var library: LibrarySection?
-    var addressError: String?
+    /// Why the address just entered can't open, shown under the address field until it's edited.
+    var addressProblem: AddressProblem?
     var browserError: BrowserActionError?
     var browserNotice: String?
     var showWebsiteData = false
@@ -422,8 +423,12 @@ final class BrowserController {
         }
     }
     func navigate(_ input: String) {
-        do { try session.navigate(input); addressError = nil }
-        catch { addressError = error.localizedDescription }
+        do { try session.navigate(input); addressProblem = nil }
+        catch { addressProblem = AddressProblem(input: input, message: error.localizedDescription) }
+    }
+    func searchForAddressProblem() {
+        guard let problem = addressProblem, problem.canSearch else { return }
+        navigate(session.settings.searchEngine.searchURL(problem.query).absoluteString)
     }
     func openExternal(_ url: URL) {
         guard AddressResolver.isWebURL(url) else { return }
@@ -433,6 +438,14 @@ final class BrowserController {
     func suggestions(for query: String, isPrivate: Bool) -> [BrowserSuggestion] {
         session.suggestions(for: query, isPrivate: isPrivate)
     }
+}
+
+struct AddressProblem: Equatable {
+    let input: String
+    let message: String
+    var query: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Offered only on request: an address someone mistyped isn't sent to a search engine unasked.
+    var canSearch: Bool { !query.isEmpty && query.count <= 200 && !query.lowercased().hasPrefix("data:") }
 }
 
 enum LibrarySection: String, Identifiable, CaseIterable {

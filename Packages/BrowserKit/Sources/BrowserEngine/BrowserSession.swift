@@ -200,6 +200,7 @@ public final class BrowserSession {
         }
         adBlocker.onChange = { [weak self] in self?.tabs.forEach { $0.refreshContentBlocking() } }
         settings.onRulesChanged = { [weak self] in self?.tabs.forEach { $0.applySiteSettings() } }
+        settings.onZoomChanged = { [weak self] in self?.tabs.forEach { $0.applyZoom() } }
         siteIcons.document = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: false) }
         siteIcons.paintedDocument = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: true) }
         updateTabSelection()
@@ -986,6 +987,7 @@ public final class BrowserSession {
         forgottenSiteRevision += 1
         recentlyClosed.removeAll { $0.url.map(site.contains) == true }
         archivedTabs.removeAll { $0.record.url.map(site.contains) == true }
+        settings.forgetZooms(of: site)
         onContinuitySnapshotChange?()
         let affected = tabs.filter { !$0.isPrivate && $0.url.map(site.contains) == true }
         let resetTabs = affected.map { tab in
