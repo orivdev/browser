@@ -3,10 +3,12 @@ import Foundation
 /// Submission order is the write order, including synchronous durability barriers.
 /// Work always runs on the worker queue (even when a caller waits on the main actor).
 public final class OrderedFileWriter: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "oriv.file-writer", qos: .utility)
+    private let queue: DispatchQueue
     private var failure: (any Error)? // Accessed only on queue.
 
-    public init() {}
+    /// `qos` is how soon a write runs when the device is busy or hot. At `.utility` macOS can hold it
+    /// back for seconds.
+    public init(qos: DispatchQoS = .utility) { queue = DispatchQueue(label: "oriv.file-writer", qos: qos) }
     public func enqueue(_ operation: @escaping @Sendable () throws -> Void) {
         queue.async { [self] in
             do { try operation() } catch { failure = error }
@@ -44,7 +46,8 @@ private final class WriterResult: @unchecked Sendable {
 /// A store is accessed exclusively through this writer after it has been loaded.
 public final class OrderedSessionWriter: @unchecked Sendable {
     private let store: any BrowserSessionStore
-    private let writer = OrderedFileWriter()
+    /// A crash loses any open tabs not saved yet, so these small writes don't wait for a quiet device.
+    private let writer = OrderedFileWriter(qos: .userInitiated)
     private let lock = NSLock()
     private var completed: [SessionWriteCompletion] = []
     public init(store: any BrowserSessionStore) { self.store = store }

@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.36 — public beta (2026-12-22)
+
+- **Open tabs save promptly on a busy Mac or iPhone.** Saving could lag by a couple of seconds when the device was hot or under load, so a crash in that moment could lose your latest tab changes. Saves no longer wait for a quiet moment.
+
 ## 0.30.35 — public beta (2026-12-22)
 
 - **The right icon on every tab.** Oriv now finds icons that websites keep on another address, picks the sharpest one, and shows it as soon as the page starts to appear. Many sites that showed only a letter now show their logo, and Google Docs and Sheets keep their own icons. Oriv fetches these icons without cookies, and never from other addresses in private tabs.
