@@ -2503,38 +2503,23 @@ enum OrivMacV3 {
             )
         }
 
-        static func progressBar(_ mode: AppearanceMode) -> LinearGradient {
+        /// From the line's leading end to its tip.
+        static func progressStops(_ mode: AppearanceMode) -> [Gradient.Stop] {
             switch mode {
             case .light:
-                LinearGradient(
-                    stops: [
-                        .init(color: rgba(0x007AFF, 0.18), location: 0),
-                        .init(color: Theme.hex(0x007AFF), location: 0.70),
-                        .init(color: Theme.hex(0x60A5FA), location: 1),
-                    ],
-                    startPoint: .leading, endPoint: .trailing
-                )
+                [.init(color: rgba(0x007AFF, 0.18), location: 0),
+                 .init(color: Theme.hex(0x007AFF), location: 0.70),
+                 .init(color: Theme.hex(0x60A5FA), location: 1)]
             case .dark:
-                LinearGradient(
-                    stops: [
-                        .init(color: rgba(0x60A5FA, 0.15), location: 0),
-                        .init(color: Theme.hex(0x60A5FA), location: 0.70),
-                        .init(color: Theme.hex(0x93C5FD), location: 1),
-                    ],
-                    startPoint: .leading, endPoint: .trailing
-                )
+                [.init(color: rgba(0x60A5FA, 0.15), location: 0),
+                 .init(color: Theme.hex(0x60A5FA), location: 0.70),
+                 .init(color: Theme.hex(0x93C5FD), location: 1)]
             case .black:
-                LinearGradient(colors: [Theme.hex(0x60A5FA), Theme.hex(0x60A5FA)],
-                               startPoint: .leading, endPoint: .trailing)
+                [.init(color: Theme.hex(0x60A5FA), location: 0), .init(color: Theme.hex(0x60A5FA), location: 1)]
             case .private:
-                LinearGradient(
-                    stops: [
-                        .init(color: rgba(0xC084FC, 0.20), location: 0),
-                        .init(color: Theme.hex(0xC084FC), location: 0.70),
-                        .init(color: Theme.hex(0xE9D5FF), location: 1),
-                    ],
-                    startPoint: .leading, endPoint: .trailing
-                )
+                [.init(color: rgba(0xC084FC, 0.20), location: 0),
+                 .init(color: Theme.hex(0xC084FC), location: 0.70),
+                 .init(color: Theme.hex(0xE9D5FF), location: 1)]
             }
         }
 
@@ -3963,7 +3948,6 @@ enum OrivMacV3 {
         static let standardDuration: TimeInterval = 0.20
         static let reducedDuration: TimeInterval = 0.15
         static let popoverReducedDuration: TimeInterval = 0.12
-        static let progressFinishDelayMilliseconds: Int = 220
         static let profileSettleDuration: TimeInterval = 0.30
         static let profileSettleMass: CGFloat = 1
         static let profileSettleStiffness: CGFloat = 320
@@ -3984,12 +3968,13 @@ enum OrivMacV3 {
         static let addressMorphReduced = Animation.easeInOut(duration: reducedDuration)
         static let popover = Animation.spring(response: 0.22, dampingFraction: 0.92)
         static let popoverReduced = Animation.easeInOut(duration: popoverReducedDuration)
-        static let progressShimmer = Animation.easeOut(duration: 0.18)
+        static let progressStepDuration: TimeInterval = 0.18
         static let splitDropAppear = Animation.easeOut(duration: 0.14)
         static let splitDropSwitch = Animation.spring(response: 0.22, dampingFraction: 0.88)
         static func splitDropAppear(reduceMotion: Bool) -> Animation { reduceMotion ? addressSwitchFadeReduced : splitDropAppear }
         static func splitDropSwitch(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : splitDropSwitch }
-        static let tabLoading = Animation.linear(duration: 0.90).repeatForever(autoreverses: false)
+        /// One turn of a loading ring.
+        static let tabLoadingDuration: TimeInterval = 0.90
 
         static func quick(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : quick }
         static func standard(reduceMotion: Bool) -> Animation { reduceMotion ? standardReduced : standard }
@@ -3998,8 +3983,6 @@ enum OrivMacV3 {
         static func addressMorph(reduceMotion: Bool) -> Animation { reduceMotion ? addressMorphReduced : addressMorph }
         static func addressMorphGeometry(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : addressMorph }
         static func popover(reduceMotion: Bool) -> Animation { reduceMotion ? popoverReduced : popover }
-        static func progressShimmer(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : progressShimmer }
-        static func tabLoading(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : tabLoading }
         static func caFadeDuration(reduceMotion: Bool) -> TimeInterval { reduceMotion ? reducedDuration : standardDuration }
     }
 }

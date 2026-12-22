@@ -1743,9 +1743,6 @@ import XCTest
         XCTAssertNil(OrivMacV3.Motion.addressFocus(reduceMotion: true))
         XCTAssertNil(OrivMacV3.Motion.quick(reduceMotion: true))
         XCTAssertNil(OrivMacV3.Motion.standardGeometry(reduceMotion: true))
-        XCTAssertNil(OrivMacV3.Motion.progressShimmer(reduceMotion: true))
-        XCTAssertNil(OrivMacV3.Motion.tabLoading(reduceMotion: true))
-        XCTAssertEqual(OrivMacV3.Motion.tabLoading(reduceMotion: false), OrivMacV3.Motion.tabLoading)
 
         for reduceMotion in [false, true] {
             let c = BrowserController(testing: true); defer { c.shutdown() }
