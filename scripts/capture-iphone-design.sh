@@ -1,6 +1,8 @@
 #!/bin/bash
 # Headless app-hosted capture against an explicitly selected simulator.
 set -euo pipefail
+source "$(dirname "$0")/local-checks.sh"
+run_alone "$0" "$@"
 cd "$(dirname "$0")/.."
 : "${ORIV_IOS_SIMULATOR_ID:?Set ORIV_IOS_SIMULATOR_ID to an isolated iPhone simulator}"
 : "${ORIV_IOS_DERIVED_DATA:?Set ORIV_IOS_DERIVED_DATA to an isolated build folder}"

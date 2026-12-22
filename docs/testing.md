@@ -12,7 +12,23 @@ Tab-switch rendering, bounded transient snapshots and the recent-tab live reserv
 
 The Mac history/scroll regression first establishes a rendered source at 1200 points and verifies two stable readbacks before discarding it. WebKit can reset history scroll after acknowledging the setup command too; that must not silently turn the source into an unscrolled page. After selection, the original history, view-release and 1200-point restoration assertions remain unchanged. Its diagnostic callback records late resets and confirms the direct WebKit fixture performs no favicon document lookups.
 
-Build iPhone with the `OrivMobile` scheme and an iOS Simulator destination. Its native WebKit tests use the same server on port 8768. The service-worker check explicitly skips when the platform capability is unavailable. Use `OrivBrowserMobile` only with the necessary managed browser grant and provisioning for device acceptance.
+Run `./scripts/check-iphone.sh` for the iPhone tests. It uses the `OrivMobile` scheme and an iOS Simulator destination. Its native WebKit tests use the same server on port 8768. The service-worker check explicitly skips when the platform capability is unavailable. Use `OrivBrowserMobile` only with the necessary managed browser grant and provisioning for device acceptance.
+
+## Running tests on your Mac
+
+Run only what you're working on, then everything once before you open a pull request:
+
+```sh
+./scripts/check-browser.sh SidebarGlassTests PasswordsWindowTests/testExample  # chosen Mac suites or tests
+./scripts/check-browser.sh --package TitleCountTests                           # chosen package tests
+./scripts/check-iphone.sh MobilePasswordsTests                                 # chosen iPhone suites or tests
+./scripts/check-browser.sh && ./scripts/check-iphone.sh                        # everything
+```
+
+- **One heavy job at a time.** Checks, captures, packages, development installs and releases share a lock (`scripts/local-checks.sh`), across every checkout of this repository. A second one says what it's waiting for and starts by itself. Commands you run directly, such as `xcodebuild` or `swift test`, don't take the lock.
+- **One simulator.** `check-iphone.sh` makes a simulator called **Oriv local tests** once and reuses it. A new simulator spends more than ten minutes setting itself up, with hundreds of processes, while tests time out. Any simulator also spends minutes after each start drawing widgets and wallpapers, so the script turns those jobs (`chronod`, `PosterBoard`, `photoanalysisd`) off inside this one simulator when it makes it. Before and after each run the script removes the app with its data and permissions and resets that simulator's keychain, then shuts it down. A newer iOS runtime gets a new simulator; delete the old one yourself. Set `ORIV_IOS_SIMULATOR_ID` to use another simulator. CI still makes a new one each time.
+- **Shared builds.** Mac tests and `capture-mac-visuals.sh` share `build/tests-mac`; captures copy that app and give it their own name and bundle ID. The iPhone compile in `check-browser.sh` and the tests in `check-iphone.sh` share `build/tests-iphone`. Keep plain builds out of both folders: `build` and `build-for-testing` lay out the packages differently, and mixing them can compile against old modules. CI also compiles the iPhone app for Intel simulators; local runs don't.
+- **Heat.** macOS turns cores off when the Mac is hot, and tests then time out for no other reason. Compiling comes first; before the tests start, the scripts wait up to four minutes until every core is available (`kern.sched_recommended_cores`) and at least half of them are idle for about ten seconds, then go on with a warning that timings are unreliable. The run that makes the simulator waits up to 15 minutes, once. The warning is repeated at the end and kept in `cores.log` beside the results. Rerun failed tests on their own when the Mac is cool before deciding what they mean; don't raise their time limits.
 
 ## Off-screen tab-memory benchmark
 
@@ -155,7 +171,7 @@ app's `SidebarDragFramePacing` user default to true. For an owner-run test from
 the checkout, launch the rebuilt bundle with the environment variable.
 
 ```sh
-ORIV_SIDEBAR_DRAG_FRAMES=1 build/DevDerivedData/Build/Products/Debug/Oriv-Dev.app/Contents/MacOS/Oriv-Dev
+ORIV_SIDEBAR_DRAG_FRAMES=1 build/tests-mac/Build/Products/Debug/Oriv-Dev.app/Contents/MacOS/Oriv-Dev
 ```
 
 Each ended drag appends one JSON record to
@@ -182,11 +198,11 @@ main-run-loop pacing. WindowServer render time requires separate measurement.
 ### Live sidebar drag trace
 
 With permission for foreground QA, start the reviewed debug bundle at
-`build/DevDerivedData/Build/Products/Debug/Oriv-Dev.app` with synthetic test
+`build/tests-mac/Build/Products/Debug/Oriv-Dev.app` with synthetic test
 tabs. From the checkout, attach Instruments to the already running QA process.
 
 ```sh
-oriv_qa_pid=$(pgrep -fx "$PWD/build/DevDerivedData/Build/Products/Debug/Oriv-Dev.app/Contents/MacOS/Oriv-Dev")
+oriv_qa_pid=$(pgrep -fx "$PWD/build/tests-mac/Build/Products/Debug/Oriv-Dev.app/Contents/MacOS/Oriv-Dev")
 xcrun xctrace record --template 'Animation Hitches' --instrument 'os_signpost' \
   --attach "$oriv_qa_pid" --time-limit 60s \
   --output "build/sidebar-drag-$(date +%Y%m%d-%H%M%S).trace"

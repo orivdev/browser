@@ -4,6 +4,8 @@
 #
 #   ORIV_DEVELOPMENT_TEAM=<team> scripts/release-mac.sh [--verify-only | --publish]
 set -euo pipefail
+source "$(dirname "$0")/local-checks.sh"
+run_alone "$0" "$@"
 cd "$(dirname "$0")/.."
 derived=build/release/DerivedData
 xcodebuild -resolvePackageDependencies -project PersonalBrowser.xcodeproj -scheme OrivReleaseMac \
