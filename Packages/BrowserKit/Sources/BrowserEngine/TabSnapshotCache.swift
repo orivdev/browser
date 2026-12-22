@@ -8,7 +8,7 @@ import Observation
 /// Entries retain only JPEG bytes and metadata. The presentation layer
 /// separately bounds the decoded image held by each visible cover.
 @MainActor @Observable public final class TabSnapshotCache {
-    public struct Snapshot {
+    public struct Snapshot: Sendable {
         public let jpeg: Data
         public let width: Int
         public let height: Int
@@ -18,7 +18,7 @@ import Observation
         /// The web view's obscured top inset at capture. WebKit snapshots start at the
         /// content's top, which sits this far below the view's top edge on screen.
         public let topInset: CGFloat
-        init(jpeg: Data, width: Int, height: Int, pointSize: CGSize? = nil, topInset: CGFloat = 0) {
+        nonisolated init(jpeg: Data, width: Int, height: Int, pointSize: CGSize? = nil, topInset: CGFloat = 0) {
             self.jpeg = jpeg; self.width = width; self.height = height
             self.pointSize = pointSize ?? CGSize(width: width, height: height)
             self.topInset = topInset
@@ -26,7 +26,7 @@ import Observation
         // Allow for the snapshot metadata, cache key and collection storage.
         var cost: Int { jpeg.count + 256 }
     }
-    public static let maximumDimension = 640
+    nonisolated public static let maximumDimension = 640
     public static let maximumDecodedBytes = maximumDimension * maximumDimension * 4
     public static let invalidated = Notification.Name("OrivTabSnapshotInvalidated")
     public let byteLimit: Int
@@ -85,7 +85,11 @@ import Observation
     }
     private func cancelCapture() { captureID = nil; deadline?.cancel(); deadline = nil }
 
-    static func compress(_ source: CGImage, pointSize: CGSize? = nil, topInset: CGFloat = 0) -> Snapshot? {
+    @concurrent nonisolated static func compressed(_ source: CGImage, pointSize: CGSize, topInset: CGFloat) async -> Snapshot? {
+        compress(source, pointSize: pointSize, topInset: topInset)
+    }
+
+    nonisolated static func compress(_ source: CGImage, pointSize: CGSize? = nil, topInset: CGFloat = 0) -> Snapshot? {
         let scale = min(1, CGFloat(maximumDimension) / CGFloat(max(source.width, source.height)))
         let width = max(1, Int(CGFloat(source.width) * scale)), height = max(1, Int(CGFloat(source.height) * scale))
         guard let context = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,

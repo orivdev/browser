@@ -218,6 +218,7 @@ struct BrowserWindow: View {
                 }
             }
             .onChange(of: addressFocused) { _, focused in
+                ui.editingAddress = focused
                 if !focused { inlineCompletionActive = false; controller.addressProblem = nil }
             }
             // Correcting the address clears the message about it.
@@ -1616,7 +1617,7 @@ struct BrowserWindow: View {
         if let id = match.tabID { session.selectTab(id) } else { controller.navigate(match.url.absoluteString) }
         syncAddress()
     }
-    private func syncAddress() { ui.address = tab?.url?.absoluteString ?? "" }
+    private func syncAddress() { ui.setAddress(of: tab) }
 
 
 }

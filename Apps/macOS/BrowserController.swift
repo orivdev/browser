@@ -6,6 +6,9 @@ import WebKit
 
 @MainActor @Observable final class BrowserProfileUI {
     var address = ""
+    /// The tab `address` was last set for, and whether someone is typing in the field.
+    @ObservationIgnored private var addressTab: UUID?
+    @ObservationIgnored var editingAddress = false
     let addressMatches = AddressSuggestions()
     var findText = ""
     var findCaseSensitive = false
@@ -18,6 +21,20 @@ import WebKit
     var closeOthers: UUID?
     var closeToRight = false
     var closeOthersRisk: CloseRisk?
+
+    /// Shows a newly selected tab's address in the same update as the tab itself. Left to the
+    /// window's change handler alone, each switch laid the whole window out twice. An address
+    /// being typed waits for that handler, which ends editing first.
+    func show(addressOf tab: BrowserTab) {
+        guard tab.id != addressTab, !editingAddress else { return }
+        setAddress(of: tab)
+    }
+
+    func setAddress(of tab: BrowserTab?) {
+        addressTab = tab?.id
+        let next = tab?.url?.absoluteString ?? ""
+        if address != next { address = next }
+    }
 
     func dismissPresentations() {
         showProtection = false
@@ -290,6 +307,7 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in self?.adapters.removeValue(forKey: id); self?.privacyMenus.removeValue(forKey: id)?.invalidate() }
+        session.didSelectTab = { [weak self] tab in self?.profileUI.show(addressOf: tab) }
         session.didForgetClosedTabs = { [weak self] in self?.forgetUndo() }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
