@@ -131,16 +131,22 @@ class Handler(BaseHTTPRequestHandler):
             svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' + paint + b'</svg>'
             self.send_bytes(svg, 'image/svg+xml')
             return
-        if path == '/favicon-page':
+        if path in ('/favicon-page', '/icon-docs/page', '/icon-sheets/page', '/icon-same/page'):
             query = parse_qs(urlsplit(self.path).query)
             run = query.get('run', [''])[0]
             icon = '/favicon-redirect?run=' + quote(run, safe='')
+            if path.startswith('/icon-'):
+                icon = '/github-mask.svg' if path == '/icon-sheets/page' else '/favicon-image.svg?from=' + path.split('/')[1]
             if query.get('slow') == ['1']:
                 icon += '&amp;slow=1'
             if query.get('cross') == ['1']:
-                # Same server under another site name: Oriv must not fetch it.
+                # Same server under another site name, as an icon on a CDN would be.
                 icon = f'http://localhost:{self.server.server_address[1]}/favicon-image.svg?run=' + quote(run, safe='')
-            body = f'<html><head><title>Favicon fixture</title><link rel="icon" href="{icon}"></head><body><h1>Site icon</h1><input value="Keyboard fixture"></body></html>'.encode()
+            links = f'<link rel="icon" href="{icon}">'
+            if query.get('sizes') == ['1']:
+                links = f'<link rel="icon" sizes="16x16" href="{icon}">' \
+                    f'<link rel="icon" sizes="64x64" href="/favicon-image.svg?run={quote(run, safe="")}">'
+            body = f'<html><head><title>Favicon fixture</title>{links}</head><body><h1>Site icon</h1><input value="Keyboard fixture"></body></html>'.encode()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))

@@ -299,7 +299,7 @@ struct ProfilesView: View {
             LabeledContent("Icon") {
                 ProfileIconPicker(selection: $icon, tint: color == .mulberry ? theme.private : color.tint(in: theme))
             }
-            Picker("Color", selection: $color) {
+            Picker(OrivStrings.profileColor, selection: $color) {
                 ForEach(ProfileColor.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             ProfileLookEditor(look: $chrome.look, appearance: $chrome.appearance, profileColor: color,

@@ -195,7 +195,7 @@ struct TabSwitcherPanel: View {
     private func mediaSymbol(_ tab: BrowserTab) -> String? {
         if tab.mediaSuspended { return "pause.circle" }
         if tab.isAudioMuted { return "speaker.slash.fill" }
-        return tab.isPlayingAudio ? "speaker.wave.2.fill" : nil
+        return tab.showsAudio ? "speaker.wave.2.fill" : nil
     }
 
     private var footer: some View {
@@ -221,7 +221,7 @@ struct TabSwitcherPanel: View {
         if index == 0 { parts.append("Current") }
         if tab.isPinned { parts.append("Pinned") }
         if tab.isPrivate { parts.append("Private") }
-        if tab.isPlayingAudio { parts.append("Playing audio") }
+        if tab.showsAudio { parts.append("Playing audio") }
         parts.append("\(index + 1) of \(count)")
         return parts.joined(separator: ", ")
     }

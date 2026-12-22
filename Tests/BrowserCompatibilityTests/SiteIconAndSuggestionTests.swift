@@ -15,8 +15,38 @@ import WebKit
             tab.webView.title == "Favicon fixture" && !tab.webView.isLoading
         }
     }
-    func testIconOnAnotherSiteIsNeverRequested() async throws {
+    func testIconOnALocalAddressIsNeverRequested() async throws {
+        let requests = try await requestsForIconOnAnotherSite { _ in }
+        XCTAssertTrue(requests.isEmpty, "Icon requests skip WebKit's blockers, so a page must not aim one at a local address: \(requests)")
+        for address in ["http://cdn.example.com/i.png", "https://localhost/i.png", "https://printer.local/i.png", "https://nas/i.png",
+                        "https://192.168.1.1/i.png", "https://[fe80::1]/i.png", "https://router.home/i.png"] {
+            XCTAssertFalse(SiteIconStore.isPublicHTTPS(URL(string: address)!), address)
+        }
+        XCTAssertTrue(SiteIconStore.isPublicHTTPS(URL(string: "https://a.slack-edge.com/i.png")!))
+    }
+    func testIconOnAnotherSiteIsFetchedAnonymouslyOnceThePageLoadsIt() async throws {
+        let requests = try await requestsForIconOnAnotherSite { $0.siteIcons.allowsOtherSite = { $0.host == "localhost" } }
+        XCTAssertEqual(requests.compactMap { $0["path"] as? String }, ["/favicon-image.svg", "/favicon-image.svg"],
+                       "The page loads it once, through WebKit, then Oriv fetches it")
+        for request in requests {
+            for header in ["Cookie", "Authorization", "Referer"] { XCTAssertTrue(request[header] is NSNull, "Unexpected \(header)") }
+        }
+    }
+    func testIconOnAnotherSiteIsNotFetchedWhenThePageMayNotLoadIt() async throws {
+        let rules = #"[{"trigger":{"url-filter":"favicon-image"},"action":{"type":"block"}}]"#
+        let store = try XCTUnwrap(WKContentRuleListStore.default())
+        let compiled = try await store.compileContentRuleList(forIdentifier: "OrivIconTest", encodedContentRuleList: rules)
+        let list = try XCTUnwrap(compiled)
+        let requests = try await requestsForIconOnAnotherSite {
+            $0.siteIcons.allowsOtherSite = { $0.host == "localhost" }
+            $0.selectedTab?.webView.configuration.userContentController.add(list)
+        }
+        try? await store.removeContentRuleList(forIdentifier: "OrivIconTest")
+        XCTAssertTrue(requests.isEmpty, "An address the content blocker refuses must not be fetched another way: \(requests)")
+    }
+    private func requestsForIconOnAnotherSite(_ prepare: (BrowserSession) -> Void) async throws -> [[String: Any]] {
         let session = session(); defer { session.shutdown() }
+        prepare(session)
         let tab = try XCTUnwrap(session.selectedTab)
         let run = UUID().uuidString
         let detachTab = try mountWebFixture(tab)
@@ -24,8 +54,73 @@ import WebKit
         try await load(tab, run: run, crossSite: true)
         await session.siteIcons.load(try XCTUnwrap(tab.url), isPrivate: false)
         let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:18768/favicon-requests?run=\(run)")!)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+    }
+    func testLargeEnoughIconIsPreferredToASmallOneListedFirst() async throws {
+        let session = session(); defer { session.shutdown() }
+        let tab = try XCTUnwrap(session.selectedTab)
+        let detach = try mountWebFixture(tab); defer { detach() }
+        let run = UUID().uuidString
+        let url = URL(string: "http://127.0.0.1:18768/favicon-page?sizes=1&run=\(run)")!
+        try await waitForWebFixture(tab, at: url) { tab.navigate(to: url) }
+        await session.siteIcons.load(url, isPrivate: false)
+        XCTAssertNotNil(session.siteIcons.icon(for: url, isPrivate: false))
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:18768/favicon-requests?run=\(run)")!)
         let requests = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
-        XCTAssertTrue(requests.isEmpty, "Icon requests skip WebKit's blockers, so another site's icon must not be fetched: \(requests)")
+        XCTAssertEqual(requests.compactMap { $0["path"] as? String }, ["/favicon-image.svg"], "The 16-pixel icon is never needed")
+    }
+    func testSectionsOfOneSiteKeepTheirOwnIcons() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("OrivIconSections-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = session(directory: root); defer { session.shutdown() }
+        let tab = try XCTUnwrap(session.selectedTab)
+        let detach = try mountWebFixture(tab); defer { detach() }
+        func visit(_ section: String) async throws -> URL {
+            let url = URL(string: "http://127.0.0.1:18768/\(section)/page")!
+            try await waitForWebFixture(tab, at: url) { tab.navigate(to: url) }
+            await session.siteIcons.load(url, isPrivate: false)
+            return url
+        }
+        let docs = try await visit("icon-docs"), sheets = try await visit("icon-sheets"), same = try await visit("icon-same")
+        let icons = session.siteIcons
+        let docsIcon = try XCTUnwrap(icons.icon(for: docs, isPrivate: false)), sheetsIcon = try XCTUnwrap(icons.icon(for: sheets, isPrivate: false))
+        XCTAssertNotEqual(docsIcon.png, sheetsIcon.png)
+        XCTAssertEqual(icons.icon(for: same, isPrivate: false)?.png, docsIcon.png)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).count, 2,
+                       "Only a section with its own icon gets its own file")
+        let restored = SiteIconStore(directory: root)
+        await restored.loadCached(sheets)
+        XCTAssertEqual(restored.icon(for: sheets, isPrivate: false)?.png, sheetsIcon.png)
+        await restored.loadCached(docs)
+        XCTAssertEqual(restored.icon(for: docs, isPrivate: false)?.png, docsIcon.png)
+    }
+    func testSavedIconOutlivesAWeekButNotMonthsOfDisuse() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("OrivIconAge-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let png = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Apps/Shared/Resources/Assets.xcassets/OrivMark.imageset/OrivMark.png"))
+        let disk = SiteIconDiskCache(directory: root)
+        let decoded = await disk.decode(png)
+        let icon = try XCTUnwrap(decoded)
+        let key = "regular:https://saved.test", source = String(repeating: "a", count: 64)
+        await disk.write(icon, key: key, source: source)
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first)
+        func age(_ days: Double) throws {
+            let date = Date().addingTimeInterval(-days * 86_400)
+            try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: file.path)
+        }
+        let fresh = await disk.entry(key)
+        XCTAssertEqual(fresh?.provenance.covers(source), true)
+        XCTAssertEqual(fresh?.provenance.covers("other"), false)
+        try age(30)
+        let old = await disk.entry(key)
+        XCTAssertNotNil(old, "A sleeping tab keeps its icon")
+        XCTAssertEqual(old?.provenance.covers(source), false, "The next visit fetches it again")
+        let used = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        XCTAssertLessThan(Date().timeIntervalSince(used), 60, "Showing it counts as use")
+        try age(91)
+        let unused = await disk.entry(key)
+        XCTAssertNil(unused)
     }
     func testSiteOwnedSVGUsesAnonymousBrowserIdentityAndPersistsRegularOnly() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("OrivIcons-\(UUID())")

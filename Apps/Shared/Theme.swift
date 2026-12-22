@@ -36,6 +36,8 @@ enum OrivLayout {
     static let sidebarRailFaviconSize: CGFloat = 22
     static let sidebarAccessibilityRowHeight: CGFloat = 60
     static let listRowHeight: CGFloat = 28
+    /// Wide enough for the widest symbol in a list of sections.
+    static let sectionSymbolWidth: CGFloat = 20
     static let suggestionRowHeight: CGFloat = 38
     static let rowInset = OrivSpacing.small
     static let contentMaxWidth: CGFloat = 640
@@ -822,6 +824,8 @@ struct SiteIdentity: View {
     var isSelected = false
     var sidebarIcon = false
     var showsSidebarPrivateBadge = false
+    /// Off leaves the space empty until the site's own icon is known.
+    var showsFallback = true
     var cachedOnly = false
     var previewIcons: [String: SiteIcon]? = nil
     var sidebarSelectedInk: Color? = nil
@@ -933,6 +937,8 @@ struct SiteIdentity: View {
         return ZStack {
             if let icon = artwork {
                 favicon(icon)
+            } else if !showsFallback {
+                Color.clear
             } else if let symbol {
                 fallbackBadge
                 Image(systemName: symbol).font(.system(size: size * 0.44, weight: .medium))
@@ -3689,6 +3695,8 @@ enum OrivMacV3 {
         static let tabRowInnerGap: CGFloat = 9
         static let tabFaviconSize: CGFloat = 18
         static let loadingRingSize: CGFloat = 16
+        /// The site icon inside the loading ring.
+        static let loadingIconSize: CGFloat = 10
         static let accessoryVisual: CGFloat = 20
         static let accessoryHitTarget: CGFloat = 24
         static let newTabHeight: CGFloat = 34

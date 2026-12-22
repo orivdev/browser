@@ -8,7 +8,7 @@ A main-frame First Contentful Paint message in an isolated content world is matc
 
 Scroll restoration reads back the viewport across two 50 ms settling checks. WebKit can acknowledge a scroll command at navigation completion and subsequently replace it with its history scroll position. Oriv reapplies the saved point up to three times, then accepts a legitimate clamp if the document is smaller. These checks run only during restoration and cancel on navigation/stop/close. The cover remains until they finish. Input passes to an already usable live document while the visual cover finishes its handoff; an unpainted or restoring document remains protected.
 
-Favicon discovery is optional document work. It cannot access an unpainted, loading or restoring view, or a view whose destination cover remains visible. The cover's weak presentation marker clears when the handoff finishes, is replaced or is dismantled. Icon rows observe eligibility and retry after readiness without waking discarded tabs. Asynchronous icon work checks eligibility again before SVG rasterization, so a delayed download cannot execute JavaScript during a later handoff.
+Favicon discovery is optional document work. It cannot access an unpainted or restoring view, or a view whose destination cover remains visible. The cover's weak presentation marker clears when the handoff finishes, is replaced or is dismantled. Icon rows observe eligibility and retry after readiness without waking discarded tabs. Asynchronous icon work checks eligibility again before SVG rasterization, so a delayed download cannot execute JavaScript during a later handoff.
 
 
 On Mac, keyboard navigation in the sidebar moves the highlight, including

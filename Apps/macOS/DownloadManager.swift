@@ -245,10 +245,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             persist()
         }
     }
+    private func isRemovable(_ item: DownloadItem) -> Bool { item.isFinished && !item.isPaused && !item.needsSaveLocation }
+    var canRemoveFinished: Bool { items.contains(where: isRemovable) }
     func removeFinished() {
-        let removable = { (item: DownloadItem) in item.isFinished && !item.isPaused && !item.needsSaveLocation }
-        for item in items where removable(item) { cleanup(item) }
-        items.removeAll(where: removable)
+        for item in items where isRemovable(item) { cleanup(item) }
+        items.removeAll(where: isRemovable)
     }
     /// Saves a download finished after a relaunch, once the user picks where it goes.
     func chooseSaveLocation(_ item: DownloadItem) {

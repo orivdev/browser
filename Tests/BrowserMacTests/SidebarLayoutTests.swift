@@ -1,6 +1,6 @@
 import AppKit
 import BrowserCore
-import BrowserEngine
+@testable import BrowserEngine
 import SwiftUI
 import WebKit
 import XCTest
@@ -215,6 +215,31 @@ import XCTest
         XCTAssertFalse(BrowserSettings(defaults: suite).restoresAllTabs)
     }
 
+    func testRowButtonsAreInTheAccessibilityTreeWithoutHovering() async throws {
+        let controller = BrowserController(testing: true)
+        defer { controller.shutdown() }
+        let tab = controller.session.addTab(url: URL(string: "https://music.example")!, select: false, load: false)
+        let window = makeWindow(controller, rtl: false, largestText: false, appearance: .light, key: false)
+        defer { window.close() }
+        try await eventually("tab row") { self.marker("sidebarItem-\(tab.id)", in: window) != nil }
+        let list = try XCTUnwrap(descendants(try XCTUnwrap(window.contentView)).compactMap { $0 as? SidebarTabCollection }.first)
+        let path = try XCTUnwrap(list.sidebar?.path(for: tab.id))
+        let row = try XCTUnwrap(list.item(at: path)).view
+        func buttons() -> [NSAccessibilityElement] { (row.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement } }
+        XCTAssertEqual(buttons().map { $0.accessibilityLabel() }, ["Close Tab"])
+        tab.recordAudio(frame: "main", audible: true)
+        XCTAssertEqual(buttons().map { $0.accessibilityLabel() }, ["Close Tab", "Mute Tab"])
+        XCTAssertEqual(buttons().map { $0.accessibilityRole() }, [.button, .button])
+        let frames = buttons().map { $0.accessibilityFrameInParentSpace() }
+        XCTAssertGreaterThan(frames[0].minX, frames[1].minX, "Close is outermost, as drawn")
+        XCTAssertTrue(row.bounds.contains(frames[0]) && row.bounds.contains(frames[1]))
+        XCTAssertTrue(buttons()[1].accessibilityPerformPress())
+        XCTAssertTrue(tab.isAudioMuted)
+        XCTAssertEqual(buttons()[1].accessibilityLabel(), "Unmute Tab")
+        XCTAssertTrue(buttons()[0].accessibilityPerformPress())
+        try await eventually("the row's Close button closes its tab") { !controller.session.tabs.contains { $0.id == tab.id } }
+    }
+
     func testPinnedTileHasNoCloseTargetAndCloseLeavesThePin() async throws {
         for rtl in [false, true] {
             let controller = BrowserController(testing: true)
@@ -242,6 +267,7 @@ import XCTest
             let row = item.view
             XCTAssertEqual(row.toolTip, tab.displayTitle)
             XCTAssertTrue(row.accessibilityLabel()?.contains(tab.displayTitle) == true)
+            XCTAssertEqual((row.accessibilityChildren() ?? []).count, 0, "Pins and rail icons have no buttons of their own")
             XCTAssertEqual(row.accessibilityValue() as? String, "Pinned, 1 of 1")
             XCTAssertFalse(row.accessibilityCustomActions()?.contains { $0.name == "Close Tab" } ?? false)
             // The tile's top-trailing corner, where the close button used to be, is now part of the tile.

@@ -171,6 +171,19 @@ private final class TestClock: @unchecked Sendable {
         XCTAssertGreaterThan(presenter.state.maskGeneration, generation)
     }
 
+    func testThePresenterLocksInTheBackgroundWithoutAReturn() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let presenter = PasswordsWindowPresenter(passwords: passwords)
+        _ = await passwords.unlockWindow()
+        presenter.wentToBackground(lockingAfter: 0.05)
+        try await eventually("the window locks by itself") { !passwords.isWindowUnlocked }
+        _ = await passwords.unlockWindow()
+        presenter.wentToBackground(lockingAfter: 0.2)
+        presenter.returnedToForeground()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(passwords.isWindowUnlocked, "coming back in time cancels the lock")
+    }
+
     func testTurningOffLocksTheWindow() async throws {
         let passwords = try await makePasswords(CountingPresence(clock: clock))
         _ = await passwords.unlockWindow()

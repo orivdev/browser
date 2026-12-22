@@ -72,6 +72,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// Mac sidebar metadata, updated by media events without a row polling loop.
     public private(set) var isPlayingAudio = false
     #if os(macOS)
+    /// Whether to show the speaker: on with sound, and for a moment after it stops, so it doesn't
+    /// blink between songs or sentences.
+    public private(set) var showsAudio = false
+    @ObservationIgnored private var audioHold: Task<Void, Never>?
+    @ObservationIgnored var audioHoldTime: Duration = .seconds(2)
     public private(set) var isAudioMuted = false
     @ObservationIgnored private var audibleFrames: Set<String> = []
     @ObservationIgnored private var presentingFrames: Set<String> = []
@@ -101,6 +106,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored var correctHistoryTitle: ((UUID, URL, String) -> Void)?
     @ObservationIgnored var discardHistoryVisit: ((UUID) -> Void)?
     @ObservationIgnored var onDocumentReady: ((URL) -> Void)?
+    /// The page has drawn but may still be loading.
+    @ObservationIgnored var onDocumentPainted: ((URL) -> Void)?
     @ObservationIgnored private var finishedDocumentRevision: Int?
     @ObservationIgnored public var onWebViewDiscarded: (() -> Void)?
     @ObservationIgnored public var onWebViewCreated: ((WKWebView) -> Void)?
@@ -286,8 +293,13 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public var displayTitle: String {
         // Presentation only: the legacy stored home title remains unchanged in record.
         if url == nil && (title.isEmpty || title == "New tab") { return "New Tab" }
-        return title.isEmpty ? (url?.host ?? "New Tab") : title
+        return title.isEmpty ? (url.flatMap(URLDisplay.site) ?? "New Tab") : (titleCount?.title ?? title)
     }
+    /// The unread count in the page's title, for an open page. A sleeping tab's would be stale.
+    public var unreadCount: TitleCount? { isInstantiated ? titleCount : nil }
+    private var titleCount: TitleCount? { TitleCount(title, host: url?.host, isKnown: countedHost != nil && countedHost == url?.host) }
+    /// The host whose page changed only the number in its title, so that number is a count.
+    private var countedHost: String?
     public var hostname: String { url?.host ?? (isPrivate ? "Private browsing" : "Start page") }
 
     public var isSecure: Bool { url?.scheme == "https" && hasOnlySecureContent && !isLoading && errorMessage == nil }
@@ -590,7 +602,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         dismissError()
         content = .web
         url = destination
-        title = destination.host ?? "Website"
+        title = URLDisplay.site(destination) ?? "Website"
         hasLoaded = true
         isLoading = true
         typedURL = typed && !isPrivate ? destination : nil
@@ -814,6 +826,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                 const restoreMute = element => {
                     if (mutedByTab.delete(element)) element.muted = false;
                 };
+                // A video file without a sound track, such as a looping background.
+                const silent = m => m instanceof HTMLVideoElement && !m.srcObject && m.readyState > 0 && m.audioTracks?.length === 0;
                 const report = event => {
                     if (event?.target instanceof HTMLMediaElement) {
                         (muted ? applyMute : restoreMute)(event.target);
@@ -821,8 +835,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                     const elements = media();
                     if (!elements.length && !contexts.size && previous === undefined && !document.fullscreenElement) return;
                     const audible = !muted && (
-                        [...elements].some(m => !m.paused && !m.ended && !m.muted && m.volume > 0) ||
-                        [...contexts.values()].some(ref => ref.deref()?.state === 'running')
+                        [...elements].some(m => !m.paused && !m.ended && !m.muted && m.volume > 0 && !silent(m)) ||
+                        [...contexts.values()].some(ref => {
+                            const context = ref.deref();
+                            return context?.state === 'running' && contextEntries.get(context)?.connected;
+                        })
                     );
                     const presenting = !!(document.fullscreenElement || document.pictureInPictureElement) ||
                         [...elements].some(m => m.webkitPresentationMode === 'picture-in-picture' || m.webkitPresentationMode === 'fullscreen');
@@ -832,6 +849,17 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                 };
 
                 const Audio = globalThis.AudioContext ?? globalThis.webkitAudioContext;
+                // An audio engine makes no sound until something reaches its output. Scripts that
+                // fingerprint the browser often start one and never play anything.
+                const connect = globalThis.AudioNode?.prototype.connect;
+                if (connect) AudioNode.prototype.connect = function (target) {
+                    const result = connect.apply(this, arguments);
+                    if (target instanceof AudioDestinationNode) {
+                        const entry = contextEntries.get(target.context);
+                        if (entry && !entry.connected) { entry.connected = true; report(); }
+                    }
+                    return result;
+                };
                 const suspend = Audio?.prototype.suspend;
                 const resume = Audio?.prototype.resume;
                 const silence = (context, entry) => {
@@ -871,7 +899,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                         construct(target, args, newTarget) {
                             const context = Reflect.construct(target, args, newTarget);
                             const id = ++contextID;
-                            const entry = {restore: false, silencing: false, pending: []};
+                            const entry = {restore: false, silencing: false, connected: false, pending: []};
                             contexts.set(id, new WeakRef(context));
                             contextEntries.set(context, entry);
                             contextFinalizers.register(context, id);
@@ -960,6 +988,15 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         if audible { if audibleFrames.count < 256 { audibleFrames.insert(frame) } }
         else { audibleFrames.remove(frame) }
         isPlayingAudio = !audibleFrames.isEmpty
+        audioHold?.cancel(); audioHold = nil
+        if isPlayingAudio { showsAudio = true }
+        else if showsAudio {
+            audioHold = Task { [weak self, audioHoldTime] in
+                try? await Task.sleep(for: audioHoldTime)
+                guard !Task.isCancelled else { return }
+                self?.showsAudio = false
+            }
+        }
     }
     fileprivate func recordMediaPresentation(frame: String, active: Bool) {
         if active && presentingFrames.count < 256 { presentingFrames.insert(frame) }
@@ -983,6 +1020,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         mediaFrames.removeAll()
         presentingFrames.removeAll()
         isPlayingAudio = false
+        audioHold?.cancel(); audioHold = nil
+        showsAudio = false
     }
     #endif
     public func setProfileActive(_ active: Bool) {
@@ -1179,7 +1218,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                 guard let self, !self.isClosed, self.backingWebView === view, self.documentRevision == revision,
                       let value = (try? result.get()) as? [String:Any], let id = value["id"] as? Double else { return }
                 self.expectedPaintDocument = id
-                if value["painted"] as? Bool == true || self.paintedDocuments.contains(id) { self.hasRenderedContent = true }
+                if value["painted"] as? Bool == true || self.paintedDocuments.contains(id) { self.markPainted() }
             }
     }
     func recordFirstPaint(_ id: Double) {
@@ -1188,7 +1227,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // document history or accept a previous document's delayed signal.
         if paintedDocuments.count >= 4 { paintedDocuments.removeAll() }
         paintedDocuments.insert(id)
-        if expectedPaintDocument == id { hasRenderedContent = true }
+        if expectedPaintDocument == id { markPainted() }
+    }
+    private func markPainted() {
+        guard !hasRenderedContent else { return }
+        hasRenderedContent = true
+        guard isProfileActive, !isRestoringWebView, switchPresentation == nil,
+              let url = backingWebView?.url, AddressResolver.isWebURL(url) else { return }
+        onDocumentPainted?(url)
     }
     private func invalidateSwitchSnapshot() {
         snapshotGeneration += 1; snapshotCache?.remove(id)
@@ -1338,6 +1384,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         isCapturingCamera = view.cameraCaptureState != .none
         isCapturingMicrophone = view.microphoneCaptureState != .none
         if record != previous { onChange?() }
+        if previous.url?.host == url?.host, TitleCount.isCountChange(from: previous.title, to: title) { countedHost = url?.host }
         if previous.title != title || previous.url != url { observeHistory(from: view) }
     }
 
@@ -1639,7 +1686,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         failedAddress = destination
         if let destination, url != destination {
             url = destination
-            title = destination.host ?? "Website"
+            title = URLDisplay.site(destination) ?? "Website"
             onChange?()
         }
         isLoading = false

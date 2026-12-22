@@ -196,12 +196,8 @@ public final class BrowserSession {
         }
         adBlocker.onChange = { [weak self] in self?.tabs.forEach { $0.refreshContentBlocking() } }
         settings.onRulesChanged = { [weak self] in self?.tabs.forEach { $0.applySiteSettings() } }
-        siteIcons.document = { [weak self] url, isPrivate in
-            guard let self, self.isProfileActive, !self.isShutDown else { return nil }
-            return self.tabs.first { $0.isPrivate == isPrivate && $0.isInstantiated && !$0.isLoading
-                && !$0.isRestoringWebView && $0.hasRenderedContent && $0.switchPresentation == nil
-                && $0.url.flatMap { SiteIconStore.key($0, isPrivate: isPrivate) } == SiteIconStore.key(url, isPrivate: isPrivate) }?.webView
-        }
+        siteIcons.document = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: false) }
+        siteIcons.paintedDocument = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: true) }
         updateTabSelection()
         // Restoring stamps the selected tab, and tabs saved without an idle time, as used now.
         // That alone isn't worth a write or a Continuity notice; it's saved with the next real change.
@@ -215,6 +211,17 @@ public final class BrowserSession {
             self?.scheduleTabReclamation(underMemoryPressure: pressure)
         }
         #endif
+    }
+
+    /// An open page in the same section of the site whose icon links can be read now.
+    private func iconPage(for url: URL, isPrivate: Bool, whileLoading: Bool) -> WKWebView? {
+        guard isProfileActive, !isShutDown, let key = SiteIconStore.key(url, isPrivate: isPrivate) else { return nil }
+        let section = SiteIconStore.sectionKey(url, isPrivate: isPrivate)
+        return tabs.first {
+            guard $0.isPrivate == isPrivate, $0.isInstantiated, whileLoading || !$0.isLoading, !$0.isRestoringWebView,
+                  $0.hasRenderedContent, $0.switchPresentation == nil, let page = $0.url else { return false }
+            return SiteIconStore.key(page, isPrivate: isPrivate) == key && SiteIconStore.sectionKey(page, isPrivate: isPrivate) == section
+        }?.webView
     }
 
     /// The selected tab and, in a split, the tab beside it: both are on screen.
@@ -1164,6 +1171,12 @@ public final class BrowserSession {
             Task { @MainActor [weak self, weak tab] in
                 guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
                 await self.siteIcons.load(url, isPrivate: isPrivate)
+            }
+        }
+        tab.onDocumentPainted = { [weak self, weak tab] url in
+            Task { @MainActor [weak self, weak tab] in
+                guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
+                await self.siteIcons.loadEarly(url, isPrivate: isPrivate)
             }
         }
         tab.onWebViewCreated = { [weak self, weak tab] view in

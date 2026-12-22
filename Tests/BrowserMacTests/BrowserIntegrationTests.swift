@@ -47,6 +47,13 @@ final class BrowserIntegrationTests: BackgroundUITestCase {
         func js(_ script: String) async throws -> Any? {
             try await tab.webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
         }
+        // Fingerprinting scripts start an audio engine and never play anything.
+        _ = try await js("window.unused = new AudioContext(); unused.createOscillator().start(); await unused.resume(); return true")
+        try await Task.sleep(for: .milliseconds(300))
+        let unusedState = try await js("return unused.state") as? String
+        XCTAssertEqual(unusedState, "running")
+        XCTAssertFalse(tab.isPlayingAudio, "An audio engine with nothing connected makes no sound")
+        _ = try await js("await unused.close(); return true")
         _ = try await js("""
             window.makeTone = win => {
                 const audio = new win.AudioContext();

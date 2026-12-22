@@ -580,7 +580,7 @@ import WebKit
     private static func renderScenes(into directory: URL, activate: Bool) async {
         // Pure UI classification assertions; no network or engine mutation is needed.
         let mixed = ConnectionCue(scheme: "https", secure: false, onlySecureContent: false, loading: false)
-        if mixed != .mixedContent || mixed.symbol != "exclamationmark.shield" || mixed.label != "Some content isn't secure"
+        if mixed != .mixedContent || mixed.symbol != "exclamationmark.shield" || mixed.label != "Some content isn’t secure"
             || ConnectionCue(scheme: "http", secure: false, onlySecureContent: false, loading: false) != .notSecure
             || ConnectionCue(scheme: "https", secure: false, onlySecureContent: false, loading: true) != .information
             || ConnectionCue(scheme: "https", secure: true, onlySecureContent: true, loading: false) != .encrypted {
@@ -1360,7 +1360,8 @@ import WebKit
             try SessionFileStore(fileURL: BrowserProfile.personal.directory(in: audioRoot).appendingPathComponent("session.json"))
                 .save(BrowserSnapshot(tabs: audioRecords, selectedTabID: audioRecords[4].id))
             let iconDisk = SiteIconDiskCache(directory: BrowserProfile.personal.directory(in: audioRoot).appendingPathComponent("Favicons"))
-            for (url, symbol) in [(audioRecords[0].url!, "chevron.left.forwardslash.chevron.right"), (audioRecords[1].url!, "apple.logo")] {
+            for (url, symbol) in [(audioRecords[0].url!, "chevron.left.forwardslash.chevron.right"), (audioRecords[1].url!, "apple.logo"),
+                                  (audioRecords[7].url!, "compass.drawing")] {
                 let renderer = ImageRenderer(content: Image(systemName: symbol)
                     .font(.system(size: 20, weight: .semibold)).foregroundStyle(.black).frame(width: 32, height: 32))
                 renderer.scale = 2
@@ -1381,7 +1382,7 @@ import WebKit
             for tab in audioController.session.tabs where tab.id == audioRecords[6].id {
                 tab.toggleAudioMute()
             }
-            for url in [audioRecords[0].url!, audioRecords[1].url!] {
+            for url in [audioRecords[0].url!, audioRecords[1].url!, audioRecords[7].url!] {
                 await audioController.session.siteIcons.loadCached(url)
             }
             if let activeTab = audioController.session.selectedTab {
@@ -1405,7 +1406,7 @@ import WebKit
                 }) {
                     BrowserWindow(controller: audioController, profiles: audioProfiles)
                         .environment(\.sidebarCaptureBackdrop, appearance == .light ? Color(white: 0.88) : Color(white: 0.18))
-                        .environment(\.sidebarCaptureState, SidebarCaptureState(loading: audioRecords[7].id, audio: audioRecords[5].id))
+                        .environment(\.sidebarCaptureState, SidebarCaptureState(loading: audioRecords[7].id, unread: [audioRecords[0].id: "3", audioRecords[8].id: "12"], audio: audioRecords[5].id))
                 }
             }
         } catch { manifest.failures.append("Sidebar v3 audio fixture: \(error)") }
@@ -2461,7 +2462,8 @@ import WebKit
             Bookmark(title: site.0, url: URL(string: site.1)!, createdAt: now.addingTimeInterval(Double(index)))
         }
         let history = (sites.reversed() + lookalikes).enumerated().map { index, site in
-            HistoryEntry(title: site.0, url: URL(string: site.1)!, visitedAt: now.addingTimeInterval(Double(-index * 600)))
+            // Spread over several days, so History shows its day headings.
+            HistoryEntry(title: site.0, url: URL(string: site.1)!, visitedAt: now.addingTimeInterval(Double(-index * 600 - index / 4 * 86_400)))
         }
         do { try session.applyContinuity(bookmarks: Array(bookmarks), history: history) }
         catch { manifest.failures.append("seed data: \(error)") }

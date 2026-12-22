@@ -34,9 +34,8 @@ struct LibraryView: View {
 
     private var subtitle: String? {
         switch section {
-        case .bookmarks, .history: nil
+        case .bookmarks, .history, .downloads: nil
         case .archived: "Tabs closed after going unused"
-        case .downloads: "This session"
         case .devices: "Last synced tabs"
         }
     }
@@ -84,7 +83,9 @@ struct LibraryView: View {
                     } else if section == .downloads {
                         Text("Downloads are kept for this session").font(OrivType.caption).foregroundStyle(theme.secondaryText)
                         Spacer()
-                        Button("Clear Finished") { controller.downloads.removeFinished() }
+                        if controller.downloads.canRemoveFinished {
+                            Button("Clear Finished") { controller.downloads.removeFinished() }
+                        }
                     } else {
                         Text(section == .bookmarks ? "Save a page with ⌘D" : "Private tabs aren’t included")
                             .font(OrivType.caption).foregroundStyle(theme.secondaryText)
@@ -116,7 +117,11 @@ struct LibraryView: View {
             ForEach(LibrarySection.allCases) { item in
                 Button { section = item } label: {
                     HStack(spacing: OrivSpacing.small) {
-                        Label(item.title, systemImage: item.symbol)
+                        HStack(spacing: OrivSpacing.small) {
+                            // One width, so every title starts at the same place.
+                            Image(systemName: item.symbol).frame(width: OrivLayout.sectionSymbolWidth)
+                            Text(item.title)
+                        }
                             .font(section == item ? OrivType.bodyEmphasized : OrivType.body)
                             .foregroundStyle(section == item ? theme.text : theme.textSecondary)
                         Spacer(minLength: 0)
@@ -174,7 +179,7 @@ struct LibraryView: View {
                         }.buttonStyle(.borderless).foregroundStyle(theme.secondaryText)
                             .accessibilityLabel("Remove bookmark for \(bookmark.title)")
                     }
-                }.listStyle(.inset).scrollContentBackground(.hidden)
+                }.libraryListStyle()
             }
         case .history:
             let page = controller.session.historyPage(search: search, offset: historyOffset, limit: historyPageSize + 1)
@@ -186,17 +191,22 @@ struct LibraryView: View {
             } else {
                 let context = URLDisplay.Context(history.map { ($0.title, $0.url) })
                 List {
-                    ForEach(history) { entry in
-                        HStack(spacing: OrivSpacing.medium) {
-                            pageRow(entry.title, url: entry.url, context: context)
-                            Text(entry.visitedAt, format: .dateTime.month(.abbreviated).day())
-                                .font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize()
-                            Button { controller.session.removeHistory(entry.id) } label: { Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height) }
-                                .buttonStyle(.borderless).foregroundStyle(theme.secondaryText).accessibilityLabel("Remove \(entry.title) from history")
-                        }
-                        .contextMenu {
-                            if let site = controller.session.forgettableSite(forHistoryURL: entry.url) {
-                                Button("Forget This Site…", role: .destructive) { siteToForget = site }
+                    ForEach(HistoryDay.group(history)) { day in
+                        Section(day.title) {
+                            ForEach(day.entries) { entry in
+                                HStack(spacing: OrivSpacing.medium) {
+                                    pageRow(entry.title, url: entry.url, context: context)
+                                    Text(entry.visitedAt, format: .dateTime.hour().minute())
+                                        .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.secondaryText).fixedSize()
+                                        .help(entry.visitedAt.formatted(date: .complete, time: .shortened))
+                                    Button { controller.session.removeHistory(entry.id) } label: { Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height) }
+                                        .buttonStyle(.borderless).foregroundStyle(theme.secondaryText).accessibilityLabel("Remove \(entry.title) from history")
+                                }
+                                .contextMenu {
+                                    if let site = controller.session.forgettableSite(forHistoryURL: entry.url) {
+                                        Button("Forget This Site…", role: .destructive) { siteToForget = site }
+                                    }
+                                }
                             }
                         }
                     }
@@ -207,7 +217,7 @@ struct LibraryView: View {
                             Button("Next Page") { historyOffset += historyPageSize }.disabled(page.count <= historyPageSize)
                         }.buttonStyle(.borderless)
                     }
-                }.listStyle(.inset).scrollContentBackground(.hidden)
+                }.libraryListStyle()
             }
         case .archived:
             let archived = controller.session.archivedTabs.filter { item in
@@ -249,7 +259,7 @@ struct LibraryView: View {
                             }
                         }
                     }
-                }.listStyle(.inset).scrollContentBackground(.hidden)
+                }.libraryListStyle()
             }
         case .downloads:
             if controller.downloads.items.isEmpty {
@@ -288,7 +298,7 @@ struct LibraryView: View {
                             Button("Cancel") { controller.downloads.cancel(item) }.buttonStyle(.borderless).disabled(item.isCancelling)
                         }
                     }.padding(.vertical, OrivSpacing.small)
-                }.listStyle(.inset).scrollContentBackground(.hidden)
+                }.libraryListStyle()
             }
         }
     }
@@ -310,5 +320,14 @@ struct LibraryView: View {
     }
     private func matches(_ title: String, _ url: URL) -> Bool {
         search.isEmpty || title.localizedCaseInsensitiveContains(search) || url.absoluteString.localizedCaseInsensitiveContains(search)
+    }
+}
+
+private extension View {
+    /// An inset list whose rows line up with the title and search field above it.
+    func libraryListStyle() -> some View {
+        listStyle(.inset).scrollContentBackground(.hidden)
+            // Mac inset lists ignore content margins.
+            .padding(.horizontal, OrivSpacing.small)
     }
 }
