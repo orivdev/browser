@@ -1,5 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
+source "${0:A:h}/local-checks.sh"
+run_alone "${0:A}" "$@"
 task_root="${0:A:h:h}"
 cd "$task_root"
 install_dir="${ORIV_DEV_INSTALL_DIR:-/Applications}"

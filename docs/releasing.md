@@ -15,7 +15,7 @@ The public beta ships as a notarized DMG on GitHub Releases. Sparkle updates ins
 3. **Sparkle signing key.** It's already created on the release Mac (login keychain item `https://sparkle-project.org`). Its public half is `ORIV_SPARKLE_PUBLIC_KEY` in `project.yml`. Back up the private half, because without it no installed copy can be updated:
 
    ```
-   build/DevDerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle-private-key.txt
+   build/tests-mac/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle-private-key.txt
    ```
 
    Store that file in your password manager, then delete it. When `sign_update` first asks for keychain access, choose **Always Allow**.

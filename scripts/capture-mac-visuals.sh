@@ -19,7 +19,9 @@
 #   ORIV_CAPTURE_RENDERER=inprocess opts into ScreenCaptureKit instead.
 #   The output directory must not exist or must be empty. Default: build/visual-runs/<timestamp>-mac
 set -euo pipefail
-cd "$(dirname "$0")/.."
+source "${0:A:h}/local-checks.sh"
+run_alone "${0:A}" "$@"
+cd "${0:A:h:h}"
 export ORIV_BACKGROUND_UI="${ORIV_BACKGROUND_UI:-1}"
 if [[ "$ORIV_BACKGROUND_UI" != 1 && "${ORIV_FOREGROUND_UI:-}" != 1 ]]; then
   echo "Foreground UI requires ORIV_FOREGROUND_UI=1 and orchestrator approval." >&2; exit 2
@@ -42,12 +44,27 @@ if [[ -e "$OUT" && -n "$(ls -A "$OUT" 2>/dev/null)" ]]; then
 fi
 RUN_ID="$STAMP-$$-$RANDOM"
 DERIVED=build/visual-snapshots-mac
-mkdir -p build
+mkdir -p "$DERIVED"
+# The same build the Mac tests use, copied under its own name and bundle ID, so captures don't
+# compile the app a second time and still never touch another app's data.
+BUILD=build/tests-mac
 xcodebuild -project PersonalBrowser.xcodeproj -scheme PersonalBrowser -configuration Debug \
-  -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DERIVED" \
-  PRODUCT_BUNDLE_IDENTIFIER=local.personalbrowser.snapshots ORIV_APP_NAME=Oriv-Snapshots build > "$DERIVED.log" 2>&1 \
+  -destination 'platform=macOS' -derivedDataPath "$BUILD" build-for-testing > "$DERIVED.log" 2>&1 \
   || { tail -20 "$DERIVED.log"; echo "build failed" >&2; exit 1; }
-APP="$DERIVED/Build/Products/Debug/Oriv-Snapshots.app"
+APP="$DERIVED/Oriv-Snapshots.app"
+rm -rf "$APP"
+ditto "$BUILD/Build/Products/Debug/Oriv-Dev.app" "$APP"
+# The tests and the AutoFill extension belong to the original app.
+rm -rf "$APP/Contents/PlugIns"
+mv "$APP/Contents/MacOS/Oriv-Dev" "$APP/Contents/MacOS/Oriv-Snapshots"
+for key value in CFBundleIdentifier local.personalbrowser.snapshots CFBundleExecutable Oriv-Snapshots \
+  CFBundleName Oriv-Snapshots CFBundleDisplayName Oriv-Snapshots; do
+  plutil -replace "$key" -string "$value" "$APP/Contents/Info.plist"
+done
+# Signed with the app's own permissions, without the extra ones Xcode adds for running tests.
+cp Apps/macOS/PersonalBrowser.entitlements "$DERIVED/entitlements.plist"
+plutil -insert 'com\.apple\.security\.get-task-allow' -bool true "$DERIVED/entitlements.plist"
+codesign --force --sign - --entitlements "$DERIVED/entitlements.plist" "$APP" 2>/dev/null
 SRC="$HOME/Library/Containers/local.personalbrowser.snapshots/Data/tmp/OrivVisualSnapshots/$RUN_ID"
 cleanup() {
   # A failed capture must not leave this run's isolated app running.

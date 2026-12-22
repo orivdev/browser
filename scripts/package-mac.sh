@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+source "$(dirname "$0")/local-checks.sh"
+run_alone "$0" "$@"
 cd "$(dirname "$0")/.."
 
 # Packages the legacy local-only Release configuration, without CloudKit.

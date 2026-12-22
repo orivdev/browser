@@ -14,6 +14,8 @@ case "${1:-}" in
     ;;
   *) echo "Usage: ORIV_A11Y_AUDIT=1 $0 mac|iphone" >&2; exit 2 ;;
 esac
+source scripts/local-checks.sh
+run_alone "$PWD/scripts/check-accessibility.sh" "$@"
 mkdir -p build
 output=$(mktemp -d "$PWD/build/accessibility.XXXXXX")
 export TEST_RUNNER_ORIV_A11Y_AUDIT=1
