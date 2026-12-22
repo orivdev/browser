@@ -73,6 +73,7 @@ import WebKit
         else if environment["ORIV_GLASS_SCENE"] == "phase5" { await renderProfileSwipeScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "settings-v3" { await renderSettingsV3(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "settings-audit" { await renderSettingsAudit(into: directory) }
+        else if environment["ORIV_GLASS_SCENE"] == "settings-search" { await renderSettingsSearch(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "passwords" { await renderPasswordScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "phase2" { await renderThemeScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "phase2-contrast" { await renderThemeContrast(into: directory) }
@@ -86,6 +87,7 @@ import WebKit
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-contrast" { await renderSidebarContrastScenes(into: directory, activate: activate) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-v3" { await renderSidebarV3(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "page-notices" { await renderPageNotices(into: directory) }
+        else if environment["ORIV_GLASS_SCENE"] == "tab-card" { await renderTabCard(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "private-v3" { await renderPrivateV3(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-pins" { await renderSidebarV3(into: directory, pinsOnly: true) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-width" { await renderSidebarWidthScenes(into: directory) }
@@ -433,6 +435,28 @@ import WebKit
             manifest.failures.append("Import sample didn't parse")
         }
         passwords.isEnabled = false
+    }
+
+    /// Settings search: results, no results and an opened result with its outline.
+    private static func renderSettingsSearch(into directory: URL) async {
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", .dark), ("t3-code", .t3Code)] {
+            let profiles = seededProfiles()
+            defer { profiles.shutdown() }
+            profiles.controller.appearance = appearance
+            for (state, query, opens) in [("results", "cookies", false), ("empty", "banana", false), ("opened", "cookie banners", true)] {
+                let navigation = SettingsNavigation()
+                navigation.query = query
+                if opens, let entry = SettingsSearch.matches(query, in: SettingsSearch.entries(SettingsAvailability())).first {
+                    navigation.open(entry)
+                }
+                await capture("mac-glass-settings-search-\(name)-\(state)", directory, CGSize(width: 660, height: 620),
+                              key: false, settle: 500, toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
+                    AppearanceSettings(appearance: .constant(appearance), controller: profiles.controller,
+                                       profiles: profiles, navigation: navigation)
+                        .environment(\.snapshotUnscrolled, true)
+                }
+            }
+        }
     }
 
     private static func renderSettingsAudit(into directory: URL) async {
@@ -1184,6 +1208,37 @@ import WebKit
         }
     }
 
+    /// A tab's hover card beside its row, beside the rail and near the bottom of a short window.
+    private static func renderTabCard(into directory: URL) async {
+        let address = URL(string: "https://www.example.com/articles/2026/a-long-address-that-does-not-fit-on-one-line-of-the-card?section=reading#comments")!
+        for (name, appearance, rail, height, direction) in [
+            ("light", BrowserAppearance.light, false, 640.0, LayoutDirection.leftToRight), ("dark", .dark, false, 640, .leftToRight),
+            ("black-rail", .t3Code, true, 640, .leftToRight), ("light-short", .light, false, 420, .leftToRight),
+            ("light-rtl", .light, false, 640, .rightToLeft)
+        ] {
+            let profiles = seededProfiles()
+            defer { profiles.shutdown() }
+            let controller = profiles.controller
+            controller.appearance = appearance
+            controller.compactSidebar = rail
+            let tab = controller.session.addTab(url: address, select: false, load: false)
+            tab.webView.loadHTMLString("<title>A long article title that needs more than one line to be read in full</title>", baseURL: address)
+            for _ in 0..<100 where tab.title.isEmpty || tab.isLoading { try? await Task.sleep(for: .milliseconds(50)) }
+            tab.toggleAudioMute()
+            // First in the list, so its row is in view beside the rail and in the short window too.
+            if let first = controller.session.orderedTabs.first(where: { !$0.isPinned }) { controller.session.moveTab(tab.id, to: first.id) }
+            await capture("mac-glass-tab-card-\(name)", directory, CGSize(width: 900, height: height), key: false, appearance: appearance,
+                          prepare: { _ in
+                              controller.tabHoverCard.hover(id: tab.id)
+                              try? await Task.sleep(for: .milliseconds(900))
+                              if controller.tabHoverCard.tabID != tab.id { manifest.failures.append("Tab card did not open: \(name)") }
+                          }) {
+                BrowserWindow(controller: controller, profiles: profiles).environment(\.layoutDirection, direction)
+            }
+            controller.tabHoverCard.dismiss()
+        }
+    }
+
     private static func renderPrivateV3(into directory: URL) async {
         let size = CGSize(width: 1250, height: 820)
         let profiles = seededProfiles()
@@ -1624,7 +1679,7 @@ import WebKit
                     scenes += [(760, false, "narrow")]
                 }
                 for (width, rail, variant) in scenes {
-                    controller.dismissTabSearch(); controller.sidebar.dismissOverlay(); controller.sidebarTooltip.dismiss()
+                    controller.dismissTabSearch(); controller.sidebar.dismissOverlay(); controller.tabHoverCard.dismiss()
                     controller.sidebar.resize(availableWidth: 1280)
                     controller.compactSidebar = false; controller.hoverSidebar = variant == "peek"
                     let suffix = variant == "default" ? "" : "-" + variant
@@ -1656,7 +1711,7 @@ import WebKit
                                       }
                                       if variant == "search" { controller.searchTabs(); try? await Task.sleep(for: .milliseconds(250)) }
                                       if variant == "tooltip" {
-                                          controller.sidebarTooltip.hover(id: records[9].id, text: SidebarTabs.label(tab, selected: true))
+                                          controller.tabHoverCard.hover(id: records[9].id)
                                           try? await Task.sleep(for: .milliseconds(700))
                                       }
                                       if variant == "scrolled" {
@@ -2763,8 +2818,8 @@ import WebKit
 
         if let content {
             let rectNames: Set<String> = solidToolbar
-                ? ["browserTopBarGeometry", "browserSidebarGeometry", "sidebarSearchPanel", "sidebarTooltipGeometry"]
-                : ["browserSidebarGeometry", "sidebarSearchPanel", "sidebarTooltipGeometry"]
+                ? ["browserTopBarGeometry", "browserSidebarGeometry", "sidebarSearchPanel", "tabHoverCardGeometry"]
+                : ["browserSidebarGeometry", "sidebarSearchPanel", "tabHoverCardGeometry"]
             let pillNames: Set<String> = solidToolbar
                 ? []
                 : ["browserNavGroupGeometry", "browserAddressGeometry", "browserActionsGroupGeometry"]

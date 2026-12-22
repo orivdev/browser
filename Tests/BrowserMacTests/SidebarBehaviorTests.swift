@@ -257,21 +257,76 @@ import XCTest
         s.pointer(false); try await pause(380); XCTAssertTrue(s.peeking)
         s.dragging = false; try await eventually("peek dismissed") { !s.peeking }
     }
-    func testTooltipStationaryTimingRestartAndDismiss() async throws {
-        let tooltip = SidebarTooltip(), first = UUID(), second = UUID()
-        tooltip.hover(id: first, text: "Full title, host.example")
-        try await pause(450); XCTAssertNil(tooltip.tabID)
-        tooltip.hover(id: second, text: "Second full title, duplicate.example")
-        try await pause(200); XCTAssertNil(tooltip.tabID)
-        try await pause(450); XCTAssertEqual(tooltip.tabID, second)
-        XCTAssertEqual(tooltip.text, "Second full title, duplicate.example")
-        tooltip.exit(); tooltip.hold(true); try await pause(150); XCTAssertEqual(tooltip.tabID, second)
-        tooltip.hold(false); XCTAssertNil(tooltip.tabID)
-        tooltip.hover(id: first, text: "Exit"); try await pause(650)
-        tooltip.exit(); try await pause(150); XCTAssertNil(tooltip.tabID)
-        tooltip.dismiss(); XCTAssertNil(tooltip.tabID); XCTAssertEqual(tooltip.text, "")
-        tooltip.hover(id: first, text: "Cancelled"); tooltip.dismiss()
-        try await pause(650); XCTAssertNil(tooltip.tabID)
+    func testHoverCardOpensWhenThePointerRestsAndClosesWhenItLeaves() async throws {
+        let card = TabHoverCardState(), first = UUID(), second = UUID()
+        card.hover(id: first)
+        try await pause(450); XCTAssertNil(card.tabID)
+        card.hover(id: second)
+        try await pause(200); XCTAssertNil(card.tabID)
+        try await pause(450); XCTAssertEqual(card.tabID, second)
+        // Crossing to the card keeps it, and so does returning to its row.
+        card.exit(); card.hold(true); try await pause(300); XCTAssertEqual(card.tabID, second)
+        card.hold(false); card.hover(id: second); try await pause(300); XCTAssertEqual(card.tabID, second)
+        // A row crossed on the way to the card doesn't replace it; resting there does.
+        card.hover(id: first); try await pause(80); card.hold(true); try await pause(300); XCTAssertEqual(card.tabID, second)
+        card.hover(id: first); try await pause(300); XCTAssertEqual(card.tabID, first)
+        card.exit(); try await pause(350); XCTAssertNil(card.tabID)
+        card.hover(id: first); card.dismiss()
+        try await pause(650); XCTAssertNil(card.tabID); XCTAssertNil(card.pendingID)
+    }
+    func testHoverCardOffersOnlyActionsThatApply() throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let empty = c.session.addTab(load: false)
+        XCTAssertEqual(TabHoverCard.actions(for: empty), [.pin, .close])
+        let page = c.session.addTab(url: URL(string: "https://example.com/page"), load: false)
+        XCTAssertEqual(TabHoverCard.actions(for: page), [.reload, .copyLink, .pin, .close])
+        page.toggleAudioMute()
+        XCTAssertEqual(TabHoverCard.actions(for: page), [.mute, .reload, .copyLink, .pin, .close])
+        XCTAssertEqual(TabHoverCard.status(page, selected: true), ["Muted"])
+        XCTAssertEqual(TabHoverCard.status(page, selected: false, now: page.lastActiveAt.addingTimeInterval(30)), ["Muted"])
+        XCTAssertEqual(TabHoverCard.status(page, selected: false, now: page.lastActiveAt.addingTimeInterval(3600)).count, 2)
+        c.session.togglePinned(page.id)
+        XCTAssertFalse(TabHoverCard.actions(for: page).contains(.close), "Pinned tabs close only after unpinning")
+        // Nothing may depend on hovering: the row's menu has every action.
+        let menu = Set(SidebarCollectionData().menu(for: page).items.map(\.title))
+        XCTAssertTrue(menu.isSuperset(of: ["Unmute Tab", "Reload", "Copy Link", "Unpin Tab"]))
+    }
+    func testClickingTheHoverCardActsAndAPressElsewhereClosesIt() async throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let tab = c.session.addTab(url: URL(string: "https://example.com/page"), load: false)
+        let w = host(c); defer { w.close() }; try await pause(350)
+        func card() -> NSView? {
+            w.contentView?.layoutSubtreeIfNeeded()
+            return views(w.contentView!).first { $0.identifier?.rawValue == "tabHoverCard" && !$0.bounds.isEmpty }
+        }
+        func press(_ point: NSPoint) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+            }
+        }
+        c.tabHoverCard.hover(id: tab.id)
+        try await eventually("card shown") { card() != nil }
+        let frame = try XCTUnwrap(card()).convert(try XCTUnwrap(card()).bounds, to: nil)
+        XCTAssertTrue(try XCTUnwrap(w.contentView).bounds.contains(frame))
+        XCTAssertGreaterThanOrEqual(frame.minX, MacBrowserLayout.windowInset + c.sidebar.width, "The card must not cover the rows")
+        // On the title: the card stays. On the last button: the tab closes, and the card with it.
+        try press(NSPoint(x: frame.midX, y: frame.maxY - 14)); try await pause(50)
+        XCTAssertEqual(c.tabHoverCard.tabID, tab.id)
+        let close = try XCTUnwrap(views(w.contentView!).first { $0.identifier?.rawValue == "tabCardAction-close" })
+        let button = close.convert(close.bounds, to: nil)
+        try press(NSPoint(x: button.midX, y: button.midY))
+        try await eventually("tab closed from its card") { !c.session.tabs.contains { $0.id == tab.id } }
+        XCTAssertNil(c.tabHoverCard.tabID)
+
+        // Choosing another tab closes any card, so let that settle first.
+        try await pause(350)
+        let other = try XCTUnwrap(c.session.selectedTab)
+        c.tabHoverCard.hover(id: other.id)
+        try await eventually("card shown again") { card() != nil }
+        try press(NSPoint(x: w.contentView!.bounds.maxX - 40, y: 40)); try await pause(50)
+        XCTAssertNil(c.tabHoverCard.tabID)
     }
     func testRailFooterContainsLibraryAndSettingsWithoutCloseHitRegions() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
@@ -346,7 +401,7 @@ import XCTest
         XCTAssertNil(firstPinRow.toolTip)
         XCTAssertFalse(pins.contains(where: \.isInstantiated))
     }
-    func testTransientPeekTooltipAndResizeNeverPersistOrWakeTabs() async throws {
+    func testTransientPeekHoverCardAndResizeNeverPersistOrWakeTabs() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let profile = BrowserProfile(name: "Sidebar isolation")
         let name = try XCTUnwrap(profile.defaultsName(bundleID: Bundle.main.bundleIdentifier!))
@@ -362,8 +417,8 @@ import XCTest
         let bytes = try Data(contentsOf: file), attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         let count = c.session.tabs.filter(\.isInstantiated).count
         c.sidebar.pointer(true); try await pause(280)
-        c.sidebarTooltip.hover(id: UUID(), text: "Private metadata remains in memory")
-        try await pause(650); c.sidebarTooltip.dismiss(); c.sidebar.dismissOverlay()
+        c.tabHoverCard.hover(id: UUID())
+        try await pause(650); c.tabHoverCard.dismiss(); c.sidebar.dismissOverlay()
         c.sidebar.resize(availableWidth: 760); c.sidebar.resize(availableWidth: 1400)
         XCTAssertEqual(defaults.persistentDomain(forName: name) as NSDictionary? ?? [:], before)
         XCTAssertEqual(try Data(contentsOf: file), bytes)
@@ -371,13 +426,13 @@ import XCTest
         XCTAssertEqual(c.session.tabs.filter(\.isInstantiated).count, count)
         XCTAssertFalse(c.session.tabs.contains(where: \.isLoading))
     }
-    func testPeekCommitUsesDeliberatePreferenceAndTooltipNeverTakesFocus() async throws {
+    func testPeekCommitUsesDeliberatePreferenceAndHoverCardNeverTakesFocus() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         c.compactSidebar = true; c.hoverSidebar = true
         let w = host(c); defer { w.close() }; try await pause(350)
         let responder = w.firstResponder
         let tab = try XCTUnwrap(c.session.selectedTab)
-        c.sidebarTooltip.hover(id: tab.id, text: SidebarTabs.label(tab, selected: true))
+        c.tabHoverCard.hover(id: tab.id)
         try await pause(650); XCTAssertTrue(w.firstResponder === responder)
         c.sidebar.pointer(true); try await eventually("sidebar peek") { c.sidebar.peeking }
         c.toggleSidebar(); XCTAssertFalse(c.compactSidebar); XCTAssertFalse(c.sidebar.peeking)
@@ -464,7 +519,7 @@ import XCTest
         defer { restored.shutdown() }
         XCTAssertTrue(restored.hoverSidebar); XCTAssertTrue(restored.compactSidebar); XCTAssertFalse(restored.sidebar.peeking)
     }
-    func testNativeEscapeDismissesTooltipAndRailSearchRestoresFocus() async throws {
+    func testNativeEscapeDismissesHoverCardAndRailSearchRestoresFocus() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         c.compactSidebar = true
         let w = host(c); defer { w.close() }; try await pause(350)
@@ -472,9 +527,9 @@ import XCTest
         let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
             characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-        c.sidebarTooltip.hover(id: tab.id, text: "Full title, host.example"); try await pause(650)
-        XCTAssertEqual(c.sidebarTooltip.tabID, tab.id)
-        NSApp.sendEvent(escape); try await pause(50); XCTAssertNil(c.sidebarTooltip.tabID)
+        c.tabHoverCard.hover(id: tab.id); try await pause(650)
+        XCTAssertEqual(c.tabHoverCard.tabID, tab.id)
+        NSApp.sendEvent(escape); try await pause(50); XCTAssertNil(c.tabHoverCard.tabID)
         c.searchTabs(); try await pause(300)
         XCTAssertTrue(c.tabSearchPanel); XCTAssertTrue(c.compactSidebar)
         c.tabSearch = "host"; try await pause(150)

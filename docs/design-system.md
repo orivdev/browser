@@ -297,7 +297,11 @@ Increase Contrast also strengthens secondary ink, group boundaries and the
 titlebar separator. Preferred window heights follow the selected pane and
 fit the available display. Scroll views keep all controls reachable as content
 grows. The Settings scene keeps its selected pane when the active profile
-changes. An open browsing-data sheet retains the session it was opened for.
+changes. A search field sits above every pane (⌘F). Results replace the pane's
+content while text is present and give each setting's title and place. Opening one
+scrolls to its group, outlines it in the accent for two seconds and moves VoiceOver
+to its heading. Add new settings to `SettingsSearch.entries`; the tests open every
+entry, so a renamed group must be renamed there too. An open browsing-data sheet retains the session it was opened for.
 
 Use **This profile** with the profile name for profile-scoped controls and
 **All profiles on this Mac** for Mac-wide browser defaults. Show **Synced**

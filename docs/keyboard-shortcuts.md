@@ -14,6 +14,7 @@
 | Open Location | ⌘L |
 | AutoFill Password… (focused login field) | ⌥⇧⌘P |
 | Find in Page | ⌘F |
+| Search Settings (in the Settings window) | ⌘F |
 | Find Next / Find Previous | ⌘G / ⇧⌘G, or Return / Shift-Return in the find field |
 | Use Selection for Find | ⌘E |
 | Close the find bar and its highlights | Escape |

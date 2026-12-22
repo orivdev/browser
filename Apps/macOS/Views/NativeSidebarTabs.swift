@@ -378,6 +378,7 @@ final class SidebarTabScrollView: ProfileSidebarScrollView {
     }
     private var viewportWidth: CGFloat = 0
     private var listOffset: CGFloat = 0
+    private var cardOffset: CGFloat = 0
 
     /// The width the tabs are laid out in. An overlay scroller leaves the clip view full width, so
     /// the gutter is taken off it; a legacy scroller already takes its own width off the clip view.
@@ -390,6 +391,11 @@ final class SidebarTabScrollView: ProfileSidebarScrollView {
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
+        if clipView.bounds.minY != cardOffset {
+            cardOffset = clipView.bounds.minY
+            // The rows moved, so a card would point at the wrong one.
+            (documentView as? SidebarTabCollection)?.sidebar?.controller?.tabHoverCard.dismiss()
+        }
         profiles?.sidebarSwitch.listViewportChanged(self)
     }
 
@@ -791,8 +797,8 @@ private struct SidebarSection {
         }
         guard movedRows else { return }
         if let path, let tab = tab(at: path), !sections[path.section].grid, drag == nil {
-            controller?.sidebarTooltip.hover(id: tab.id, text: SidebarTabs.label(tab, selected: tab.id == activeID))
-        } else { controller?.sidebarTooltip.exit() }
+            controller?.tabHoverCard.hover(id: tab.id)
+        } else { controller?.tabHoverCard.exit() }
     }
 
     func numberOfSections(in collectionView: NSCollectionView) -> Int { sections.count }
@@ -1033,7 +1039,7 @@ private struct SidebarSection {
         defer { list?.recordDragWork("dragSetup", started: started) }
         os_signpost(.begin, log: sidebarDragLog, name: "DragSetup")
         defer { os_signpost(.end, log: sidebarDragLog, name: "DragSetup") }
-        controller.sidebarTooltip.dismiss()
+        controller.tabHoverCard.dismiss()
         setHovered(nil)
         list?.hideDragSource(at: dragPath)
         controller.sidebar.dragging = true
@@ -1677,7 +1683,7 @@ final class SidebarTabCollection: NSCollectionView {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         if selectionIndexPaths.isEmpty { sidebar?.focus(nil) }
-        sidebar?.controller?.sidebarTooltip.dismiss()
+        sidebar?.controller?.tabHoverCard.dismiss()
         publishFocus(true)
         return true
     }

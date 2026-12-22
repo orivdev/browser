@@ -519,7 +519,7 @@ struct BrowserWindow: View {
             let open = new.value
             if !open { restoreSearchFocus() }
         }
-        .onDisappear { controller.sidebar.cancel(); controller.sidebarTooltip.dismiss() }
+        .onDisappear { controller.sidebar.cancel(); controller.tabHoverCard.dismiss() }
         .background(SidebarWindowEvents(controller: controller, profiles: controller === profiles?.controller ? profiles : nil, tabList: sidebarTabs, layoutDirection: layoutDirection, dismiss: dismissSidebarOverlay))
         .navigationTitle(session.isExternalPrivate ? "Oriv — Private" : profiles.map { "\(AppIdentity.name) — \($0.active.name)" } ?? AppIdentity.name)
         .background(BrowserWindowChrome(windowContext: windowContext, compact: controller.sidebar.reservesRail, sidebarWidth: controller.sidebar.width,
@@ -530,23 +530,7 @@ struct BrowserWindow: View {
             externalPresentationRequest: session.isExternalPrivate ? profiles?.externalPresentationRequest : nil,
             stateChanged: { fullscreen = $0; windowActive = $1 },
             contentWidthChanged: { controller.sidebar.resize(availableWidth: $0) }))
-        .overlay {
-            GeometryReader { geometry in
-                if let id = controller.sidebarTooltip.tabID, let rect = sidebarTabs.frame(for: id), !controller.tabSearchPanel {
-                    let width = min(320, max(1, geometry.size.width - 16))
-                    SidebarTooltipBubble(text: controller.sidebarTooltip.text, width: width,
-                                         maximumHeight: min(180, geometry.size.height - 32))
-                    .browserGeometryMarker("sidebarTooltipGeometry")
-                    .onHover { controller.sidebarTooltip.hold($0) }
-                    .padding(.leading, max(MacBrowserLayout.windowInset,
-                                           min(MacBrowserLayout.windowInset + controller.sidebar.width + MacBrowserLayout.sidebarCardGap,
-                                               geometry.size.width - width - MacBrowserLayout.windowInset)))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .offset(y: min(max(16, geometry.size.height - rect.maxY), max(16, geometry.size.height - 196)))
-                    .accessibilityHidden(true)
-                }
-            }
-        }
+        .overlay { TabHoverCardOverlay(controller: controller, tabs: sidebarTabs) }
         .overlay(alignment: .topLeading) {
             if controller.tabSearchPanel {
                 SidebarSearchPanel(controller: controller, profileColor: controller.sidebarProfileColor(in: profiles), dismiss: { controller.dismissTabSearch() })
@@ -705,7 +689,7 @@ struct BrowserWindow: View {
         }
     }
     private func dismissSidebarOverlay() {
-        controller.sidebarTooltip.dismiss()
+        controller.tabHoverCard.dismiss()
         controller.dismissTabSearch(); controller.sidebar.dismissOverlay()
         if let peekReturnFocus { windowContext.window?.makeFirstResponder(peekReturnFocus) }
         peekReturnFocus = nil

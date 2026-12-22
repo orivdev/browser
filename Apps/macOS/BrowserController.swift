@@ -65,7 +65,7 @@ final class BrowserController {
     let downloads: DownloadManager
     let sidebar = SidebarPresentation()
     let testing: Bool
-    let sidebarTooltip = SidebarTooltip()
+    let tabHoverCard = TabHoverCardState()
     let profileUI = BrowserProfileUI()
 
     func scoped<Value: Equatable>(_ value: Value) -> ProfileScoped<Value> {
@@ -77,7 +77,7 @@ final class BrowserController {
         sidebarWindow?.makeFirstResponder(nil)
         sidebarWindow = nil
         sidebar.cancel()
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         tabSearchReturnFocus = nil
         if tabSearchPanel { dismissTabSearch() }
         profileUI.dismissPresentations()
@@ -139,7 +139,7 @@ final class BrowserController {
         guard tabSwitcher.begin(in: session, backward: backward) else { return false }
         if commandBarPresented { dismissCommandBar(restoreFocus: false) }
         if tabSearchPanel { dismissTabSearch() }
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         return true
     }
     /// The ⌘T command bar. While it's open no tab is created; Esc closes it without one.
@@ -150,7 +150,7 @@ final class BrowserController {
     private(set) var commandBarIsPrivate = false
     @ObservationIgnored weak var commandBarReturnFocus: NSResponder?
     func showCommandBar(isPrivate: Bool? = nil) {
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         if tabSearchPanel { dismissTabSearch() }
         if !commandBarPresented {
             let responder = sidebarWindow?.firstResponder
@@ -184,7 +184,7 @@ final class BrowserController {
     }
     let sidebarDragID = UUID()
     func searchTabs() {
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         if sidebar.reservesRail {
             if !tabSearchPanel {
                 let responder = sidebarWindow?.firstResponder
@@ -204,7 +204,7 @@ final class BrowserController {
         let previous = compactSidebar
         let next = sidebar.toggle()
         if previous != next { profileDefaults?.set(next, forKey: "compactSidebar") }
-        sidebarTooltip.dismiss(); dismissTabSearch()
+        tabHoverCard.dismiss(); dismissTabSearch()
     }
     var addressFocusRequest = 0
     private(set) var addressFocusRequestAtProfileSwitch: Int?
@@ -317,7 +317,7 @@ final class BrowserController {
         session.flushPersistence()
     }
 
-    func shutdown() { sidebar.cancel(); sidebarTooltip.dismiss(); bookmarkMigration?.cancel(); session.shutdown(); downloads.shutdown() }
+    func shutdown() { sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); session.shutdown(); downloads.shutdown() }
 
     var savedBookmarks: [Bookmark] { session.bookmarks }
     func saveCurrentPage() { session.toggleBookmark() }

@@ -211,7 +211,7 @@ struct BrowserSidebar: View {
         .onChange(of: controller.scoped(session.selectedTabID)) { old, new in
             guard old.owner == new.owner else { return }
             let id = new.value
-            controller.sidebarTooltip.dismiss()
+            controller.tabHoverCard.dismiss()
             if let id, controller.tabSearchIsFiltering,
                !controller.tabSearchResults(controller.tabSearchRequest).contains(where: { $0.id == id }) {
                 controller.dismissTabSearch()
