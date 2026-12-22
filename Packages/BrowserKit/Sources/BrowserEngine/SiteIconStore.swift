@@ -322,9 +322,6 @@ struct SiteIconMissCache {
     @ObservationIgnored private var privateGeneration = 0
     @ObservationIgnored private let disk: SiteIconDiskCache
     @ObservationIgnored private var forgettingSites = Set<BrowserSite>()
-    @ObservationIgnored private var startupHydrationDeferred = false
-    @ObservationIgnored private var startupDeferralWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
-    @ObservationIgnored private var startupDeferralTimer: Task<Void, Never>?
     /// Returns only an already instantiated, loaded page. Looking up an icon
     /// must never restore a sleeping tab or navigate a bookmark/history entry.
     @ObservationIgnored public var document: ((URL, Bool) -> WKWebView?)?
@@ -333,47 +330,6 @@ struct SiteIconMissCache {
     /// Other sites a page may keep its icon on. Tests let a local server stand in for one.
     @ObservationIgnored var allowsOtherSite: @Sendable (URL) -> Bool = SiteIconStore.isPublicHTTPS
     public init(directory: URL? = nil) { disk = SiteIconDiskCache(directory: directory) }
-
-    /// Defer sidebar/start-page disk-cache hydration briefly during app launch so
-    /// favicon decoding and SwiftUI invalidations do not compete with first paint.
-    public func deferStartupHydration(for duration: Duration = .milliseconds(400)) {
-        startupHydrationDeferred = true
-        startupDeferralTimer?.cancel()
-        startupDeferralTimer = Task(priority: .utility) { @MainActor [weak self] in
-            do { try await Task.sleep(for: duration) } catch { return }
-            self?.endStartupHydrationDeferral()
-        }
-    }
-
-    public func endStartupHydrationDeferral() {
-        startupDeferralTimer?.cancel()
-        startupDeferralTimer = nil
-        guard startupHydrationDeferred else { return }
-        startupHydrationDeferred = false
-        let waiters = startupDeferralWaiters
-        startupDeferralWaiters.removeAll()
-        for continuation in waiters.values {
-            continuation.resume()
-        }
-    }
-
-    private func waitForStartupHydration() async {
-        guard startupHydrationDeferred, !Task.isCancelled else { return }
-        let id = UUID()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if !startupHydrationDeferred || Task.isCancelled {
-                    continuation.resume()
-                } else {
-                    startupDeferralWaiters[id] = continuation
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.startupDeferralWaiters.removeValue(forKey: id)?.resume()
-            }
-        }
-    }
     public nonisolated static func key(_ url: URL, isPrivate: Bool) -> String? {
         guard AddressResolver.isWebURL(url), let host = url.host?.lowercased() else { return nil }
         let authority = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
@@ -481,8 +437,6 @@ struct SiteIconMissCache {
     /// Disk reads do not occupy discovery slots or swallow a racing didFinish.
     public func loadCached(_ url: URL) async {
         guard let key = Self.key(url, isPrivate: false) else { return }
-        await waitForStartupHydration()
-        guard !Task.isCancelled else { return }
         if !forgettingSites.isEmpty, let site = BrowserSite(url: url), forgettingSites.contains(site) { return }
         let section = Self.sectionKey(url, isPrivate: false)
         touch(section); touch(key)
@@ -528,7 +482,7 @@ struct SiteIconMissCache {
         misses.remove(isPrivate: true); checked.remove(isPrivate: true)
         order.removeAll { $0.hasPrefix("private:") }; revision += 1
     }
-    public func shutdown() { endStartupHydrationDeferral(); cacheGeneration += 1; requests.values.forEach { $0.cancel() }; requests = [:]; requestTokens = [:]; document = nil; paintedDocument = nil; endPrivateSession() }
+    public func shutdown() { cacheGeneration += 1; requests.values.forEach { $0.cancel() }; requests = [:]; requestTokens = [:]; document = nil; paintedDocument = nil; endPrivateSession() }
     public func clear() async {
         cacheGeneration += 1
         requests.values.forEach { $0.cancel() }; requests = [:]; requestTokens = [:]; endPrivateSession()

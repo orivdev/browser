@@ -37,7 +37,6 @@ struct PersonalBrowserApp: App {
             let skipLaunchWarmup = false
             #endif
             if !skipLaunchWarmup {
-                initial.controller.session.siteIcons.deferStartupHydration()
                 initial.controller.session.prewarmWebKit()
             }
         }

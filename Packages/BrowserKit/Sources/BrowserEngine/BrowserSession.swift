@@ -260,9 +260,9 @@ public final class BrowserSession {
         return WKWebView(frame: .zero, configuration: configuration)
     }
 
-    /// Warm up WebKit's Networking and WebContent processes for the active regular
-    /// profile at launch without instantiating lazy tabs or leaving a persistent
-    /// extra WebContent process running. Never touches private data stores.
+    /// Start WebKit and its networking process for the active regular profile at launch, along
+    /// with the blocking rules, without loading lazy tabs. The temporary view loads nothing, so
+    /// WebKit starts no page process for it. Never touches private data stores.
     public func prewarmWebKit(releaseAfter: Duration = .milliseconds(500)) {
         guard !isExternalPrivate, !isShutDown, !didPrewarmWebKit else { return }
         didPrewarmWebKit = true
@@ -1218,7 +1218,6 @@ public final class BrowserSession {
             }
         }
         tab.onDocumentPainted = { [weak self, weak tab] url in
-            self?.siteIcons.endStartupHydrationDeferral()
             Task { @MainActor [weak self, weak tab] in
                 guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
                 await self.siteIcons.loadEarly(url, isPrivate: isPrivate)
