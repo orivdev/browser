@@ -21,7 +21,6 @@ struct TurningArc: NSViewRepresentable {
     final class ArcView: NSView {
         static let animationKey = "turn"
         let arc = CAShapeLayer()
-        private var color = NSColor.clear
         private var turning = false
 
         override init(frame: NSRect) {
@@ -35,7 +34,7 @@ struct TurningArc: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         func update(color: NSColor, lineWidth: CGFloat, turning: Bool) {
-            self.color = color; self.turning = turning
+            self.turning = turning
             CATransaction.begin(); CATransaction.setDisableActions(true)
             arc.strokeColor = color.cgColor
             arc.lineWidth = lineWidth
