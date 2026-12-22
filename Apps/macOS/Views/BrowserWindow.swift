@@ -115,7 +115,8 @@ struct BrowserWindow: View {
         return ceil(buttons + dividers + gaps + 2 * OrivMacV3.ToolbarLayout.groupPadding)
     }
     private var showsAddressSuggestions: Bool {
-        addressFocused && !ui.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        addressFocused && controller.addressProblem == nil
+            && !ui.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private var addressWidth: CGFloat {
         let cardWidth = max(0, windowWidth - controller.sidebar.reservation - cardInset)
@@ -178,6 +179,7 @@ struct BrowserWindow: View {
                 instant.disablesAnimations = true
                 withTransaction(instant) { addressFocused = false; endAddressEditing() }
                 syncAddress()
+                controller.addressProblem = nil
                 // The find bar belongs to the page it searched; leave no match selected there.
                 if let previous = old.value { session.tabs.first { $0.id == previous }?.clearFind() }
                 ui.showFind = false; ui.showSiteInfo = false; ui.showProtection = false
@@ -216,8 +218,10 @@ struct BrowserWindow: View {
                 }
             }
             .onChange(of: addressFocused) { _, focused in
-                if !focused { inlineCompletionActive = false }
+                if !focused { inlineCompletionActive = false; controller.addressProblem = nil }
             }
+            // Correcting the address clears the message about it.
+            .onChange(of: ui.address) { _, _ in controller.addressProblem = nil }
     }
 
     var body: some View {
@@ -596,8 +600,25 @@ struct BrowserWindow: View {
                         .offset(y: rect.maxY + OrivMacV3.ToolbarLayout.suggestionsTopGap)
                         .transition(.opacity)
                 }
+                if let anchor, let problem = controller.addressProblem, !webpageFullscreen {
+                    let rect = geometry[anchor]
+                    let leading = layoutDirection == .rightToLeft ? geometry.size.width - rect.maxX : rect.minX
+                    AddressProblemView(problem: problem, mode: effectiveAddressMode, increasedContrast: increasedContrast) {
+                        controller.searchForAddressProblem()
+                        dismissAddressEditing()
+                    }
+                    .frame(width: rect.width)
+                    .environment(\.v3AppearanceMode, effectiveAddressMode)
+                    .environment(\.colorScheme, effectiveAddressMode.isDark ? .dark : colorScheme)
+                    .browserGeometryMarker("browserAddressProblemGeometry")
+                    .padding(.leading, max(0, leading))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .offset(y: rect.maxY + OrivMacV3.ToolbarLayout.suggestionsTopGap)
+                    .transition(.opacity)
+                }
             }
             .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: showsAddressSuggestions)
+            .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: controller.addressProblem)
         }
     }
 
@@ -797,10 +818,10 @@ struct BrowserWindow: View {
 
     private var navigationControls: some View {
         HStack(spacing: OrivMacV3.ToolbarLayout.groupGap) {
-            ToolbarButton(label: "Back", symbol: "chevron.backward", help: "Back (⌘[)") { tab?.goBack() }
+            ToolbarButton(label: "Back", symbol: "chevron.backward", help: "Back (⌘[)", identifier: "backButton") { tab?.goBack() }
                 .disabled(tab?.canGoBack != true)
             toolbarGroupDivider
-            ToolbarButton(label: "Forward", symbol: "chevron.forward", help: "Forward (⌘])") { tab?.goForward() }
+            ToolbarButton(label: "Forward", symbol: "chevron.forward", help: "Forward (⌘])", identifier: "forwardButton") { tab?.goForward() }
                 .disabled(tab?.canGoForward != true)
         }
         .padding(OrivMacV3.ToolbarLayout.groupPadding)
@@ -868,7 +889,7 @@ struct BrowserWindow: View {
                     return true
                 }
                 controller.navigate(ui.address)
-                return controller.addressError == nil
+                return controller.addressProblem == nil
             }, cancel: { syncAddress() }, completion: ui.addressMatches.completion,
                          hasSelectedSuggestion: ui.addressMatches.selected != nil && ui.addressMatches.query == ui.address,
                          moveSelection: { ui.addressMatches.move($0) },
@@ -1037,16 +1058,17 @@ struct BrowserWindow: View {
             } else if isBigField {
                 startPageEngineChip(mode: mode)
             } else if let tab, tab.url != nil {
-                if tab.pageZoom != 1 {
-                    Button { tab.resetZoom() } label: {
-                        Text("\(Int(tab.pageZoom * 100))%").font(OrivType.caption.monospacedDigit())
+                if !tab.usesDefaultZoom {
+                    Button { tab.resetToDefaultZoom() } label: {
+                        Text("\(tab.zoomPercent)%").font(OrivType.caption.monospacedDigit())
                             .padding(.horizontal, OrivSpacing.xs)
                             .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
                     }
                     .buttonStyle(ToolbarButtonStyle())
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                     .accessibilityLabel("Reset Page Zoom")
-                    .accessibilityValue("\(Int(tab.pageZoom * 100)) percent")
+                    .accessibilityValue("\(tab.zoomPercent) percent")
+                    .accessibilityIdentifier("resetZoomButton")
                     .help("Reset Page Zoom")
                     .browserGeometryMarker("browserZoomGeometry")
                 }
@@ -1057,6 +1079,7 @@ struct BrowserWindow: View {
                 .buttonStyle(ToolbarButtonStyle())
                 .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                 .accessibilityLabel(tab.isLoading ? "Stop loading" : "Reload page")
+                .accessibilityIdentifier("reloadButton")
                 .help(tab.isLoading ? "Stop loading" : "Reload (⌘R)")
                 .browserGeometryMarker("browserReloadGeometry")
             } else {
@@ -1102,7 +1125,7 @@ struct BrowserWindow: View {
         @Bindable var ui = self.ui
         return HStack(spacing: OrivMacV3.ToolbarLayout.groupGap) {
             if reservesToolbarPasswordKey {
-                ToolbarButton(label: "AutoFill from Passwords", symbol: "key.fill", action: fillPassword)
+                ToolbarButton(label: "AutoFill from Passwords", symbol: "key.fill", identifier: "fillPasswordButton", action: fillPassword)
                     .opacity(canFillPassword ? 1 : 0)
                     .disabled(!canFillPassword)
                     .allowsHitTesting(canFillPassword)
@@ -1114,7 +1137,7 @@ struct BrowserWindow: View {
                 ToolbarDownloadsButton(indicator: controller.downloads.indicator) { controller.library = .downloads }
                 toolbarGroupDivider
             }
-            ToolbarButton(label: OrivStrings.sitePrivacy, symbol: "shield.lefthalf.filled", active: ui.showProtection) {
+            ToolbarButton(label: OrivStrings.sitePrivacy, symbol: "shield.lefthalf.filled", active: ui.showProtection, identifier: "sitePrivacyButton") {
                 ui.showProtection.toggle()
             }
             .overlay(alignment: .topTrailing) {
@@ -1148,7 +1171,7 @@ struct BrowserWindow: View {
                     Image(systemName: "square.and.arrow.up").font(OrivIcon.toolbarFont)
                         .frame(width: OrivTarget.macToolbar.width, height: OrivTarget.macToolbar.height)
                 }
-                .buttonStyle(ToolbarButtonStyle()).help("Share Page").accessibilityLabel("Share Page")
+                .buttonStyle(ToolbarButtonStyle()).help("Share Page").accessibilityLabel("Share Page").accessibilityIdentifier("shareButton")
                 .browserGeometryMarker("browserShareGeometry")
             }
             toolbarGroupDivider
@@ -1239,9 +1262,6 @@ struct BrowserWindow: View {
 
     private var routedContent: some View {
         panels
-        .alert("Unable to open address", isPresented: Binding(get: { controller.addressError != nil }, set: { if !$0 { controller.addressError = nil } })) {
-            Button("OK") { controller.addressError = nil }
-        } message: { Text(controller.addressError ?? "") }
     }
 
     private var page: some View {
@@ -1290,6 +1310,7 @@ struct BrowserWindow: View {
             OrivSearchField(text: $ui.findText, focused: findFocused, clearLabel: "Clear find query",
                             onClear: { tab?.clearFind(); findFocused = true }) {
                 TextField("Find in page", text: $ui.findText)
+                    .accessibilityIdentifier("findField")
                     .foregroundStyle(theme.text)
                     .focused($findFocused)
                     // Return finds the next match and Shift-Return the previous one.
@@ -1307,11 +1328,11 @@ struct BrowserWindow: View {
                     .browserGeometryMarker("browserFindStatus")
             }
             Toggle("Match case", isOn: $ui.findCaseSensitive).toggleStyle(.checkbox)
-            ToolbarButton(label: "Find previous", symbol: "chevron.up") { searchPage(backwards: true) }
+            ToolbarButton(label: "Find previous", symbol: "chevron.up", identifier: "findPreviousButton") { searchPage(backwards: true) }
                 .disabled(ui.findText.isEmpty)
-            ToolbarButton(label: "Find next", symbol: "chevron.down") { searchPage() }
+            ToolbarButton(label: "Find next", symbol: "chevron.down", identifier: "findNextButton") { searchPage() }
                 .disabled(ui.findText.isEmpty)
-            ToolbarButton(label: "Close find bar", symbol: "xmark", action: closeFindBar)
+            ToolbarButton(label: "Close find bar", symbol: "xmark", identifier: "closeFindButton", action: closeFindBar)
         }
         // Matches update as you type, as in Safari, Chrome and Firefox.
         .onChange(of: ui.findText) { _, _ in if ui.showFind { searchPage() } }
@@ -1386,6 +1407,11 @@ struct BrowserWindow: View {
         }
         // The find bar floats over the page, so opening and closing it never
         // resizes the web view or moves the page under the reader.
+        .overlay {
+            if tab.url != nil, !webpageFullscreen {
+                LinkAddressView(tab: tab, mode: tab.isPrivate ? .private : v3Mode, increasedContrast: increasedContrast)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if focused && ui.showFind {
                 findBar
@@ -1593,7 +1619,7 @@ struct BrowserWindow: View {
         AddressSuggestionList(suggestions: suggestions, selectedIndex: ui.addressMatches.selected, address: ui.address,
                               engine: session.settings.searchEngine, isPrivate: tab?.isPrivate == true,
                               choose: chooseSuggestion,
-                              submit: { controller.navigate(ui.address); if controller.addressError == nil { addressFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) } })
+                              submit: { controller.navigate(ui.address); if controller.addressProblem == nil { addressFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) } })
     }
     private func chooseSuggestion(_ match: BrowserSuggestion) {
         addressFocused = false

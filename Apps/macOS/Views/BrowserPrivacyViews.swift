@@ -106,7 +106,7 @@ struct ClearBrowsingDataView: View {
             Toggle("Browsing history", isOn: $clearHistory).tint(theme.accent)
             Toggle("Cached website files", isOn: $clearCache).tint(theme.accent)
             Toggle("Cookies and website data", isOn: $clearSites).tint(theme.accent)
-            Toggle("All saved site permissions", isOn: $clearPermissions).tint(theme.accent)
+            Toggle("Site permissions and page zoom", isOn: $clearPermissions).tint(theme.accent)
             Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Open tabs, bookmarks and downloaded files remain.")
                 .font(OrivType.body).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
         } actions: {

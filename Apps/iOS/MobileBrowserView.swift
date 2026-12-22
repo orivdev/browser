@@ -943,7 +943,7 @@ struct MobileBrowserView: View {
             if let tab, tab.url != nil {
                 Section {
                     Button("Find on Page", systemImage: "magnifyingglass") { tab.showFind() }
-                    Menu("Page Zoom (\(Int(tab.pageZoom * 100))%)", systemImage: "textformat.size") {
+                    Menu("Page Zoom (\(tab.zoomPercent)%)", systemImage: "textformat.size") {
                         Button("Zoom In", systemImage: "plus.magnifyingglass") { tab.zoomIn() }
                         Button("Zoom Out", systemImage: "minus.magnifyingglass") { tab.zoomOut() }
                         Button("Actual Size") { tab.resetZoom() }

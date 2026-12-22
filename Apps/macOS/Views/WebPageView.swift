@@ -1,3 +1,4 @@
+import BrowserCore
 import BrowserEngine
 import SwiftUI
 import WebKit
@@ -45,6 +46,7 @@ final class WebViewHost: NSView {
     private var closingPresentation = false
     private weak var tab: BrowserTab?
     let switchCover = TabSwitchCover()
+    let fullscreenNotice = FullscreenNotice()
 
     init(webView: WKWebView, tab: BrowserTab? = nil, profileTransition: Bool = false, profileEpoch: UUID? = nil) {
         self.webView = webView
@@ -54,6 +56,8 @@ final class WebViewHost: NSView {
         clipsToBounds = true
         switchCover.fadesWhenReady = profileTransition
         addSubview(switchCover)
+        // WebKit tracks the pointer itself and doesn't always say when it leaves the page.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         attachIfWindowed()
         if let tab { switchCover.begin(tab,in:webView,waitForLayout:true) }
         observeFullscreen()
@@ -114,12 +118,26 @@ final class WebViewHost: NSView {
         fullscreenObservation = webView.observe(\.fullscreenState, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 // Wait until WebKit has finished restoring its placeholder.
-                if let self { self.fullscreenChanged?(self.webView.fullscreenState != .notInFullscreen) }
+                if let self {
+                    self.fullscreenChanged?(self.webView.fullscreenState != .notInFullscreen)
+                    self.updateFullscreenNotice()
+                }
                 self?.finishPendingSelection()
                 self?.attachIfWindowed()
                 self?.needsLayout = true
             }
         }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        tab?.hoverLink(nil)
+    }
+
+    private func updateFullscreenNotice() {
+        guard webView.fullscreenState == .inFullscreen else { fullscreenNotice.remove(); return }
+        guard fullscreenNotice.view == nil else { return }
+        fullscreenNotice.show(site: tab?.url.flatMap(URLDisplay.site), in: webView)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

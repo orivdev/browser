@@ -3,6 +3,13 @@ import Foundation
 import Observation
 import WebKit
 
+/// The zoom kept for one site, and when it was last changed.
+public struct SiteZoom: Codable, Equatable, Sendable {
+    public static let range = 0.5...3.0
+    public var zoom: Double
+    public var changed = Date()
+}
+
 /// A device-local preference shared by regular profiles and profile-less sessions.
 @MainActor @Observable
 public final class PrivateTabIsolation {
@@ -23,11 +30,23 @@ public final class BrowserSettings {
     public let developerTools: DeveloperTools
     public var searchEngine: SearchEngine { didSet { defaults?.set(searchEngine.rawValue, forKey: "browser.searchEngine") } }
     public var restoreTabs: Bool { didSet { defaults?.set(restoreTabs, forKey: "browser.restoreTabs") } }
-    public var defaultZoom: Double { didSet { defaults?.set(defaultZoom, forKey: "browser.defaultZoom") } }
+    public var defaultZoom: Double {
+        didSet {
+            defaults?.set(defaultZoom, forKey: "browser.defaultZoom")
+            if defaultZoom != oldValue { onZoomChanged?() }
+        }
+    }
+    /// Zoom the person chose on a site, by its address without "www.". It stays on this device
+    /// because it suits this screen, and like permissions it names sites that were visited.
+    public private(set) var siteZooms: [String: SiteZoom] = [:]
+    @ObservationIgnored private var privateZooms: [String: SiteZoom] = [:]
+    static let siteZoomLimit = 500
     public private(set) var rules: [String: SiteRule] = [:]
     private var privateRules: [String: SiteRule] = [:]
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored public var onRulesChanged: (() -> Void)?
+    /// A site's zoom or the default changed, so every open page needs its zoom checked.
+    @ObservationIgnored var onZoomChanged: (() -> Void)?
 
     public init(defaults: UserDefaults? = .standard, privateTabIsolation: PrivateTabIsolation? = nil,
                 developerTools: DeveloperTools? = nil) {
@@ -38,8 +57,11 @@ public final class BrowserSettings {
         searchEngine = defaults?.string(forKey: "browser.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .duckDuckGo
         restoreTabs = defaults?.object(forKey: "browser.restoreTabs") as? Bool ?? true
         let zoom = defaults?.double(forKey: "browser.defaultZoom") ?? 1
-        defaultZoom = zoom.isFinite && (0.5...3).contains(zoom) ? zoom : 1
+        defaultZoom = SiteZoom.range.contains(zoom) ? zoom : 1
         if let data = defaults?.data(forKey: "browser.siteRules"), let saved = try? JSONDecoder().decode([String: SiteRule].self, from: data) { rules = saved }
+        if let data = defaults?.data(forKey: Self.siteZoomsKey), let saved = try? JSONDecoder().decode([String: SiteZoom].self, from: data) {
+            siteZooms = saved.filter { SiteZoom.range.contains($0.value.zoom) }
+        }
     }
     /// Restore every tab at launch: the user's choice, or a relaunch to install an update.
     public var restoresAllTabs: Bool { restoreTabs || UpdateRelaunch.isRecent(defaults == nil ? nil : .standard) }
@@ -54,13 +76,51 @@ public final class BrowserSettings {
         onRulesChanged?()
     }
     public func removeRule(_ origin: String) { rules[origin] = nil; persist(); onRulesChanged?() }
-    public func clearRules() { rules = [:]; privateRules = [:]; persist(); onRulesChanged?() }
+    /// Clears every saved choice about a site: its permissions and its zoom.
+    public func clearRules() {
+        rules = [:]; privateRules = [:]; persist(); onRulesChanged?()
+        clearZooms()
+    }
     public func applyRegularRules(_ incoming: [String: SiteRule]) {
         guard incoming.count <= 1_000, incoming.keys.allSatisfy({ key in URL(string: key).flatMap(SiteOrigin.init)?.id == key }) else { return }
         guard rules != incoming else { return }
         rules = incoming; persist(); onRulesChanged?()
     }
-    public func endPrivateSession() { privateRules = [:]; privacy.endPrivateSession() }
+    public func endPrivateSession() { privateRules = [:]; privateZooms = [:]; privacy.endPrivateSession() }
+
+    private static let siteZoomsKey = "browser.siteZooms"
+    private static func zoomKey(_ url: URL?) -> String? {
+        url.flatMap { AddressResolver.isWebURL($0) ? URLDisplay.site($0)?.lowercased() : nil }
+    }
+    /// The zoom a page at this address opens with. Nil for addresses that can't have their own.
+    func zoom(for url: URL?, isPrivate: Bool) -> Double? {
+        Self.zoomKey(url).map { (isPrivate ? privateZooms : siteZooms)[$0]?.zoom ?? defaultZoom }
+    }
+    /// Keeps a site's zoom, or forgets it when it matches the default. Returns false for an
+    /// address that can't have its own.
+    @discardableResult func setZoom(_ zoom: Double, for url: URL?, isPrivate: Bool) -> Bool {
+        guard let key = Self.zoomKey(url) else { return false }
+        var zooms = isPrivate ? privateZooms : siteZooms
+        zooms[key] = zoom == defaultZoom ? nil : SiteZoom(zoom: zoom)
+        if zooms.count > Self.siteZoomLimit, let oldest = zooms.min(by: { $0.value.changed < $1.value.changed })?.key { zooms[oldest] = nil }
+        if isPrivate { privateZooms = zooms } else { siteZooms = zooms; persistZooms() }
+        onZoomChanged?()
+        return true
+    }
+    public func clearZooms() {
+        guard !siteZooms.isEmpty || !privateZooms.isEmpty else { return }
+        siteZooms = [:]; privateZooms = [:]; persistZooms(); onZoomChanged?()
+    }
+    func forgetZooms(of site: BrowserSite) {
+        let kept = siteZooms.filter { entry in URL(string: "https://\(entry.key)").map { !site.contains($0) } ?? true }
+        guard kept.count != siteZooms.count else { return }
+        siteZooms = kept; persistZooms(); onZoomChanged?()
+    }
+    private func persistZooms() {
+        guard let defaults else { return }
+        if siteZooms.isEmpty { defaults.removeObject(forKey: Self.siteZoomsKey) }
+        else if let data = try? JSONEncoder().encode(siteZooms) { defaults.set(data, forKey: Self.siteZoomsKey) }
+    }
     private func persist() { if let data = try? JSONEncoder().encode(rules) { defaults?.set(data, forKey: "browser.siteRules") } }
 }
 

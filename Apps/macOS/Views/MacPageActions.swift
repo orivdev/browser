@@ -32,7 +32,7 @@ struct MacPageActions: View {
                 // Plain rows: a palette hides the reset label in macOS menus.
                 Button("Zoom In", systemImage: "plus.magnifyingglass") { tab?.zoomIn() }
                 Button("Zoom Out", systemImage: "minus.magnifyingglass") { tab?.zoomOut() }
-                Button("Actual Size (\(Int(((tab?.pageZoom ?? 1) * 100).rounded()))%)", systemImage: "1.magnifyingglass") { tab?.resetZoom() }
+                Button("Actual Size (\(tab?.zoomPercent ?? 100)%)", systemImage: "1.magnifyingglass") { tab?.resetZoom() }
                     .disabled(tab?.pageZoom == nil || tab?.pageZoom == 1)
             }
             .disabled(tab?.url == nil)

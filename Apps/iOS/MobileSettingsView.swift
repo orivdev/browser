@@ -234,7 +234,7 @@ struct MobileClearBrowsingData: View {
                 Toggle("Browsing history", isOn: $history).tint(theme.accent)
                 Toggle("Cached website files", isOn: $cache).tint(theme.accent)
                 Toggle("Cookies and website data", isOn: $sites).tint(theme.accent)
-                Toggle("All saved site permissions", isOn: $permissions).tint(theme.accent)
+                Toggle("Site permissions and page zoom", isOn: $permissions).tint(theme.accent)
             }.listRowBackground(theme.surfaceRaised)
             Section {
                 Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Bookmarks, open tabs and files you saved are retained.").font(OrivType.body).foregroundStyle(theme.textSecondary)
