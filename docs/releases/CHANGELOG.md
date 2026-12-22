@@ -5,6 +5,10 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 ## 0.30.40 — public beta (2026-12-22)
 
 - **Undo changes to your tabs on Mac.** ⌘Z brings back the tab you just closed, in its old place, and ⇧⌘Z closes it again. It also takes back Close Other Tabs, pinning, moving, and opening or separating a split. The Edit menu names what it will undo. Undo leaves alone anything you've done since, and never brings back private tabs. Clearing history or forgetting a site also clears what undo remembers.
+- **Site icons in the tab grid on iPhone.** Each tab shows its site's icon instead of a letter. The close button stays readable over any page, and the private tab you're on has a purple border.
+- **Your sites stay in reach on iPhone.** Tapping the address bar keeps your bookmarks and frequently visited sites on screen until you type. Before, the page went blank.
+- **Tidier iPhone screens.** Ad blocking comes first under Privacy, Acknowledgments moved to About, and Sync, Appearance, Bookmarks and History now match the other screens. Start page tiles no longer leave a gap under short names.
+- **Small fixes on Mac and iPhone.** A site's settings show its address without ":443", and the System appearance has its own preview, half light and half dark.
 
 ## 0.30.39 — public beta (2026-12-22)
 

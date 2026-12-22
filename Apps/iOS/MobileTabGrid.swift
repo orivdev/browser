@@ -579,6 +579,7 @@ struct MobileGridCard: View {
     let selected: Bool
     let largeText: Bool
     let close: () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize: CGFloat = 18
     var body: some View {
         VStack(spacing: OrivSpacing.small) {
             MobileTabThumbnail(tab: tab, presentation: presentation)
@@ -586,7 +587,7 @@ struct MobileGridCard: View {
                 // backing while a newly selected/restored host mounts; activeID
                 // alone does not mean WebKit has a composited layer yet.
                 .clipShape(.rect(cornerRadius: OrivRadius.thumbnail))
-                .modifier(ListSelection(kind: .card, selected: selected, radius: OrivRadius.thumbnail))
+                .modifier(ListSelection(kind: .card, selected: selected, radius: OrivRadius.thumbnail, tint: tab.isPrivate ? theme.private : nil))
                 .overlay(alignment: .topTrailing) {
                     Button(action: close) {
                         GridCloseGlyph()
@@ -598,12 +599,11 @@ struct MobileGridCard: View {
                 if tab.isPinned || tab.isPrivate {
                     Image(systemName: tab.isPinned ? "pin.fill" : "eyeglasses")
                         .foregroundStyle(tab.isPrivate ? theme.private : theme.textSecondary)
-                } else if let monogram = SiteMonogram.label(for: tab.url?.host())?.first {
-                    Text(String(monogram).uppercased())
-                        .font(OrivType.caption.weight(.semibold)).foregroundStyle(theme.textSecondary)
-                        .padding(OrivSpacing.xxs).background(theme.fill, in: .rect(cornerRadius: OrivRadius.badge))
                 } else {
-                    Image(systemName: "globe").foregroundStyle(theme.textSecondary)
+                    // Centred on the title's first line.
+                    SiteIdentity(url: tab.url, size: iconSize, cachedOnly: true)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + iconSize * 0.28 }
+                        .accessibilityHidden(true)
                 }
                 Text(tab.displayTitle).foregroundStyle(theme.text)
                     .lineLimit(largeText ? 3 : 2, reservesSpace: true)
@@ -622,7 +622,9 @@ struct GridCloseGlyph: View {
         Image(systemName: "xmark").font(OrivIcon.close)
             .foregroundStyle(theme.textSecondary)
             .frame(width: diameter, height: diameter)
-            .modifier(OrivMaterial.control())
+            // Solid, because glass takes the page's brightness and hid the glyph on a light page in Dark.
+            .background(theme.surfaceRaised, in: Circle())
+            .overlay { Circle().strokeBorder(theme.separator, lineWidth: 1) }
     }
 }
 

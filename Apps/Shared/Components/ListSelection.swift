@@ -26,6 +26,8 @@ struct ListSelection: ViewModifier {
     var radius = OrivRadius.control
     var fill: Color? = nil
     var drawsMarker = true
+    /// The selected card's border, when it isn't the accent.
+    var tint: Color? = nil
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
@@ -43,7 +45,7 @@ struct ListSelection: ViewModifier {
                 if selected && increased {
                     shape.strokeBorder(theme.separatorStrong, lineWidth: 2)
                 } else if kind == .card {
-                    shape.strokeBorder(selected ? theme.accent : theme.respecting(captureContrast ?? contrast).separator,
+                    shape.strokeBorder(selected ? tint ?? theme.accent : theme.respecting(captureContrast ?? contrast).separator,
                                        lineWidth: selected ? 2 : 1)
                 }
             }

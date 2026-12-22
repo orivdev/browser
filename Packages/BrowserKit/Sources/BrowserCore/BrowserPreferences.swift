@@ -23,7 +23,10 @@ public struct SiteOrigin: Hashable, Codable, Sendable, Identifiable {
     public let host: String
     public let port: Int
     public var id: String { "\(scheme)://\(host):\(port)" }
-    public var displayName: String { id }
+    /// The address without a port the scheme already implies.
+    public var displayName: String {
+        port == (scheme == "https" ? 443 : 80) ? "\(scheme)://\(host)" : id
+    }
     public init?(_ url: URL) {
         guard AddressResolver.isWebURL(url), let host = url.host?.lowercased(), let scheme = url.scheme?.lowercased() else { return nil }
         self.scheme = scheme; self.host = host; port = url.port ?? (scheme == "https" ? 443 : 80)

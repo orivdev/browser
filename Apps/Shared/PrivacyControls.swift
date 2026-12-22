@@ -24,7 +24,6 @@ extension View {
 struct PrivacySettingsControls: View {
     @Environment(\.browserTheme) private var theme
     let session: BrowserSession
-    @State private var acknowledgements = false
     var body: some View {
         SettingRow(detail: "Give new private tabs their own cookies and website data. Changes apply only to tabs you open next.") {
             Toggle("Isolate each private tab", isOn: Binding(
@@ -60,11 +59,6 @@ struct PrivacySettingsControls: View {
                 ForEach(CookieBannerMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
             }
         }
-        #if os(iOS)
-        // On the Mac, Acknowledgments live in Settings → About.
-        Button("Acknowledgments") { acknowledgements = true }
-            .sheet(isPresented: $acknowledgements) { PrivacyAcknowledgements() }
-        #endif
         if !session.settings.privacy.regularExceptions.isEmpty {
             DisclosureGroup("Privacy site exceptions (\(session.settings.privacy.regularExceptions.count))") {
                 ForEach(session.settings.privacy.regularExceptions.keys.sorted(), id: \.self) { host in

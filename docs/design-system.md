@@ -59,10 +59,13 @@ separate profile chip. The chip shows the active profile name and icon in
 its profile tint. At accessibility text sizes it moves into the top toolbar.
 New Tab follows the selected segment. Done returns to a tab in that mode or
 opens a blank tab when the mode is empty. The grid retains swipe-to-close and
-the browser address capsule retains swipe-up to open the grid.
+the browser address capsule retains swipe-up to open the grid. Each title has the
+site's cached icon, with the monogram as fallback. A selected private tab has the
+private border. Close buttons are solid, since glass over a light page hid the glyph in Dark.
 
 The resting address shows the host, or **Search** on a blank tab. The editor
-exposes the full URL with native selection and a clear button. Its keyboard
+exposes the full URL with native selection and a clear button. Until something is
+typed, the start page's sites stay under it, except over a private page. Its keyboard
 layout guide anchors the editor and sets the available height for suggestions.
 Suggestions grow upward from the field as a solid panel. The highest-ranked
 result is closest to the field. VoiceOver traversal follows rank within each
@@ -274,7 +277,7 @@ in its 724 × 52 pt in-page slot (hiding the toolbar capsule), one row of up to
 eight 52 pt app-icon bookmark tiles, a two-column Frequently Visited card, and
 shortcut hints. The private start page shows "Private Browsing", the private
 search field, and a two-column privacy summary card.
-iPhone uses three flexible columns at standard text sizes and one column at
+iPhone uses three flexible columns, with tiles in a row as tall as the tallest, at standard text sizes and one column at
 accessibility text sizes. iPhone uses
 solid tiles and secondary section labels. Library counts appear beside their
 section names on the surface, with list content on the canvas. Find in Page

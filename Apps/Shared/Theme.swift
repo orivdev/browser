@@ -782,9 +782,20 @@ struct AppearancePreview: View {
     let choice: BrowserAppearance
     @Environment(\.colorScheme) private var systemScheme
     var body: some View {
+        Group {
+            if choice == .system {
+                // Half light, half dark, so it doesn't look like the one in use now.
+                preview(.light).overlay {
+                    preview(.dark).mask { HStack(spacing: 0) { Color.clear; Color.black } }
+                }
+            } else {
+                preview(choice)
+            }
+        }.accessibilityHidden(true)
+    }
+    private func preview(_ choice: BrowserAppearance) -> some View {
         PreviewContent().environment(\.browserTheme, choice.theme)
             .environment(\.colorScheme, choice.colorScheme ?? systemScheme)
-            .accessibilityHidden(true)
     }
     private struct PreviewContent: View {
         @Environment(\.browserTheme) private var theme

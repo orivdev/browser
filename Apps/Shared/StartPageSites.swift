@@ -81,7 +81,8 @@ struct StartPageSites: View {
                                 #endif
                         }
                         .padding(OrivSpacing.small)
-                        .frame(maxWidth: .infinity, minHeight: OrivLayout.tileMinimumHeight)
+                        // Every tile in a row is as tall as its tallest, with its content centred.
+                        .frame(maxWidth: .infinity, minHeight: OrivLayout.tileMinimumHeight, maxHeight: .infinity)
                         .foregroundStyle(theme.text)
                         .contentShape(.rect(cornerRadius: OrivRadius.tile))
                     }
@@ -116,7 +117,7 @@ private struct StartTileTitleLines: ViewModifier {
         if accessibilitySize {
             content
         } else {
-            content.lineLimit(3, reservesSpace: true)
+            content.lineLimit(3)
         }
     }
 }
