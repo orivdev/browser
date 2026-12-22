@@ -16,11 +16,16 @@ import OrivVault
     @ObservationIgnored var frontTab: () -> BrowserTab? = { nil }
     @ObservationIgnored private var socket: PasswordsAgentSocket?
     /// The name each connected agent gave, by connection.
-    @ObservationIgnored private var agents: [Int32: String] = [:]
+    @ObservationIgnored private var agents: [Int: String] = [:]
+    /// What the person allowed each connection. Any program can take another agent's name, so a
+    /// permission belongs to the connection it was given to and ends with it.
+    @ObservationIgnored private var grants: [Int: Set<UUID>] = [:]
     @ObservationIgnored private let defaults: UserDefaults
     /// One Touch ID request at a time, and a pause after the person says no, so an agent can't
     /// keep putting prompts in front of them.
     @ObservationIgnored private var asking = false
+    /// The connection being asked about, or nil once it has closed.
+    @ObservationIgnored private var askingFor: Int?
     @ObservationIgnored private var declines = 0
     @ObservationIgnored var quietUntil = Date.distantPast
     /// The pause after the first decline, doubling with each one after it up to 10 minutes. It
@@ -68,7 +73,7 @@ import OrivVault
         let socket = PasswordsAgentSocket(path: socketPath, handle: { [weak self] line, reply, connection in
             Task { @MainActor in reply(await self?.respond(to: line, connection: connection)) }
         }, closed: { [weak self] connection in
-            Task { @MainActor in self?.agents[connection] = nil }
+            Task { @MainActor in self?.ended(connection) }
         })
         do {
             try socket.start()
@@ -83,6 +88,15 @@ import OrivVault
         socket?.stop()
         socket = nil
         agents = [:]
+        grants = [:]
+        askingFor = nil
+    }
+
+    /// The agent disconnected: what it was allowed ends now.
+    func ended(_ connection: Int) {
+        agents[connection] = nil
+        if askingFor == connection { askingFor = nil }
+        for id in grants.removeValue(forKey: connection) ?? [] { passwords.revokeAgentGrant(id) }
     }
 
     // MARK: MCP
@@ -90,7 +104,7 @@ import OrivVault
     static let protocolVersion = "2025-06-18"
 
     /// Answers one JSON-RPC message, or nil for notifications.
-    func respond(to line: String, connection: Int32) async -> String? {
+    func respond(to line: String, connection: Int) async -> String? {
         guard let data = line.data(using: .utf8),
               let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let method = message["method"] as? String else {
@@ -120,7 +134,7 @@ import OrivVault
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let arguments = params["arguments"] as? [String: Any] ?? [:]
-            let outcome = await call(name, arguments: arguments, agent: agents[connection] ?? Self.agentName(nil))
+            let outcome = await call(name, arguments: arguments, agent: agents[connection] ?? Self.agentName(nil), connection: connection)
             result = ["content": [["type": "text", "text": outcome.text]], "isError": outcome.isError] as [String: Any]
         default:
             return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
@@ -129,7 +143,7 @@ import OrivVault
     }
 
     /// The name an agent gave when it connected.
-    func agent(on connection: Int32) -> String? { agents[connection] }
+    func agent(on connection: Int) -> String? { agents[connection] }
 
     static func agentName(_ name: String?) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " .-_"))
@@ -187,7 +201,7 @@ import OrivVault
         return (tab, site, focus)
     }
 
-    func call(_ name: String, arguments: [String: Any], agent: String) async -> Outcome {
+    func call(_ name: String, arguments: [String: Any], agent: String, connection: Int) async -> Outcome {
         guard isEnabled else { return .error("Agent access is off in Oriv's settings.") }
         guard passwords.isEnabled, passwords.isReady else {
             return .error("Oriv Passwords is off or still locked. Ask the person to open Oriv.")
@@ -198,7 +212,7 @@ import OrivVault
         let host = target.site.host(percentEncoded: false) ?? target.site.absoluteString
         switch name {
         case "current_site":
-            let grant = passwords.agentGrant(agent, for: target.site)
+            let grant = grant(agent, connection, on: target.site)
             let field = switch target.focus?.kind {
             case .username?, .password?: "a login field"
             case .newPassword?: "a new password field"
@@ -215,9 +229,16 @@ import OrivVault
                 return .error("The person said no recently. Try again after \(quietUntil.formatted(date: .omitted, time: .shortened)).")
             }
             asking = true
+            askingFor = connection
             let granted = await passwords.grantAgent(agent, page: target.site, for: TimeInterval(minutes * 60))
             asking = false
-            // Agent access may have been turned off while Touch ID was showing.
+            let isConnected = askingFor == connection
+            askingFor = nil
+            // Agent access may have been turned off, or the agent gone, while Touch ID was showing.
+            if let granted, !isConnected {
+                passwords.revokeAgentGrant(granted.id)
+                return .error("The connection closed.")
+            }
             guard let grant = granted, isEnabled, passwords.isReady else {
                 if let granted { passwords.revokeAgentGrant(granted.id) }
                 declines += 1
@@ -225,9 +246,10 @@ import OrivVault
                 return .error("The person didn't allow it.")
             }
             declines = 0
+            grants[connection, default: []].insert(grant.id)
             return Outcome(text: "Allowed on \(host) until \(grant.expiresAt.formatted(date: .omitted, time: .shortened)).")
         case "list_logins":
-            guard hasGrant(agent, on: target.site) else { return refused(host) }
+            guard grant(agent, connection, on: target.site) != nil else { return refused(host) }
             let logins = passwords.agentEntries(agent, for: target.site)
             guard !logins.isEmpty else { return Outcome(text: "No saved logins for \(host).") }
             return Outcome(text: logins.map { entry in
@@ -237,7 +259,7 @@ import OrivVault
             }.joined(separator: "\n"))
         case "fill_login", "fill_verification_code":
             guard let raw = arguments["id"] as? String, let id = UUID(uuidString: raw) else { return .error("Give an id from list_logins.") }
-            guard hasGrant(agent, on: target.site) else { return refused(host) }
+            guard grant(agent, connection, on: target.site) != nil else { return refused(host) }
             guard let focus = target.focus else { return .error("Click the field to fill on the page first.") }
             let forms = target.tab.passwordForms
             if name == "fill_login" {
@@ -264,8 +286,9 @@ import OrivVault
         }
     }
 
-    private func hasGrant(_ agent: String, on site: URL) -> Bool {
-        passwords.agentGrant(agent, for: site) != nil
+    /// This connection's own permission for a site, never one given to another with its name.
+    private func grant(_ agent: String, _ connection: Int, on site: URL) -> VaultAgentGrant? {
+        passwords.agentGrant(agent, for: site).flatMap { grants[connection]?.contains($0.id) == true ? $0 : nil }
     }
 
     private func refused(_ host: String) -> Outcome {

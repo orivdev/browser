@@ -97,8 +97,9 @@ struct SidebarSearchScope: View {
     static func label(_ tab: BrowserTab, selected: Bool, split: SidebarSplitRole? = nil) -> String {
         ([tab.displayTitle, tab.hostname] + (selected ? ["Selected"] : []) + (split.map { [$0.spoken] } ?? []) +
          (tab.isPinned ? ["Pinned"] : []) + (tab.isPrivate ? ["Private"] : []) +
+         (tab.unreadCount.map { ["\($0.count) unread"] } ?? []) +
          (tab.isLoading ? ["Loading"] : []) + (tab.isAudioMuted ? ["Muted"] : []) +
-         (tab.mediaSuspended ? ["Media paused"] : (tab.isPlayingAudio && !tab.isAudioMuted ? ["Playing audio"] : [])))
+         (tab.mediaSuspended ? ["Media paused"] : (tab.showsAudio && !tab.isAudioMuted ? ["Playing audio"] : [])))
             .joined(separator: ", ")
     }
     static func canDrop(_ item: SidebarTabTransfer, on target: SidebarDropTarget, controller: BrowserController) -> Bool {
@@ -962,7 +963,14 @@ struct SidebarTabArtwork: View {
         #if DEBUG
         if captureState.audio == tab.id { return "speaker.wave.2.fill" }
         #endif
-        return tab.isPlayingAudio ? "speaker.wave.2.fill" : nil
+        return tab.showsAudio ? "speaker.wave.2.fill" : nil
+    }
+
+    private var unread: String? {
+        #if DEBUG
+        if let count = captureState.unread[id] { return count }
+        #endif
+        return tab?.unreadCount?.badge
     }
 
     var body: some View {
@@ -979,6 +987,9 @@ struct SidebarTabArtwork: View {
                     .overlay(alignment: .bottomTrailing) {
                         if let mediaSymbol { badge(mediaSymbol) }
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if let unread { unreadBadge(unread, mode: mode, corner: true) }
+                    }
                 if peek {
                     Text(title)
                         .font(active ? OrivMacV3.Typography.sidebarRowActive : OrivMacV3.Typography.sidebarRow)
@@ -988,6 +999,13 @@ struct SidebarTabArtwork: View {
                 }
             } else if tile {
                 favicon(mode: mode, style: style, selectedInk: selectedInk)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let mediaSymbol { badge(mediaSymbol).padding(.bottom, OrivSpacing.xs) }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let unread { unreadBadge(unread, mode: mode, corner: true).padding(.top, OrivSpacing.xs) }
+                    }
             } else {
                 favicon(mode: mode, style: style, selectedInk: selectedInk)
                 VStack(alignment: .leading, spacing: .zero) {
@@ -1005,6 +1023,7 @@ struct SidebarTabArtwork: View {
                             .browserGeometryMarker("sidebarHost-\(id)", when: previewIcons == nil)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
+                if !showsClose, let unread { unreadBadge(unread, mode: mode) }
                 if mediaSymbol == nil && !showsClose, let split {
                     Image(systemName: split.symbol)
                         .font(OrivMacV3.SplitView.sidebarSymbolFont)
@@ -1110,6 +1129,20 @@ struct SidebarTabArtwork: View {
                                          radius: OrivMacV3.Radius.accessory, drawsRim: !tile))
     }
 
+    /// On an icon the count sits in the corner, filled so it reads over any artwork.
+    private func unreadBadge(_ count: String, mode: OrivMacV3.AppearanceMode, corner: Bool = false) -> some View {
+        let ink = OrivMacV3.Sidebar.audioInk(mode)
+        return Text(count).font(OrivType.badge.monospacedDigit())
+            .foregroundStyle(ink)
+            .padding(.horizontal, OrivSpacing.xs)
+            .frame(minWidth: OrivLayout.sidebarBadgeSize, minHeight: OrivLayout.sidebarBadgeSize)
+            .background { if corner { Capsule().fill(theme.surface) } }
+            .background(ink.opacity(corner ? 0 : 0.14), in: Capsule())
+            .fixedSize()
+            .browserGeometryMarker("sidebarUnread-\(id)", when: previewIcons == nil)
+            .accessibilityHidden(true)
+    }
+
     private func badge(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.system(size: 10, weight: .bold)).frame(width: OrivLayout.sidebarBadgeSize, height: OrivLayout.sidebarBadgeSize)
             .foregroundStyle(theme.text)
@@ -1119,21 +1152,14 @@ struct SidebarTabArtwork: View {
     @ViewBuilder private func favicon(mode: OrivMacV3.AppearanceMode, style: SidebarChromaticStyle, selectedInk: Color?) -> some View {
         let size = rail ? OrivMacV3.SidebarLayout.railFaviconSize
             : (tile ? OrivMacV3.SidebarLayout.pinIconSize : OrivMacV3.SidebarLayout.tabFaviconSize)
-        Group {
-            if loading {
-                SidebarLoadingRing(mode: mode)
-            } else if hovered && !active {
-                SiteIdentity(url: url, size: size, isPrivate: isPrivate, isSelected: active, sidebarIcon: true,
-                             showsSidebarPrivateBadge: rail || tile, previewIcons: previewIcons,
-                             sidebarSelectedInk: selectedInk, sidebarMode: mode, sidebarStyle: style)
-                    .environment(\.sidebarRowHovered, true)
-            } else {
-                SiteIdentity(url: url, size: size, isPrivate: isPrivate, isSelected: active, sidebarIcon: true,
-                             showsSidebarPrivateBadge: rail || tile, previewIcons: previewIcons,
-                             sidebarSelectedInk: selectedInk, sidebarMode: mode, sidebarStyle: style)
-            }
-        }
+        // The icon stays inside the ring while a page loads, so a row never loses its identity.
+        SiteIdentity(url: url, size: loading ? OrivMacV3.SidebarLayout.loadingIconSize : size, isPrivate: isPrivate,
+                     isSelected: active, sidebarIcon: true, showsSidebarPrivateBadge: (rail || tile) && !loading,
+                     showsFallback: !loading, previewIcons: previewIcons,
+                     sidebarSelectedInk: selectedInk, sidebarMode: mode, sidebarStyle: style)
+        .environment(\.sidebarRowHovered, hovered && !active)
         .frame(width: size, height: size)
+        .background { if loading { SidebarLoadingRing(mode: mode) } }
         .browserGeometryMarker("sidebarFavicon-\(id)", when: previewIcons == nil)
     }
 }
@@ -1178,6 +1204,7 @@ struct SidebarLoadingRing: View {
 struct SidebarCaptureState {
     var hover: UUID? = nil
     var loading: UUID? = nil
+    var unread: [UUID: String] = [:]
     var audio: UUID? = nil
 }
 private struct SidebarCaptureStateKey: EnvironmentKey { static let defaultValue = SidebarCaptureState() }

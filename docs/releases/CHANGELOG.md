@@ -2,6 +2,17 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.35 — public beta (2026-12-22)
+
+- **The right icon on every tab.** Oriv now finds icons that websites keep on another address, picks the sharpest one, and shows it as soon as the page starts to appear. Many sites that showed only a letter now show their logo, and Google Docs and Sheets keep their own icons. Oriv fetches these icons without cookies, and never from other addresses in private tabs.
+- **Unread counts as a badge.** Sites that put a count in the page title, such as "(3) Inbox", now show it as a small badge on the tab, and the title reads cleanly.
+- **Clearer tabs while pages load and play.** A tab keeps its icon inside the loading ring. The speaker appears only when a page really makes sound, and no longer flickers between sounds.
+- **History by day.** History on Mac and iPhone is grouped into Today, Yesterday and earlier dates, with the time of each visit.
+- **Tidier Library, Reader and profile settings on Mac**, with lined-up rows and icons. **Clear Finished** shows only when there's something to clear.
+- **VoiceOver** can now always reach the Close, Mute and Resume buttons of tabs in the Mac sidebar.
+- **Safer agent sign-in.** Permission you give an AI agent now ends when that agent disconnects, and another program can't reuse it by giving the same name.
+- **The Mac Passwords window locks on time.** It now locks after 5 minutes in the background even if you don't come back to Oriv.
+
 ## 0.30.34 — public beta (2026-12-22)
 
 - **All your verification codes in one place.** **Codes**, at the top of Oriv Passwords on Mac and iPhone, shows every login's current code with the time it has left. Copy one with a click or a tap. Codes are worked out on your device, with no server, and sync through your iCloud with the rest of your passwords.

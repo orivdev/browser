@@ -249,7 +249,7 @@ struct HTTPFallbackView: View {
     let tab: BrowserTab
     var body: some View {
         Color.clear
-            .alert("This site doesn't support a secure connection",
+            .alert("This site doesn’t support a secure connection",
                    isPresented:Binding(get:{ tab.httpWarningURL != nil },set:{ _ in }),
                    presenting:tab.httpWarningURL) { destination in
                 Button("Go Back",role:.cancel) { tab.cancelHTTPFallback() }

@@ -654,6 +654,21 @@ import XCTest
         tab.recordAudio(frame: "child", audible: false); XCTAssertFalse(tab.isPlayingAudio)
         tab.recordAudio(frame: "main", audible: true)
         tab.webView(tab.webView, didCommit: nil); XCTAssertFalse(tab.isPlayingAudio)
+        XCTAssertFalse(tab.showsAudio, "a new page starts without a speaker")
+    }
+    func testSpeakerStaysThroughAShortSilence() async throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let tab = try XCTUnwrap(c.session.selectedTab)
+        XCTAssertEqual(tab.audioHoldTime, .seconds(2))
+        tab.audioHoldTime = .milliseconds(200)
+        tab.recordAudio(frame: "main", audible: true); XCTAssertTrue(tab.showsAudio)
+        tab.recordAudio(frame: "main", audible: false)
+        XCTAssertFalse(tab.isPlayingAudio); XCTAssertTrue(tab.showsAudio)
+        tab.recordAudio(frame: "main", audible: true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(tab.showsAudio, "sound came back, so the earlier silence no longer counts")
+        tab.recordAudio(frame: "main", audible: false)
+        try await waitUntil("speaker goes after the silence lasts") { !tab.showsAudio }
     }
     func testNativeRailToggleRetainsIconsLabelsAndSelection() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }

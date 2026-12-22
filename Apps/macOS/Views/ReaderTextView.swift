@@ -10,7 +10,7 @@ struct ReaderTextView: View {
         OrivSheet(title: "Read page text", size: .large, height: 650) {
             ScrollView {
                 VStack(alignment: .leading, spacing: OrivSpacing.larger) {
-                    Text(capture.title).font(OrivType.title)
+                    Text(capture.title).font(.system(size: size * 1.5, weight: .bold)).textSelection(.enabled)
                     Text(capture.url.host ?? "").font(OrivType.detail).foregroundStyle(theme.secondaryText)
                     Text(capture.text).font(.system(size: size)).lineSpacing(OrivSpacing.small).textSelection(.enabled)
                     Divider()

@@ -33,7 +33,7 @@ enum ConnectionCue: Equatable {
         switch self {
         case .recording: "Camera or microphone in use"
         case .encrypted: "Encrypted connection"
-        case .mixedContent: "Some content isn't secure"
+        case .mixedContent: "Some content isn’t secure"
         case .notSecure: "Not secure"
         case .information: "Connection information"
         }

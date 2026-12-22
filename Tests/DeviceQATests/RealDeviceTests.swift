@@ -285,7 +285,7 @@ extension RealDeviceTests {
     func test20HTTPSPrompt() throws {
         app.launch(); wait(address)
         navigate(ProcessInfo.processInfo.environment["ORIV_QA_HTTP_FALLBACK_URL"] ?? "http://neverssl.com/online")
-        let alert = app.alerts["This site doesn't support a secure connection"]
+        let alert = app.alerts["This site doesn’t support a secure connection"]
         wait(alert,90)
         XCTAssertFalse(web.staticTexts["This Connection Is Not Secure"].exists,"There must be only one native consent prompt")
         XCTAssertTrue(alert.buttons["Go Back"].exists)

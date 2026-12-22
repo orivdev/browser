@@ -106,8 +106,11 @@ browsing never records visits or visit counts.
 
 Site icons come from icon/apple-touch-icon links in an already loaded page, with
 that site's `/favicon.ico` as a fallback. Icon requests bypass WebKit's content blockers, so
-Oriv fetches only icons on the page's own site (registrable domain), including after redirects;
-an icon on another site or a local-network address is skipped. Looking up a saved-page icon never loads
+Oriv fetches icons directly only from the page's own site (registrable domain). Many sites keep
+theirs on another domain, such as a CDN. For those, WebKit first loads the icon as an image in the
+page, without a referrer and with the content blockers applied; only if that works does Oriv fetch it. The address must
+be public HTTPS: local-network names, IP addresses and `localhost` are skipped. Redirects stay
+within those sites. Private tabs use only icons from the page's own site. Looking up a saved-page icon never loads
 that page or wakes a sleeping tab. There is no third-party favicon service. Icon
 requests use the page’s WebKit User-Agent and an ephemeral URLSession with
 cookies, credential storage and HTTP caching disabled. Icon URLs with embedded
@@ -117,7 +120,10 @@ sizes are bounded. ImageIO decoding/downsampling happens off the main actor;
 WebKit rasterizes SVG when ImageIO cannot decode it and the document permits it.
 
 Each regular profile has a separate `Favicons` cache: SHA-256 origin filenames,
-64 px PNGs, a seven-day lifetime, at most 256 files / 4 MiB. The session's memory
+64 px PNGs, at most 256 files / 4 MiB. A section of a site with an icon of its own, such as
+Google Sheets, has its own file, named by a hash of the origin and the first part of the path.
+Each file carries a hash of the page's icon links. A saved icon is checked against those links when
+the site is next opened, fetched again if they changed or after seven days, and dropped after 90 days without use. The session's memory
 cache holds at most 128 decoded icons, with duplicate requests coalesced and at
 most 16 loads in flight. Private icons use a separate memory namespace, never
 read or write the disk cache, and are dropped when the last private tab closes or

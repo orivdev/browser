@@ -26,6 +26,7 @@ import SwiftUI
     private(set) var window: NSWindow?
     private var keyMonitor: Any?
     var resignedActiveAt: Date?
+    private var backgroundLock: Timer?
     private var started = false
 
     init(passwords: OrivPasswords) { self.passwords = passwords }
@@ -41,14 +42,26 @@ import SwiftUI
         workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: lock)
         workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: lock)
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.resignedActiveAt = .now }
+            MainActor.assumeIsolated { self?.wentToBackground() }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.returnedToForeground() }
         }
     }
 
+    /// Locks on time even if the person never comes back to Oriv. The check on return covers a
+    /// timer the system held back.
+    func wentToBackground(lockingAfter delay: TimeInterval = backgroundLockDelay) {
+        resignedActiveAt = .now
+        backgroundLock?.invalidate()
+        backgroundLock = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lock() }
+        }
+    }
+
     func returnedToForeground(now: Date = .now) {
+        backgroundLock?.invalidate()
+        backgroundLock = nil
         defer { resignedActiveAt = nil }
         if let resignedActiveAt, now.timeIntervalSince(resignedActiveAt) >= Self.backgroundLockDelay { lock() }
     }

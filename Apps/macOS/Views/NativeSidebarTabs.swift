@@ -865,7 +865,7 @@ private struct SidebarSection {
                          hovered: Bool, accessory: SidebarRowAccessory?) -> (Bool, Bool) -> AnyView {
         // A host subtitle only helps when it says something the title doesn't.
         let subtitle = configuration.duplicateTitles.contains(tab.displayTitle)
-            ? tab.url?.host.flatMap { $0.caseInsensitiveCompare(tab.displayTitle) == .orderedSame ? nil : $0 } : nil
+            ? tab.url.flatMap(URLDisplay.site).flatMap { $0.caseInsensitiveCompare(tab.displayTitle) == .orderedSame ? nil : $0 } : nil
         let capturedEnvironment = self.rowEnvironment
         let active = activeID == tab.id
         let icons = configuration.rail || configuration.peek
@@ -2021,7 +2021,7 @@ private final class SidebarCollectionItem: NSCollectionViewItem {
         let trailing = rtl ? point.x - view.bounds.minX : view.bounds.maxX - point.x
         // Pins have no close target: a stray click never deletes one. Unpin it to close it.
         if isPinTile { return nil }
-        let hasAudio = tab.mediaSuspended || tab.isAudioMuted || tab.isPlayingAudio
+        let hasAudio = tab.mediaSuspended || tab.isAudioMuted || tab.showsAudio
         guard includesClose || hasAudio else { return nil }
         let slot = OrivMacV3.SidebarLayout.accessoryHitTarget
         let insetTrailing = trailing - OrivMacV3.SidebarLayout.tabRowPaddingHorizontal
@@ -2096,7 +2096,24 @@ private final class SidebarAccessibleRow: SidebarReflowView {
         OrivMacV3.Radius.row
     }
 
-    override func accessibilityChildren() -> [Any]? { [] }
+    /// The row's buttons, present whether or not the pointer is over it, so VoiceOver and tools
+    /// that work the interface by its structure can find them. Pins have none: see `accessory`.
+    override func accessibilityChildren() -> [Any]? {
+        guard let item, let tab = item.tab, !item.iconOnly, !item.isPinTile, !tab.isPinned else { buttons = []; return [] }
+        var wanted: [SidebarRowButton.Kind] = [.close]
+        if tab.mediaSuspended { wanted.append(.media) } else if tab.showsAudio || tab.isAudioMuted { wanted.append(.mute) }
+        if buttons.map(\.kind) != wanted { buttons = wanted.map { SidebarRowButton($0, row: self) } }
+        let slot = OrivMacV3.SidebarLayout.accessoryHitTarget
+        for (index, button) in buttons.enumerated() {
+            let offset = OrivMacV3.SidebarLayout.tabRowPaddingHorizontal + CGFloat(index + 1) * slot
+            let x = userInterfaceLayoutDirection == .rightToLeft ? offset - slot : bounds.maxX - offset
+            button.setAccessibilityFrameInParentSpace(NSRect(x: x, y: bounds.midY - slot / 2, width: slot, height: slot))
+            button.update(for: tab)
+        }
+        return buttons
+    }
+    private var buttons: [SidebarRowButton] = []
+
     override func accessibilityLabel() -> String? {
         guard let item, let tab = item.tab else { return nil }
         return SidebarTabs.label(tab, selected: item.active, split: item.split)
@@ -2110,17 +2127,55 @@ private final class SidebarAccessibleRow: SidebarReflowView {
         actions.append(NSAccessibilityCustomAction(name: tab.isPinned ? "Unpin Tab" : "Pin Tab") { [weak item] in
             item?.command?(.pin); return item != nil
         })
-        if tab.isPlayingAudio || tab.isAudioMuted {
+        if tab.showsAudio || tab.isAudioMuted {
             actions.append(NSAccessibilityCustomAction(name: SidebarTabs.muteLabel(tab)) { [weak item] in
                 item?.command?(.mute); return item != nil
             })
         }
-        if tab.isPlayingAudio || tab.mediaSuspended {
+        if tab.showsAudio || tab.mediaSuspended {
             actions.append(NSAccessibilityCustomAction(name: tab.mediaSuspended ? "Resume Media Playback" : "Pause Media Playback") { [weak item] in
                 item?.command?(.media); return item != nil
             })
         }
         return actions
+    }
+}
+
+/// A row's Close or sound button for assistive tools. The row draws and hit-tests the visible one.
+private final class SidebarRowButton: NSAccessibilityElement {
+    enum Kind { case close, mute, media }
+    let kind: Kind
+    private weak var row: SidebarAccessibleRow?
+
+    @MainActor init(_ kind: Kind, row: SidebarAccessibleRow) {
+        self.kind = kind
+        self.row = row
+        super.init()
+        setAccessibilityRole(.button)
+        setAccessibilityParent(row)
+    }
+
+    @MainActor func update(for tab: BrowserTab) {
+        let (label, name) = switch kind {
+        case .close: ("Close Tab", "close")
+        case .mute: (SidebarTabs.muteLabel(tab), "mute")
+        case .media: ("Resume Media Playback", "media")
+        }
+        setAccessibilityLabel(label)
+        setAccessibilityIdentifier("sidebarTab-\(name)-\(tab.id)")
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let kind = kind, row = row
+        return MainActor.assumeIsolated {
+            guard let command = row?.item?.command else { return false }
+            switch kind {
+            case .close: command(.close)
+            case .mute: command(.mute)
+            case .media: command(.media)
+            }
+            return true
+        }
     }
 }
 

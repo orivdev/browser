@@ -57,9 +57,17 @@ struct MobileSavedPages: View {
                 let entries = Array(page.prefix(historyPageSize))
                 if entries.isEmpty { empty(isEmpty: controller.session.historyCount == 0) }
                 let context = URLDisplay.Context(entries.map { ($0.title, $0.url) })
-                ForEach(entries) { entry in
-                    link(entry.title, url: entry.url, context: context).listRowBackground(theme.surfaceRaised)
-                        .swipeActions { Button("Remove", role: .destructive) { controller.session.removeHistory(entry.id) } }
+                ForEach(HistoryDay.group(entries)) { day in
+                    Section(day.title) {
+                        ForEach(day.entries) { entry in
+                            HStack(spacing: OrivSpacing.medium) {
+                                link(entry.title, url: entry.url, context: context).frame(maxWidth: .infinity, alignment: .leading)
+                                Text(entry.visitedAt, format: .dateTime.hour().minute())
+                                    .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.secondaryText).fixedSize()
+                            }.listRowBackground(theme.surfaceRaised)
+                                .swipeActions { Button("Remove", role: .destructive) { controller.session.removeHistory(entry.id) } }
+                        }
+                    }
                 }
                 if historyOffset > 0 || page.count > historyPageSize {
                     HStack {

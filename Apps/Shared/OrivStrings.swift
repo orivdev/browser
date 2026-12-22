@@ -7,7 +7,7 @@ enum OrivStrings {
     #if os(macOS)
     static let searchPrivateTabs = "Search private tabs"
     #endif
-    static let pageError = "This page couldn't load"
+    static let pageError = "This page couldn’t load"
     static let pageErrorRecovery = "Check the address or your connection."
     static let tryAgain = "Try Again"
     static let sitePrivacy = "Site Privacy"

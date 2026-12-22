@@ -24,10 +24,16 @@ struct ProfileLookEditor: View {
             ProfileLookPreview(look: look, appearance: appearance, profileColor: profileColor, dark: dark)
                 .padding(.bottom, OrivSpacing.xs)
             if showsAppearancePicker {
-                LabeledContent("Appearance") {
-                    Picker("Appearance", selection: $appearance) {
-                        ForEach(BrowserAppearance.allCases) { Text($0.displayName).tag($0) }
-                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: OrivSpacing.medium) {
+                        Text("Appearance").fixedSize()
+                        Spacer(minLength: .zero)
+                        appearancePicker
+                    }
+                    VStack(alignment: .leading, spacing: OrivSpacing.small) {
+                        Text("Appearance")
+                        appearancePicker
+                    }
                 }
             }
             if black {
@@ -63,6 +69,12 @@ struct ProfileLookEditor: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private var appearancePicker: some View {
+        Picker("Appearance", selection: $appearance) {
+            ForEach(BrowserAppearance.allCases) { Text($0.displayName).tag($0) }
+        }.labelsHidden().pickerStyle(.segmented).fixedSize()
     }
 
     private var percent: Int { Int((look.seeThrough * 100).rounded()) }

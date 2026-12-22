@@ -97,52 +97,62 @@ import XCTest
         server.frontTab = { tab }
 
         let agent = "Claude"
-        let off = await server.call("current_site", arguments: [:], agent: agent)
+        let off = await server.call("current_site", arguments: [:], agent: agent, connection: 1)
         XCTAssertTrue(off.isError, "nothing works while agent access is off")
         server.isEnabled = true
-        let early = await server.call("list_logins", arguments: [:], agent: agent)
+        let early = await server.call("list_logins", arguments: [:], agent: agent, connection: 1)
         XCTAssertTrue(early.isError, "no grant yet")
         _ = try await tab.webView.callAsyncJavaScript("document.querySelector('input[type=password]').focus()", arguments: [:], in: nil, contentWorld: .page)
         try await eventually("password focus", scaleForWebKit: true) { tab.passwordForms.focus?.kind == .password }
-        let site = await server.call("current_site", arguments: [:], agent: agent)
+        let site = await server.call("current_site", arguments: [:], agent: agent, connection: 1)
         XCTAssertTrue(site.text.contains("a login field"), site.text)
         XCTAssertTrue(site.text.contains("request_sign_in_access"), site.text)
 
         presence.approves = false
-        let denied = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
+        let denied = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent, connection: 1)
         XCTAssertTrue(denied.isError)
         presence.approves = true
-        let again = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
+        let again = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent, connection: 1)
         XCTAssertTrue(again.isError, "no new prompt right after the person said no")
-        let renamed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: "Claude 2")
+        let renamed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: "Claude 2", connection: 1)
         XCTAssertTrue(renamed.isError, "the pause covers every agent, since names are self-chosen")
         XCTAssertEqual(presence.requests.count, 1)
         server.quietUntil = .distantPast
-        let allowed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent)
+        let allowed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent, connection: 1)
         XCTAssertFalse(allowed.isError, allowed.text)
         XCTAssertEqual(presence.requests.last, "let “Claude” sign in on 127.0.0.1 for 30 minutes")
         XCTAssertEqual(passwords.agentGrants.map(\.agent), ["Claude"])
 
-        let other = await server.call("list_logins", arguments: [:], agent: "Another agent")
+        let other = await server.call("list_logins", arguments: [:], agent: "Another agent", connection: 1)
         XCTAssertTrue(other.isError, "a grant is for one agent")
-        let list = await server.call("list_logins", arguments: [:], agent: agent)
+        let namesake = await server.call("list_logins", arguments: [:], agent: agent, connection: 2)
+        XCTAssertTrue(namesake.isError, "another program can take the name, but not the permission")
+        let namesakeSite = await server.call("current_site", arguments: [:], agent: agent, connection: 2)
+        XCTAssertTrue(namesakeSite.text.contains("request_sign_in_access"), namesakeSite.text)
+        let list = await server.call("list_logins", arguments: [:], agent: agent, connection: 1)
         XCTAssertTrue(list.text.contains(entry.id.uuidString), list.text)
         XCTAssertTrue(list.text.contains("agent-user"))
         XCTAssertFalse(list.text.contains("agent-s3cret"))
 
-        let filled = await server.call("fill_login", arguments: ["id": entry.id.uuidString], agent: agent)
+        let filled = await server.call("fill_login", arguments: ["id": entry.id.uuidString], agent: agent, connection: 1)
         XCTAssertFalse(filled.isError, filled.text)
         XCTAssertFalse(filled.text.contains("agent-s3cret"))
         let values = try await tab.webView.callAsyncJavaScript("return [...document.querySelectorAll('input')].map(i => i.value).join('|')",
                                                                arguments: [:], in: nil, contentWorld: .page) as? String
         XCTAssertEqual(values, "agent-user|agent-s3cret")
-        let noCode = await server.call("fill_verification_code", arguments: ["id": entry.id.uuidString], agent: agent)
+        let noCode = await server.call("fill_verification_code", arguments: ["id": entry.id.uuidString], agent: agent, connection: 1)
         XCTAssertTrue(noCode.isError)
 
         XCTAssertEqual(Array(passwords.agentLog.map(\.action).prefix(2)), [.granted, .filled])
         XCTAssertEqual(passwords.agentLog[1].item, entry.title)
 
-        server.isEnabled = true
+        server.ended(1)
+        XCTAssertTrue(passwords.agentGrants.isEmpty, "disconnecting ends the permission")
+        let returned = await server.call("list_logins", arguments: [:], agent: agent, connection: 3)
+        XCTAssertTrue(returned.isError, "a new connection asks again")
+
+        _ = await server.call("request_sign_in_access", arguments: [:], agent: agent, connection: 3)
+        XCTAssertEqual(passwords.agentGrants.count, 1)
         server.isEnabled = false
         XCTAssertTrue(passwords.agentGrants.isEmpty, "turning agent access off ends every grant")
     }

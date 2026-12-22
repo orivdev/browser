@@ -11,13 +11,15 @@ final class PasswordsAgentSocket: @unchecked Sendable {
     let path: String
     private let queue = DispatchQueue(label: "dev.oriv.passwords.agents")
     private var listener: DispatchSourceRead?
-    private var connections: [Int32: Connection] = [:]
-    private let handle: @Sendable (String, @escaping @Sendable (String?) -> Void, Int32) -> Void
-    private let closed: @Sendable (Int32) -> Void
+    private var connections: [Int: Connection] = [:]
+    /// Connections are numbered, never reused, because the system reuses file descriptors.
+    private var lastConnection = 0
+    private let handle: @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void
+    private let closed: @Sendable (Int) -> Void
 
     /// `handle` gets each line with a reply function, called once with nil for no reply.
-    init(path: String, handle: @escaping @Sendable (String, @escaping @Sendable (String?) -> Void, Int32) -> Void,
-         closed: @escaping @Sendable (Int32) -> Void) {
+    init(path: String, handle: @escaping @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void,
+         closed: @escaping @Sendable (Int) -> Void) {
         self.path = path
         self.handle = handle
         self.closed = closed
@@ -82,25 +84,29 @@ final class PasswordsAgentSocket: @unchecked Sendable {
         _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        let connection = Connection(fd: client, queue: queue, handle: handle) { [weak self] in
-            self?.connections[client] = nil
-            self?.closed(client)
+        lastConnection += 1
+        let id = lastConnection
+        let connection = Connection(id: id, fd: client, queue: queue, handle: handle) { [weak self] in
+            self?.connections[id] = nil
+            self?.closed(id)
         }
-        connections[client] = connection
+        connections[id] = connection
         connection.start()
     }
 
     private final class Connection: @unchecked Sendable {
+        let id: Int
         let fd: Int32
         private let queue: DispatchQueue
-        private let handle: @Sendable (String, @escaping @Sendable (String?) -> Void, Int32) -> Void
+        private let handle: @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void
         private let ended: () -> Void
         private var source: DispatchSourceRead?
         private var buffer = Data()
         private var isOpen = true
 
-        init(fd: Int32, queue: DispatchQueue, handle: @escaping @Sendable (String, @escaping @Sendable (String?) -> Void, Int32) -> Void,
+        init(id: Int, fd: Int32, queue: DispatchQueue, handle: @escaping @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void,
              ended: @escaping () -> Void) {
+            self.id = id
             self.fd = fd
             self.queue = queue
             self.handle = handle
@@ -128,7 +134,7 @@ final class PasswordsAgentSocket: @unchecked Sendable {
                 handle(text, { [weak self] reply in
                     guard let reply else { return }
                     self?.queue.async { self?.send(reply) }
-                }, fd)
+                }, id)
             }
             if buffer.count > PasswordsAgentSocket.messageLimit { close() }
         }
