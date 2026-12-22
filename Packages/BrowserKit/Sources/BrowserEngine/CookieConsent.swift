@@ -595,26 +595,22 @@ import WebKit
             """
     }()
 
-    /// Evaluates generic CMP selectors once at documentEnd and, if nothing matched,
-    /// retries once after 500 ms (matching Autoconsent's `detectRetries: 1`).
+    /// Looks for any generic CMP selector. It never waits in the page: WebKit pauses a page that
+    /// leaves the window, so a timer there might never fire, and the pending call would keep the
+    /// web view of a closed or sleeping tab alive.
     static let domProbeScript = """
-        const check = () => {
-            for (const group of groups) {
-                try {
-                    if (document.querySelector(group.join(','))) return true;
-                } catch {
-                    for (const selector of group) {
-                        try {
-                            if (document.querySelector(selector)) return true;
-                        } catch {}
-                    }
+        for (const group of groups) {
+            try {
+                if (document.querySelector(group.join(','))) return true;
+            } catch {
+                for (const selector of group) {
+                    try {
+                        if (document.querySelector(selector)) return true;
+                    } catch {}
                 }
             }
-            return false;
-        };
-        if (check()) return true;
-        await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-        return check();
+        }
+        return false;
         """
 
     weak var tab: BrowserTab?
@@ -633,6 +629,10 @@ import WebKit
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        if message.frameInfo.isMainFrame, let body = message.body as? [String: Any], body["type"] as? String == "probeMain" {
+            let page = ProbedPage(view: message.webView, frame: message.frameInfo, doc: body["doc"] as? String)
+            return (await probeMain(page), nil)
+        }
         guard let tab, let view = message.webView, let top = view.url, let topHost = AdBlocker.host(for: top),
               let frameHost = AdBlocker.host(for: message.frameInfo.request.url),
               tab.allowsCookieRejection(on: top), tab.allowsCookieRejection(on: message.frameInfo.request.url),
@@ -641,37 +641,6 @@ import WebKit
 
         let frame = message.frameInfo
         switch type {
-        case "probeMain" where frame.isMainFrame:
-            // The probe waits (rules, a 500 ms retry), so re-check after each await that the frame
-            // still shows the same document. A same-document URL change (replaceState, a fragment,
-            // a client-side redirect) keeps it, and the current URL is what rules match against.
-            let doc = body["doc"] as? String
-            guard let bundle = await Self.preparedBundle(),
-                  let (current, host) = await currentDocument(view, frame, doc: doc, tab: tab) else { return (false, nil) }
-            if bundle.probe.matchesSpecificURL(current, host: host) {
-                Self.warmUpSnippets(runtime: bundle.runtime)
-                _ = try? await view.evaluateJavaScript(bundle.source, in: frame, contentWorld: Self.world)
-                return (true, nil)
-            }
-            var detected = (try? await view.callAsyncJavaScript(
-                Self.domProbeScript,
-                arguments: ["groups": bundle.probe.genericSelectorGroups, "retryDelayMs": 500],
-                in: frame,
-                contentWorld: Self.world
-            )) as? Bool ?? false
-            if !detected {
-                // Cookiebot and ConsentManager are detected by page globals that a renamed or inlined
-                // loader can hide from the DOM probe; checking them costs one tiny evaluation.
-                detected = (try? await view.callAsyncJavaScript(Self.pageGlobalsProbe, arguments: [:], in: frame,
-                                                                contentWorld: .page)) as? Bool ?? false
-            }
-            guard let (current, host) = await currentDocument(view, frame, doc: doc, tab: tab) else { return (false, nil) }
-            if detected {
-                Self.warmUpSnippets(runtime: bundle.runtime)
-                _ = try? await view.evaluateJavaScript(bundle.source, in: frame, contentWorld: Self.world)
-            } else {
-                await runFallback(tab: tab, view: view, frame: frame, top: current, topHost: host)
-            }
         case "startFrame" where !frame.isMainFrame:
             if let bundle = await Self.preparedBundle(),
                view.url == top, tab.allowsCookieRejection(on: top) {
@@ -696,17 +665,72 @@ import WebKit
         return (true, nil)
     }
 
-    /// The frame's current URL and host if it still shows the document that sent `doc` (any
-    /// same-document URL change included) and cookie handling is still allowed there.
-    private func currentDocument(_ view: WKWebView, _ frame: WKFrameInfo, doc: String?, tab: BrowserTab) async -> (URL, String)? {
-        if let doc {
-            let same = try? await view.callAsyncJavaScript("return window.__orivConsentDoc === doc;",
-                arguments: ["doc": doc], in: frame, contentWorld: Self.world)
-            guard same as? Bool == true else { return nil }
+    /// Finds out whether a page needs the full Autoconsent bundle, and injects it or hides the banner.
+    ///
+    /// This waits (for the rules, and half a second before looking again), so it holds the tab and
+    /// its web view only while it uses them. After each wait it checks that the frame still shows
+    /// the same document. A same-document URL change (replaceState, a fragment, a client-side
+    /// redirect) keeps it, and the current URL is what rules match against.
+    private func probeMain(_ page: ProbedPage) async -> Bool {
+        guard page.allowed(for: tab) != nil, AdBlocker.host(for: page.frame.request.url) != nil,
+              tab?.allowsCookieRejection(on: page.frame.request.url) == true,
+              let bundle = await Self.preparedBundle(),
+              await page.isSameDocument(), let (url, host) = page.allowed(for: tab) else { return false }
+        if bundle.probe.matchesSpecificURL(url, host: host) {
+            Self.warmUpSnippets(runtime: bundle.runtime)
+            await page.inject(bundle.source)
+            return true
         }
-        guard let current = view.url, let host = AdBlocker.host(for: current),
-              tab.allowsCookieRejection(on: current) else { return nil }
-        return (current, host)
+        let groups: [String: Any] = ["groups": bundle.probe.genericSelectorGroups]
+        var detected = await page.call(Self.domProbeScript, groups, in: Self.world)
+        if !detected {
+            // Once more after 500 ms, matching Autoconsent's `detectRetries: 1`.
+            try? await Task.sleep(for: .milliseconds(500))
+            detected = await page.call(Self.domProbeScript, groups, in: Self.world)
+        }
+        if !detected {
+            // Cookiebot and ConsentManager are detected by page globals that a renamed or inlined
+            // loader can hide from the DOM probe; checking them costs one tiny evaluation.
+            detected = await page.call(Self.pageGlobalsProbe, in: .page)
+        }
+        guard await page.isSameDocument(), let (url, host) = page.allowed(for: tab) else { return false }
+        if detected {
+            Self.warmUpSnippets(runtime: bundle.runtime)
+            await page.inject(bundle.source)
+        } else {
+            _ = await Self.preparedFallbackRules()
+            guard let tab, let view = page.view else { return false }
+            await runFallback(tab: tab, view: view, frame: page.frame, top: url, topHost: host)
+        }
+        return true
+    }
+
+    /// A page being probed. Its web view is held weakly, so closing the tab or putting it to sleep
+    /// releases the page at once. Every script it runs answers without waiting.
+    @MainActor private struct ProbedPage {
+        weak var view: WKWebView?
+        let frame: WKFrameInfo
+        /// The mark that `mainProbeSource` left on the document that asked.
+        let doc: String?
+
+        /// The current URL and host, if cookie handling is allowed there.
+        func allowed(for tab: BrowserTab?) -> (URL, String)? {
+            guard let tab, let url = view?.url, let host = AdBlocker.host(for: url),
+                  tab.allowsCookieRejection(on: url) else { return nil }
+            return (url, host)
+        }
+        func isSameDocument() async -> Bool {
+            guard let doc else { return true }
+            return await call("return window.__orivConsentDoc === doc;", ["doc": doc], in: CookieConsent.world)
+        }
+        func call(_ script: String, _ arguments: [String: Any] = [:], in world: WKContentWorld) async -> Bool {
+            guard let view else { return false }
+            return (try? await view.callAsyncJavaScript(script, arguments: arguments, in: frame, contentWorld: world)) as? Bool ?? false
+        }
+        func inject(_ source: String) async {
+            guard let view else { return }
+            _ = try? await view.evaluateJavaScript(source, in: frame, contentWorld: CookieConsent.world)
+        }
     }
 
     static let pageGlobalsProbe = "return typeof window.Cookiebot === 'object' && window.Cookiebot !== null || typeof window.__cmp === 'function';"

@@ -111,7 +111,7 @@ import XCTest
         try await navDelegate.waitForFinish()
         let cleanDetected = try await webView.callAsyncJavaScript(
             CookieConsent.domProbeScript,
-            arguments: ["groups": probe.genericSelectorGroups, "retryDelayMs": 10],
+            arguments: ["groups": probe.genericSelectorGroups],
             in: nil,
             contentWorld: CookieConsent.world
         ) as? Bool
@@ -122,7 +122,7 @@ import XCTest
         try await navDelegate.waitForFinish()
         let oneTrustDetected = try await webView.callAsyncJavaScript(
             CookieConsent.domProbeScript,
-            arguments: ["groups": probe.genericSelectorGroups, "retryDelayMs": 10],
+            arguments: ["groups": probe.genericSelectorGroups],
             in: nil,
             contentWorld: CookieConsent.world
         ) as? Bool
@@ -133,7 +133,7 @@ import XCTest
         try await navDelegate.waitForFinish()
         let cookiebotDetected = try await webView.callAsyncJavaScript(
             CookieConsent.domProbeScript,
-            arguments: ["groups": probe.genericSelectorGroups, "retryDelayMs": 10],
+            arguments: ["groups": probe.genericSelectorGroups],
             in: nil,
             contentWorld: CookieConsent.world
         ) as? Bool
