@@ -2,6 +2,13 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.37 — public beta (2026-12-22)
+
+- **Links open sooner when Oriv isn't running.** Oriv on Mac prepares more in the background as it starts, and the link uses the empty tab instead of leaving a blank one behind.
+- **Less work on every page.** The large script that answers cookie banners now loads only on pages that seem to have one.
+- **A blocking list almost half the size.** Rules that could never match are gone, so the list is ready sooner after an update. The same ads and trackers are blocked. On Mac and iPhone, Oriv also deletes older copies of the list.
+- **Quieter background tabs on Mac.** Tabs with paused video or audio are no longer woken every minute.
+
 ## 0.30.36 — public beta (2026-12-22)
 
 - **Open tabs save promptly on a busy Mac or iPhone.** Saving could lag by a couple of seconds when the device was hot or under load, so a crash in that moment could lose your latest tab changes. Saves no longer wait for a quiet moment.
