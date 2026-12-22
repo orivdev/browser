@@ -516,6 +516,30 @@ extension MobileGestureIntegrationTests {
         }
     }
 
+    /// A page that's busy just after the switch must still be released once it's idle.
+    func testSwitchTrimsPagesThatWereBusyAtFirst() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        let original = profiles.current
+        defer { original.shutdown(); profiles.current.shutdown() }
+        for _ in 0..<2 {
+            let tab = original.session.addTab(load: false)
+            tab.navigate(to: URL(string: "http://127.0.0.1:8768/one")!)
+            try await waitForFixtureCondition("busy-page trim fixture page", timeout: 25) {
+                tab.title == "Browser foundation" && !tab.isLoading
+            }
+        }
+        let selected = original.session.selectedTabID
+        let page = try XCTUnwrap(original.session.tabs.first { $0.isInstantiated && $0.id != selected })
+        var busy = true, asked = 0
+        page.hasActiveDownloads = { asked += 1; return busy }
+        profiles.select(BrowserProfile(name: "Work"))
+        try await waitForFixtureCondition("both early tries refused", timeout: 25) { asked >= 2 }
+        XCTAssertTrue(page.isInstantiated)
+        busy = false
+        try await waitForFixtureCondition("page released by a later try", timeout: 25) { !page.isInstantiated }
+        XCTAssertEqual(original.session.tabs.filter(\.isInstantiated).map(\.id), [selected])
+    }
+
     func testExternalPrivateInheritsPreferencesAtCreationAndCanDeleteInactiveProfile() async throws {
         let profiles = MobileProfiles(forceEphemeral: true)
         let personal = profiles.current

@@ -131,14 +131,16 @@ import WebKit
         if let id = session.selectedTabID { lastUsed[id] = ProcessInfo.processInfo.systemUptime }
         trimTask?.cancel()
         trimTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for:.seconds(1))
-            // Retry one transient native IPC failure; each request still has
-            // its own deadline and cannot act after expiring.
-            for _ in 0..<2 {
+            // Each request has its own deadline and cannot act after expiring. A page that's busy,
+            // or whose process is slow to answer, gets a few later chances. Without them the pages
+            // of a profile left behind would stay in memory until a memory warning.
+            for delay in [1, 0, 4, 15] {
+                try? await Task.sleep(for:.seconds(delay))
                 guard !Task.isCancelled, self != nil, self?.tabPresentation.activeID == nil, (self?.session.isProfileActive == false || self?.sheet != .tabs),
                       let live = self?.session.tabs.filter(\.isInstantiated).sorted(by:{
                           (self?.lastUsed[$0.id,default:0] ?? 0) < (self?.lastUsed[$1.id,default:0] ?? 0)
                       }) else { return }
+                guard live.count > limit else { return }
                 // Independent WebKit IPC requests overlap in bounded waves. Never
                 // retain the controller across an await. Each wave is bounded by the known excess.
                 var remaining = live.count, index = 0

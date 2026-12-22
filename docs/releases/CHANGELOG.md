@@ -8,6 +8,7 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 - **Site icons in the tab grid on iPhone.** Each tab shows its site's icon instead of a letter. The close button stays readable over any page, and the private tab you're on has a purple border.
 - **Your sites stay in reach on iPhone.** Tapping the address bar keeps your bookmarks and frequently visited sites on screen until you type. Before, the page went blank.
 - **Tidier iPhone screens.** Ad blocking comes first under Privacy, Acknowledgments moved to About, and Sync, Appearance, Bookmarks and History now match the other screens. Start page tiles no longer leave a gap under short names.
+- **Less memory after switching profiles on iPhone.** If a page was busy as you switched, Oriv now tries a few more times to put that page to sleep. Before, it could stay in memory.
 - **Small fixes on Mac and iPhone.** A site's settings show its address without ":443", and the System appearance has its own preview, half light and half dark.
 
 ## 0.30.39 — public beta (2026-12-22)
