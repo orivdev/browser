@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import BrowserCore
 
@@ -14,6 +15,17 @@ struct OrderedWriterTests {
         try writer.flush()
         #expect(try store.disk.load().snapshot == final.sanitized())
         #expect(writer.takeCompletions().count == 100)
+    }
+    @Test func sessionSavesDoNotRunAtLowPriority() async throws {
+        let store = PriorityRecordingStore()
+        let writer = OrderedSessionWriter(store: store)
+        // Nobody waits here: waiting would lend the save the caller's own priority.
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .background).async {
+                writer.enqueue(BrowserSnapshot(tabs: [TabRecord(title: "Page")])) { done.resume() }
+            }
+        }
+        #expect(store.priority.withLock { $0 } == QOS_CLASS_USER_INITIATED.rawValue)
     }
     @Test func queuedFailureIsReportedAtFlushAndDoesNotReorderLaterWork() throws {
         let writer = OrderedFileWriter()
@@ -72,6 +84,15 @@ struct OrderedWriterTests {
         #expect(state.dirtyKeys == [key])
         var remote = try #require(state.records[key]); remote.counter += 1
         try state.merge([remote]); #expect(state.dirtyKeys.isEmpty)
+    }
+}
+
+private final class PriorityRecordingStore: BrowserSessionStore, Sendable {
+    let priority = Mutex<UInt32>(0)
+    func load() throws -> SessionLoadResult { SessionLoadResult(snapshot: nil, recoveredFromBackup: false) }
+    func save(_ snapshot: BrowserSnapshot, discardPrevious: Bool) throws -> Bool {
+        priority.withLock { $0 = qos_class_self().rawValue }
+        return true
     }
 }
 
