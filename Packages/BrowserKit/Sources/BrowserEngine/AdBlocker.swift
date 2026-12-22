@@ -59,8 +59,30 @@ public final class AdBlocker {
             self.key = key; self.digest = digest; self.read = read
         }
 
+        init(_ resource: BundledPrivacyRules.Resource) {
+            self.init(key: resource.key, digest: resource.sha256, read: resource.read)
+        }
+
         init(key: String, json: String) {
             self.init(key: key, digest: BundledPrivacyRules.digest(Data(json.utf8)), read: { json })
+        }
+    }
+    /// One compiled list's lookup in WebKit's store. It starts at once and is awaited later.
+    @MainActor private final class RuleLookup {
+        private var list: WKContentRuleList?
+        private var isDone = false
+        private var waiter: CheckedContinuation<WKContentRuleList?, Never>?
+
+        init(_ identifier: String, in store: WKContentRuleListStore) {
+            store.lookUpContentRuleList(forIdentifier: identifier) { [self] list, _ in
+                self.list = list; isDone = true
+                waiter?.resume(returning: list); waiter = nil
+            }
+        }
+
+        /// Nil when the list isn't compiled yet, or its saved copy can't be used.
+        func value() async -> WKContentRuleList? {
+            isDone ? list : await withCheckedContinuation { waiter = $0 }
         }
     }
     private static let ruleStore = WKContentRuleListStore.default()
@@ -108,28 +130,37 @@ public final class AdBlocker {
                                 cnameFixture: (@Sendable () async throws -> String)? = nil) -> Task<CompiledRules, Error> {
         let priority: TaskPriority = cnameOnly ? .background : .userInitiated
         let cleanup = cnameOnly ? cnameCleanup[namespace] : nil
-        return Task(priority: priority) { @MainActor in
+        // At launch the main thread builds the window without a pause, so this task only begins
+        // afterwards. Start looking for the compiled lists now, so the first page needn't wait.
+        let known = cnameOnly || cnameFixture != nil ? nil : try? coreSources(fixture: fixture)
+        var lookups: [String: RuleLookup] = [:]
+        if let known, let ruleStore {
+            for rule in known {
+                let identifier = "\(namespace).\(rule.digest)"
+                lookups[identifier] = RuleLookup(identifier, in: ruleStore)
+            }
+        }
+        return Task(priority: priority) { @MainActor [lookups] in
             await cleanup?.value
             guard let store = ruleStore else { throw CocoaError(.fileReadNoSuchFile) }
-            let rules = try await Task.detached(priority: priority) {
-                let rules: [RuleSource]
-                if let cnameFixture {
-                    rules = [RuleSource(key: BundledPrivacyRules.cnameComponent, json: try await cnameFixture())]
-                } else if let fixture { rules = fixture.map { RuleSource(key: $0.key, json: $0.value) } }
-                else {
-                    let resources = try BundledPrivacyRules.resources(cnameOnly: cnameOnly)
-                    rules = resources.map { resource in
-                        RuleSource(key: resource.key, digest: resource.sha256, read: resource.read)
-                    } + (cnameOnly ? [] : [RuleSource(key: "original-strict", json: AdBlockingRules.bundled[.strict]!)])
-                }
-                #if os(macOS) && ORIV_BENCH
-                if BenchmarkOptions.disabled.contains("cosmetics") {
+            var rules: [RuleSource]
+            if let known { rules = known }
+            else {
+                rules = try await Task.detached(priority: priority) {
+                    if let cnameFixture {
+                        return [RuleSource(key: BundledPrivacyRules.cnameComponent, json: try await cnameFixture())]
+                    }
+                    return try cnameOnly ? BundledPrivacyRules.resources(cnameOnly: true).map(RuleSource.init) : coreSources(fixture: fixture)
+                }.value
+            }
+            #if os(macOS) && ORIV_BENCH
+            if BenchmarkOptions.disabled.contains("cosmetics") {
+                rules = try await Task.detached(priority: priority) { [rules] in
                     let source = try Dictionary(uniqueKeysWithValues: rules.map { ($0.key, try $0.read()) })
                     return try removingCosmetics(from: source).map { RuleSource(key: $0.key, json: $0.value) }
-                }
-                #endif
-                return rules
-            }.value
+                }.value
+            }
+            #endif
             guard !rules.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             var result: [String: WKContentRuleList] = [:]
             var identifiers: Set<String> = []
@@ -141,7 +172,7 @@ public final class AdBlocker {
                 let started = ProcessInfo.processInfo.systemUptime
                 let before = RuleCompilationMeasurement.residentBytes()
                 #endif
-                let cached = try? await store.contentRuleList(forIdentifier: identifier)
+                let cached = await (lookups[identifier] ?? RuleLookup(identifier, in: store)).value()
                 if let cached { result[rule.key] = cached }
                 else {
                     let json = try await Task.detached(priority: priority, operation: rule.read).value
@@ -164,6 +195,13 @@ public final class AdBlocker {
             #endif
             return CompiledRules(lists: result, measurements: measurements)
         }
+    }
+
+    /// Every list but the CNAME trackers. Reads only the small index, not the lists.
+    nonisolated private static func coreSources(fixture: [String: String]?) throws -> [RuleSource] {
+        if let fixture { return fixture.map { RuleSource(key: $0.key, json: $0.value) } }
+        return try BundledPrivacyRules.resources().map(RuleSource.init)
+            + [RuleSource(key: "original-strict", json: AdBlockingRules.bundled[.strict]!)]
     }
 
     /// A list update leaves the previous build's compiled lists (tens of MB) in WebKit's store.
@@ -369,12 +407,29 @@ public final class AdBlocker {
             return
         }
         isWarming = true
+        #if os(macOS) && ORIV_BENCH
+        let starts = !BenchmarkOptions.disabled.contains("content-blocker")
+        #else
+        let starts = true
+        #endif
+        if starts { startCompilation() }
         Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer { self.isWarming = false }
             // A core failure is reported by prepare() and retried on navigation.
             try? await self.prepare()
         }
+    }
+
+    private var sharesBundledRules: Bool { fixtureSource == nil && cacheNamespace == Self.bundledNamespace }
+
+    @discardableResult private func startCompilation() -> Task<CompiledRules, Error> {
+        if let compilation { return compilation }
+        isPreparing = true
+        preparationError = nil
+        let started = sharesBundledRules ? Self.prepareSharedCore() : Self.compile(namespace: cacheNamespace, fixture: fixtureSource)
+        compilation = started
+        return started
     }
 
     public func prepare() async throws {
@@ -385,15 +440,7 @@ public final class AdBlocker {
             startCNAMEPreparation()
             return
         }
-        let sharesBundledRules = fixtureSource == nil && cacheNamespace == Self.bundledNamespace
-        if compilation == nil {
-            isPreparing = true
-            preparationError = nil
-            if sharesBundledRules {
-                compilation = Self.prepareSharedCore()
-            } else { compilation = Self.compile(namespace: cacheNamespace, fixture: fixtureSource) }
-        }
-        let pending = compilation!
+        let pending = startCompilation()
         do {
             let compiled = try await pending.value
             guard compilation == pending else { return }
