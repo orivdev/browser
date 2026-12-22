@@ -22,22 +22,22 @@ run_alone() {
 }
 
 # macOS turns cores off when the Mac is hot, and a simulator that has just started keeps them busy.
-# Waits up to three minutes for all the cores and for the load to drop below one job per core, then
+# Waits up to four minutes until every core is available and at least half of them are idle, then
 # goes on with a warning. Call it just before tests that depend on time.
 wait_for_quiet_mac() {
   [[ "${CI:-false}" == true ]] && return 0
-  local count all now load problem limit=$((SECONDS + ${ORIV_QUIET_WAIT:-180}))
-  count=$(sysctl -n hw.ncpu)
-  all=$(( (1 << count) - 1 ))
+  local all now idle problem limit=$((SECONDS + ${ORIV_QUIET_WAIT:-240}))
+  all=$(( (1 << $(sysctl -n hw.ncpu)) - 1 ))
   while :; do
     problem=''
     # Macs without this setting don't limit cores this way.
     now=$(sysctl -n kern.sched_recommended_cores 2>/dev/null) || now=$all
-    load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+    # The load average trails by minutes, so measure what's idle now. top's first sample is since startup.
+    idle=$(top -l 2 -s 3 -n 0 | awk '/^CPU usage/ {idle = $7} END {print int(idle)}')
     if (( now != all )); then
       problem="macOS is limiting this Mac to some of its cores (mask $now of $all), probably because of heat"
-    elif (( load >= count )); then
-      problem="this Mac is busy (load $load on $count cores)"
+    elif (( idle < 50 )); then
+      problem="this Mac is busy ($idle% idle)"
     fi
     [[ -n "$problem" ]] || return 0
     if (( SECONDS >= limit )); then
@@ -45,6 +45,6 @@ wait_for_quiet_mac() {
       return 0
     fi
     echo "Waiting: $problem." >&2
-    sleep 15
+    sleep 10
   done
 }

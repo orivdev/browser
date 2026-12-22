@@ -109,6 +109,15 @@ print(next((d["udid"] for d in json.load(sys.stdin)["devices"].get(runtime, []) 
 ' "$local_name" "$1"
 }
 new_simulator() { xcrun simctl create "$1" com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$2"; }
+# After every start a simulator spends minutes drawing widgets and wallpapers and looking through
+# photos, which keeps several cores busy during the tests. Oriv uses none of these, so they stay off
+# in the simulator kept for local runs. The setting lives in that simulator and counts from its next start.
+turn_off_decoration() {
+  local job
+  for job in chronod PosterBoard photoanalysisd; do
+    xcrun simctl spawn "$1" launchctl disable "user/foreground/com.apple.$job"
+  done
+}
 
 if [[ "${CI:-false}" == true ]]; then
   action=test
@@ -130,8 +139,13 @@ else
     newest=$(runtime)
     simulator=$(kept_simulator "$newest")
     if [[ -z "$simulator" ]]; then
-      echo "Making the \"$local_name\" simulator. Its first start takes a few minutes; later runs reuse it."
+      echo "Making the \"$local_name\" simulator. Setting it up can take 15 minutes, once. Later runs reuse it."
       simulator=$(new_simulator "$local_name" "$newest")
+      xcrun simctl bootstatus "$simulator" -b > "$output/first-boot.log" 2>&1
+      turn_off_decoration "$simulator"
+      xcrun simctl shutdown "$simulator"
+      # Once only: let the rest of its setup finish, instead of testing alongside it.
+      export ORIV_QUIET_WAIT="${ORIV_QUIET_WAIT:-900}"
     fi
     printf 'iPhone 17 runtime %s\n' "$newest" | tee -a "$output/toolchain.log"
   fi
