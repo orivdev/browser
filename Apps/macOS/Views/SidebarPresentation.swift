@@ -18,6 +18,8 @@ struct SidebarTransition: Equatable { let width: CGFloat; let peeking: Bool }
     var voiceOver = false { didSet { if voiceOver { dismissPeek() } } }
     var pointerInside = false
     var panelInside = false { didSet { releaseIfNeeded() } }
+    /// The pointer is on a tab's hover card, which opened from the sidebar.
+    var cardInside = false { didSet { if cardInside != oldValue { releaseIfNeeded() } } }
     var focusInside = false { didSet { releaseIfNeeded() } }
     var showsUtilityKeyboardFocus = false
     var menuOpen = false { didSet { releaseIfNeeded() } }
@@ -39,7 +41,7 @@ struct SidebarTransition: Equatable { let width: CGFloat; let peeking: Bool }
         isResizing = resizing
     }
     var transition: SidebarTransition { SidebarTransition(width: width, peeking: peeking) }
-    var held: Bool { pointerInside || panelInside || focusInside || menuOpen || searchOpen || dragging }
+    var held: Bool { pointerInside || panelInside || cardInside || focusInside || menuOpen || searchOpen || dragging }
 
     func resize(availableWidth: CGFloat) {
         // Keep the rail reachable at the 760 pt minimum window width and leave
@@ -100,45 +102,9 @@ struct SidebarTransition: Equatable { let width: CGFloat; let peeking: Bool }
     func cancel() { dismissPeek() }
 }
 
-@MainActor @Observable final class SidebarTooltip {
-    private(set) var tabID: UUID?
-    private(set) var text = ""
-    private(set) var pendingID: UUID?
-    @ObservationIgnored private var exitTask: Task<Void, Never>?
-    @ObservationIgnored private var dwell: Task<Void, Never>?
-    func hover(id: UUID, text: String) {
-        dismiss(); pendingID = id
-        dwell = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            guard !Task.isCancelled else { return }
-            self?.text = text; self?.tabID = id; self?.pendingID = nil; self?.dwell = nil
-        }
-    }
-    /// A short crossing allowance lets long tooltips receive their own scroll
-    /// events across the eight-point gap without ever becoming a key panel.
-    func exit() {
-        dwell?.cancel(); dwell = nil; pendingID = nil
-        exitTask?.cancel()
-        guard tabID != nil else { return }
-        exitTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            guard !Task.isCancelled else { return }
-            self?.dismiss()
-        }
-    }
-    func hold(_ inside: Bool) {
-        exitTask?.cancel(); exitTask = nil
-        if !inside { dismiss() }
-    }
-    func dismiss() {
-        dwell?.cancel(); dwell = nil; exitTask?.cancel(); exitTask = nil
-        tabID = nil; pendingID = nil; text = ""
-    }
-}
-
 /// Supplies window-space hit regions for the event monitor without intercepting input.
 struct SidebarHitTarget: NSViewRepresentable {
-    enum Kind: Equatable { case searchPanel }
+    enum Kind: Equatable { case searchPanel, tabCard }
     let kind: Kind
 
     func makeNSView(context: Context) -> TargetView {
@@ -152,6 +118,7 @@ struct SidebarHitTarget: NSViewRepresentable {
         #if DEBUG
         switch kind {
         case .searchPanel: view.identifier = NSUserInterfaceItemIdentifier("sidebarSearchPanel")
+        case .tabCard: view.identifier = NSUserInterfaceItemIdentifier("tabHoverCard")
         }
         #endif
     }
@@ -210,9 +177,12 @@ struct SidebarWindowEvents: NSViewRepresentable {
                 default:
                     break
                 }
-                let tooltipVisible = controller.sidebarTooltip.tabID != nil
-                controller.sidebarTooltip.dismiss()
-                if event.type == .keyDown, event.keyCode == 53, tooltipVisible,
+                let cardVisible = controller.tabHoverCard.tabID != nil
+                // A click on the card belongs to the card. Any other press or key closes it.
+                if cardVisible, event.type != .keyDown, let content = self.window?.contentView,
+                   self.target(at: event.locationInWindow, in: content, matching: { $0 == .tabCard }) != nil { return event }
+                controller.tabHoverCard.dismiss()
+                if event.type == .keyDown, event.keyCode == 53, cardVisible,
                    !controller.sidebar.overlay && !controller.tabSearchPanel { return nil }
                 if event.type == .keyDown, event.keyCode == 53,
                    controller.sidebar.overlay || controller.tabSearchPanel {
@@ -288,24 +258,5 @@ struct SidebarLabelFade: ViewModifier {
     func body(content: Content) -> some View {
         content.opacity(visible || reduceMotion ? 1 : 0)
             .onAppear { withAnimation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion)) { visible = true } }
-    }
-}
-
-struct SidebarTooltipBubble: View {
-    @Environment(\.browserTheme) private var theme
-    let text: String
-    let width: CGFloat
-    let maximumHeight: CGFloat
-    @State private var textHeight: CGFloat = 40
-    var body: some View {
-        ScrollView {
-            Text(text).font(OrivType.detail).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(OrivSpacing.medium)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
-        }
-        .frame(width: width, height: min(textHeight, maximumHeight))
-        .foregroundStyle(theme.text)
-        .modifier(OrivMaterial.overlay(radius: OrivRadius.control))
-        .accessibilityHidden(true)
     }
 }

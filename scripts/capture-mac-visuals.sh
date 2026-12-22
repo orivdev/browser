@@ -289,6 +289,19 @@ if os.environ.get("ORIV_GLASS_SCENE") == "settings-v3":
         evidence = {scene["name"] for scene in m.get("evidence", [])}
         missing = {name + "-opaque-fallback" for name in expected} - evidence
         if missing: problems.append(f"missing Settings evidence: {sorted(missing)}")
+if os.environ.get("ORIV_GLASS_SCENE") == "tab-card":
+    expected = {f"mac-glass-tab-card-{state}" for state in ("light", "dark", "black-rail", "light-short", "light-rtl")}
+    if m.get("backgroundUI", {}).get("enabled", False):
+        evidence = {scene["name"] for scene in m.get("evidence", [])}
+        missing = {name + "-opaque-fallback" for name in expected} - evidence
+        if missing: problems.append(f"missing tab card evidence: {sorted(missing)}")
+if os.environ.get("ORIV_GLASS_SCENE") == "settings-search":
+    expected = {f"mac-glass-settings-search-{appearance}-{state}"
+                for appearance in ("light", "dark", "t3-code") for state in ("results", "empty", "opened")}
+    if m.get("backgroundUI", {}).get("enabled", False):
+        evidence = {scene["name"] for scene in m.get("evidence", [])}
+        missing = {name + "-opaque-fallback" for name in expected} - evidence
+        if missing: problems.append(f"missing Settings search evidence: {sorted(missing)}")
 if os.environ.get("ORIV_GLASS_SCENE") == "settings-audit":
     surfaces = (
         "general", "profiles", "continuity", "appearance", "privacy", "passwords", "about",

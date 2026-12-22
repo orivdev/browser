@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.39 — public beta (2026-12-22)
+
+- **Search Settings on Mac.** A search field sits at the top of every Settings pane, and ⌘F goes to it. Use the setting's name or everyday words, such as "incognito" or "dark mode". Opening a result goes to its section and outlines it for a moment.
+- **A card for each tab on Mac.** Rest the pointer on a tab to see its full title and address, whether it's muted or playing, and when you last used it. The card has buttons to mute, reload, copy the link, pin or close the tab. The same actions stay in the tab's right-click menu.
+
 ## 0.30.38 — public beta (2026-12-22)
 
 - **See where a link goes on Mac.** Point at a link and its address appears at the bottom of the page, with the site's name standing out. It moves aside when the pointer is in its corner.
