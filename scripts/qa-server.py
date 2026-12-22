@@ -142,6 +142,8 @@ class Handler(BaseHTTPRequestHandler):
             if query.get('cross') == ['1']:
                 # Same server under another site name, as an icon on a CDN would be.
                 icon = f'http://localhost:{self.server.server_address[1]}/favicon-image.svg?run=' + quote(run, safe='')
+                if query.get('slow') == ['1']:
+                    icon += '&amp;slow=1'
             links = f'<link rel="icon" href="{icon}">'
             if query.get('sizes') == ['1']:
                 links = f'<link rel="icon" sizes="16x16" href="{icon}">' \
@@ -172,6 +174,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
+            if parse_qs(urlsplit(self.path).query).get('slow') == ['1']:
+                time.sleep(4)
             self.send_bytes(b'<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#217f67"/><path d="M28 64L54 90L102 38" stroke="white" stroke-width="13" fill="none"/></svg>', 'image/svg+xml')
             return
         if path == '/ads-front.min.js':

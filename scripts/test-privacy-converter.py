@@ -16,6 +16,14 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(blocks[0]['trigger']['load-type'], ['third-party'])
         self.assertEqual(allows[0]['action']['type'], 'ignore-previous-rules')
         self.assertNotIn('document', blocks[0]['trigger']['resource-type'])
+    def test_bare_host_rules_get_no_end_of_url_twin(self):
+        # An http(s) URL always has a path after the host, so `host$` could never match.
+        blocks, allows, _, _, _ = c.parse('||ads.example^\n||ads.example^$script\n||cdn.example/ad^\n@@||ok.example^\n')
+        filters = [rule['trigger']['url-filter'] for rule in blocks]
+        self.assertEqual(filters.count(c.url_regex('||ads.example^')), 2)  # plain and $script
+        self.assertFalse(any(f.endswith(r'ads\.example$') for f in filters))
+        self.assertIn(c.url_regex('||cdn.example/ad^').removesuffix(r'[^a-zA-Z0-9_.%-]') + '$', filters)
+        self.assertEqual(len(allows), 1)
     def test_drop_categories_count_every_line(self):
         parsed = c.parse('! comment\n||x.example^$redirect=foo\n/regex.*/\nx.example#?#div:has-text(ad)\nx.example##.ad\nx.example#@#.ad\n')
         counts = parsed[-1]
@@ -67,6 +75,8 @@ class ConversionTests(unittest.TestCase):
                 self.assertEqual(len(raw),header['decodedBytes'])
                 self.assertEqual(hashlib.sha256(raw).hexdigest(),component['sha256'])
                 rules=json.loads(raw); self.assertEqual(len(rules),component['rules']); self.assertLess(len(rules),150000)
+                bare_host_end = re.compile(r'\^https\?://\(\[\^/\]\+\\\.\)\?[a-z0-9_\\.-]+\$')
+                self.assertFalse(any(bare_host_end.fullmatch(rule['trigger'].get('url-filter', '')) for rule in rules))
                 seen_allow=False
                 for rule in rules:
                     if rule['action']['type']=='ignore-previous-rules': seen_allow=True

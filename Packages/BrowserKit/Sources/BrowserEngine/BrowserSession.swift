@@ -120,6 +120,10 @@ public final class BrowserSession {
     public private(set) var splits: [TabSplit] = []
     @ObservationIgnored private let regularDataStore: WKWebsiteDataStore
     @ObservationIgnored private var privateDataStore: WKWebsiteDataStore?
+    @ObservationIgnored private var prewarmWebView: WKWebView?
+    @ObservationIgnored private var prewarmReleaseTask: Task<Void, Never>?
+    @ObservationIgnored private var didPrewarmWebKit = false
+    var hasActivePrewarmWebView: Bool { prewarmWebView != nil }
     #if os(macOS)
     @ObservationIgnored private(set) var tabReclamationMonitor: TabReclamationMonitor?
     @ObservationIgnored private var tabReclamationTask: Task<Void, Never>?
@@ -256,6 +260,31 @@ public final class BrowserSession {
         return WKWebView(frame: .zero, configuration: configuration)
     }
 
+    /// Start WebKit and its networking process for the active regular profile at launch, along
+    /// with the blocking rules, without loading lazy tabs. The temporary view loads nothing, so
+    /// WebKit starts no page process for it. Never touches private data stores.
+    public func prewarmWebKit(releaseAfter: Duration = .milliseconds(500)) {
+        guard !isExternalPrivate, !isShutDown, !didPrewarmWebKit else { return }
+        didPrewarmWebKit = true
+        adBlocker.warmUp()  // also prepares cookie consent, only when banner handling is on
+        guard !tabs.contains(where: \.isInstantiated) else { return }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = regularDataStore
+        BrowserWebConfiguration.apply(to: configuration)
+        prewarmWebView = WKWebView(frame: .zero, configuration: configuration)
+        prewarmReleaseTask?.cancel()
+        prewarmReleaseTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: releaseAfter) } catch { return }
+            self?.releasePrewarmWebView()
+        }
+    }
+
+    func releasePrewarmWebView() {
+        prewarmReleaseTask?.cancel()
+        prewarmReleaseTask = nil
+        prewarmWebView = nil
+    }
+
     /// Profile-less sessions receive settings by value and keep their own site state.
     public func inheritPrivatePreferences(from source: BrowserSession) {
         guard isExternalPrivate else { return }
@@ -293,6 +322,7 @@ public final class BrowserSession {
         tabs.forEach { $0.setProfileActive(active) }
     }
     public func shutdown() {
+        releasePrewarmWebView()
         saveNow(); flushPersistence()
         onContinuitySnapshotChange = nil; onContinuityChange = nil; onContinuityHistoryRemoved = nil; onContinuityHistoryCleared = nil
         siteIcons.shutdown()
@@ -808,6 +838,20 @@ public final class BrowserSession {
         } else { addTab(url: url) }
     }
 
+    /// External URLs reuse an untouched empty regular tab so launching or
+    /// reopening Oriv with a URL does not leave a blank tab behind.
+    @discardableResult public func openExternalURL(_ url: URL) -> BrowserTab? {
+        guard AddressResolver.isWebURL(url) else { return nil }
+        // A tab that already has a web view (for example a page's `window.open('')` popup, which
+        // its opener can still script) is never reused, only a never-loaded empty tab.
+        if let selected = selectedTab, !selected.isInstantiated,
+           selected.url == nil, !selected.hasLoaded, !selected.isPrivate, !selected.isPinned {
+            selected.navigate(to: url)
+            return selected
+        }
+        return addTab(url: url)
+    }
+
     public func requiresCloseConfirmation(_ id: UUID) -> Bool { closeRisk([id]) != nil }
 
     /// What closing these tabs would lose that the person can't get back, or nil when nothing would be.
@@ -1181,6 +1225,7 @@ public final class BrowserSession {
         }
         tab.onWebViewCreated = { [weak self, weak tab] view in
             guard let tab else { return }
+            self?.releasePrewarmWebView()
             self?.configureWebView?(view, tab)
         }
         tab.onDownload = { [weak self] download in self?.handleDownload?(download) }

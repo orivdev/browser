@@ -116,6 +116,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public var onOpenLink: ((URL, Bool) -> Void)?
     @ObservationIgnored public var onAuthentication: ((URLAuthenticationChallenge, @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) -> Void)?
     @ObservationIgnored var discardTimeout:Duration = .seconds(8)
+    /// When this page last refused an idle discard because it holds media. Each attempt sends IPC
+    /// that wakes its WebContent process, which WebKit suspends 8 minutes after hide, and a woken
+    /// page left Oriv's display link running until the next attempt (3 December 2026 benchmarks).
+    @ObservationIgnored private var discardRefusedAt: TimeInterval?
     @ObservationIgnored var lastSelectedTime = ProcessInfo.processInfo.systemUptime
     /// Whether this tab has been selected since it was created or restored.
     @ObservationIgnored var wasSelected = false
@@ -439,10 +443,17 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// interaction state preserves its history and scroll position in memory.
     public func discardBackgroundWebView(minimumIdle: TimeInterval = 0, completion:@escaping @MainActor (Bool) -> Void) {
         guard let view = backingWebView, canDiscard(view, minimumIdle: minimumIdle) else { completion(false); return }
+        // A page that kept media is asked again only after another idle interval. Memory
+        // pressure and an over-budget working set (shorter minimum ages) still ask every time.
+        if minimumIdle >= TabDiscardPolicy.idleInterval, let refused = discardRefusedAt,
+           recoveryClock() - refused < TabDiscardPolicy.idleInterval {
+            completion(false); return
+        }
         let revision = documentRevision
         let request = DiscardRequest(timeout:discardTimeout,completion:completion)
         view.requestMediaPlaybackState { [weak self,weak view,request] playback in
             Task { @MainActor in
+                if playback != .none { self?.discardRefusedAt = self?.recoveryClock() }
                 guard request.isPending, let self, let view, playback == .none, self.canDiscard(view, minimumIdle: minimumIdle), self.documentRevision == revision else { request.finish(false); return }
                 // An unattached WebKit page can have a DOM scroll position that
                 // UIScrollView has not mirrored yet. Read only its coordinates.
@@ -452,6 +463,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                     // Playback may start while JavaScript/IPC is in flight. Make
                     // its final query the last asynchronous step before release.
                     view.requestMediaPlaybackState { [weak self,weak view,request] playback in
+                        if playback != .none { self?.discardRefusedAt = self?.recoveryClock() }
                         guard request.isPending, let self, let view, playback == .none,
                               self.canDiscard(view, minimumIdle: minimumIdle), self.documentRevision == revision,
                               let state = view.interactionState else { request.finish(false); return }

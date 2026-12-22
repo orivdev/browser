@@ -44,6 +44,31 @@ import WebKit
         try? await store.removeContentRuleList(forIdentifier: "OrivIconTest")
         XCTAssertTrue(requests.isEmpty, "An address the content blocker refuses must not be fetched another way: \(requests)")
     }
+    /// WebKit pauses a page it keeps for the Back button. An icon lookup that was waiting for that
+    /// page must end, or it holds the tab's web view and one of the few lookups allowed at a time.
+    func testLeavingAPageWhileItsIconLoadsEndsTheLookup() async throws {
+        let session = session(); defer { session.shutdown() }
+        session.siteIcons.allowsOtherSite = { $0.host == "localhost" }
+        let tab = session.addTab(load: false)
+        let detachTab = try mountWebFixture(tab)
+        let run = UUID().uuidString
+        let url = URL(string: "http://127.0.0.1:18768/favicon-page?cross=1&slow=1&run=\(run)")!
+        try await waitForWebFixture(tab, at: url) { tab.navigate(to: url) }
+        var ended = false
+        let lookup = Task { await session.siteIcons.load(url, isPrivate: false); ended = true }
+        defer { lookup.cancel() }
+        try await waitForFixtureCondition("the page to ask for the icon", timeout: 7.5) {
+            let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:18768/favicon-requests?run=\(run)")!)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [Any]).isEmpty == false
+        }
+        let next = URL(string: "http://127.0.0.1:18768/github-favicon")!
+        try await waitForWebFixture(tab, at: next) { tab.navigate(to: next) }
+        try await waitForFixtureCondition("the lookup to end", timeout: 8) { ended }
+        weak var view: WKWebView? = tab.webView
+        detachTab()
+        session.closeTab(tab.id)
+        try await waitForFixtureCondition("the closed tab's web view to be released", timeout: 8) { view == nil }
+    }
     private func requestsForIconOnAnotherSite(_ prepare: (BrowserSession) -> Void) async throws -> [[String: Any]] {
         let session = session(); defer { session.shutdown() }
         prepare(session)

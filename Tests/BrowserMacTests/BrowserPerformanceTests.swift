@@ -131,6 +131,38 @@ import SwiftUI
         try await wait { !tab.isLoading && tab.url?.path == "/tab-memory-history" }
     }
 
+    /// Oriv looks for a cookie banner again half a second after a page loads. WebKit pauses a page
+    /// it keeps for the Back button, so a check still waiting there must not hold the tab's web view.
+    func testTabThatLeftAPageRightAfterLoadingReleasesItsWebView() async throws {
+        let controller = BrowserController(testing: true)
+        defer { controller.shutdown() }
+        let session = controller.session
+        session.tabReclamationMonitor?.stopSources()
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        BackgroundUIMode.show(window, key: false)
+        for close in [false, true] {
+            let tab = session.addTab(load: false)
+            window.contentView = tab.webView
+            for path in ["one", "tab-memory-history", "two"] {
+                tab.navigate(to: base.appendingPathComponent(path))
+                try await wait { !tab.isLoading && tab.url?.path == "/\(path)" }
+            }
+            weak var page: WKWebView? = tab.webView
+            window.contentView = nil
+            session.addTab(load: false)
+            if close {
+                session.closeTab(tab.id)
+            } else {
+                tab.lastSelectedTime -= 601
+                let reclaimed = await session.reclaimBackgroundTabs(underMemoryPressure: true)
+                XCTAssertEqual(reclaimed, 1)
+            }
+            try await eventually("a \(close ? "closed" : "sleeping") tab's web view to be released", timeout: 5) { page == nil }
+        }
+    }
+
     func testInjectedMemoryPressureReclaimsOlderTabButProtectsRecentPinnedPrivateAndDownload() async throws {
         let controller = BrowserController(testing: true)
         defer { controller.shutdown() }

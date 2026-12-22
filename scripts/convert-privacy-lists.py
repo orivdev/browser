@@ -27,6 +27,7 @@ TYPES = {'script': 'script', 'image': 'image', 'stylesheet': 'style-sheet', 'fon
 # `fetch` and `raw` are distinct on recent WebKit. Never filter a main document.
 RESOURCES = sorted(set(TYPES.values()) | {'fetch', 'svg-document'})
 DOMAIN = re.compile(r'^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$')
+HOST_ONLY = re.compile(r'\|\|[A-Za-z0-9_.-]+\^')
 
 def scope(domains):
     yes, no = [], []
@@ -122,9 +123,11 @@ def parse(text):
                 target = allows if rule['action']['type'] == 'ignore-previous-rules' else blocks
                 target.append(rule)
                 # WebKit has no regex disjunction. Preserve ABP's terminal separator
-                # OR end-of-URL by a second rule, including whitelist variants.
+                # OR end-of-URL by a second rule, including whitelist variants. Not for a
+                # bare host (`||host^`): an http(s) URL always has a path after its host,
+                # so `host$` never matches and would only double the rule count.
                 pattern = line.removeprefix('@@').partition('$')[0]
-                if pattern.endswith('^'):
+                if pattern.endswith('^') and not HOST_ONLY.fullmatch(pattern):
                     end_rule = json.loads(json.dumps(rule))
                     end_rule['trigger']['url-filter'] = rule['trigger']['url-filter'].removesuffix(r'[^a-zA-Z0-9_.%-]') + '$'
                     target.append(end_rule)
@@ -280,7 +283,7 @@ def main():
             write_atomic(destination / filename, payload)
             chunks.append({'file': filename, 'rules': len(value), 'bytes': len(raw), 'bundledBytes': len(payload), 'sha256': hashlib.sha256(raw).hexdigest()})
         outputs[name] = chunks
-    manifest = {'rulesVersion': '2026.11.21-' + PIN[:12] + '-' + CNAME_PIN[:12], 'converterVersion': 3, 'upstreamCommit': PIN, 'sources': sources, 'outputs': outputs, 'counts': report,
+    manifest = {'rulesVersion': '2026.11.21-' + PIN[:12] + '-' + CNAME_PIN[:12], 'converterVersion': 4, 'upstreamCommit': PIN, 'sources': sources, 'outputs': outputs, 'counts': report,
                 'copyright': 'The EasyList authors (https://easylist.to/)', 'license': 'CC-BY-SA-3.0', 'modifications': 'Converted the EasyList network and plain cosmetic subset with scoped exceptions, plus AdGuard CNAME subresource host rules. Grouped and split WebKit rules.'}
     write_atomic(destination / 'manifest.json', json.dumps(manifest, indent=2, sort_keys=True).encode() + b'\n')
     keep = {destination / chunk['file'] for chunks in outputs.values() for chunk in chunks}

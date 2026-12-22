@@ -165,6 +165,8 @@ def scan_working_tree(root, denylist, findings):
 
 def scan_range(revision_range, denylist, findings):
     commits = git("rev-list", "--reverse", "--topo-order", "--end-of-options", revision_range).decode().splitlines()
+    # A file that a later commit leaves unchanged gives the same findings, so scan each version once.
+    scanned = set()
     for commit in commits:
         # Include author/committer identities as well as the full message.
         metadata = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit).decode(errors="replace")
@@ -178,6 +180,9 @@ def scan_range(revision_range, denylist, findings):
             if kind != b"blob":
                 findings.add((f"{commit[:12]}:{name}", 1, "unscanned submodule"))
                 continue
+            if (oid, filename) in scanned:
+                continue
+            scanned.add((oid, filename))
             check_file(f"{commit[:12]}:{name}", name, git("cat-file", "blob", oid.decode()), denylist, findings)
         patch = git("diff-tree", "--root", "-m", "-p", "--no-ext-diff", "--no-textconv", "--no-renames", "--format=", commit).decode(errors="replace")
         # Scan additions, deletions and context, including multi-line plist keys.

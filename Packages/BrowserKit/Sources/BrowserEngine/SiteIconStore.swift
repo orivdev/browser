@@ -329,6 +329,9 @@ struct SiteIconMissCache {
     @ObservationIgnored var paintedDocument: ((URL, Bool) -> WKWebView?)?
     /// Other sites a page may keep its icon on. Tests let a local server stand in for one.
     @ObservationIgnored var allowsOtherSite: @Sendable (URL) -> Bool = SiteIconStore.isPublicHTTPS
+    /// Kept, because WebKit empties a named world as soon as nobody holds it, along with any answer
+    /// a page has left there.
+    private static let world = WKContentWorld.world(name: "OrivSiteIcon")
     public init(directory: URL? = nil) { disk = SiteIconDiskCache(directory: directory) }
     public nonisolated static func key(_ url: URL, isPrivate: Bool) -> String? {
         guard AddressResolver.isWebURL(url), let host = url.host?.lowercased() else { return nil }
@@ -370,7 +373,7 @@ struct SiteIconMissCache {
     private func load(_ url: URL, isPrivate: Bool, whileLoading: Bool) async {
         guard let key = Self.key(url, isPrivate: isPrivate) else { return }
         let section = Self.sectionKey(url, isPrivate: isPrivate)
-        if !isPrivate, let site = BrowserSite(url: url), forgettingSites.contains(site) { return }
+        if !isPrivate, !forgettingSites.isEmpty, let site = BrowserSite(url: url), forgettingSites.contains(site) { return }
         let page = section ?? key
         let request = page + (whileLoading ? "#early" : "")
         if let running = requests[request] { await running.value; return }
@@ -437,7 +440,7 @@ struct SiteIconMissCache {
     /// Disk reads do not occupy discovery slots or swallow a racing didFinish.
     public func loadCached(_ url: URL) async {
         guard let key = Self.key(url, isPrivate: false) else { return }
-        if let site = BrowserSite(url: url), forgettingSites.contains(site) { return }
+        if !forgettingSites.isEmpty, let site = BrowserSite(url: url), forgettingSites.contains(site) { return }
         let section = Self.sectionKey(url, isPrivate: false)
         touch(section); touch(key)
         await hydrate([section, key])
@@ -585,18 +588,48 @@ struct SiteIconMissCache {
     /// Asks the page to load an icon kept on another site. This goes through WebKit like any
     /// image on the page, so an address its content blockers refuse is never fetched by Oriv.
     private func pageLoads(_ url: URL, in page: DiscoveryPage) async -> Bool {
-        guard let view = currentView(for: page) else { return false }
-        return (try? await view.callAsyncJavaScript("""
+        await answer(from: page, to: """
             const image = new Image();
             image.referrerPolicy = 'no-referrer';
-            const loaded = new Promise(resolve => {
-                image.onload = () => resolve(true);
-                image.onerror = () => resolve(false);
-                setTimeout(() => resolve(false), 5000);
-            });
+            image.onload = () => finish(true);
+            image.onerror = () => finish(false);
             image.src = source;
-            return await loaded;
-            """, arguments: ["source": url.absoluteString], in: nil, contentWorld: .world(name: "OrivSiteIcon"))) as? Bool == true
+            """, arguments: ["source": url.absoluteString]) as? Bool == true
+    }
+
+    /// Runs a script that calls `finish` when it has an answer, and looks for that answer for five
+    /// seconds. Oriv does the waiting: WebKit pauses a page it keeps for the Back button, so a call
+    /// still waiting inside one would never return, and would keep the tab's web view alive.
+    private func answer(from page: DiscoveryPage, to script: String, arguments: [String: Any]) async -> Any? {
+        let id = UUID().uuidString
+        func run(_ source: String, _ arguments: [String: Any]) async -> Any? {
+            guard let view = currentView(for: page) else { return nil }
+            return try? await view.callAsyncJavaScript(source, arguments: arguments.merging(["id": id]) { $1 },
+                                                       in: nil, contentWorld: Self.world)
+        }
+        let start = """
+            const answers = globalThis.orivAnswers ??= new Map();
+            const finish = value => { answers.set(id, value); };
+            \(script)
+            return true;
+            """
+        guard await run(start, arguments) as? Bool == true else { return nil }
+        let deadline = ContinuousClock.now + .seconds(5)
+        var pause = Duration.milliseconds(10)
+        while ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: pause) } catch { return nil }
+            // A missing answer comes back as nil, one that's ready inside an array.
+            guard currentView(for: page) != nil else { return nil }
+            let found = await run("""
+                const answers = globalThis.orivAnswers;
+                if (!answers?.has(id)) return null;
+                const value = answers.get(id); answers.delete(id);
+                return [value];
+                """, [:]) as? [Any]
+            if let found { return found.first }
+            pause = min(pause * 2, .milliseconds(160))
+        }
+        return nil
     }
 
     private func readIconCandidates(in page: DiscoveryPage) async -> DeclaredIcons? {
@@ -623,23 +656,23 @@ struct SiteIconMissCache {
             }
             icons.sort((a,b) => a.rank - b.rank);
             return [navigator.userAgent, ...new Set(icons.map(icon => icon.url))].slice(0, 9);
-            """, arguments: [:], in: nil, contentWorld: .world(name: "OrivSiteIcon"))) as? [String]
+            """, arguments: [:], in: nil, contentWorld: Self.world)) as? [String]
         guard let found, let userAgent = found.first, !userAgent.isEmpty else { return nil }
         return DeclaredIcons(userAgent: userAgent, icons: Array(found.dropFirst()))
     }
 
     private func rasterize(_ data: Data, in page: DiscoveryPage) async -> String? {
-        guard let view = currentView(for: page) else { return nil }
         // WebKit can rasterize SVG / ICO types ImageIO doesn't accept. The
         // bytes are supplied, so this fallback performs no extra network load.
-        return try? await view.callAsyncJavaScript("""
+        return await answer(from: page, to: """
             const image = new Image(); image.src = source;
-            await image.decode();
-            const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
-            const scale = Math.min(64/image.naturalWidth, 64/image.naturalHeight);
-            canvas.getContext('2d').drawImage(image, 0, 0, image.naturalWidth*scale, image.naturalHeight*scale);
-            return canvas.toDataURL('image/png');
-            """, arguments: ["source": "data:image/svg+xml;base64," + data.base64EncodedString()], in: nil, contentWorld: .world(name: "OrivSiteIcon")) as? String
+            image.decode().then(() => {
+                const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
+                const scale = Math.min(64/image.naturalWidth, 64/image.naturalHeight);
+                canvas.getContext('2d').drawImage(image, 0, 0, image.naturalWidth*scale, image.naturalHeight*scale);
+                finish(canvas.toDataURL('image/png'));
+            }).catch(() => finish(null));
+            """, arguments: ["source": "data:image/svg+xml;base64," + data.base64EncodedString()]) as? String
     }
 
     private nonisolated static func download(_ url: URL, session: URLSession) async -> Data? {
