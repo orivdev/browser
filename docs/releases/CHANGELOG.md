@@ -2,6 +2,12 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.42 — public beta (2026-12-23)
+
+- **Pages load with less work on Mac.** The turning ring on a loading tab and the progress line in the address bar now run apart from the rest of Oriv. In our tests, that cut Oriv's own work during a page load by about 70%. They look the same as before.
+- **Faster switching between tabs on Mac.** The window now updates once per switch instead of twice. In our tests a page appeared in 41 thousandths of a second instead of 48.
+- **Steadier tab dragging on Mac.** A short tab list no longer jumps for a moment when you start dragging a tab.
+
 ## 0.30.41 — public beta (2026-12-23)
 
 - **Your last page comes back sooner when you open Oriv on Mac.** In our tests on a rested Mac, a small page appeared in 0.68 seconds instead of 0.73, and starting up took 13% less work.
