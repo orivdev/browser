@@ -6,6 +6,7 @@
 | New Private Tab in the current window | ⌘⇧N |
 | New Private Window | ⌥⇧⌘N |
 | Reopen Closed Tab | ⌘⇧T |
+| Undo / Redo closing, pinning, moving or splitting tabs | ⌘Z / ⇧⌘Z |
 | Switch tabs, most recently used first (see below) | Ctrl+Tab / Ctrl+Shift+Tab |
 | Next / previous tab (existing alternatives) | ⌘⇧] / ⌘⇧[ |
 | Split View with New Tab, or separate the split on screen | ⌥⌘\ |
@@ -61,6 +62,10 @@ it without leaving an empty tab.
 
 **Open Start Page** in the command bar opens a new tab with the start page, as ⌘T did
 before 0.30.16.
+
+⌘Z takes back the last change in the window, whether that was typing or a change to the
+tab list. ⌘⇧T reopens closed tabs whatever you've done since. Private and empty tabs can't be brought back. Switching profile, clearing history and
+forgetting a site clear the list.
 
 Each **New Private Window** opens a separate window with its own sidebar and private
 tabs. Use ⌘T there to open another private tab. Closing the window discards its

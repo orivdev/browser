@@ -1502,7 +1502,9 @@ struct BrowserWindow: View {
                 SplitDropZone(owner: controller.sidebarDragID, topInset: topInset, boundary: boundary,
                               allows: { if case .open = splitDropOutcome($0) { true } else { false } },
                               hover: { splitDrop = $0 },
-                              drop: { [weak session] in session?.dropTabInSplit($0.tab, leading: $0.leading) })
+                              drop: { [weak controller] drop in
+                                  controller?.undoably("Open in Split View") { controller?.session.dropTabInSplit(drop.tab, leading: drop.leading) }
+                              })
             }
             .animation(OrivMacV3.Motion.splitDropAppear(reduceMotion: reduceMotion), value: outcome == nil)
             .animation(OrivMacV3.Motion.splitDropSwitch(reduceMotion: reduceMotion), value: outcome)

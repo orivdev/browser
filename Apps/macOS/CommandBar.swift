@@ -66,7 +66,7 @@ struct OrivCommand: Identifiable {
             add(OrivCommand(id: "duplicate-tab", title: "Duplicate Tab", keywords: ["copy"],
                             icon: .symbol("plus.square.on.square")) { session.duplicateTab(tab.id) }, when: hasPage)
             add(OrivCommand(id: "pin-tab", title: tab.isPinned ? "Unpin Tab" : "Pin Tab",
-                            icon: .symbol(tab.isPinned ? "pin.slash" : "pin")) { session.togglePinned(tab.id) },
+                            icon: .symbol(tab.isPinned ? "pin.slash" : "pin")) { controller.togglePinned(tab.id) },
                 when: hasPage && !tab.isPrivate)
             add(OrivCommand(id: "mute-tab", title: tab.isAudioMuted ? "Unmute Tab" : "Mute Tab", keywords: ["sound", "audio"],
                             icon: .symbol(tab.isAudioMuted ? "speaker.wave.2" : "speaker.slash"), shortcut: "⌃⌘M") {

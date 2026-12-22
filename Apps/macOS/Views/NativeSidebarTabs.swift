@@ -978,7 +978,7 @@ private struct SidebarSection {
                     menu.addItem(SidebarMenuItem("Swap Split Panes") { [weak controller] in controller?.swapSplit() })
                 }
                 menu.addItem(SidebarMenuItem("Separate Split View") { [weak controller, weak tab] in
-                    if let tab { controller?.session.separateSplit(containing: tab.id) }
+                    if let tab { controller?.separateSplit(containing: tab.id) }
                 })
             } else if let current = session.selectedTabID, session.canSplit(current, with: tab.id) {
                 menu.addItem(SidebarMenuItem("Open in Split View") { [weak controller, weak tab] in
