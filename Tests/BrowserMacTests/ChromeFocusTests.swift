@@ -978,6 +978,34 @@ import XCTest
         }
     }
 
+    /// The list's content makes room for the drop gap before SwiftUI makes the list taller.
+    /// Auto-scroll in between made every row jump for a frame.
+    func testShortListDoesNotScrollWhileMakingRoomForADrag() async throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let source = try XCTUnwrap(c.session.selectedTab)
+        let peers = (0..<5).map { _ in c.session.addTab(select: false, load: false) }
+        let window = host(c, reduceMotion: false); defer { window.close() }
+        try await wait("Short list did not mount") {
+            self.collection(in: window)?.sidebar?.path(for: peers[4].id) != nil
+        }
+        let list = try XCTUnwrap(collection(in: window)), data = try XCTUnwrap(list.sidebar)
+        let last = try itemFrame(peers[4].id, in: list)
+        let info = try makeDrag(source.id, in: list)
+        data.beginDrag(at: try XCTUnwrap(data.path(for: source.id)))
+        defer { data.endDrag() }
+        info.move(to: CGPoint(x: last.midX, y: last.maxY - 2))
+        XCTAssertEqual(list.draggingEntered(info), .move)
+        list.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(list.bounds.maxY, list.visibleRect.maxY, "The content must outgrow the list first")
+
+        // One late auto-scroll tick, with no chance for the list to grow before it.
+        usleep(30_000)
+        list.scrollDuringDrag()
+        XCTAssertEqual(list.visibleRect.minY, 0)
+        try await wait("The list did not grow to fit") { list.visibleRect.maxY >= list.bounds.maxY }
+        XCTAssertEqual(list.visibleRect.minY, 0)
+    }
+
     func testTabDragStartMoveAndEdgeScrollWithOneHundredTabs() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         let candidate = try XCTUnwrap(c.session.selectedTab)

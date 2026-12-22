@@ -467,6 +467,9 @@ private struct SidebarSection {
         return environment.dynamicTypeSize.isAccessibilitySize ? OrivLayout.sidebarAccessibilityRowHeight : OrivMacV3.SidebarLayout.tabRowHeight
     }
 
+    /// True while the list is as tall as its tabs. A longer list, the rail and the peek keep their height and scroll.
+    fileprivate var growsWithContent: Bool { !isIconLayout && configuration?.overflowing == false }
+
     private var lastPublishedHeight: CGFloat?
 
     fileprivate func publishContentHeight(_ height: CGFloat) {
@@ -1553,7 +1556,7 @@ final class SidebarTabCollection: NSCollectionView {
         return 580 * (bottom * bottom - top * top)
     }
 
-    private func scrollDuringDrag() {
+    func scrollDuringDrag() {
         let workStarted = dragWorkStart
         defer { recordDragWork("edgeScroll", started: workStarted) }
         let now = ProcessInfo.processInfo.systemUptime
@@ -1563,6 +1566,12 @@ final class SidebarTabCollection: NSCollectionView {
         let local = convert(dragLocation, from: nil)
         let velocity = edgeVelocity(at: local, viewport: visibleRect)
         guard velocity != 0 else { stopEdgeScrolling(); return }
+        // A short list grows to fit the drop gap just after its content does. Until then it only
+        // looks scrollable, and scrolling would make its rows jump for a frame.
+        if sidebar?.growsWithContent == true {
+            if visibleRect.maxY >= bounds.maxY { stopEdgeScrolling() }
+            return
+        }
         let clip = scroll.contentView
         let origin = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: velocity * elapsed)).origin
         guard origin != clip.bounds.origin else { stopEdgeScrolling(); return }
