@@ -22,9 +22,13 @@ import XCTest
         let context = try XCTUnwrap(CGContext(data: &pixels, width: source.width, height: source.height, bitsPerComponent: 8,
             bytesPerRow: source.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
-        return stride(from: 0, to: pixels.count, by: 4).count { i in
-            abs(Int(pixels[i]) - color.0) < 12 && abs(Int(pixels[i + 1]) - color.1) < 12 && abs(Int(pixels[i + 2]) - color.2) < 12
+        func near(_ value: UInt8, _ wanted: Int) -> Bool { abs(Int(value) - wanted) < 12 }
+        var matches = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            guard near(pixels[i], color.0), near(pixels[i + 1], color.1), near(pixels[i + 2], color.2) else { continue }
+            matches += 1
         }
+        return matches
     }
 
     func testCardShowsTheSitesOwnIconOnceItIsKnown() async throws {
