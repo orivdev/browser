@@ -127,7 +127,8 @@ import SwiftUI
     static let lifetime: Duration = .seconds(90)
 
     static func copy(_ text: String, secret: Bool, pasteboard: NSPasteboard = .general) {
-        pasteboard.clearContents()
+        // Secrets stay on this Mac, out of Universal Clipboard.
+        pasteboard.prepareForNewContents(with: secret ? .currentHostOnly : [])
         pasteboard.setString(text, forType: .string)
         guard secret else { return }
         pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
@@ -181,6 +182,7 @@ struct PasswordsWindowView: View {
     private var scoped: [VaultEntry] {
         switch scope {
         case .all: return entries
+        case .codes: return entries.filter(\.hasOneTimeCode)
         case .deleted: return deletedEntries
         case .security:
             let issues = issues
@@ -257,7 +259,8 @@ struct PasswordsWindowView: View {
 
     private func startNew(_ kind: VaultItem.Kind) {
         guard draft == nil else { return }
-        if scope == .deleted { scope = .all }
+        // A new item has no code yet and isn't deleted, so it wouldn't show in those lists.
+        if scope == .deleted || scope == .codes { scope = .all }
         draft = PasswordDraft(kind: kind)
     }
 
@@ -389,9 +392,13 @@ struct PasswordsWindowView: View {
     @ViewBuilder private var scopeRows: some View {
         if scope == .all, search.isBlank, draft == nil {
             let deleted = deletedEntries.count
-            ForEach([PasswordsScope.security] + (deleted > 0 ? [.deleted] : []), id: \.self) { row in
+            ForEach([PasswordsScope.codes, .security] + (deleted > 0 ? [.deleted] : []), id: \.self) { row in
                 Button { scope = row } label: {
-                    if row == .security {
+                    if row == .codes {
+                        let codes = entries.count(where: \.hasOneTimeCode)
+                        PasswordsScopeRow(scope: row, count: codes, ink: theme.accent,
+                                          countLabel: PasswordsCodeText.count(codes), hovered: hoveredScope == row)
+                    } else if row == .security {
                         PasswordsScopeRow(scope: row, count: issues.count,
                                           ink: issues.isEmpty ? theme.success : issues.hasLeaks ? theme.danger : theme.warning,
                                           symbol: issues.isEmpty ? "checkmark.shield.fill" : nil,
@@ -413,6 +420,7 @@ struct PasswordsWindowView: View {
         if !search.isBlank { return "No results for “\(search.trimmingCharacters(in: .whitespaces))”." }
         return switch scope {
         case .all: "No passwords. Recover items from Recently Deleted or add a new one."
+        case .codes: PasswordsCodeText.empty
         case .security: "No passwords need attention."
         case .deleted: "Nothing here. Deleted items stay for 30 days."
         }
@@ -421,7 +429,7 @@ struct PasswordsWindowView: View {
     /// The second line of a row: the warning, or when a deleted item goes.
     private func rowDetail(_ entry: VaultEntry) -> String? {
         switch scope {
-        case .all: nil
+        case .all, .codes: nil
         case .security: issues[entry.id]?.summary
         case .deleted: entry.removalText()
         }
@@ -447,10 +455,17 @@ struct PasswordsWindowView: View {
                         scopeRows
                         ForEach(shown) { entry in
                             Button { selection = entry.id; listFocused = true } label: {
-                                PasswordsListRow(entry: entry, selected: entry.id == selection, hovered: hovered == entry.id,
-                                                 detail: rowDetail(entry), detailSymbol: rowSymbol(entry))
+                                if scope == .codes {
+                                    PasswordsCodeRow(entry: entry, passwords: passwords, selected: entry.id == selection, hovered: hovered == entry.id)
+                                } else {
+                                    PasswordsListRow(entry: entry, selected: entry.id == selection, hovered: hovered == entry.id,
+                                                     detail: rowDetail(entry), detailSymbol: rowSymbol(entry))
+                                }
                             }
                             .buttonStyle(.plain)
+                            .overlay(alignment: .bottomTrailing) {
+                                if scope == .codes { PasswordsCodeCopyButton(entry: entry, passwords: passwords) }
+                            }
                             .onHover { hovered = $0 ? entry.id : (hovered == entry.id ? nil : hovered) }
                             .contextMenu { rowMenu(entry) }
                             .id(entry.id)
@@ -494,6 +509,9 @@ struct PasswordsWindowView: View {
     }
 
     @ViewBuilder private func activeRowMenu(_ entry: VaultEntry) -> some View {
+        if entry.hasOneTimeCode {
+            Button("Copy Verification Code") { copyCode(entry) }
+        }
         if entry.kind == .login {
             Button("Copy User Name") { SecretPasteboard.copy(entry.username, secret: false) }
                 .disabled(entry.username.isEmpty)
@@ -505,6 +523,11 @@ struct PasswordsWindowView: View {
         }
         Button("Edit") { selection = entry.id; Task { await edit(entry) } }
         Button("Delete…", role: .destructive) { selection = entry.id; pendingDelete = entry }
+    }
+
+    private func copyCode(_ entry: VaultEntry) {
+        guard let code = passwords.oneTimeCode(entry) else { return }
+        SecretPasteboard.copy(code.code, secret: true)
     }
 
     @State private var pendingDelete: VaultEntry?
@@ -524,7 +547,7 @@ struct PasswordsWindowView: View {
         } else if scope == .security {
             PasswordsSecurityOverview(passwords: passwords, issues: issues)
         } else {
-            BrowserEmptyState(shown.isEmpty ? "" : "Select a password to see its details.")
+            BrowserEmptyState(shown.isEmpty ? "" : scope == .codes ? "Select a login to see its details." : "Select a password to see its details.")
                 .frame(maxHeight: .infinity)
         }
     }
@@ -628,6 +651,71 @@ struct PasswordsListRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(detail.map { "\(entry.displayTitle), \(entry.subtitle), \($0)" } ?? "\(entry.displayTitle), \(entry.subtitle)")
+    }
+}
+
+/// A login in Codes: which account it is, with its current code below.
+struct PasswordsCodeRow: View {
+    @Environment(\.browserTheme) private var theme
+    let entry: VaultEntry
+    let passwords: OrivPasswords
+    let selected: Bool
+    var hovered = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: OrivSpacing.medium) {
+            PasswordsItemIcon(entry: entry, size: 28, selected: selected)
+            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                Text(entry.displayTitle)
+                    .font(selected ? OrivType.bodyEmphasized : OrivType.body)
+                    .foregroundStyle(theme.text).lineLimit(1)
+                Text(entry.subtitle)
+                    .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                    .lineLimit(1).truncationMode(.middle)
+                OneTimeCodeView(entry: entry, passwords: passwords, selectable: false)
+                    .frame(minHeight: OrivTarget.macMinimum.height)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, OrivSpacing.xs)
+        .padding(.horizontal, OrivSpacing.small)
+        .background(hovered && !selected ? theme.fillHover : .clear, in: RoundedRectangle(cornerRadius: OrivRadius.control))
+        .modifier(ListSelection(selected: selected))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Copies a code straight from its row. It sits over the row, not in it, so a click here
+/// doesn't also select the login.
+struct PasswordsCodeCopyButton: View {
+    @Environment(\.browserTheme) private var theme
+    let entry: VaultEntry
+    let passwords: OrivPasswords
+    @State private var copies = 0
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            guard let code = passwords.oneTimeCode(entry) else { return }
+            SecretPasteboard.copy(code.code, secret: true)
+            copied = true
+            copies += 1
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .foregroundStyle(copied ? theme.success : theme.textSecondary)
+                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+        }
+        .orivButton(.quiet)
+        .padding(.trailing, OrivSpacing.xs)
+        .help("Copy verification code")
+        .accessibilityLabel(copied ? "Copied" : "Copy verification code for \(entry.displayTitle), \(entry.subtitle)")
+        .accessibilityIdentifier("passwordsCopyCode-\(entry.id.uuidString)")
+        .task(id: copies) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = false }
+        }
     }
 }
 

@@ -241,6 +241,7 @@ import OrivVault
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
         if mode == .passkeys { return assertion(for: entry, person: person) }
         if mode == .codes {
+            if let delay = vault.codeFillDelay(entry.id) { try? await Task.sleep(for: .seconds(delay)) }
             let code = if let page, !confirmedElsewhere { try? vault.oneTimeCode(entry.id, for: page, requester: person) }
                        else { try? vault.oneTimeCode(entry.id, for: person) }
             return code.map { .code(ASOneTimeCodeCredential(code: $0.code)) }

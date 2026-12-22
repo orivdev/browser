@@ -22,6 +22,9 @@ struct PasswordDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: OrivSpacing.large) {
                 header
+                if let date = entry.pendingPasswordDate {
+                    PendingPasswordView(entry: entry, date: date, passwords: passwords).settingsGroupSurface()
+                }
                 if entry.kind == .login, let issue = passwords.securityIssues[entry.id] {
                     PasswordsSecurityCard(entry: entry, issue: issue, passwords: passwords)
                 }

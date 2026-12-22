@@ -37,7 +37,7 @@ struct PasswordSuggestionList: View {
                     .accessibilityIdentifier("passwordSuggestion-\(index)")
             }
             if model.items.contains(where: { if case .strongPassword = $0 { true } else { false } }) {
-                Text("Saved to Oriv Passwords when you use it.")
+                Text("Kept in Oriv Passwords as soon as you use it.")
                     .font(OrivType.caption).foregroundStyle(theme.textTertiary)
                     .padding(.horizontal, OrivSpacing.small)
             }
@@ -212,8 +212,7 @@ private struct ThemedList: View {
     private var strongPassword: String?
     /// Escape or typing closes suggestions until the person focuses another field.
     private var dismissed = false
-    /// Right after a fill, moving to the next field of the same form doesn't reopen the list.
-    private var lastFill: (tab: ObjectIdentifier, origin: URL, at: Date)?
+    private var lastFill: PasswordFillMemory?
     private var watcher: Timer?
 
     init(passwords: OrivPasswords) {
@@ -279,6 +278,7 @@ private struct ThemedList: View {
     @discardableResult private func present(automatic: Bool) -> Bool {
         guard let tab, let focus, passwords.isReady else { hide(); return false }
         var items: [PasswordSuggestion]
+        let continuing = lastFill?.continues(focus.kind, in: tab, on: focus.origin)
         switch focus.kind {
         case .newPassword:
             // A generated password is saved the moment it's used, which private tabs never do.
@@ -287,18 +287,18 @@ private struct ThemedList: View {
             strongPassword = password
             items = [.strongPassword(password)]
         case .username, .password:
-            items = passwords.entries(for: focus.origin).map(PasswordSuggestion.login)
+            items = passwords.entries(for: focus.origin).putting(first: continuing).map(PasswordSuggestion.login)
         case .code:
             items = passwords.codeEntries(for: focus.origin).map(PasswordSuggestion.code)
         }
-        // The code page often follows a fill on the same site, so it isn't held back.
-        if automatic, focus.rect == nil || (focus.kind != .code && recentlyFilled(tab, focus.origin)) { items = [] }
+        if automatic, focus.rect == nil || lastFill?.holdsBack(focus.kind, in: tab, on: focus.origin) == true { items = [] }
         guard !items.isEmpty else { hide(); return false }
         panel.model.items = items
         panel.model.hovered = nil
         panel.model.appearance = appearance(tab)
-        // A lone strong password is preselected, so Return takes it.
-        panel.model.selected = !automatic || focus.kind == .newPassword ? 0 : nil
+        // A lone strong password is preselected, so Return takes it. So is the login whose user
+        // name just went into the page before this one.
+        panel.model.selected = !automatic || focus.kind == .newPassword || continuing != nil ? 0 : nil
         guard position() else { hide(); return false }
         tab.passwordForms.setSuggestionsOpen(true, selected: panel.model.selected != nil)
         startWatching()
@@ -332,11 +332,6 @@ private struct ThemedList: View {
         guard visible.intersects(local) else { return nil }
         if !webView.isFlipped { local.origin.y = webView.bounds.height - local.maxY }
         return local
-    }
-
-    private func recentlyFilled(_ tab: BrowserTab, _ origin: URL) -> Bool {
-        guard let lastFill, lastFill.tab == ObjectIdentifier(tab), lastFill.origin == origin else { return false }
-        return Date.now.timeIntervalSince(lastFill.at) < 60
     }
 
     private func startWatching() {
@@ -380,14 +375,14 @@ private struct ThemedList: View {
             Task { @MainActor in
                 guard let credential = await passwords.credential(entry, for: focus.origin),
                       forms.focus?.origin == focus.origin else { return }
-                if await forms.fill(username: credential.username, password: credential.password, origin: focus.origin) {
-                    lastFill = (ObjectIdentifier(tab), focus.origin, .now)
+                if let filled = await forms.fill(username: credential.username, password: credential.password, origin: focus.origin) {
+                    lastFill = PasswordFillMemory(tab: tab, origin: focus.origin, filled: filled, entry: entry.id)
                 }
             }
         case .strongPassword(let password):
             Task { @MainActor in
                 guard let username = await forms.fillNewPassword(password, origin: focus.origin) else { return }
-                lastFill = (ObjectIdentifier(tab), focus.origin, .now)
+                lastFill = PasswordFillMemory(tab: tab, origin: focus.origin, filled: .password)
                 passwords.saveGenerated(password, username: username, origin: focus.origin)
             }
         case .code(let entry):

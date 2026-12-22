@@ -57,6 +57,37 @@ import XCTest
         XCTAssertEqual(vault.plan(for: signUp), .unchanged(saved.id))
     }
 
+    func testAStrongPasswordForASavedLoginIsKeptWithoutReplacingIt() throws {
+        let vault = try makeVault()
+        let octo = try XCTUnwrap(vault.save(submission("octo", "old"), as: .new))
+        try vault.keepGenerated(submission("octo", "new-strong"))
+        XCTAssertEqual(vault.entries.count, 1)
+        XCTAssertNotNil(vault.entry(octo.id)?.pendingPasswordDate)
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        XCTAssertEqual(try vault.reveal(octo.id, for: person), "old")
+        XCTAssertEqual(try vault.revealPending(octo.id, for: person), "new-strong")
+        XCTAssertThrowsError(try vault.revealPending(octo.id, for: .agent(id: "a")))
+        XCTAssertThrowsError(try vault.revealPending(octo.id, for: .person(PresenceProof(verifiedAt: .now.addingTimeInterval(-120)))))
+
+        // It survives being sealed and opened, as after a restart or on another device.
+        let sealed = try vault.sealed(octo.id)
+        XCTAssertEqual(try vault.open(sealed).pendingPassword, "new-strong")
+
+        try vault.confirmPending(octo.id)
+        XCTAssertEqual(try vault.reveal(octo.id, for: person), "new-strong")
+        XCTAssertNil(vault.entry(octo.id)?.pendingPasswordDate)
+        XCTAssertEqual(try vault.revealHistory(octo.id, at: 0, for: person), "old")
+
+        try vault.keepGenerated(submission("octo", "another"))
+        try vault.discardPending(octo.id)
+        XCTAssertNil(vault.entry(octo.id)?.pendingPasswordDate)
+        XCTAssertEqual(try vault.reveal(octo.id, for: person), "new-strong")
+        XCTAssertEqual(try vault.revealHistory(octo.id, at: 0, for: person), "another", "a wrong answer can be undone")
+
+        try vault.keepGenerated(submission("fresh", "sign-up"))
+        XCTAssertEqual(vault.entries.count, 2, "a new account is saved at once")
+    }
+
     func testSubmissionsNeverMatchOtherSitesOrPlainHTTP() throws {
         let vault = try makeVault()
         try vault.save(submission("octo", "first"), as: .new)

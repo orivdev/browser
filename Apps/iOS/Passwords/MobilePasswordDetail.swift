@@ -64,6 +64,12 @@ struct MobilePasswordDetail: View {
                 .padding(.vertical, OrivSpacing.xs)
             }
             .listRowBackground(theme.surfaceRaised)
+            if let date = entry.pendingPasswordDate {
+                Section {
+                    PendingPasswordView(entry: entry, date: date, passwords: passwords).padding(.vertical, OrivSpacing.xs)
+                }
+                .listRowBackground(theme.surfaceRaised)
+            }
             if entry.kind == .login, let issue = passwords.securityIssues[entry.id] {
                 MobilePasswordsSecuritySection(entry: entry, issue: issue, passwords: passwords, open: open)
             }

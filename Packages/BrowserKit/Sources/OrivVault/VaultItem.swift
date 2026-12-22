@@ -26,6 +26,9 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         case hidesSecurityWarnings = "hideWarnings"
         /// The login's passkey, as JSON with its private key. Empty when removed.
         case passkey
+        /// A strong password Oriv put into the website's change-password form that the person
+        /// hasn't confirmed yet. Kept so it can't be lost; empty once used or discarded.
+        case pendingPassword
     }
 
     public struct AdditionValue: Codable, Sendable, Equatable {
@@ -73,9 +76,27 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
 
     public var oneTimeCode: String { value(.oneTimeCode) }
     public var hidesSecurityWarnings: Bool { value(.hidesSecurityWarnings) == "1" }
+    public var pendingPassword: String { value(.pendingPassword) }
+    /// When the unconfirmed password was put into the website's form.
+    public var pendingPasswordDate: Date? {
+        pendingPassword.isEmpty ? nil : additions?[Addition.pendingPassword.rawValue]?.date
+    }
     public var passkey: VaultPasskey? { VaultPasskey(encoded: value(.passkey)) }
 
     mutating func setPasskey(_ passkey: VaultPasskey?, at date: Date) { set(.passkey, passkey?.encoded ?? "", at: date) }
+
+    /// Keeps a strong password used on the website until the person says it replaced the saved
+    /// one. An earlier unconfirmed one moves into the history rather than disappearing.
+    mutating func setPendingPassword(_ password: String, at date: Date) {
+        let old = pendingPassword
+        if !old.isEmpty, old != password, old != self.password { recordHistory(old, at: date) }
+        set(.pendingPassword, password, at: date)
+    }
+
+    mutating func discardPendingPassword(at date: Date) {
+        if pendingPassword != password { recordHistory(pendingPassword, at: date) }
+        set(.pendingPassword, "", at: date)
+    }
 
     private mutating func set(_ addition: Addition, _ value: String, at date: Date) {
         guard value != self.value(addition) else { return }
@@ -96,6 +117,10 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
             passwordHistory.removeAll { $0.password == password }
             self.password = password
             touch(.password, date)
+            if !pendingPassword.isEmpty {
+                if pendingPassword != password { recordHistory(pendingPassword, at: date) }
+                set(.pendingPassword, "", at: date)
+            }
         }
         if let notes = edit.notes, notes != self.notes { self.notes = notes; touch(.notes, date) }
         if let code = edit.oneTimeCode { set(.oneTimeCode, code, at: date) }

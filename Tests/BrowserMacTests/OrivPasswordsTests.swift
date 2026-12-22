@@ -14,6 +14,14 @@ import XCTest
     }
 }
 
+/// Approves with the vault's own, shifted clock.
+@MainActor private struct ShiftedPresence: PasswordPresence {
+    let start: Date, edge: Date
+    func verify(reason: String) async -> PresenceProof? {
+        PresenceProof(verifiedAt: edge.addingTimeInterval(Date.now.timeIntervalSince(start)))
+    }
+}
+
 @MainActor private final class RecordingForms: PasswordFormsHandler {
     var focus: PasswordFormFocus?
     var submissions: [PasswordFormSubmission] = []
@@ -270,13 +278,16 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertNotNil(OrivPasswordsTests.viewRect(rect, tab.webView))
 
         let wrongOrigin = await tab.passwordForms.fill(username: "demo", password: "pw", origin: URL(string: "https://example.com")!)
-        XCTAssertFalse(wrongOrigin, "the script refuses a frame on another origin")
+        XCTAssertNil(wrongOrigin, "the script refuses a frame on another origin")
         let filled = await tab.passwordForms.fill(username: "demo", password: "s3cret-pw", origin: focus.origin)
-        XCTAssertTrue(filled)
+        XCTAssertEqual(filled, .password)
         let values = try await page(tab, "return [...document.querySelectorAll('input')].map(i => i.value).join('|')") as? String
         XCTAssertEqual(values, "demo|s3cret-pw")
 
-        _ = try await page(tab, "document.querySelector('form').requestSubmit()")
+        _ = try await page(tab, "document.querySelector('form').requestSubmit(); document.querySelector('input[type=password]').type = 'text'")
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(recorder.submissions, [], "still asking for the password, even with it shown as text")
+        _ = try await page(tab, "document.querySelector('form').remove()")
         try await eventually("submission", scaleForWebKit: true) { !recorder.submissions.isEmpty }
         XCTAssertEqual(recorder.submissions.map(\.kind), [.login])
         XCTAssertEqual(recorder.submissions.first?.username, "demo")
@@ -297,7 +308,7 @@ private final class LeakRequests: @unchecked Sendable {
         _ = try await page(tab, "document.querySelector('input[type=password]').focus()")
         try await eventually("password focus", scaleForWebKit: true) { recorder.focus?.kind == .password }
         let filled = await tab.passwordForms.fill(username: "demo", password: "pw", origin: try XCTUnwrap(recorder.focus?.origin))
-        XCTAssertTrue(filled)
+        XCTAssertEqual(filled, .password)
         _ = try await page(tab, "document.querySelector('form').requestSubmit()")
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(recorder.submissions, [])
@@ -312,10 +323,154 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(username, "new-user")
         let value = try await page(tab, "return document.querySelector('input[type=password]').value") as? String
         XCTAssertEqual(value, "kodbyp-3exhuc-Fazhoq")
-        _ = try await page(tab, "document.querySelector('form').requestSubmit()")
+        _ = try await page(tab, "document.querySelector('form').requestSubmit(); document.querySelector('form').remove()")
         try await eventually("submission", scaleForWebKit: true) { !recorder.submissions.isEmpty }
         XCTAssertEqual(recorder.submissions.first?.kind, .signup)
         XCTAssertEqual(recorder.submissions.first?.username, "new-user")
+    }
+
+    func testASignInThatIsAskedForAgainIsNeverOfferedForSaving() async throws {
+        let (controller, tab, window, recorder) = try await open("/login", title: "AutoFill check")
+        defer { tab.close(); window.close(); controller.shutdown() }
+        _ = try await page(tab, """
+            document.querySelector('[name=username]').value = 'demo';
+            document.querySelector('input[type=password]').value = 'mistyped';
+            document.querySelector('form').requestSubmit();
+            setTimeout(() => { location.href = '/login?failed'; }, 50);
+            """)
+        try await waitForFixtureCondition("the page asks again", timeout: 15) { tab.url?.query() == "failed" && !tab.isLoading }
+        try await Task.sleep(for: .milliseconds(3000))
+        // Leaving for a page with no password field doesn't bring the mistyped login back.
+        _ = try await page(tab, "document.querySelector('form').remove()")
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(recorder.submissions, [])
+    }
+
+    func testASignUpThatLeadsToTheSignInPageIsStillOffered() async throws {
+        let (controller, tab, window, recorder) = try await open("/signup", title: "Sign up")
+        defer { tab.close(); window.close(); controller.shutdown() }
+        _ = try await page(tab, """
+            document.querySelector('[name=username]').value = 'new-user';
+            for (const input of document.querySelectorAll('input[type=password]')) input.value = 'my-own-new-pw';
+            document.querySelector('form').requestSubmit();
+            setTimeout(() => { location.href = '/login'; }, 50);
+            """)
+        try await eventually("submission", scaleForWebKit: true) { !recorder.submissions.isEmpty }
+        XCTAssertEqual(tab.title, "AutoFill check", "waits until the sign-up form is gone")
+        XCTAssertEqual(recorder.submissions.map(\.kind), [.signup])
+        XCTAssertEqual(recorder.submissions.first?.password, "my-own-new-pw")
+    }
+
+    func testTwoStepSignInsOfferTheSameLoginOnThePasswordPage() async throws {
+        let (controller, tab, window, _) = try await open("/login-2step", title: "Sign in · username")
+        defer { tab.close(); window.close(); controller.shutdown() }
+        let passwords = OrivPasswords(.testing(presence: ApprovingPresence()))
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let origin = try XCTUnwrap(URL(string: fixture))
+        for name in ["octo", "hubot"] {
+            _ = try passwords.vault.add(VaultEdit(sites: [fixture], username: name, password: "pw-\(name)"))
+        }
+        let assistant = PasswordAssistant(passwords: passwords)
+        assistant.install()
+        defer { assistant.hide() }
+        let picked = try XCTUnwrap(passwords.entries(for: origin).last)
+        _ = try await page(tab, "document.querySelector('[name=username]').focus()")
+        try await eventually("logins offered", scaleForWebKit: true) { assistant.panel.model.items.count == 2 }
+        assistant.panel.model.choose(.login(picked))
+        try await waitForFixtureCondition("user name filled", timeout: 10) {
+            (try? await self.page(tab, "return document.querySelector('[name=username]').value") as? String) == picked.username
+        }
+        assistant.panel.model.items = []
+        _ = try await page(tab, "document.querySelector('form').requestSubmit()")
+        try await waitForFixtureCondition("password step", timeout: 15) { tab.title == "Sign in · password" && !tab.isLoading }
+        _ = try await page(tab, "document.querySelector('input[type=password]').focus()")
+        try await eventually("password offered at once", scaleForWebKit: true) { assistant.panel.model.items.first == .login(picked) }
+        XCTAssertEqual(assistant.panel.model.selected, 0, "Return fills the password of the login picked on the first page")
+    }
+
+    func testAFinishedFillHoldsBackTheListButTheUserNameAloneDoesNot() throws {
+        let controller = BrowserController(testing: true)
+        defer { controller.shutdown() }
+        let tab = controller.session.addTab(load: false), other = controller.session.addTab(load: false)
+        let entry = UUID()
+        let whole = PasswordFillMemory(tab: tab, origin: site, filled: .password, entry: entry)
+        XCTAssertTrue(whole.holdsBack(.username, in: tab, on: site))
+        XCTAssertTrue(whole.holdsBack(.password, in: tab, on: site))
+        XCTAssertFalse(whole.holdsBack(.code, in: tab, on: site))
+        XCTAssertNil(whole.continues(.password, in: tab, on: site))
+        let half = PasswordFillMemory(tab: tab, origin: site, filled: .username, entry: entry)
+        XCTAssertTrue(half.holdsBack(.username, in: tab, on: site))
+        XCTAssertFalse(half.holdsBack(.password, in: tab, on: site))
+        XCTAssertEqual(half.continues(.password, in: tab, on: site), entry)
+        XCTAssertNil(half.continues(.password, in: other, on: site))
+        XCTAssertNil(half.continues(.password, in: tab, on: URL(string: "https://gitlab.com")!))
+        XCTAssertNil(half.continues(.password, in: tab, on: site, now: .now.addingTimeInterval(61)))
+    }
+
+    func testAStrongPasswordForASavedLoginWaitsUntilConfirmed() async throws {
+        let passwords = try await makePasswords()
+        let entry = try passwords.vault.add(VaultEdit(sites: ["https://github.com"], username: "octo", password: "old-pw"))
+        passwords.saveGenerated("kodbyp-3exhuc-Fazhoq", username: "octo", origin: site)
+        XCTAssertNotNil(passwords.vault.entry(entry.id)?.pendingPasswordDate)
+        XCTAssertFalse(passwords.resolvePending(entry, worked: true), "only the unlocked Passwords window decides")
+        let before = await passwords.credential(entry, for: site)
+        XCTAssertEqual(before?.password, "old-pw", "the saved password keeps filling until the change is confirmed")
+        let tab = UUID()
+        passwords.submitted(login("octo", "kodbyp-3exhuc-Fazhoq", kind: .change), tabID: tab)
+        passwords.accept(try XCTUnwrap(passwords.prompt(for: tab)))
+        XCTAssertNil(passwords.vault.entry(entry.id)?.pendingPasswordDate, "accepting the prompt confirms it")
+        let after = await passwords.credential(entry, for: site)
+        XCTAssertEqual(after?.password, "kodbyp-3exhuc-Fazhoq")
+    }
+
+    func testCodesAboutToRunOutAreSwappedForTheNextOne() async throws {
+        restoreFormsAfterTest()
+        let start = Date.now
+        // One second before a code runs out, moving with the real clock.
+        let edge = Date(timeIntervalSince1970: 1_700_000_010 - 1)
+        var configuration = OrivPasswords.Configuration.testing(presence: ShiftedPresence(start: start, edge: edge))
+        configuration.now = { edge.addingTimeInterval(Date.now.timeIntervalSince(start)) }
+        let passwords = OrivPasswords(configuration)
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let entry = try passwords.vault.add(VaultEdit(sites: ["https://github.com"], username: "octo", oneTimeCode: "JBSWY3DPEHPK3PXP"))
+        let filled = await passwords.oneTimeCode(entry, for: site)
+        let code = try XCTUnwrap(filled)
+        XCTAssertGreaterThan(code.expiresAt.timeIntervalSince(edge), 25, "the next code, not the one about to run out")
+    }
+
+    func testCodeFieldsAreFoundByTheirNamesAndLabels() async throws {
+        let (controller, tab, window, recorder) = try await open("/otp", title: "Verification code")
+        defer { tab.close(); window.close(); controller.shutdown() }
+        func kind(_ html: String) async throws -> PasswordFormFocus.Kind? {
+            _ = try await tab.webView.callAsyncJavaScript(
+                "document.activeElement?.blur(); document.querySelector('form').innerHTML = html; await new Promise(r => setTimeout(r, 60)); document.querySelector('#x').focus();",
+                arguments: ["html": html], in: nil, contentWorld: .page)
+            try await Task.sleep(for: .milliseconds(150))
+            return recorder.focus?.kind
+        }
+        for html in [#"<input id="x" name="otpCode">"#, #"<input id="x" name="mfaCode">"#, #"<input id="x" name="totpPin" type="tel">"#,
+                     #"<input id="x" name="twoFactorCode">"#, #"<input id="x" name="otc">"#, #"<input id="x" name="tfa_code">"#,
+                     #"<input id="x" placeholder="Enter 6-digit code">"#, #"<input id="x" name="passcode" inputmode="numeric">"#,
+                     #"<label>Security code <input id="x"></label>"#, #"<label>Code <input id="x" maxlength="6"></label>"#,
+                     #"<label>Código de verificación <input id="x"></label>"#, #"<input id="x" type="password" name="otp">"#,
+                     #"<input id="x" maxlength="1" inputmode="numeric">"# + String(repeating: #"<input maxlength="1" inputmode="numeric">"#, count: 5)] {
+            let found = try await kind(html)
+            XCTAssertEqual(found, .code, html)
+        }
+        for html in [#"<input id="x" name="zipCode" inputmode="numeric">"#, #"<label>PIN code <input id="x" maxlength="6"></label>"#,
+                     #"<input id="x" name="promo_code" maxlength="8">"#, #"<input id="x" name="countryCode" type="tel">"#,
+                     #"<input id="x" name="code">"#, #"<input name="cardNumber"><input id="x" name="securityCode" maxlength="4">"#,
+                     #"<input id="x" name="postal" autocomplete="postal-code" maxlength="6">"#] {
+            let found = try await kind(html)
+            XCTAssertNil(found, html)
+        }
+        for html in [#"<input id="x" type="password" name="password">"#, #"<label>Login PIN <input id="x" type="password"></label>"#,
+                     #"<input id="x" type="password" name="accessCode">"#] {
+            let found = try await kind(html)
+            XCTAssertEqual(found, .password, html)
+        }
     }
 
     func testChangePasswordFormsSendTheNewPassword() async throws {

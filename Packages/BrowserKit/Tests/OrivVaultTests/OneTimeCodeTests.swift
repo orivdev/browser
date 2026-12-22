@@ -7,6 +7,14 @@ final class OneTimeCodeTests: XCTestCase {
         OneTimeCodeSetup(secret: Data(ascii.utf8), algorithm: algorithm, digits: 8)!
     }
 
+    func testCodesAboutToRunOutWaitForTheNextOne() {
+        let code = VaultOneTimeCode(code: "123456", expiresAt: Date(timeIntervalSince1970: 60), period: 30)
+        XCTAssertNil(code.fillDelay(at: Date(timeIntervalSince1970: 31)))
+        XCTAssertNil(code.fillDelay(at: Date(timeIntervalSince1970: 57)))
+        XCTAssertEqual(try XCTUnwrap(code.fillDelay(at: Date(timeIntervalSince1970: 58))), 2.05, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(code.fillDelay(at: Date(timeIntervalSince1970: 61))), 0.05, accuracy: 0.001)
+    }
+
     func testRFC6238Vectors() {
         let sha1 = setup("12345678901234567890", .sha1)
         let sha256 = setup("12345678901234567890123456789012", .sha256)

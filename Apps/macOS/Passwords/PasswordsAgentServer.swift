@@ -244,12 +244,15 @@ import OrivVault
                 guard let credential = passwords.agentCredential(agent, entry: id, for: focus.origin) else {
                     return .error("That login isn't for \(host).")
                 }
-                guard await forms.fillLastField(username: credential.username, password: credential.password, origin: focus.origin) else {
+                guard let filled = await forms.fillLastField(username: credential.username, password: credential.password, origin: focus.origin) else {
                     return .error("The page changed before Oriv could fill it. Click the field and try again.")
+                }
+                if filled == .username {
+                    return Outcome(text: "Filled the user name; this page has no password field. Continue to the next page, click its password field and call fill_login again.")
                 }
                 return Outcome(text: "Filled the login. Submit the form to sign in.")
             }
-            guard let code = passwords.agentOneTimeCode(agent, entry: id, for: focus.origin) else {
+            guard let code = await passwords.agentOneTimeCode(agent, entry: id, for: focus.origin) else {
                 return .error("That login has no verification codes for \(host).")
             }
             guard await forms.fillCode(code.code, origin: focus.origin, lastField: true) else {

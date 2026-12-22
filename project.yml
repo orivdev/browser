@@ -122,8 +122,8 @@ targets:
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoadsInWebContent: true
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/PersonalBrowser.entitlements
         ENABLE_HARDENED_RUNTIME: true
-        MARKETING_VERSION: 0.30.33
-        CURRENT_PROJECT_VERSION: '84'
+        MARKETING_VERSION: 0.30.34
+        CURRENT_PROJECT_VERSION: '85'
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.qa
@@ -210,8 +210,8 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         # iPhone only for the public beta.
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: 0.30.33
-        CURRENT_PROJECT_VERSION: '84'
+        MARKETING_VERSION: 0.30.34
+        CURRENT_PROJECT_VERSION: '85'
         INFOPLIST_KEY_CFBundleDisplayName: Oriv-Dev
       configs:
         BrowserDevelopment:
@@ -359,8 +359,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: 0.30.33
-        CURRENT_PROJECT_VERSION: '84'
+        MARKETING_VERSION: 0.30.34
+        CURRENT_PROJECT_VERSION: '85'
         SKIP_INSTALL: true
       configs:
         ContinuityDevelopment:
@@ -413,8 +413,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.mac.autofill
         PRODUCT_NAME: OrivAutoFill
         ENABLE_HARDENED_RUNTIME: true
-        MARKETING_VERSION: 0.30.33
-        CURRENT_PROJECT_VERSION: '84'
+        MARKETING_VERSION: 0.30.34
+        CURRENT_PROJECT_VERSION: '85'
         SKIP_INSTALL: true
       configs:
         # Debug builds are ad hoc and unsandboxed, so macOS never offers their extension.
