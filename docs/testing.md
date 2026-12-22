@@ -22,7 +22,9 @@ After a merge, the checks are skipped when the pull request was up to date with 
 
 ## Running tests on your Mac
 
-Run only what you're working on, then everything once before you open a pull request:
+Run only what you're working on. Leave the full Mac and iPhone checks to GitHub: open the pull request and let it run them, so your Mac stays free and cool. A pull request still needs both to pass before it merges.
+
+Run everything on your Mac only when a release can't wait and GitHub has had no free Mac for an hour, or when a failure on GitHub needs a closer look:
 
 ```sh
 ./scripts/check-browser.sh SidebarGlassTests PasswordsWindowTests/testExample  # chosen Mac suites or tests
