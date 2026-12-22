@@ -58,20 +58,19 @@ private struct DownloadProgressRing: View {
     @Environment(\.browserReduceMotion) private var reduceMotion
     let percent: Int?
     let mode: OrivMacV3.AppearanceMode
-    @State private var spinning = false
 
     var body: some View {
-        let turning = percent == nil && spinning && !reduceMotion
         ZStack {
             Circle().stroke(OrivMacV3.Sidebar.loadingRingTrack(mode), lineWidth: OrivOutline.focus)
-            Circle()
-                .trim(from: .zero, to: percent.map { max(0.04, CGFloat($0) / 100) } ?? 0.25)
-                .stroke(OrivMacV3.Semantic.accent(mode), style: StrokeStyle(lineWidth: OrivOutline.focus, lineCap: .round))
-                .rotationEffect(.degrees(turning ? 270 : -90))
-                .animation(percent == nil ? OrivMacV3.Motion.tabLoading(reduceMotion: reduceMotion) : nil, value: turning)
-                .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: percent)
+            if let percent {
+                Circle()
+                    .trim(from: .zero, to: max(0.04, CGFloat(percent) / 100))
+                    .stroke(OrivMacV3.Semantic.accent(mode), style: StrokeStyle(lineWidth: OrivOutline.focus, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: percent)
+            } else {
+                TurningArc(color: OrivMacV3.Semantic.accent(mode), lineWidth: OrivOutline.focus, turning: !reduceMotion)
+            }
         }
-        .onAppear { spinning = true }
-        .onDisappear { spinning = false }
     }
 }

@@ -182,7 +182,10 @@ import XCTest
         let ui = controller.profileUI
 
         controller.findRequest += 1
-        try await until("find field focused") { ui.showFind && fieldEditor() != nil }
+        // The address field has the keys until the find bar takes them.
+        try await until("find field focused") {
+            ui.showFind && fieldEditor().map { !($0.delegate is FocusAwareAddressField) } == true
+        }
         fieldEditor()?.insertText("beta", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await until("matches while typing, before Return") { tab.findMatchCount == 3 && tab.findMatchIndex == 0 }
         key(36, "\r")

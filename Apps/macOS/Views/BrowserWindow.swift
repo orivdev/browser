@@ -218,6 +218,7 @@ struct BrowserWindow: View {
                 }
             }
             .onChange(of: addressFocused) { _, focused in
+                ui.editingAddress = focused
                 if !focused { inlineCompletionActive = false; controller.addressProblem = nil }
             }
             // Correcting the address clears the message about it.
@@ -902,8 +903,7 @@ struct BrowserWindow: View {
         .orivV3Glass(recipe, in: Capsule())
         .overlay(alignment: .bottomLeading) {
             AddressProgressBar(
-                isLoading: !isBigField && tab?.isLoading == true,
-                progress: tab?.progress ?? 0,
+                tab: isBigField ? nil : tab,
                 mode: mode,
                 solid: requiresSolidScrollEdge,
                 reduceMotion: reduceMotion
@@ -1616,7 +1616,7 @@ struct BrowserWindow: View {
         if let id = match.tabID { session.selectTab(id) } else { controller.navigate(match.url.absoluteString) }
         syncAddress()
     }
-    private func syncAddress() { ui.address = tab?.url?.absoluteString ?? "" }
+    private func syncAddress() { ui.setAddress(of: tab) }
 
 
 }
@@ -1674,93 +1674,29 @@ private struct AddressBarLayout: Layout {
 }
 
 /// Integrated 2 pt loading progress line tucked along the inside bottom edge of
-/// the address capsule, animating width smoothly and fading out on completion.
+/// the address capsule. It reads the tab's progress itself, so a step redraws only the line.
 private struct AddressProgressBar: View {
     @Environment(\.browserTheme) private var theme
-    let isLoading: Bool
-    let progress: Double
+    @Environment(\.colorSchemeContrast) private var contrast
+    let tab: BrowserTab?
     let mode: OrivMacV3.AppearanceMode
     let solid: Bool
     let reduceMotion: Bool
-    @State private var displayedProgress: Double = 0
-    @State private var visible = false
-    @State private var opacity: Double = 0
-    @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            OrivMacV3.Card.fillStartPage
-            if visible {
-                GeometryReader { proxy in
-                    let trackWidth = max(0, proxy.size.width - 2 * OrivMacV3.ToolbarLayout.progressHorizontalInset)
-                    let fillWidth = trackWidth * max(0.03, min(1, displayedProgress))
-                    Group {
-                        if solid {
-                            Capsule().fill(theme.accent)
-                        } else {
-                            Capsule()
-                                .fill(OrivMacV3.Address.progressBar(mode))
-                                .orivV3Shadow(OrivMacV3.Address.progressGlow(mode))
-                        }
-                    }
-                    .frame(width: fillWidth, height: OrivMacV3.ToolbarLayout.progressHeight)
-                    .padding(.horizontal, OrivMacV3.ToolbarLayout.progressHorizontalInset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                }
-                .opacity(opacity)
-                .browserGeometryMarker("browserAddressProgressGeometry")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Loading page")
-                .accessibilityValue("\(Int(max(0, min(1, progress)) * 100)) percent")
-                .accessibilityHidden(!isLoading)
-            }
-        }
-        .allowsHitTesting(false)
-        .onAppear { syncState(loading: isLoading, value: progress, animated: false) }
-        .onChange(of: isLoading) { _, loading in syncState(loading: loading, value: progress, animated: true) }
-        .onChange(of: progress) { _, value in
-            guard isLoading else { return }
-            withAnimation(OrivMacV3.Motion.progressShimmer(reduceMotion: reduceMotion)) {
-                displayedProgress = max(0.03, min(1, value))
-            }
-        }
-        .onDisappear { hideTask?.cancel(); hideTask = nil }
-    }
-
-    private func syncState(loading: Bool, value: Double, animated: Bool) {
-        hideTask?.cancel()
-        hideTask = nil
-        if loading {
-            visible = true
-            opacity = 1
-            let clamped = max(0.03, min(1, value))
-            if animated {
-                withAnimation(OrivMacV3.Motion.progressShimmer(reduceMotion: reduceMotion)) {
-                    displayedProgress = clamped
-                }
-            } else {
-                displayedProgress = clamped
-            }
-        } else if visible {
-            if reduceMotion || !animated {
-                visible = false
-                opacity = 0
-                displayedProgress = 0
-            } else {
-                withAnimation(OrivMacV3.Motion.progressShimmer(reduceMotion: false)) {
-                    displayedProgress = 1
-                }
-                withAnimation(OrivMacV3.Motion.standard) {
-                    opacity = 0
-                }
-                hideTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(OrivMacV3.Motion.progressFinishDelayMilliseconds))
-                    guard !Task.isCancelled, !isLoading else { return }
-                    visible = false
-                    displayedProgress = 0
-                }
-            }
-        }
+        let isLoading = tab?.isLoading == true
+        let progress = tab?.progress ?? 0
+        ProgressLine(page: tab?.id, loading: isLoading, progress: progress,
+                     stops: solid ? [.init(color: theme.accent, location: 0), .init(color: theme.accent, location: 1)]
+                         : OrivMacV3.Address.progressStops(mode),
+                     glow: solid || contrast == .increased ? nil : OrivMacV3.Address.progressGlow(mode).primary,
+                     reduceMotion: reduceMotion)
+            .browserGeometryMarker("browserAddressProgressGeometry", when: isLoading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading page")
+            .accessibilityValue("\(Int(max(0, min(1, progress)) * 100)) percent")
+            .accessibilityHidden(!isLoading)
+            .allowsHitTesting(false)
     }
 }
 

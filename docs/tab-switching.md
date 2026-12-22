@@ -40,7 +40,7 @@ every profile on this Mac.
 
 ## Image lifetime and budget
 
-Each browser session has an 8 MiB LRU cache. A snapshot is limited to 640 pixels on its longest edge and stored as JPEG at quality 0.65. Its budget charge includes the JPEG and entry metadata. Only visible covers decode images, and each decoded image has a separate limit of 640 × 640 × 4 bytes. Uniform unpainted images are rejected. Background capture uses updated pixels because navigation completion may precede drawing, but the asynchronous callback never delays selection. There is at most one capture in flight per session, with a 750 ms acceptance deadline. Navigation, close and pressure invalidate late results.
+Each browser session has an 8 MiB LRU cache. A snapshot is limited to 640 pixels on its longest edge and stored as JPEG at quality 0.65. Its budget charge includes the JPEG and entry metadata. Only visible covers decode images, and each decoded image has a separate limit of 640 × 640 × 4 bytes. Uniform unpainted images are rejected. Background capture uses updated pixels because navigation completion may precede drawing, but the asynchronous callback never delays selection. Scaling and compression run off the main thread. There is at most one capture in flight per session, with a 750 ms acceptance deadline. Navigation, close and pressure invalidate late results.
 
 The existing iPhone All Tabs transition cache has a separate 24 MiB decoded budget. The combined retained-image allowance is therefore at most 32 MiB per mobile controller/session, excluding transient capture/encoding buffers and WebKit's own surfaces. Both caches purge on memory warning. This change preserves the existing grid transition path.
 

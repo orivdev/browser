@@ -1315,15 +1315,24 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // The callback never blocks selection, nor initiates a page load.
         config.afterScreenUpdates = true
         view.takeSnapshot(with:config) { [weak self,weak view,weak cache] image,_ in
-            guard let cache, cache.finishCapture(token), let self, let view, !self.isClosed,
+            guard let cache else { return }
+            guard let self, let view, !self.isClosed,
                   self.snapshotGeneration == generation, self.documentRevision == revision,
-                  self.backingWebView === view, view.bounds == viewport, let image else { return }
+                  self.backingWebView === view, view.bounds == viewport, let image else { _ = cache.finishCapture(token); return }
             #if os(macOS)
             let cg = image.cgImage(forProposedRect:nil,context:nil,hints:nil)
             #else
             let cg = image.cgImage
             #endif
-            if let cg, let snapshot = TabSnapshotCache.compress(cg, pointSize: viewport.size, topInset: topInset) { cache.insert(snapshot,for:self.id) }
+            guard let cg else { _ = cache.finishCapture(token); return }
+            // Scaling and compressing take a few milliseconds, just as the next page is about to
+            // appear, so they stay off the main thread. The capture's deadline covers them too.
+            Task { @MainActor [weak self, weak cache] in
+                let snapshot = await TabSnapshotCache.compressed(cg, pointSize: viewport.size, topInset: topInset)
+                guard let cache, cache.finishCapture(token), let self, !self.isClosed,
+                      self.snapshotGeneration == generation, self.documentRevision == revision, let snapshot else { return }
+                cache.insert(snapshot, for: self.id)
+            }
         }
     }
 

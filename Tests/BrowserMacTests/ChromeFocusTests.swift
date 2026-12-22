@@ -978,6 +978,66 @@ import XCTest
         }
     }
 
+    /// The address arrives with the tab, in one window update. While someone is typing, it waits
+    /// until editing has ended, and then shows the new tab's address.
+    func testAddressChangesInTheSameUpdateAsTheTab() async throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let first = c.session.addTab(url: URL(string: "https://one.example.com/")!, load: false)
+        let second = c.session.addTab(url: URL(string: "https://two.example.com/")!, load: false)
+        let w = host(c, appearance: .light, reduceMotion: true); defer { w.close() }
+        func field() -> FocusAwareAddressField? {
+            w.contentView.flatMap { views($0).compactMap { $0 as? FocusAwareAddressField }.first }
+        }
+        try await wait("Address field did not mount") { field() != nil && c.profileUI.address == "https://two.example.com/" }
+
+        c.session.selectTab(first.id)
+        XCTAssertEqual(c.profileUI.address, "https://one.example.com/", "Set before the window updates")
+
+        c.focusAddress()
+        try await wait("Address field did not take focus") { field()?.currentEditor() != nil && c.profileUI.editingAddress }
+        let editor = try XCTUnwrap(field()?.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText("half typed", replacementRange: editor.selectedRange())
+        XCTAssertEqual(c.profileUI.address, "half typed")
+        // Making the same tab active again must not replace the draft.
+        c.session.activateSelectedTab()
+        XCTAssertEqual(c.profileUI.address, "half typed")
+
+        c.session.selectTab(second.id)
+        XCTAssertEqual(c.profileUI.address, "half typed", "Editing ends before the address changes")
+        try await wait("Address did not follow the tab") {
+            c.profileUI.address == "https://two.example.com/" && field()?.currentEditor() == nil && !c.profileUI.editingAddress
+        }
+    }
+
+    /// The list's content makes room for the drop gap before SwiftUI makes the list taller.
+    /// Auto-scroll in between made every row jump for a frame.
+    func testShortListDoesNotScrollWhileMakingRoomForADrag() async throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let source = try XCTUnwrap(c.session.selectedTab)
+        let peers = (0..<5).map { _ in c.session.addTab(select: false, load: false) }
+        let window = host(c, reduceMotion: false); defer { window.close() }
+        try await wait("Short list did not mount") {
+            self.collection(in: window)?.sidebar?.path(for: peers[4].id) != nil
+        }
+        let list = try XCTUnwrap(collection(in: window)), data = try XCTUnwrap(list.sidebar)
+        let last = try itemFrame(peers[4].id, in: list)
+        let info = try makeDrag(source.id, in: list)
+        data.beginDrag(at: try XCTUnwrap(data.path(for: source.id)))
+        defer { data.endDrag() }
+        info.move(to: CGPoint(x: last.midX, y: last.maxY - 2))
+        XCTAssertEqual(list.draggingEntered(info), .move)
+        list.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(list.bounds.maxY, list.visibleRect.maxY, "The content must outgrow the list first")
+
+        // One late auto-scroll tick, with no chance for the list to grow before it.
+        usleep(30_000)
+        list.scrollDuringDrag()
+        XCTAssertEqual(list.visibleRect.minY, 0)
+        try await wait("The list did not grow to fit") { list.visibleRect.maxY >= list.bounds.maxY }
+        XCTAssertEqual(list.visibleRect.minY, 0)
+    }
+
     func testTabDragStartMoveAndEdgeScrollWithOneHundredTabs() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         let candidate = try XCTUnwrap(c.session.selectedTab)
@@ -1683,9 +1743,6 @@ import XCTest
         XCTAssertNil(OrivMacV3.Motion.addressFocus(reduceMotion: true))
         XCTAssertNil(OrivMacV3.Motion.quick(reduceMotion: true))
         XCTAssertNil(OrivMacV3.Motion.standardGeometry(reduceMotion: true))
-        XCTAssertNil(OrivMacV3.Motion.progressShimmer(reduceMotion: true))
-        XCTAssertNil(OrivMacV3.Motion.tabLoading(reduceMotion: true))
-        XCTAssertEqual(OrivMacV3.Motion.tabLoading(reduceMotion: false), OrivMacV3.Motion.tabLoading)
 
         for reduceMotion in [false, true] {
             let c = BrowserController(testing: true); defer { c.shutdown() }
