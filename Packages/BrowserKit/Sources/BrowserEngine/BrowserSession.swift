@@ -213,7 +213,6 @@ public final class BrowserSession {
         #endif
     }
 
-    /// The selected tab and, in a split, the tab beside it: both are on screen.
     /// An open page in the same section of the site whose icon links can be read now.
     private func iconPage(for url: URL, isPrivate: Bool, whileLoading: Bool) -> WKWebView? {
         guard isProfileActive, !isShutDown, let key = SiteIconStore.key(url, isPrivate: isPrivate) else { return nil }
@@ -225,6 +224,7 @@ public final class BrowserSession {
         }?.webView
     }
 
+    /// The selected tab and, in a split, the tab beside it: both are on screen.
     private func updateTabSelection() {
         let partner = split(containing: selectedTabID)?.partner(of: selectedTabID)
         tabs.forEach { $0.setSelected($0.id == selectedTabID || $0.id == partner) }
