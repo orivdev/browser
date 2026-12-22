@@ -22,11 +22,11 @@ run_alone() {
 }
 
 # macOS turns cores off when the Mac is hot, and a simulator that has just started keeps them busy.
-# Waits up to four minutes until every core is available and at least half of them are idle, then
-# goes on with a warning. Call it just before tests that depend on time.
+# Waits up to four minutes until every core is available and at least half of them are idle, three
+# checks in a row because a starting simulator has short lulls, then goes on with a warning. Call it just before tests that depend on time.
 wait_for_quiet_mac() {
   [[ "${CI:-false}" == true ]] && return 0
-  local all now idle problem limit=$((SECONDS + ${ORIV_QUIET_WAIT:-240}))
+  local all now idle problem quiet=0 limit=$((SECONDS + ${ORIV_QUIET_WAIT:-240}))
   all=$(( (1 << $(sysctl -n hw.ncpu)) - 1 ))
   while :; do
     problem=''
@@ -39,7 +39,12 @@ wait_for_quiet_mac() {
     elif (( idle < 50 )); then
       problem="this Mac is busy ($idle% idle)"
     fi
-    [[ -n "$problem" ]] || return 0
+    if [[ -z "$problem" ]]; then
+      quiet=$((quiet + 1))
+      (( quiet < 3 )) || return 0
+      continue
+    fi
+    quiet=0
     if (( SECONDS >= limit )); then
       echo "WARNING: $problem. Timings from this run are unreliable, and slow pages may fail tests." >&2
       return 0
