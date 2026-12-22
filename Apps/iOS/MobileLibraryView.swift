@@ -94,7 +94,7 @@ struct MobileSavedPages: View {
                         .swipeActions { Button("Delete", role: .destructive) { controller.session.removeBookmark(entry.id) } }
                 }
             }
-        }.orivListStyle(theme).navigationTitle(title).searchable(text: $query, prompt: "Search \(title.lowercased())")
+        }.orivListStyle(theme).navigationTitle(title).navigationBarTitleDisplayMode(.inline).searchable(text: $query, prompt: "Search \(title.lowercased())")
             .onChange(of: query) { _, _ in historyOffset = 0 }
             .onChange(of: controller.session.historyRevision) { _, _ in
                 if history && controller.session.historyPage(search: query, offset: historyOffset, limit: 1).isEmpty { historyOffset = 0 }
@@ -309,7 +309,7 @@ struct MobileDownloadsView: View {
             if !downloads.entries.isEmpty {
                 Section { } footer: { Text("Downloads are kept until you close Oriv. Use Share to save files to Files.") }
             }
-        }.orivListStyle(theme).navigationTitle("Downloads")
+        }.orivListStyle(theme).navigationTitle("Downloads").navigationBarTitleDisplayMode(.inline)
     }
 }
 

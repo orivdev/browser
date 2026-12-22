@@ -59,6 +59,10 @@ public final class BrowserSession {
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
     /// The selected tab was reached straight from the page that opened it, so closing it goes back there.
     @ObservationIgnored private var returnToOpener: (tab: UUID, opener: UUID)?
+    /// The new id of each tab reopened after closing, so an earlier change can still find it. Memory only.
+    @ObservationIgnored private var reopenedIDs: [UUID: UUID] = [:]
+    /// History or a site was cleared, so every `TabListChange` must go: they hold closed tabs' addresses.
+    @ObservationIgnored public var didForgetClosedTabs: (() -> Void)?
     /// Recently Closed keeps this many regular tabs.
     public nonisolated static let recentlyClosedLimit = 20
     public var orderedTabs: [BrowserTab] {
@@ -342,7 +346,7 @@ public final class BrowserSession {
         settings.endPrivateSession()
         tabSnapshots.removeAll()
         saveTask?.cancel()
-        configureWebView = nil; handleDownload = nil; handleExternalURL = nil; didCloseTab = nil; shouldSelectTab = nil; didSelectTab = nil
+        configureWebView = nil; handleDownload = nil; handleExternalURL = nil; didCloseTab = nil; didForgetClosedTabs = nil; shouldSelectTab = nil; didSelectTab = nil
     }
 
     #if os(macOS)
@@ -812,11 +816,95 @@ public final class BrowserSession {
     }
     public func reopenClosedTab(_ id: UUID) {
         guard let index = recentlyClosed.lastIndex(where: { $0.id == id }) else { return }
-        var record = recentlyClosed.remove(at: index)
+        let tab = reopen(recentlyClosed.remove(at: index))
+        selectTab(tab.id)
+    }
+    private func reopen(_ closed: TabRecord) -> BrowserTab {
+        var record = closed
         record.id = UUID()
+        reopenedIDs[closed.id] = record.id
         let tab = makeTab(record: record)
         tabs.append(tab)
-        selectTab(tab.id)
+        return tab
+    }
+
+    // MARK: Undo
+
+    /// Runs `edit`, which may close, pin, move or split tabs, and returns what `revert` needs to
+    /// put them back. Nil when nothing that can be put back changed: private tabs and empty tabs
+    /// aren't remembered once closed.
+    public func recordingChange(_ name: String, _ edit: () -> Void) -> TabListChange? {
+        let before = tabs.map { (record: $0.record, isPrivate: $0.isPrivate) }
+        let oldSplits = splits, oldSelection = selectedTabID
+        edit()
+        let oldIDs = before.map(\.record.id), open = Set(tabs.map(\.id))
+        var change = TabListChange(name: name, order: oldIDs)
+        change.closed = before.filter { !$0.isPrivate && $0.record.url != nil && !open.contains($0.record.id) }.map(\.record)
+        change.opened = tabs.filter { !oldIDs.contains($0.id) }.map { .init(id: $0.id, isBlank: $0.url == nil) }
+        for (record, _) in before where open.contains(record.id) {
+            if tabs.first(where: { $0.id == record.id })?.isPinned != record.isPinned { change.pins[record.id] = record.isPinned }
+        }
+        let reachable = open.union(change.closed.map(\.id))
+        func same(_ a: TabSplit, _ b: TabSplit) -> Bool { a.id == b.id && a.tabIDs == b.tabIDs }
+        change.endedSplits = oldSplits.filter { old in !splits.contains { same($0, old) } && old.tabIDs.allSatisfy(reachable.contains) }
+        change.startedSplits = splits.filter { new in !oldSplits.contains { same($0, new) } }
+        let kept = Set(oldIDs).intersection(open)
+        let moved = oldIDs.filter(kept.contains) != tabs.map(\.id).filter(kept.contains)
+        guard !change.closed.isEmpty || !change.pins.isEmpty || !change.endedSplits.isEmpty || !change.startedSplits.isEmpty
+                || moved || change.opened.contains(where: { !$0.isBlank }) else { return nil }
+        if oldSelection != selectedTabID { change.selection = oldSelection }
+        return change
+    }
+
+    /// Puts back what `change` altered and leaves everything done since alone. Returns the change
+    /// that does it again.
+    @discardableResult
+    public func revert(_ change: TabListChange) -> TabListChange? {
+        recordingChange(change.name) {
+            for record in change.closed where current(record.id) == nil {
+                _ = reopen(record)
+                recentlyClosed.removeAll { $0.id == record.id }
+            }
+            for (id, pinned) in change.pins { current(id)?.updatePinned(pinned) }
+            restoreOrder(change.order)
+            // Selected before anything closes, so no tab in between loads its page.
+            if let selection = change.selection.flatMap({ current($0)?.id }), selection != selectedTabID { selectTab(selection) }
+            // Tabs the change opened go again, unless they've been used or closing them would lose something.
+            for opened in change.opened {
+                guard let tab = current(opened.id), opened.isBlank ? tab.url == nil : closeRisk([tab.id]) == nil,
+                      tabs.count > 1 else { continue }
+                removeTab(tab.id, rememberInRecentlyClosed: tab.url != nil)
+            }
+            for started in change.startedSplits {
+                let pair = Set(started.tabIDs.compactMap { current($0)?.id })
+                splits.removeAll { Set($0.tabIDs) == pair }
+            }
+            for ended in change.endedSplits {
+                guard let leading = current(ended.leading)?.id, let trailing = current(ended.trailing)?.id,
+                      canSplit(leading, with: trailing), split(containing: leading) == nil, split(containing: trailing) == nil else { continue }
+                splits.append(TabSplit(id: ended.id, leading: leading, trailing: trailing, fraction: ended.fraction))
+            }
+            updateTabSelection()
+            splitPartner?.activate()
+            scheduleSave()
+        }
+    }
+
+    /// The open tab for `id`, following it through any time it was closed and reopened.
+    private func current(_ id: UUID) -> BrowserTab? {
+        var id = id
+        while let next = reopenedIDs[id] { id = next }
+        return tabs.first { $0.id == id }
+    }
+
+    /// Puts the tabs in `ids` back in that order. Tabs opened since stay after the tab they follow now.
+    private func restoreOrder(_ ids: [UUID]) {
+        var ordered = ids.compactMap { current($0) }
+        for (index, tab) in tabs.enumerated() where !ordered.contains(where: { $0 === tab }) {
+            let previous = index > 0 ? ordered.firstIndex { $0 === tabs[index - 1] } : nil
+            ordered.insert(tab, at: previous.map { $0 + 1 } ?? 0)
+        }
+        if !zip(ordered, tabs).allSatisfy({ $0 === $1 }) { tabs = ordered }
     }
 
     public func navigate(_ input: String) throws {
@@ -948,6 +1036,7 @@ public final class BrowserSession {
             historyRevision += 1
             recentlyClosed = []
             archivedTabs = []
+            didForgetClosedTabs?()
             onContinuityHistoryCleared?(date)
             Task { await siteIcons.clearRegular() }
             saveNow(discardPrevious: true)
@@ -987,6 +1076,7 @@ public final class BrowserSession {
         forgottenSiteRevision += 1
         recentlyClosed.removeAll { $0.url.map(site.contains) == true }
         archivedTabs.removeAll { $0.record.url.map(site.contains) == true }
+        didForgetClosedTabs?()
         settings.forgetZooms(of: site)
         onContinuitySnapshotChange?()
         let affected = tabs.filter { !$0.isPrivate && $0.url.map(site.contains) == true }

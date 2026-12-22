@@ -31,15 +31,15 @@ struct ContinuitySettingsView: View {
                 syncSwitch
             } footer: {
                 Text(syncDetail)
-            }.listRowBackground(theme.surface)
-            Section("Status") { status }.listRowBackground(theme.surface)
+            }.listRowBackground(theme.surfaceRaised)
+            Section("Status") { status }.listRowBackground(theme.surfaceRaised)
             Section("This device") {
                 deviceNameControls
                 handoffSwitch
-            }.listRowBackground(theme.surface)
-            Section("Stays on this device") { localData }.listRowBackground(theme.surface)
-        }.formStyle(.grouped).scrollContentBackground(.hidden).background(theme.canvas)
-            .navigationTitle(OrivStrings.sync)
+            }.listRowBackground(theme.surfaceRaised)
+            Section("Stays on this device") { localData }.listRowBackground(theme.surfaceRaised)
+        }.formStyle(.grouped).orivListStyle(theme)
+            .navigationTitle(OrivStrings.sync).navigationBarTitleDisplayMode(.inline)
         #endif
     }
 
@@ -217,7 +217,12 @@ struct OtherDeviceTabsView: View {
                 }.orivListStyle(theme)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.canvas).navigationTitle(OrivStrings.otherDevices)
+            #if os(iOS)
+            .background(theme.surface).navigationBarTitleDisplayMode(.inline)
+            #else
+            .background(theme.canvas)
+            #endif
+            .navigationTitle(OrivStrings.otherDevices)
     }
     @ViewBuilder private var setupAction: some View {
         #if os(macOS)

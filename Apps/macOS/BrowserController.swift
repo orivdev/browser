@@ -75,6 +75,7 @@ final class BrowserController {
     func leaveProfile() {
         // Resign the old field editor while its bindings still target this profile.
         sidebarWindow?.makeFirstResponder(nil)
+        forgetUndo()
         sidebarWindow = nil
         sidebar.cancel()
         tabHoverCard.dismiss()
@@ -289,6 +290,7 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in self?.adapters.removeValue(forKey: id); self?.privacyMenus.removeValue(forKey: id)?.invalidate() }
+        session.didForgetClosedTabs = { [weak self] in self?.forgetUndo() }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
@@ -317,7 +319,7 @@ final class BrowserController {
         session.flushPersistence()
     }
 
-    func shutdown() { sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); session.shutdown(); downloads.shutdown() }
+    func shutdown() { forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); session.shutdown(); downloads.shutdown() }
 
     var savedBookmarks: [Bookmark] { session.bookmarks }
     func saveCurrentPage() { session.toggleBookmark() }
@@ -354,15 +356,16 @@ final class BrowserController {
     func splitWithNewTab() {
         guard let id = session.selectedTabID else { return }
         if commandBarPresented { dismissCommandBar(restoreFocus: false) }
-        session.splitTabWithNewTab(id)
+        undoably("Open in Split View") { session.splitTabWithNewTab(id) }
         focusAddress()
     }
     /// Shows `id` beside the selected tab and moves to it.
     func openInSplit(_ id: UUID) {
         guard let current = session.selectedTabID, session.canSplit(current, with: id) else { return }
-        session.splitTab(current, with: id, focus: id)
+        undoably("Open in Split View") { session.splitTab(current, with: id, focus: id) }
     }
-    func separateSplit() { if let id = session.selectedTabID { session.separateSplit(containing: id) } }
+    func separateSplit() { if let id = session.selectedTabID { separateSplit(containing: id) } }
+    func separateSplit(containing id: UUID) { undoably("Separate Split View") { session.separateSplit(containing: id) } }
     func swapSplit() { if let id = session.selectedTabID { session.swapSplit(containing: id) } }
     func equalizeSplit() { if let id = session.selectedTabID { session.setSplitFraction(TabSplit.defaultFraction, containing: id) } }
     /// ⌥⌘\: a split with a new tab, or back to one tab when a split is on screen.
@@ -407,8 +410,36 @@ final class BrowserController {
             alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
             guard alert.runModal() == .alertSecondButtonReturn else { return }
         }
-        session.closeTab(id)
+        undoably("Close Tab") { session.closeTab(id) }
     }
+    func closeOtherTabs(_ id: UUID, toRight: Bool) {
+        let count = session.otherTabIDs(id, toRight: toRight).count
+        undoably(count == 1 ? "Close Tab" : "Close \(count) Tabs") { session.closeOtherTabs(id, toRight: toRight) }
+    }
+    func togglePinned(_ id: UUID) {
+        guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
+        undoably(tab.isPinned ? "Unpin Tab" : "Pin Tab") { session.togglePinned(id) }
+    }
+
+    // MARK: Undo
+    /// Makes a change to the tab list that ⌘Z takes back. It joins the window's own undo list, so it
+    /// takes its turn with typing, and the Edit menu names it.
+    func undoably(_ name: String, _ edit: () -> Void) {
+        if let change = session.recordingChange(name, edit) { registerUndo(change) }
+    }
+    private func registerUndo(_ change: TabListChange) {
+        guard let manager = sidebarWindow?.undoManager else { return }
+        manager.registerUndo(withTarget: session) { [weak self] session in
+            MainActor.assumeIsolated {
+                // Registered while undoing, this becomes Redo.
+                if let again = session.revert(change) { self?.registerUndo(again) }
+            }
+        }
+        manager.setActionName(change.name)
+    }
+    /// Undo must not reach into a profile that's no longer on screen.
+    func forgetUndo() { sidebarWindow?.undoManager?.removeAllActions(withTarget: session) }
+
     func openReader() {
         guard let tab = session.selectedTab, !isPreparingReader else { return }
         isPreparingReader = true

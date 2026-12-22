@@ -175,6 +175,13 @@ struct MobileBrowserView: View {
                     .animation(reduceMotion || !pageChrome.animatesColor ? nil : OrivMotion.standard, value: pageChrome.color)
                 if editingAddress {
                     theme.canvas.ignoresSafeArea()
+                    // Sites to go to until something is typed. The start page stays in place under the field.
+                    if tab?.isPrivate != true || tab?.url == nil, address.isEmpty || address == tab?.url?.absoluteString {
+                        startPage(top: max(geometry.safeAreaInsets.top, windowInsets.top),
+                                  bottom: max(geometry.safeAreaInsets.bottom, windowInsets.bottom, keyboardOverlap) + barHeight)
+                            .scrollDismissesKeyboard(.never)
+                            .ignoresSafeArea()
+                    }
                 } else {
                     page(top: max(geometry.safeAreaInsets.top, windowInsets.top), bottom: max(geometry.safeAreaInsets.bottom, windowInsets.bottom) + (nativeFinding ? 0 : barHeight))
                         .opacity(reduceMotion ? 1-min(abs(gestures.translation)/max(geometry.size.width,1),1) : 1)
@@ -801,9 +808,12 @@ struct MobileBrowserView: View {
         } else if tab?.url != nil {
             Color.clear.allowsHitTesting(false)
         } else {
-            home.safeAreaPadding(.top, top).safeAreaPadding(.bottom, bottom)
-                .safeAreaPadding(.leading, windowInsets.left).safeAreaPadding(.trailing, windowInsets.right)
+            startPage(top: top, bottom: bottom)
         }
+    }
+    private func startPage(top: CGFloat, bottom: CGFloat) -> some View {
+        home.safeAreaPadding(.top, top).safeAreaPadding(.bottom, bottom)
+            .safeAreaPadding(.leading, windowInsets.left).safeAreaPadding(.trailing, windowInsets.right)
     }
     @ViewBuilder private func livePage(_ tab:BrowserTab, top:CGFloat, bottom:CGFloat, card:CGRect, progress:CGFloat) -> some View {
         // A retained child graph may receive its last update after shutdown.
@@ -857,8 +867,9 @@ struct MobileBrowserView: View {
                     .background(theme.privateWash, in: .rect(cornerRadius: OrivRadius.card))
                 } else {
                     StartPageSites(session: controller.session, emptyMessage: "Bookmarks and frequently visited sites appear here.",
-                        open: { controller.open($0) }, showBookmarks: { controller.sheet = .bookmarks },
-                        showHistory: { controller.sheet = .history })
+                        open: { editingAddress = false; controller.open($0) },
+                        showBookmarks: { editingAddress = false; controller.sheet = .bookmarks },
+                        showHistory: { editingAddress = false; controller.sheet = .history })
                 }
             }.padding(.horizontal, OrivSpacing.larger).padding(.vertical, OrivSpacing.xl).frame(maxWidth: OrivLayout.contentMaxWidth, alignment: .leading).frame(maxWidth: .infinity)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)

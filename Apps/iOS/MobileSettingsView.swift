@@ -9,6 +9,7 @@ struct MobileSettingsView: View {
     @Bindable var controller: MobileController
     @Environment(\.dynamicTypeSize) private var typeSize
     let profiles: MobileProfiles
+    @State private var showsCredits = false
     private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? "None (Private)" }
     var body: some View {
         @Bindable var settings = controller.session.settings
@@ -30,8 +31,7 @@ struct MobileSettingsView: View {
                 Text("Suggestions stay on this device; searches are sent only when you submit them. Private tabs are never restored.")
             }.listRowBackground(theme.surfaceRaised)
             Section {
-                PrivacySettingsControls(session: controller.session)
-                SettingRow(detail: controller.session.adBlocker.mode == .strict ? AdBlockingMode.strict.detail : nil) {
+                SettingRow(detail: controller.session.adBlocker.mode.detail) {
                     Picker("Ad blocking", selection: Binding(get: { controller.session.adBlocker.mode }, set: { controller.session.adBlocker.setMode($0) })) {
                         ForEach(AdBlockingMode.allCases) { Text($0.rawValue).tag($0) }
                     }.id(controller.appearance)
@@ -42,6 +42,7 @@ struct MobileSettingsView: View {
                     if controller.session.adBlocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection) }
                     if let error = controller.session.adBlocker.cnamePreparationError { Text(error).foregroundStyle(theme.danger) }
                 }
+                PrivacySettingsControls(session: controller.session)
                 NavigationLink(OrivStrings.websiteData) { MobileWebsiteData(manager: controller.session.websiteData) }
                 NavigationLink("Clear browsing data") { MobileClearBrowsingData(session: controller.session) }
                 if !controller.session.adBlocker.regularExceptions.isEmpty {
@@ -59,7 +60,7 @@ struct MobileSettingsView: View {
                     }
                 }
             } header: { Text("Privacy") } footer: {
-                Text(controller.session.adBlocker.mode.detail + " Reload open pages to apply a change.")
+                Text("Reload open pages to apply a change.")
             }.listRowBackground(theme.surfaceRaised)
             MobilePasswordsSettings(passwords: .shared, open: { controller.route($0) })
             Section {
@@ -76,6 +77,8 @@ struct MobileSettingsView: View {
             Section {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 LabeledContent("Protection list version", value: AdBlocker.rulesVersion)
+                Button("Acknowledgments") { showsCredits = true }
+                    .sheet(isPresented: $showsCredits) { PrivacyAcknowledgements() }
             } header: { Text("About") } footer: { Text("WebKit is supplied by iOS. Install system updates for engine and media fixes.") }.listRowBackground(theme.surfaceRaised)
         }.orivListStyle(theme).navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -118,14 +121,14 @@ struct MobileAppearanceSettings: View {
                                     }
                                 }
                             }.padding(OrivSpacing.large).frame(maxWidth: .infinity, alignment: .leading)
-                                .modifier(Tile(kind: .appearance(theme.surface), selected: appearance == choice))
+                                .modifier(Tile(kind: .appearance(theme.surfaceRaised), selected: appearance == choice))
                         }.buttonStyle(.plain).accessibilityLabel("Use \(choice.displayName) appearance")
                             .accessibilityAddTraits(appearance == choice ? [.isSelected] : [])
                     }
                 }
                 Text(OrivStrings.appearanceSummary).font(OrivType.body).foregroundStyle(theme.textSecondary)
             }.padding(OrivSpacing.larger)
-        }.background(theme.canvas).navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
+        }.background(theme.surface).navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -145,7 +148,7 @@ struct MobileSiteSettings: View {
                 if tab.isPrivate { Label("Private browsing", systemImage: "eyeglasses").foregroundStyle(theme.private) }
                 let connection = ConnectionCue(tab, includeRecording: false)
                 SettingRow(detail: tab.isSecure
-                    ? "HTTPS encrypts this connection."
+                    ? nil
                     : "Check the address before sharing sensitive information.") {
                     Label(connection.label, systemImage: connection.symbol).foregroundStyle(connection.color(theme))
                 }
@@ -242,7 +245,7 @@ struct MobileClearBrowsingData: View {
                 if working { ProgressView("Clearing data…") }
                 if completed { Label("Selected browsing data cleared", systemImage: "checkmark.circle").foregroundStyle(theme.success).accessibilityAddTraits(.updatesFrequently) }
             }.listRowBackground(theme.surfaceRaised)
-        }.orivListStyle(theme).navigationTitle("Clear browsing data").disabled(working)
+        }.orivListStyle(theme).navigationTitle("Clear browsing data").navigationBarTitleDisplayMode(.inline).disabled(working)
             .confirmationDialog("Clear selected browsing data?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Clear Data", role: .destructive) {
                     working = true; completed = false
@@ -276,7 +279,7 @@ struct MobileWebsiteData: View {
                 VStack(alignment: .leading) { Text(record.displayName); Button("Remove…", role: .destructive) { pending = [record]; confirm = true }.orivButton(.destructive) }
             }
             if !manager.records.isEmpty { Button(OrivStrings.removeAll, role: .destructive) { pending = manager.records; confirm = true }.orivButton(.destructive) }
-        }.orivListStyle(theme).navigationTitle(OrivStrings.websiteData).searchable(text: $query)
+        }.orivListStyle(theme).navigationTitle(OrivStrings.websiteData).navigationBarTitleDisplayMode(.inline).searchable(text: $query)
             .disabled(manager.isWorking).task { await manager.refresh() }
             .confirmationDialog("Remove website data?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Remove Data", role: .destructive) { let records = pending; pending = []; Task { await manager.remove(records) } }
@@ -323,7 +326,7 @@ private struct MobileProfileChooser: View {
                 Text("Each profile keeps tabs, history, bookmarks, settings and website logins separate on this device. Profiles are not locked accounts. Touch and hold a profile to manage it.").font(OrivType.body).foregroundStyle(theme.textSecondary)
             }
             if let error { Text(error).foregroundStyle(theme.danger) }
-        }.orivListStyle(theme).navigationTitle("Profiles")
+        }.orivListStyle(theme).navigationTitle("Profiles").navigationBarTitleDisplayMode(.inline)
             .alert(editingID == nil ? "New profile" : "Rename profile", isPresented: $editing) {
                 TextField("Name", text: $name)
                 Button("Cancel", role: .cancel) {}

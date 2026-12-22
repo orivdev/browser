@@ -71,10 +71,10 @@ struct SidebarSearchScope: View {
     static func perform(_ command: SidebarTabCommand, tab: BrowserTab, controller: BrowserController) {
         guard controller.session.tabs.contains(where: { $0 === tab }) else { return }
         switch command {
-        case .pin: controller.session.togglePinned(tab.id)
+        case .pin: controller.togglePinned(tab.id)
         case .duplicate: controller.session.duplicateTab(tab.id)
-        case .moveUp: controller.session.moveTab(tab.id, offset: -1)
-        case .moveDown: controller.session.moveTab(tab.id, offset: 1)
+        case .moveUp: controller.undoably("Move Tab") { controller.session.moveTab(tab.id, offset: -1) }
+        case .moveDown: controller.undoably("Move Tab") { controller.session.moveTab(tab.id, offset: 1) }
         case .reload: tab.reload()
         case .copyLink: if let url = tab.url { PrivacyPasteboard.copy(url) }
         case .mute: tab.toggleAudioMute()
@@ -118,12 +118,17 @@ struct SidebarSearchScope: View {
 
     static func drop(_ items: [SidebarTabTransfer], on target: SidebarDropTarget, controller: BrowserController) -> Bool {
         guard items.count == 1, let item = items.first, canDrop(item, on: target, controller: controller) else { return false }
+        let session = controller.session
+        func isPinned(_ id: UUID) -> Bool? { session.tabs.first { $0.id == id }?.isPinned }
+        func place(pinned: Bool, _ edit: () -> Void) {
+            controller.undoably(isPinned(item.id) == pinned ? "Move Tab" : pinned ? "Pin Tab" : "Unpin Tab", edit)
+        }
         switch target {
-        case .pinned(let pinned, _): controller.session.placeSidebarTab(item.id, pinned: pinned)
-        case .tab(let id): controller.session.moveTab(item.id, to: id)
+        case .pinned(let pinned, _): place(pinned: pinned) { session.placeSidebarTab(item.id, pinned: pinned) }
+        case .tab(let id): controller.undoably("Move Tab") { session.moveTab(item.id, to: id) }
         case .between(let id, let after):
-            guard let destination = controller.session.tabs.first(where: { $0.id == id }) else { return false }
-            controller.session.placeSidebarTab(item.id, pinned: destination.isPinned, relativeTo: id, after: after)
+            guard let pinned = isPinned(id) else { return false }
+            place(pinned: pinned) { session.placeSidebarTab(item.id, pinned: pinned, relativeTo: id, after: after) }
         }
         return true
     }
@@ -218,7 +223,7 @@ struct BrowserSidebar: View {
             }
         }
         .confirmationDialog(controller.profileUI.closeOthersRisk?.title ?? "Close tabs?", isPresented: Binding(get: { controller.profileUI.closeOthers != nil }, set: { if !$0 { controller.profileUI.closeOthers = nil } })) {
-            Button("Close Tabs", role: .destructive) { if let id = controller.profileUI.closeOthers { session.closeOtherTabs(id, toRight: controller.profileUI.closeToRight) }; controller.profileUI.closeOthers = nil }
+            Button("Close Tabs", role: .destructive) { if let id = controller.profileUI.closeOthers { controller.closeOtherTabs(id, toRight: controller.profileUI.closeToRight) }; controller.profileUI.closeOthers = nil }
         } message: { Text(controller.profileUI.closeOthersRisk?.message ?? "") }
     }
 
@@ -240,7 +245,7 @@ struct BrowserSidebar: View {
                                   splitPanesShown: controller.splitPanesShown) { id, right in
                     // Asks only when something would be lost that can't be reopened.
                     guard let risk = session.closeRisk(session.otherTabIDs(id, toRight: right)) else {
-                        return session.closeOtherTabs(id, toRight: right)
+                        return controller.closeOtherTabs(id, toRight: right)
                     }
                     controller.profileUI.closeToRight = right
                     controller.profileUI.closeOthersRisk = risk
