@@ -102,6 +102,15 @@ import XCTest
             passwords.moveToRecentlyDeleted(old)
         }
         let atlas = try XCTUnwrap(passwords.vault.entries.first { $0.title == "Atlas" })
+        // More codes, one of them eight digits, and a strong password not yet confirmed.
+        for (title, secret, extra) in [("Bank of Example", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "&digits=8"), ("Mail", "KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU", "")] {
+            let entry = try XCTUnwrap(passwords.vault.entries.first { $0.title == title })
+            _ = passwords.update(entry, with: VaultEdit(title: title, sites: entry.sites, username: entry.username, password: "pw", notes: "",
+                                                        oneTimeCode: "otpauth://totp/\(title.replacingOccurrences(of: " ", with: "%20"))?secret=\(secret)\(extra)"))
+        }
+        let garden = try XCTUnwrap(passwords.vault.entries.first { $0.title == "Garden Club" })
+        try passwords.vault.keepGenerated(VaultSubmission(page: try XCTUnwrap(URL(string: "https://garden-club.example.com")),
+                                                          username: garden.username, password: "kodbyp-3exhuc-Fazhoq"))
         let passkeyLogin = try passwords.vault.createPasskey(relyingParty: "github.com", userName: "octocat@example.com",
                                                             userHandle: Data("octocat".utf8), requester: .person(PresenceProof(verifiedAt: .now)))
 
@@ -234,6 +243,17 @@ import XCTest
             if let passkeyEntry = passwords.vault.entry(passkeyLogin.itemID) {
                 try await present("\(p)-21-passkey-edit", controller, siteIcons: icons) {
                     MobilePasswordEditor(draft: PasswordDraft(entry: passkeyEntry, password: "", notes: ""), passwords: passwords) { _ in }
+                }
+            }
+            try await present("\(p)-22-codes", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsCodesView(passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in }) }
+            }
+            try await present("\(p)-23-codes-empty", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsCodesView(passwords: locked, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in }) }
+            }
+            try await present("\(p)-24-pending", controller, siteIcons: icons) {
+                NavigationStack {
+                    MobilePasswordDetail(id: garden.id, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
                 }
             }
             session.closeTab(tab.id)

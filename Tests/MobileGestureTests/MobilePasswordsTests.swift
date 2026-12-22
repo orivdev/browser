@@ -159,7 +159,7 @@ import XCTest
         _ = try await page(tab, "document.activeElement.blur()")
         try await eventually("focus leaves", scaleForWebKit: true) { tab.passwordForms.focus == nil }
         let blurred = await tab.passwordForms.fill(username: "x", password: "y", origin: picker.origin)
-        XCTAssertFalse(blurred, "an ordinary fill needs a focused field")
+        XCTAssertNil(blurred, "an ordinary fill needs a focused field")
 
         let entry = try XCTUnwrap(assistant.pickerEntries(picker).first)
         let filled = await assistant.fill(entry, from: picker, in: session.tabs)

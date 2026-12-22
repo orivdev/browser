@@ -2,6 +2,15 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.34 — public beta (2026-12-22)
+
+- **All your verification codes in one place.** **Codes**, at the top of Oriv Passwords on Mac and iPhone, shows every login's current code with the time it has left. Copy one with a click or a tap. Codes are worked out on your device, with no server, and sync through your iCloud with the rest of your passwords.
+- **Two-page sign-ins.** After you fill your username, the same login is ready on the password page. Before, Oriv offered nothing there for a minute.
+- **A new strong password is never lost.** When you use one to change a password, Oriv keeps it safely next to the current one until you confirm the change. If you miss the prompt, the login asks **Did this password change?**
+- **Oriv asks to save after you're signed in.** If the page asks for the password again, Oriv takes it as mistyped and doesn't offer to save it.
+- **Verification codes fill on more websites**, including ones that split the code into boxes or label the field in their own way. A code about to run out is never filled: Oriv waits a moment for the next one.
+- **Copied passwords stay on your Mac.** Passwords, codes and recovery keys you copy no longer reach your other devices through Universal Clipboard.
+
 ## 0.30.33 — public beta (2026-12-18)
 
 - Fixed: on Mac, choosing Oriv in Apple Passwords' **Export Data to Another App** did nothing. Oriv now opens its Passwords window straight away, asks for Touch ID, and shows what arrived for you to review, even if no browser window is open or Oriv wasn't running. If the transfer fails, Oriv now says so instead of doing nothing.

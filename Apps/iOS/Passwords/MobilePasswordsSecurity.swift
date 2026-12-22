@@ -1,7 +1,7 @@
 import OrivVault
 import SwiftUI
 
-/// Security and Recently Deleted, at the top of the Passwords list.
+/// Codes, Security and Recently Deleted, at the top of the Passwords list.
 struct MobilePasswordsCategoryRows: View {
     @Environment(\.browserTheme) private var theme
     let passwords: OrivPasswords
@@ -13,7 +13,15 @@ struct MobilePasswordsCategoryRows: View {
     var body: some View {
         let issues = passwords.securityIssues
         let deleted = passwords.vault.recentlyDeleted.count
+        let codes = passwords.vault.entries.count(where: \.hasOneTimeCode)
         Section {
+            NavigationLink {
+                MobilePasswordsCodesView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete)
+            } label: {
+                row(PasswordsCodeText.listTitle, symbol: "lock.rotation", ink: theme.accent, count: codes,
+                    countLabel: PasswordsCodeText.count(codes))
+            }
+            .accessibilityIdentifier("passwordsScope-codes")
             NavigationLink {
                 MobilePasswordsSecurityView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete)
             } label: {

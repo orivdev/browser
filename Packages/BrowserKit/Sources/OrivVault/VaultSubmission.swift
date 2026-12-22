@@ -62,6 +62,21 @@ public extension Vault {
         return .new
     }
 
+    /// Keeps a strong password the moment Oriv puts it into a page's form, so it's never lost if
+    /// the page fails or the person ignores the prompt after sending it. A new account is saved
+    /// at once. For a login that already has a password the saved one stays in use, because the
+    /// website may refuse the change, and the new one waits next to it.
+    func keepGenerated(_ submission: VaultSubmission) throws {
+        switch plan(for: submission) {
+        case .new: try save(submission, as: .new)
+        case .updatePassword(let id):
+            guard var item = item(id) else { return }
+            item.setPendingPassword(submission.password, at: now())
+            try persist(item)
+        case .unchanged, .addUsername, nil: return
+        }
+    }
+
     /// Carries out a plan the person accepted (or `addUsername`, which needs no asking).
     @discardableResult
     func save(_ submission: VaultSubmission, as plan: VaultSubmissionPlan) throws -> VaultEntry? {

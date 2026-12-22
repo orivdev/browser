@@ -4,11 +4,12 @@ import SwiftUI
 
 /// What the Passwords window's list shows.
 enum PasswordsScope: Hashable {
-    case all, security, deleted
+    case all, codes, security, deleted
 
     var title: String {
         switch self {
         case .all: "Passwords"
+        case .codes: PasswordsCodeText.listTitle
         case .security: "Security"
         case .deleted: "Recently Deleted"
         }
@@ -17,6 +18,7 @@ enum PasswordsScope: Hashable {
     var symbol: String {
         switch self {
         case .all: "key.fill"
+        case .codes: "lock.rotation"
         case .security: "exclamationmark.shield.fill"
         case .deleted: "trash.fill"
         }

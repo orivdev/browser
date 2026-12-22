@@ -316,6 +316,13 @@ struct MobilePasswordsView: View {
     }
 
     @ViewBuilder private func menu(_ entry: VaultEntry) -> some View {
+        if entry.hasOneTimeCode {
+            Button("Copy Verification Code", systemImage: "lock.rotation") {
+                guard let code = passwords.oneTimeCode(entry) else { return }
+                SecretPasteboard.copy(code.code, secret: true)
+                show("Verification code copied")
+            }
+        }
         if entry.kind == .login, !entry.username.isEmpty {
             Button("Copy User Name", systemImage: "person") {
                 SecretPasteboard.copy(entry.username, secret: false)

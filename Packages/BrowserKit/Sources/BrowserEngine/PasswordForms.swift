@@ -49,6 +49,13 @@ extension PasswordFormSubmission: CustomStringConvertible, CustomDebugStringConv
     public var customMirror: Mirror { Mirror(self, children: ["kind": kind, "origin": origin], displayStyle: .struct) }
 }
 
+/// What a login put on the page.
+public enum PasswordFormFill: String, Sendable {
+    /// Only the user name: the first page of a two-step sign-in, with the password still to come.
+    case username
+    case password
+}
+
 public enum PasswordFormKey: String, Sendable {
     case up, down, enter, escape
 }
@@ -82,6 +89,8 @@ public enum PasswordFormKey: String, Sendable {
     private var lastFrame: WKFrameInfo?
     private weak var tab: BrowserTab?
     private let ownsWebView: (WKWebView) -> Bool
+    /// Waits to see whether the sign-in just sent worked before anyone hears about it.
+    private var outcome: Task<Void, Never>?
 
     init(tab: BrowserTab, ownsWebView: @escaping (WKWebView) -> Bool) {
         self.tab = tab
@@ -102,6 +111,8 @@ public enum PasswordFormKey: String, Sendable {
     /// Removes the handlers and the script. Pages already open keep a script that can no longer
     /// send anything until they reload.
     func uninstall(from controller: WKUserContentController) {
+        outcome?.cancel()
+        outcome = nil
         guard isInstalled else { return }
         isInstalled = false
         for name in Self.messageNames { controller.removeScriptMessageHandler(forName: name, contentWorld: Self.world) }
@@ -156,8 +167,14 @@ public enum PasswordFormKey: String, Sendable {
                   let kind = PasswordFormSubmission.Kind(rawValue: raw),
                   let username = body["username"] as? String, let password = body["password"] as? String,
                   username.count <= 512, password.count <= 512 else { return }
-            handler?.passwordForms(self, in: tab, didSubmit: PasswordFormSubmission(
-                kind: kind, username: username, password: password, origin: origin))
+            let submission = PasswordFormSubmission(kind: kind, username: username, password: password, origin: origin)
+            switch kind {
+            case .login, .signup:
+                reportOnceAccepted(submission, page: body["page"] as? Double, frame: message.frameInfo)
+            case .username, .change:
+                // Change-password pages often stay up after they worked, so there's nothing to wait for.
+                handler?.passwordForms(self, in: tab, didSubmit: submission)
+            }
         case "passwordFormKey":
             guard focus != nil, let raw = body["key"] as? String, let key = PasswordFormKey(rawValue: raw) else { return }
             handler?.passwordForms(self, in: tab, didPress: key)
@@ -169,19 +186,79 @@ public enum PasswordFormKey: String, Sendable {
         }
     }
 
-    /// Fills the focused form with a login. The frame must still be on `origin`; the script
+    // MARK: Whether a sign-in worked
+
+    /// How long a sign-in may take, including a captcha or a slow server.
+    static let outcomeLimit: Duration = .seconds(120)
+
+    private enum PageState: Equatable {
+        /// The password that was sent, or another one, is still being asked for.
+        case asking(page: Double)
+        case clear
+    }
+
+    /// Hands over a sent login once the page stops asking for a password, so a mistyped one isn't
+    /// offered for saving. A new page that asks again means the sign-in failed, and the login is
+    /// forgotten; so is one still unanswered after two minutes. The next try replaces it.
+    private func reportOnceAccepted(_ submission: PasswordFormSubmission, page: Double?, frame: WKFrameInfo) {
+        outcome?.cancel()
+        outcome = Task { [weak self] in
+            let clock = ContinuousClock()
+            let sent = clock.now
+            // A new account often leads to the sign-in page, which asks for the password just made.
+            // Only a sign-up form showing again means that one failed.
+            let signup = submission.kind == .signup
+            var clear = 0, refused = 0
+            while clock.now - sent < Self.outcomeLimit {
+                let early = clock.now - sent < .seconds(8)
+                try? await Task.sleep(for: early ? .milliseconds(400) : .seconds(1))
+                guard !Task.isCancelled, let self, let tab = self.tab, let webView = tab.webViewIfLoaded else { return }
+                // Between two pages there's nothing to judge yet. Some pages never finish loading.
+                if webView.isLoading, early { clear = 0; refused = 0; continue }
+                guard let state = await self.pageState(in: nil, signup: signup) else { clear = 0; continue }
+                // A sign-in inside a frame: the frame going away counts as it being done.
+                let framed = frame.isMainFrame ? .clear : await self.pageState(in: frame, signup: signup) ?? .clear
+                guard !Task.isCancelled else { return }
+                if state == .clear, framed == .clear {
+                    clear += 1; refused = 0
+                    // Twice in a row, so a page that redraws itself isn't mistaken for success.
+                    guard clear >= 2 else { continue }
+                    self.outcome = nil
+                    Self.handler?.passwordForms(self, in: tab, didSubmit: submission)
+                    return
+                }
+                clear = 0
+                if frame.isMainFrame, let page, case .asking(let now) = state, now != page {
+                    refused += 1
+                    if refused >= 3 { return }
+                }
+            }
+        }
+    }
+
+    private func pageState(in frame: WKFrameInfo?, signup: Bool) async -> PageState? {
+        guard let state = await call("return window.__orivPasswordForms?.signIn(signup) ?? null;", arguments: ["signup": signup], frame: frame, mainFrame: frame == nil)
+            as? [String: Any], let asking = state["asking"] as? Bool, let page = state["page"] as? Double else { return nil }
+        return asking ? .asking(page: page) : .clear
+    }
+
+    // MARK: Filling
+
+    /// Fills the focused form with a login. Returns what went in, or nil if nothing did. The frame must still be on `origin`; the script
     /// checks again just before it writes anything.
-    public func fill(username: String, password: String, origin: URL) async -> Bool {
-        await call("return window.__orivPasswordForms?.fill(username, password, origin) === true;",
-                   arguments: ["username": username, "password": password, "origin": Self.originString(origin)]) as? Bool == true
+    public func fill(username: String, password: String, origin: URL) async -> PasswordFormFill? {
+        (await call("return window.__orivPasswordForms?.fill(username, password, origin) ?? null;",
+                    arguments: ["username": username, "password": password, "origin": Self.originString(origin)]) as? String)
+            .flatMap(PasswordFormFill.init)
     }
 
     /// Fills the form of the login field focused last, even if it has since lost focus. For a
     /// login the person picked from a list that took focus away from the page.
-    public func fillLastField(username: String, password: String, origin: URL) async -> Bool {
-        await call("return window.__orivPasswordForms?.fill(username, password, origin, true) === true;",
-                   arguments: ["username": username, "password": password, "origin": Self.originString(origin)],
-                   frame: frame ?? lastFrame) as? Bool == true
+    public func fillLastField(username: String, password: String, origin: URL) async -> PasswordFormFill? {
+        (await call("return window.__orivPasswordForms?.fill(username, password, origin, true) ?? null;",
+                    arguments: ["username": username, "password": password, "origin": Self.originString(origin)],
+                    frame: frame ?? lastFrame) as? String)
+            .flatMap(PasswordFormFill.init)
     }
 
     /// Puts a new password into the focused form's new-password fields. Returns the form's
@@ -211,8 +288,8 @@ public enum PasswordFormKey: String, Sendable {
         await call(body, arguments: arguments, frame: frame)
     }
 
-    private func call(_ body: String, arguments: [String: Any], frame: WKFrameInfo?) async -> Any? {
-        guard let tab, let frame, let webView = tab.webViewIfLoaded, ownsWebView(webView) else { return nil }
+    private func call(_ body: String, arguments: [String: Any], frame: WKFrameInfo?, mainFrame: Bool = false) async -> Any? {
+        guard let tab, frame != nil || mainFrame, let webView = tab.webViewIfLoaded, ownsWebView(webView) else { return nil }
         return try? await webView.callAsyncJavaScript(body, arguments: arguments, in: frame, contentWorld: Self.world)
     }
 
@@ -247,6 +324,9 @@ public enum PasswordFormKey: String, Sendable {
         let lastSent = "";
         let lastSentAt = 0;
         let pendingRect = false;
+        // The password fields of the login sent last, to see when the page is done with them.
+        let sent = [];
+        const page = performance.timeOrigin;
 
         function activeInput() {
             let element = document.activeElement;
@@ -259,8 +339,10 @@ public enum PasswordFormKey: String, Sendable {
         }
         function visible(input) {
             if (!input.isConnected || input.type === "hidden") return false;
+            // Some first pages of a two-step sign-in hold a hidden password field off to the side.
+            if (input.getAttribute("aria-hidden") === "true") return false;
             const box = input.getBoundingClientRect();
-            if (box.width < 2 || box.height < 2) return false;
+            if (box.width < 2 || box.height < 2 || box.right <= 0) return false;
             const style = getComputedStyle(input);
             return style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0.05;
         }
@@ -280,17 +362,51 @@ public enum PasswordFormKey: String, Sendable {
             const list = scope instanceof HTMLFormElement ? Array.from(scope.elements) : Array.from(scope.querySelectorAll("input"));
             return list.filter(element => element instanceof HTMLInputElement);
         }
-        function isPassword(input) { return input.type === "password"; }
+        // Words in a field's names and labels: "otpCode", "otp_code" and "OTP code" all read "otp code".
+        function wordsOf(input) {
+            const labels = Array.from(input.labels ?? []).map(label => label.textContent.slice(0, 80));
+            const text = [input.name, input.id, input.placeholder, input.getAttribute("aria-label") ?? "", input.title, ...labels].join(" ");
+            return " " + (text.match(/\p{Lu}?\p{Ll}+|\p{Lu}+(?!\p{Ll})|\p{N}+/gu) ?? []).join(" ").toLowerCase() + " ";
+        }
+        const codeWords = / ((otp|totp|otc|mfa|tfa|2 ?fa|two ?(factor|step)|2 ?step|one ?time)( ?(code|pin|token|password|passcode|input|field))?|(verification|verify|auth|authentication|authenticator|security|login|access) ?(code|pin|token)|authenticator|\d digit (code|pin)|code de (vérification|sécurité)|código de (verificación|seguridad|verificação|segurança)|bestätigungscode|sicherheitscode|codice di (verifica|sicurezza)) /;
+        // Banks call some lasting passwords a login PIN or an access code.
+        const lastingSecretWords = / (security|login|access) ?(code|pin|token) /;
+        const looseCodeWords = / (code|passcode|pin|token|código|codice) /;
+        const otherCodeWords = / (zip|postal|post|pin ?code|promo|coupon|discount|gift|voucher|referral|invite|invitation|area|country|dial|dialing|phone|currency|sort|swift|ifsc|bank|branch|product|item|tracking|order|qr|source|language|tax|company|student|employee) /;
+        const cardWords = / (card|cc|cvc|cvv|csc|expiry|expiration) /;
+        function takesDigits(input) {
+            return ["numeric", "decimal"].includes(input.inputMode) || ["tel", "number"].includes(input.type) ||
+                /\\d|0-9/.test(input.pattern) || (input.maxLength >= 4 && input.maxLength <= 8);
+        }
+        function inCardForm(input) {
+            return inputsIn(scopeOf(input)).some(other => tokens(other).some(token => token.startsWith("cc-")) || cardWords.test(wordsOf(other)));
+        }
+        // One of a row of boxes that take a digit each.
+        function isDigitBox(input) { return input.maxLength === 1 && ["text", "tel", "number", "password"].includes(input.type); }
+        function digitBoxes(input) { return inputsIn(scopeOf(input)).filter(other => isDigitBox(other) && editable(other)); }
         // A field for an authenticator app's code: marked one-time-code, or named like one.
-        // Card security codes and phone numbers are never codes.
+        // Card security codes, postcodes and phone numbers are never codes. Sites with no saved
+        // code are never offered one, so a wrong guess here shows nothing.
         function isCode(input) {
-            if (!["text", "tel", "number"].includes(input.type)) return false;
+            if (!["text", "tel", "number", "password"].includes(input.type)) return false;
             const marks = tokens(input);
             if (marks.includes("one-time-code")) return true;
-            if (marks.some(token => token.startsWith("cc-") || token.startsWith("tel"))) return false;
-            const hint = [input.name, input.id, input.placeholder, input.getAttribute("aria-label") ?? ""].join(" ").toLowerCase();
-            return /(^|[^a-z])(otp|totp|2fa|mfa|one[-_ ]?time[-_ ]?(code|password)|verification[-_ ]?code|authenticator|two[-_ ]?factor|auth[-_ ]?code)([^a-z]|$)/.test(hint);
+            // Any other purpose the page names wins.
+            if (marks.some(token => !["on", "off"].includes(token) && !token.startsWith("section-"))) return false;
+            const words = wordsOf(input);
+            if (otherCodeWords.test(words)) return false;
+            if (input.type === "password" && lastingSecretWords.test(words)) return false;
+            if (codeWords.test(words)) return !inCardForm(input);
+            if (input.type === "password") return false;
+            if (looseCodeWords.test(words) && takesDigits(input)) return !inCardForm(input);
+            if (isDigitBox(input) && takesDigits(input)) {
+                const count = digitBoxes(input).length;
+                return count >= 4 && count <= 8 && !inCardForm(input);
+            }
+            return false;
         }
+        // Some sites mask their code field like a password; its code must never be saved as one.
+        function isPassword(input) { return input.type === "password" && !isCode(input); }
         function isUsernameType(input) { return ["text", "email", "tel"].includes(input.type); }
 
         // Which password fields are current and which are new, using autocomplete hints first
@@ -315,7 +431,7 @@ public enum PasswordFormKey: String, Sendable {
             if (named) return named;
             const limit = before ? inputs.indexOf(before) : inputs.length;
             const candidates = inputs.slice(0, limit < 0 ? inputs.length : limit).filter(input =>
-                editable(input) && isUsernameType(input) && !tokens(input).includes("one-time-code") &&
+                editable(input) && isUsernameType(input) && !isCode(input) &&
                 !["search", "url"].includes(input.type));
             return candidates.at(-1) ?? null;
         }
@@ -325,7 +441,7 @@ public enum PasswordFormKey: String, Sendable {
             const scope = scopeOf(input);
             if (isPassword(input)) return shape(scope).created.includes(input) ? "newPassword" : "password";
             if (isCode(input)) return "code";
-            if (!isUsernameType(input) || tokens(input).includes("one-time-code")) return null;
+            if (!isUsernameType(input)) return null;
             const form = shape(scope);
             if (tokens(input).includes("username")) return "username";
             if (!form.passwords.length) return tokens(input).includes("email") && scope instanceof HTMLFormElement ? "username" : null;
@@ -378,7 +494,7 @@ public enum PasswordFormKey: String, Sendable {
             if (signature === lastSent && now - lastSentAt < 2000) return;
             lastSent = signature;
             lastSentAt = now;
-            handlers.passwordFormSubmit.postMessage({kind, username, password});
+            handlers.passwordFormSubmit.postMessage({kind, username, password, page});
         }
 
         // Called when a form is sent, or a button or Return looks like it sends one.
@@ -392,6 +508,7 @@ public enum PasswordFormKey: String, Sendable {
                 if (!password) return;
                 if (created.length > 1 && created.some(value => value !== created[0])) return;
                 const user = usernameIn(scope, form.passwords[0]);
+                sent = form.passwords;
                 send(form.kind, user ? read(user).trim() : "", password);
                 return;
             }
@@ -440,26 +557,34 @@ public enum PasswordFormKey: String, Sendable {
         window.addEventListener("pageshow", update);
 
         Object.defineProperty(window, "__orivPasswordForms", {value: Object.freeze({
+            // Whether this page still asks for a password: the fields just sent, even if switched
+            // to plain text by a Show Password button, or any other.
+            // After a sign-up only fields for a new password count.
+            signIn(signup) {
+                const asking = document.readyState === "loading" || sent.some(visible) ||
+                    inputsIn(document).some(input => isPassword(input) && visible(input) &&
+                        (!signup || shape(scopeOf(input)).created.includes(input)));
+                return {asking, page};
+            },
             setSuggesting(state) { suggesting = focused && [1, 2].includes(state) ? state : 0; },
             fill(username, password, origin, last) {
                 const field = focused ?? (last && editable(lastField) ? lastField : null);
-                if (location.origin !== origin || !field || !field.isConnected) return false;
+                if (location.origin !== origin || !field || !field.isConnected) return null;
                 const scope = scopeOf(field);
                 const form = shape(scope);
                 const target = form.current[0] ?? (isPassword(field) && !form.created.includes(field) ? field : null);
                 const user = usernameIn(scope, form.passwords[0] ?? null);
-                if (!target && !user) return false;
+                if (!target && !user) return null;
                 if (user && username && editable(user)) write(user, username);
                 if (target && password) write(target, password);
                 suggesting = 0;
-                return true;
+                return target && password ? "password" : "username";
             },
             fillCode(code, origin, last) {
                 const field = focused ?? (last && editable(lastField) ? lastField : null);
                 if (location.origin !== origin || !field || !field.isConnected || !isCode(field)) return false;
                 if (field.maxLength === 1) {
-                    const boxes = inputsIn(scopeOf(field)).filter(input => editable(input) && input.maxLength === 1 &&
-                        ["text", "tel", "number"].includes(input.type));
+                    const boxes = digitBoxes(field);
                     if (boxes.length >= code.length) {
                         Array.from(code).forEach((digit, index) => write(boxes[index], digit));
                         suggesting = 0;

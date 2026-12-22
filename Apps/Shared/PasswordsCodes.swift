@@ -7,16 +7,19 @@ struct OneTimeCodeView: View {
     @Environment(\.browserTheme) private var theme
     let entry: VaultEntry
     let passwords: OrivPasswords
+    /// Off in lists, where a click on the code belongs to the row.
+    var selectable = true
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        // Ticks on whole seconds, so every ring in a list moves together.
+        TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 1)) { context in
             if let code = passwords.oneTimeCode(entry) {
                 let remaining = max(0, code.expiresAt.timeIntervalSince(context.date))
                 HStack(spacing: OrivSpacing.small) {
-                    Text(Self.grouped(code.code))
+                    let text = Text(Self.grouped(code.code))
                         .font(OrivType.body.monospacedDigit().weight(.medium))
                         .foregroundStyle(remaining <= 5 ? theme.warning : theme.text)
-                        .textSelection(.enabled)
+                    if selectable { text.textSelection(.enabled) } else { text.lineLimit(1) }
                     OneTimeCodeRing(fraction: remaining / Double(code.period),
                                     ink: remaining <= 5 ? theme.warning : theme.accent)
                 }
@@ -58,6 +61,9 @@ struct OneTimeCodeRing: View {
 }
 
 enum PasswordsCodeText {
+    static let listTitle = "Codes"
+    static let empty = "No verification codes yet. When a website asks you to set up an authenticator app, edit its login here, then scan the QR code on the page or paste the setup key."
+    static func count(_ value: Int) -> String { PasswordImportText.count(value, "verification code", "verification codes") }
     static let fieldPrompt = "Enter setup key"
     static let help = "Paste the setup key from the website’s authenticator app setup, or scan the QR code on the open page."
     static let invalid = "This isn’t a setup key or an otpauth://totp link."

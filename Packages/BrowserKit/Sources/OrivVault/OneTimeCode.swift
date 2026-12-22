@@ -98,6 +98,15 @@ public struct VaultOneTimeCode: Equatable, Sendable {
     public let code: String
     public let expiresAt: Date
     public let period: Int
+
+    /// A code with less time left than this is likely to run out before the website checks it.
+    public static let fillMargin: TimeInterval = 3
+
+    /// How long to wait before filling so the website gets a code that lasts, or nil to fill now.
+    public func fillDelay(at date: Date) -> TimeInterval? {
+        let left = expiresAt.timeIntervalSince(date)
+        return left < Self.fillMargin ? max(0, left) + 0.05 : nil
+    }
 }
 
 extension VaultOneTimeCode: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {

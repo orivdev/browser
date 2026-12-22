@@ -326,7 +326,8 @@ struct RecoveryKeyView: View {
 
     private func copy() {
         let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+        // The key stays on this Mac, out of Universal Clipboard.
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(recoveryKey, forType: .string)
         // Clipboard managers that honor this skip the key.
         pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))

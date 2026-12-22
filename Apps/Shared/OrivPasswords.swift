@@ -474,7 +474,16 @@ enum PasswordDevice {
         guard isReady else { return nil }
         let host = origin.host(percentEncoded: false).map(SavePrompt.displayHost) ?? "this website"
         guard let proof = await freshProof(reason: "fill your verification code for \(host)") else { return nil }
-        return try? vault.oneTimeCode(entry.id, for: origin, requester: .person(proof))
+        return await lastingCode { try? vault.oneTimeCode(entry.id, for: origin, requester: .person(proof)) }
+    }
+
+    /// A code with enough time left to be sent. One about to run out is swapped for the next,
+    /// which takes at most three seconds.
+    private func lastingCode(_ read: () -> VaultOneTimeCode?) async -> VaultOneTimeCode? {
+        guard let code = read() else { return nil }
+        guard let delay = code.fillDelay(at: configuration.now()) else { return code }
+        try? await Task.sleep(for: .seconds(delay))
+        return isReady ? read() : nil
     }
 
     // MARK: Agents
@@ -504,9 +513,12 @@ enum PasswordDevice {
         return try? vault.credential(entry, for: page, requester: .agent(id: agent))
     }
 
-    func agentOneTimeCode(_ agent: String, entry: UUID, for page: URL) -> VaultOneTimeCode? {
+    func agentOneTimeCode(_ agent: String, entry: UUID, for page: URL) async -> VaultOneTimeCode? {
         guard isReady else { return nil }
         defer { saveAgentLog() }
+        // Wait first, so the log holds one fill and the grant is checked at the end.
+        if let delay = vault.codeFillDelay(entry) { try? await Task.sleep(for: .seconds(delay)) }
+        guard isReady else { return nil }
         return try? vault.oneTimeCode(entry, for: page, requester: .agent(id: agent))
     }
 
@@ -645,13 +657,27 @@ enum PasswordDevice {
         return result
     }
 
-    /// Saves a strong password the moment it goes into a sign-up form, so it's never lost if
-    /// the page fails after sending it.
+    /// Keeps a strong password the moment it goes into a form, so it's never lost if the page
+    /// fails after sending it: as a new login, or next to the saved password it may replace.
     func saveGenerated(_ password: String, username: String, origin: URL) {
         guard isReady else { return }
         let submission = VaultSubmission(page: origin, username: username, password: password)
-        guard let plan = vault.plan(for: submission), plan == .new else { return }
-        if (try? vault.save(submission, as: plan)) != nil { syncSoon() }
+        if (try? vault.keepGenerated(submission)) != nil { syncSoon() }
+    }
+
+    func revealPending(_ entry: VaultEntry) async -> String? {
+        guard windowRequester != nil, let proof = await freshProof(reason: "show the new password for \(entry.title)") else { return nil }
+        return try? vault.revealPending(entry.id, for: .person(proof))
+    }
+
+    /// The website took the new password, or it didn't.
+    @discardableResult
+    func resolvePending(_ entry: VaultEntry, worked: Bool) -> Bool {
+        guard windowRequester != nil,
+              (try? worked ? vault.confirmPending(entry.id) : vault.discardPending(entry.id)) != nil else { return false }
+        syncSoon()
+        checkForLeaks()
+        return true
     }
 
     func submitted(_ form: PasswordFormSubmission, tabID: UUID) {
@@ -806,5 +832,48 @@ enum PasswordSuggestion: Identifiable, Equatable {
         case .strongPassword: "strong-password"
         case .code(let entry): "code-" + entry.id.uuidString
         }
+    }
+}
+
+/// The last fill in a tab. Right after it, moving to the next field of the same form doesn't
+/// offer the logins again. A sign-in split over two pages isn't done once its user name is in,
+/// so its password page does offer them, with the login just picked first.
+@MainActor struct PasswordFillMemory {
+    private let tab: ObjectIdentifier
+    private let origin: URL
+    private let filled: PasswordFormFill
+    private let entry: UUID?
+    private let date: Date
+
+    init(tab: BrowserTab, origin: URL, filled: PasswordFormFill, entry: UUID? = nil, at date: Date = .now) {
+        self.tab = ObjectIdentifier(tab)
+        self.origin = origin
+        self.filled = filled
+        self.entry = entry
+        self.date = date
+    }
+
+    private func isRecent(_ tab: BrowserTab, _ origin: URL, _ now: Date) -> Bool {
+        self.tab == ObjectIdentifier(tab) && self.origin == origin && now.timeIntervalSince(date) < 60
+    }
+
+    func holdsBack(_ kind: PasswordFormFocus.Kind, in tab: BrowserTab, on origin: URL, now: Date = .now) -> Bool {
+        // The code page often follows a fill on the same site, so it isn't held back.
+        guard kind != .code, isRecent(tab, origin, now) else { return false }
+        return filled == .password || kind == .username
+    }
+
+    /// The login whose password this page is waiting for.
+    func continues(_ kind: PasswordFormFocus.Kind, in tab: BrowserTab, on origin: URL, now: Date = .now) -> UUID? {
+        kind == .password && filled == .username && isRecent(tab, origin, now) ? entry : nil
+    }
+}
+
+extension [VaultEntry] {
+    func putting(first id: UUID?) -> [VaultEntry] {
+        guard let id, let index = firstIndex(where: { $0.id == id }) else { return self }
+        var entries = self
+        entries.insert(entries.remove(at: index), at: 0)
+        return entries
     }
 }

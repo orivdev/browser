@@ -384,6 +384,18 @@ import WebKit
                     .background(appearance.theme.canvas)
             }
         }
+        // Codes, and a strong password waiting to be confirmed.
+        passwords.add(VaultEdit(title: "Amazon Web Services", sites: ["https://aws.amazon.com"], username: "billing-and-operations@example.com",
+                                password: "sample", oneTimeCode: "otpauth://totp/AWS?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXA&digits=8"), kind: .login)
+        passwords.add(VaultEdit(title: "Mastodon", sites: ["https://mastodon.social"], username: "ann", password: "sample",
+                                oneTimeCode: "otpauth://totp/Mastodon?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXB"), kind: .login)
+        passwords.saveGenerated("kodbyp-3exhuc-Fazhoq", username: "octocat@example.com", origin: URL(string: "https://github.com")!)
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", BrowserAppearance.dark)] {
+            await capture("mac-passwords-window-\(name)-codes", directory, size, key: false, settle: 400, appearance: appearance) {
+                PasswordsWindowView(passwords: passwords, state: state, selection: github.id, scope: .codes)
+            }
+        }
+        passwords.resolvePending(github, worked: false)
         // Security and Recently Deleted.
         passwords.add(VaultEdit(title: "Figma", sites: ["https://figma.com"], username: "ann@example.com", password: "summer2024"), kind: .login)
         let old = passwords.add(VaultEdit(title: "Old Forum", sites: ["https://forum.example.net"], username: "ann", password: "kodbyp-3exhuc-Fazhoq"), kind: .login)

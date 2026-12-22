@@ -51,6 +51,8 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
     public let hidesSecurityWarnings: Bool
     /// The login shows verification codes.
     public let hasOneTimeCode: Bool
+    /// When Oriv put a new strong password into the website's form that isn't confirmed yet.
+    public let pendingPasswordDate: Date?
     /// The login's passkey, without its private key.
     public let passkey: VaultPasskeyInfo?
 
@@ -65,6 +67,7 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
         deletedAt = item.deletedAt
         hidesSecurityWarnings = item.hidesSecurityWarnings
         hasOneTimeCode = !item.oneTimeCode.isEmpty
+        pendingPasswordDate = item.pendingPasswordDate
         passkey = item.passkey?.info
     }
 }
@@ -336,6 +339,34 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         return item.passwordHistory[index].password
     }
 
+    /// Shows the strong password waiting to be confirmed. Same rules as `reveal`.
+    public func revealPending(_ id: UUID, for requester: VaultRequester) throws -> String {
+        let item = try existing(id)
+        switch requester {
+        case .agent: throw VaultAccessError.agentsCannotReadSecrets
+        case .person(let proof): try requireFresh(proof)
+        }
+        guard !item.pendingPassword.isEmpty else { throw VaultError.notFound }
+        return item.pendingPassword
+    }
+
+    /// The website took the new password: it becomes the login's password, and the old one
+    /// moves into the history.
+    public func confirmPending(_ id: UUID) throws {
+        let item = try existing(id)
+        guard !item.pendingPassword.isEmpty else { throw VaultError.notFound }
+        try update(id, with: VaultEdit(password: item.pendingPassword))
+    }
+
+    /// The website didn't take the new password. It moves into the history, so a wrong answer
+    /// can still be undone.
+    public func discardPending(_ id: UUID) throws {
+        var item = try existing(id)
+        guard !item.pendingPassword.isEmpty else { return }
+        item.discardPendingPassword(at: now())
+        try persist(item)
+    }
+
     /// The current verification code, for the person's open Passwords window. Agents are refused.
     public func oneTimeCode(_ id: UUID, for requester: VaultRequester) throws -> VaultOneTimeCode? {
         let item = try existing(id)
@@ -370,6 +401,12 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         }
         guard let code = Self.code(for: item, at: now()) else { throw VaultError.notFound }
         return code
+    }
+
+    /// How long to wait before asking for a login's code to fill, or nil when it can be filled now.
+    public func codeFillDelay(_ id: UUID) -> TimeInterval? {
+        guard let item = item(id), let code = Self.code(for: item, at: now()) else { return nil }
+        return code.fillDelay(at: now())
     }
 
     private static func code(for item: VaultItem, at date: Date) -> VaultOneTimeCode? {

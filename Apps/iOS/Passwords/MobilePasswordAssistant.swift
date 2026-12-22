@@ -33,8 +33,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var strongPassword: String?
     /// ✕ or typing closes the strip until the person focuses another field.
     @ObservationIgnored private var dismissed = false
-    /// Right after a fill, moving to the next field of the same form doesn't reopen the strip.
-    @ObservationIgnored private var lastFill: (tab: ObjectIdentifier, origin: URL, at: Date)?
+    @ObservationIgnored private var lastFill: PasswordFillMemory?
 
     init(passwords: OrivPasswords) { self.passwords = passwords }
 
@@ -80,7 +79,7 @@ import UniformTypeIdentifiers
 
     private func present() {
         guard let tab, let focus, passwords.isReady, !dismissed,
-              focus.kind == .code || !recentlyFilled(tab, focus.origin) else { hide(); return }
+              lastFill?.holdsBack(focus.kind, in: tab, on: focus.origin) != true else { hide(); return }
         switch focus.kind {
         case .newPassword:
             // A generated password is saved the moment it's used, which private tabs never do.
@@ -89,16 +88,12 @@ import UniformTypeIdentifiers
             strongPassword = password
             items = [.strongPassword(password)]
         case .username, .password:
-            items = passwords.entries(for: focus.origin).map(PasswordSuggestion.login)
+            let continuing = lastFill?.continues(focus.kind, in: tab, on: focus.origin)
+            items = passwords.entries(for: focus.origin).putting(first: continuing).map(PasswordSuggestion.login)
         case .code:
             items = passwords.codeEntries(for: focus.origin).map(PasswordSuggestion.code)
         }
         tabID = items.isEmpty ? nil : tab.id
-    }
-
-    private func recentlyFilled(_ tab: BrowserTab, _ origin: URL) -> Bool {
-        guard let lastFill, lastFill.tab == ObjectIdentifier(tab), lastFill.origin == origin else { return false }
-        return Date.now.timeIntervalSince(lastFill.at) < 60
     }
 
     /// ✕ in the strip: the address bar comes back until another field is focused.
@@ -132,15 +127,15 @@ import UniformTypeIdentifiers
             Task { @MainActor in
                 guard let credential = await passwords.credential(entry, for: focus.origin) else { return }
                 // Face ID can take the keyboard away, so the field may have lost focus by now.
-                if await forms.fillLastField(username: credential.username, password: credential.password, origin: focus.origin) {
-                    lastFill = (ObjectIdentifier(tab), focus.origin, .now)
+                if let filled = await forms.fillLastField(username: credential.username, password: credential.password, origin: focus.origin) {
+                    lastFill = PasswordFillMemory(tab: tab, origin: focus.origin, filled: filled, entry: entry.id)
                     fills += 1
                 }
             }
         case .strongPassword(let password):
             Task { @MainActor in
                 guard let username = await forms.fillNewPassword(password, origin: focus.origin) else { return }
-                lastFill = (ObjectIdentifier(tab), focus.origin, .now)
+                lastFill = PasswordFillMemory(tab: tab, origin: focus.origin, filled: .password)
                 fills += 1
                 passwords.saveGenerated(password, username: username, origin: focus.origin)
             }
@@ -169,9 +164,9 @@ import UniformTypeIdentifiers
     func fill(_ entry: VaultEntry, from picker: Picker, in tabs: [BrowserTab]) async -> Bool {
         guard let tab = tabs.first(where: { $0.id == picker.tabID }),
               let credential = await passwords.credential(entry, for: picker.origin) else { return false }
-        guard await tab.passwordForms.fillLastField(username: credential.username, password: credential.password,
-                                                    origin: picker.origin) else { return false }
-        lastFill = (ObjectIdentifier(tab), picker.origin, .now)
+        guard let filled = await tab.passwordForms.fillLastField(username: credential.username, password: credential.password,
+                                                                 origin: picker.origin) else { return false }
+        lastFill = PasswordFillMemory(tab: tab, origin: picker.origin, filled: filled, entry: entry.id)
         fills += 1
         return true
     }
