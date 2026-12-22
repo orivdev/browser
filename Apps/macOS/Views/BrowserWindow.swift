@@ -149,7 +149,7 @@ struct BrowserWindow: View {
 
 
     private var sceneContent: some View {
-        routedContent
+        routedContent.typeBoundary()
             .background(BrowserKeyRouter(session: session, fillPassword: fillPassword, controller: controller,
                                          controlTabOrder: profiles?.controlTabOrder ?? .recent))
             .environment(\.siteIcons, session.siteIcons)
@@ -157,7 +157,7 @@ struct BrowserWindow: View {
     }
 
     private var windowLifecycle: some View {
-        sceneContent
+        sceneContent.typeBoundary()
             .onAppear(perform: prepareWindow)
             .task(id: controller.scoped("\(ui.address)-\(addressFocused)-\(session.selectedTabID?.uuidString ?? "")-\(session.forgottenSiteRevision)")) {
                 await ui.addressMatches.update(addressFocused ? ui.address : "", session: session, isPrivate: tab?.isPrivate == true)
@@ -225,7 +225,7 @@ struct BrowserWindow: View {
     }
 
     var body: some View {
-        windowLifecycle
+        windowLifecycle.typeBoundary()
             .onChange(of: controller.scoped(controller.findRequest)) { old, new in
                 guard old.owner == new.owner else { return }
                 // Reopening shows the last query's matches again, as other browsers do. Focusing
@@ -376,18 +376,18 @@ struct BrowserWindow: View {
                 .accessibilityHidden(true)
             }
             ZStack(alignment: .top) {
-                page
+                page.typeBoundary()
                 if showsAddressSuggestions && !webpageFullscreen {
                     addressSuggestionsScrim
                         .zIndex(0.5)
                         .transition(.opacity)
                 }
-                mainTopBar.zIndex(1)
+                mainTopBar.typeBoundary().zIndex(1)
                     .opacity(webpageFullscreen ? 0 : 1)
                     .allowsHitTesting(!webpageFullscreen)
                     .accessibilityHidden(webpageFullscreen)
-                splitFocusBars.zIndex(2)
-                splitDropLayer.zIndex(3)
+                splitFocusBars.typeBoundary().zIndex(2)
+                splitDropLayer.typeBoundary().zIndex(3)
             }
             // The start page reports its address slot in this space, which is the
             // overlay's own origin, so top bars above the start page are included.
@@ -421,7 +421,7 @@ struct BrowserWindow: View {
                         }
                         return (MacBrowserLayout.headerHeight - targetHeight) / 2
                     }()
-                    addressCapsule(isBigField: useStartSlot, width: targetWidth, height: targetHeight)
+                    addressCapsule(isBigField: useStartSlot, width: targetWidth, height: targetHeight).typeBoundary()
                         .padding(.leading, max(0, leading))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .offset(y: top)
@@ -463,7 +463,7 @@ struct BrowserWindow: View {
             .transaction(value: controller.sidebar.reservation) { $0.animation = nil; $0.disablesAnimations = true }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: .zero) {
-                sidebarPanel
+                sidebarPanel.typeBoundary()
                 if !railHeader {
                     SidebarResizeGrip(width: controller.sidebar.expandedWidth, direction: layoutDirection,
                                       resize: resizeSidebar)
@@ -476,6 +476,7 @@ struct BrowserWindow: View {
             .allowsHitTesting(!webpageFullscreen)
             .accessibilityHidden(webpageFullscreen)
         }
+        .typeBoundary()
         .environment(\.colorScheme, isPrivateWindow ? .dark : colorScheme)
         .environment(\.v3AppearanceMode, v3Mode)
         .accessibilityElement(children: .contain)
@@ -519,6 +520,7 @@ struct BrowserWindow: View {
             let open = new.value
             if !open { restoreSearchFocus() }
         }
+        .typeBoundary()
         .onDisappear { controller.sidebar.cancel(); controller.tabHoverCard.dismiss() }
         .background(SidebarWindowEvents(controller: controller, profiles: controller === profiles?.controller ? profiles : nil, tabList: sidebarTabs, layoutDirection: layoutDirection, dismiss: dismissSidebarOverlay))
         .navigationTitle(session.isExternalPrivate ? "Oriv — Private" : profiles.map { "\(AppIdentity.name) — \($0.active.name)" } ?? AppIdentity.name)
@@ -569,7 +571,8 @@ struct BrowserWindow: View {
             }
         }
         .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: controller.commandBarPresented)
-        .overlay { tabSwitcherOverlay }
+        .overlay { tabSwitcherOverlay.typeBoundary() }
+        .typeBoundary()
         .overlayPreferenceValue(MacAddressBounds.self) { anchor in
             GeometryReader { geometry in
                 if let anchor, showsAddressSuggestions {
@@ -1220,7 +1223,7 @@ struct BrowserWindow: View {
 
     private var panels: some View {
         @Bindable var ui = self.ui
-        return shell
+        return shell.typeBoundary()
         .sheet(item: $controller.library) { section in
             LibraryView(controller: controller, profiles: profiles, section: section)
         }
@@ -2098,4 +2101,11 @@ private struct BrowserPopover<Content: View>: NSViewRepresentable {
             popover.close()
         }
     }
+}
+
+extension View {
+    /// Ends the view's Swift type here. Every modifier otherwise wraps the type of everything
+    /// before it, and at launch Swift has to resolve each of those types by name, one by one.
+    /// Only for parts that always exist: the hidden type never changes, so state is kept.
+    func typeBoundary() -> AnyView { AnyView(self) }
 }

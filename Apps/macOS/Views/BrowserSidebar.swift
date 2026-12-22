@@ -169,8 +169,8 @@ struct BrowserSidebar: View {
         let secondary = OrivMacV3.Ink.secondary(mode, increasedContrast: contrast == .increased)
         return VStack(spacing: railLayout ? OrivMacV3.SidebarLayout.pinGap : .zero) {
             VStack(spacing: railLayout ? OrivMacV3.SidebarLayout.pinGap : .zero) {
-                profileHeader
-                searchField(firstResult: request == nil ? nil : tabs.first?.id)
+                profileHeader.typeBoundary()
+                searchField(firstResult: request == nil ? nil : tabs.first?.id).typeBoundary()
                 if !railLayout && (searchFocused || request != nil) {
                     SidebarSearchScope(controller: controller).padding(.bottom, OrivSpacing.small)
                 }
@@ -178,7 +178,7 @@ struct BrowserSidebar: View {
                 if let notice = profiles?.notice, !session.isExternalPrivate, !compact {
                     Text(notice).font(OrivType.caption).foregroundStyle(secondary).padding(.horizontal, OrivSpacing.large)
                 }
-                tabArea(tabs: tabs, request: request)
+                tabArea(tabs: tabs, request: request).typeBoundary()
             }
             .modifier(SidebarProfileCover(switcher: !railLayout && !privateWindow ? profiles?.sidebarSwitch : nil))
             .background {
@@ -194,7 +194,7 @@ struct BrowserSidebar: View {
                 profileDots(profiles)
             }
             if !railLayout, let version = AppUpdater.shared.readyVersion { updateRow(version) }
-            footer
+            footer.typeBoundary()
         }
         .padding(.horizontal, railLayout ? .zero : MacBrowserLayout.sidebarInset)
         .padding(.bottom, railLayout ? .zero : MacBrowserLayout.sidebarInset)

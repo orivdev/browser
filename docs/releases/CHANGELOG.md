@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.41 — public beta (2026-12-23)
+
+- **Your last page comes back sooner when you open Oriv on Mac.** In our tests on a rested Mac, a small page appeared in 0.68 seconds instead of 0.73, and starting up took 13% less work.
+- **No wait for the blocking lists on a busy Mac.** Oriv now finds its ad and tracker lists while the window is still opening. Before, the first page could wait up to a third of a second for them. Pages still never load without protection.
+
 ## 0.30.40 — public beta (2026-12-22)
 
 - **Undo changes to your tabs on Mac.** ⌘Z brings back the tab you just closed, in its old place, and ⇧⌘Z closes it again. It also takes back Close Other Tabs, pinning, moving, and opening or separating a split. The Edit menu names what it will undo. Undo leaves alone anything you've done since, and never brings back private tabs. Clearing history or forgetting a site also clears what undo remembers.
