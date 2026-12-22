@@ -135,10 +135,12 @@ import XCTest
 
     func testDataIframeImageAndDownloadStillWork() async throws {
         try await withFixture { _, tab in
-            let embedded = try await tab.webView.evaluateJavaScript("""
-                window.dataIframeLoaded === true && document.querySelector('#image').naturalWidth === 1
-                """) as? Bool
-            XCTAssertEqual(embedded, true)
+            // The frame reports with a message, which can arrive just after the page finishes loading.
+            try await waitForFixtureCondition("the data iframe and image", timeout: 5) {
+                try await tab.webView.evaluateJavaScript("""
+                    window.dataIframeLoaded === true && document.querySelector('#image').naturalWidth === 1
+                    """) as? Bool == true
+            }
             let sink = DataDownloadSink()
             defer { try? FileManager.default.removeItem(at: sink.destination) }
             tab.onDownload = { $0.delegate = sink }
