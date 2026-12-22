@@ -8,6 +8,7 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 - **Less work on every page.** The large script that answers cookie banners now loads only on pages that seem to have one.
 - **A blocking list almost half the size.** Rules that could never match are gone, so the list is ready sooner after an update. The same ads and trackers are blocked. On Mac and iPhone, Oriv also deletes older copies of the list.
 - **Quieter background tabs on Mac.** Tabs with paused video or audio are no longer woken every minute.
+- **Icons keep loading.** Leaving a page while Oriv was fetching its icon from another address could hold on to that tab in memory and, after many such pages, stop new icons from loading.
 
 ## 0.30.36 — public beta (2026-12-22)
 
