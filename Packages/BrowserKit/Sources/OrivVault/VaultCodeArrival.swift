@@ -28,6 +28,7 @@ public struct VaultCodeArrival: Sendable, Equatable, Identifiable {
 public struct VaultCodeSaveResult: Sendable, Equatable {
     /// Logins that now make the codes, new ones included.
     public let logins: [UUID]
+    public init(logins: [UUID]) { self.logins = logins }
 }
 
 public extension Vault {

@@ -2,6 +2,14 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.1 (2026-12-24)
+
+- **Scan QR codes for verification codes.** When a website asks you to set up an authenticator app, scan its QR code with your iPhone's camera, choose a screenshot, or let Oriv read it from the open page. On Mac, choose or drop a picture, or scan the page.
+- **Setup links open in Oriv.** If a website offers a link instead of a QR code, click it and Oriv offers to save the code to your login for that site.
+- **Move from Google Authenticator.** Scan the QR codes it shows under Transfer accounts, or choose screenshots of them. Oriv tells you how many are left, then matches each code to the login it belongs to. You check the list before anything is saved, and a login's current code is never replaced unless you choose it.
+- **Help with Microsoft Authenticator.** It has no way to export codes, so Oriv helps you set each account up again: it lists your logins without a code and opens their websites.
+- **Setup links stay private.** Pointing at one no longer shows its secret key.
+
 ## 1.0 (2026-12-24)
 
 Oriv leaves its public beta. Everything from the beta is here, and your tabs, bookmarks, history and passwords stay as they are.

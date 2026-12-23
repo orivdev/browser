@@ -79,7 +79,7 @@ struct PasswordsScanNote: Equatable {
 
     /// What a QR code from the camera or a picture means for one login's draft, and the setup
     /// link when it fits.
-    static func reading(_ collector: PasswordsCodeCollector, action: String) -> (note: PasswordsScanNote, link: String?) {
+    @MainActor static func reading(_ collector: PasswordsCodeCollector, action: String) -> (note: PasswordsScanNote, link: String?) {
         let setups = collector.collection.setups
         if setups.count == 1, collector.collection.isComplete, let setup = setups.first {
             return (PasswordsScanNote(text: PasswordsCodeText.scannedElsewhere(action), isProblem: false), setup.link)

@@ -20,7 +20,7 @@ struct MobileCodeScanner: UIViewControllerRepresentable {
         // Google Authenticator's codes are dense, so detail matters more than speed.
         let controller = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .accurate,
                                                    recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: false,
-                                                   isGuidanceEnabled: false, isHighlightingEnabled: true)
+                                                   isGuidanceEnabled: true, isHighlightingEnabled: true)
         controller.delegate = context.coordinator
         return controller
     }
@@ -67,14 +67,6 @@ struct MobileCodeCamera: View {
             switch access {
             case .allowed:
                 MobileCodeScanner(found: found)
-                    .overlay {
-                        Image(systemName: "viewfinder")
-                            .resizable().scaledToFit().fontWeight(.ultraLight)
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(OrivSpacing.xxl)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Camera")
                     .accessibilityHint("Point it at the QR code")

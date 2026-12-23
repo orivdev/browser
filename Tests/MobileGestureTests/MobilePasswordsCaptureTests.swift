@@ -189,7 +189,7 @@ import XCTest
                 MobilePasswordEditor(draft: PasswordDraft(kind: .login), passwords: passwords) { _ in }
             }
             try await present("\(p)-10-import-choose", controller, siteIcons: icons) {
-                NavigationStack { MobilePasswordsImport(passwords: passwords) }
+                NavigationStack { MobilePasswordsImport(passwords: passwords, open: { _ in }) }
             }
             let csv = """
             name,url,username,password
@@ -250,6 +250,34 @@ import XCTest
             }
             try await present("\(p)-23-codes-empty", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsCodesView(passwords: locked, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in }) }
+            }
+            // Adding codes: the scanner (no camera here), Google's export part-way, the review, and the guides.
+            let part = PasswordsCodeCollector()
+            part.read(MobilePasswordsCodeSetupTests.parts[0])
+            try await present("\(p)-25-codes-add", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsAddCodes(passwords: passwords, collector: part, open: { _ in }, close: {}) }
+            }
+            let ready = PasswordsCodeCollector()
+            MobilePasswordsCodeSetupTests.parts.forEach { ready.read($0) }
+            ready.review(with: passwords)
+            try await present("\(p)-26-codes-review", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsAddCodes(passwords: passwords, collector: ready, step: .review, open: { _ in }, close: {}) }
+            }
+            let arrival = try XCTUnwrap(ready.arrivals?.first { $0.title == "Example" })
+            try await present("\(p)-27-codes-destination", controller, siteIcons: icons) {
+                NavigationStack { MobileCodeDestination(arrival: .constant(arrival), passwords: passwords) }
+            }
+            try await present("\(p)-28-codes-done", controller, siteIcons: icons) {
+                NavigationStack {
+                    MobilePasswordsAddCodes(passwords: passwords, collector: ready, step: .done(VaultCodeSaveResult(logins: [example.id])),
+                                            open: { _ in }, close: {})
+                }
+            }
+            try await present("\(p)-29-google", controller, siteIcons: icons) {
+                NavigationStack { MobileGoogleAuthenticatorGuide(passwords: passwords, open: { _ in }, close: {}) }
+            }
+            try await present("\(p)-30-microsoft", controller, siteIcons: icons) {
+                NavigationStack { MobileMicrosoftAuthenticatorGuide(passwords: passwords, open: { _ in }) }
             }
             try await present("\(p)-24-pending", controller, siteIcons: icons) {
                 NavigationStack {
