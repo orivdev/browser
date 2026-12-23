@@ -31,8 +31,6 @@ struct PasswordsCenteredState<Actions: View>: View {
     var ink: Color? = nil
     let title: String
     var message: String? = nil
-    /// A short tag such as Beta, shown above the heading.
-    var badge: String? = nil
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
@@ -47,7 +45,6 @@ struct PasswordsCenteredState<Actions: View>: View {
                 ProgressView()
             }
             VStack(spacing: OrivSpacing.xs) {
-                if let badge { Badge(text: badge) }
                 Text(title).font(OrivType.title).foregroundStyle(theme.text).accessibilityAddTraits(.isHeader)
                 if let message {
                     Text(message).font(OrivType.body).foregroundStyle(theme.textSecondary)
@@ -89,7 +86,7 @@ struct PasswordsGate: View {
     var body: some View {
         if !passwords.isEnabled {
             PasswordsCenteredState(symbol: "key.fill", title: "Oriv Passwords is off",
-                                   message: "Turn it on to save, fill and manage passwords in Oriv.", badge: "Beta") {
+                                   message: "Turn it on to save, fill and manage passwords in Oriv.") {
                 Button("Turn On Oriv Passwords") { passwords.isEnabled = true }
                     .orivButton(.primary)
                     .controlSize(Self.buttonSize)

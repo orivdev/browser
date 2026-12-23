@@ -49,6 +49,7 @@ MADE FOR ONE HAND
 • The address bar sits at the bottom, within reach.
 • Swipe across it to change tabs, or up to see them all.
 • Suggestions come from your own tabs, bookmarks and history. Nothing is sent while you type.
+• Read a page in your own language. Apple's translator does it on your iPhone.
 • Light, Dark and Black appearances, or follow your iPhone.
 
 SEPARATE PROFILES
@@ -82,7 +83,7 @@ internet,adblock,tracker,privacy,secure,bookmarks,profiles,sync,passkey,authenti
 | Support URL | `https://oriv.dev/support/` |
 | Marketing URL | `https://oriv.dev/` |
 | Copyright | **You:** `2026` and the name on your developer account |
-| Version | `1.0` (see below) |
+| Version | `1.0` |
 
 ## Screenshots
 
@@ -155,8 +156,6 @@ The source code is public: https://github.com/orivdev/browser
 ## Before submitting
 
 - [ ] Use 0.30.46 or later. Earlier builds contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
-- [ ] Decide on the "Beta" label beside Passwords in Settings. Apple doesn't accept beta apps, and a reviewer may question the label.
-- [ ] Give the build version 1.0. The App Store and TestFlight can use the same upload.
 - [ ] oriv.dev/support/ no longer says the iPhone app is coming soon.
 - [ ] Under **Version Release**, choose **Manually release this version** to pick the day.
 

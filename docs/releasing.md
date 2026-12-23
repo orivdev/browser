@@ -1,6 +1,6 @@
 # Releasing Oriv for Mac
 
-The public beta ships as a notarized DMG on GitHub Releases. Sparkle updates installed copies from the feed at `https://oriv.dev/appcast.xml`. Only the `OrivReleaseMac` scheme (ContinuityRelease configuration) has a feed URL. Development, test and ad-hoc builds never start the updater.
+Oriv for Mac ships as a notarized DMG on GitHub Releases. Sparkle updates installed copies from the feed at `https://oriv.dev/appcast.xml`. Only the `OrivReleaseMac` scheme (ContinuityRelease configuration) has a feed URL. Development, test and ad-hoc builds never start the updater.
 
 ## One-time setup on the release Mac
 
@@ -39,7 +39,7 @@ Publish the GitHub release before the appcast reaches oriv.dev, so the DMG link 
 
 ## Versions
 
-`docs/releases/history.json` maps every private build (0.5.0–0.29.0) to its commit, and each has a `v<version>` tag. The public beta starts at 0.30.0. Versions before it were never distributed.
+`docs/releases/history.json` maps every private build (0.5.0–0.29.0) to its commit, and each has a `v<version>` tag. The public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Versions before it were never distributed.
 
 # Releasing Oriv for iPhone
 
@@ -59,3 +59,9 @@ ORIV_DEVELOPMENT_TEAM=<team> ORIV_ASC_ISSUER_ID=<issuer> scripts/release-iphone.
 ```
 
 The script archives the ContinuityRelease build, then checks the bundle ID, build number, iPhone-only device family, privacy manifest, the default-browser privacy rules and that no private WebKit names are inside. It then uploads to App Store Connect. The build appears in TestFlight after Apple processes it. External testers and a public link need Beta App Review once per version. The App Store page's text, answers and checklist are in [app-store/listing.md](app-store/listing.md).
+
+## Disk space
+
+A release's rebuildable build files take about 1.5 GB. After a successful `--publish`, `release-mac.sh` deletes `build/release/DerivedData`. After a confirmed upload, `release-iphone.sh` deletes `build/iPhoneReleaseDerivedData`. Nothing is deleted when a release fails, stops before publishing, or only verifies.
+
+Keep the `.xcarchive` folders in `build/release/` and `build/release-iphone/`: their dSYMs are needed to read crash reports. `scripts/test-release-cleanup.sh` checks all of this in a second without making a release.
