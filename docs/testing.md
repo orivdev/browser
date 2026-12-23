@@ -14,9 +14,17 @@ The Mac history/scroll regression first establishes a rendered source at 1200 po
 
 Run `./scripts/check-iphone.sh` for the iPhone tests. It uses the `OrivMobile` scheme and an iOS Simulator destination. Its native WebKit tests use the same server on port 8768. The service-worker check explicitly skips when the platform capability is unavailable. Use `OrivBrowserMobile` only with the necessary managed browser grant and provisioning for device acceptance.
 
+## Checks on GitHub
+
+GitHub runs the full Mac and iPhone checks on every pull request. It sometimes has no free Mac and drops a job before any test starts. `retry-no-machine.yml` starts such a run again after ten minutes, up to six attempts in all. It leaves a run with a real failure alone.
+
+After a merge, the checks are skipped when the pull request was up to date with `main` and already passed them on exactly the same files. Otherwise they run again on `main`.
+
 ## Running tests on your Mac
 
-Run only what you're working on, then everything once before you open a pull request:
+Run only what you're working on. Leave the full Mac and iPhone checks to GitHub: open the pull request and let it run them, so your Mac stays free and cool. A pull request still needs both to pass before it merges.
+
+Run everything on your Mac only when a release can't wait and GitHub has had no free Mac for an hour, or when a failure on GitHub needs a closer look:
 
 ```sh
 ./scripts/check-browser.sh SidebarGlassTests PasswordsWindowTests/testExample  # chosen Mac suites or tests
