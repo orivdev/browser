@@ -59,3 +59,9 @@ ORIV_DEVELOPMENT_TEAM=<team> ORIV_ASC_ISSUER_ID=<issuer> scripts/release-iphone.
 ```
 
 The script archives the ContinuityRelease build, then checks the bundle ID, build number, iPhone-only device family, privacy manifest, the default-browser privacy rules and that no private WebKit names are inside. It then uploads to App Store Connect. The build appears in TestFlight after Apple processes it. External testers and a public link need Beta App Review once per version. The App Store page's text, answers and checklist are in [app-store/listing.md](app-store/listing.md).
+
+## Disk space
+
+A release's rebuildable build files take about 1.5 GB. After a successful `--publish`, `release-mac.sh` deletes `build/release/DerivedData`. After a confirmed upload, `release-iphone.sh` deletes `build/iPhoneReleaseDerivedData`. Nothing is deleted when a release fails, stops before publishing, or only verifies.
+
+Keep the `.xcarchive` folders in `build/release/` and `build/release-iphone/`: their dSYMs are needed to read crash reports. `scripts/test-release-cleanup.sh` checks all of this in a second without making a release.

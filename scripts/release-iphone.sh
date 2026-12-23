@@ -89,6 +89,8 @@ xcodebuild -exportArchive -archivePath "$out/Oriv.xcarchive" -exportPath "$out/u
   -exportOptionsPlist "$options" "${auth[@]}" > "$out/upload.log" 2>&1 || { tail -30 "$out/upload.log"; exit 1; }
 rm "$options"
 grep -q "Upload succeeded\|EXPORT SUCCEEDED" "$out/upload.log" || { tail -30 "$out/upload.log"; exit 1; }
+# The archive with its dSYMs stays in $out; it's also what gets installed on a test iPhone.
+remove_build_files build/iPhoneReleaseDerivedData
 
 echo
 echo "Uploaded iPhone $version ($build). App Store Connect processes it in about 15 minutes, then it appears in TestFlight."
