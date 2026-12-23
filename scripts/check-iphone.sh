@@ -59,6 +59,7 @@ suites=(
   SiteIconAndSuggestionTests
   WebPlatformTests
   DeveloperToolsIntegrationTests
+  MobileAppearanceTests
   MobileSuggestionTests
   MobileGridCardTests
   MobileDownloadRecoveryTests

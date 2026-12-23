@@ -44,7 +44,9 @@ import BrowserCore
                 // default browser. Repeat the argument to check grouped incoming links.
                 if !routedSimulatorLinks {
                     routedSimulatorLinks = true
-                    if let mode = ChromeVisualFixture.mode {
+                    if StoreScenes.requested {
+                        Task { await StoreScenes.show(in: profiles) }
+                    } else if let mode = ChromeVisualFixture.mode {
                         if mode == "private" { profiles.route(URL(string: "https://docs.example.com/designing-calm-interfaces")!) }
                         let current = profiles.current.session
                         Task { @MainActor in
