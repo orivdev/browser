@@ -146,6 +146,9 @@ import AppKit
         let s = session(saved: true)
         s.selectTab(s.tabs[0].id); s.closeTab(s.tabs[2].id); s.closeTab(s.tabs[1].id)
         let backup = await s.earlierTabs()[0]
+        // WebKit adds the slash once the page starts to load, which can take a moment.
+        let end = Date.now.addingTimeInterval(10)
+        while list(s) != "(a.test/)", Date.now < end { try await Task.sleep(for: .milliseconds(10)) }
         let change = try XCTUnwrap(s.recordingChange("Open 2 Tabs") { s.reopenEarlierTabs(backup.tabs) })
         XCTAssertEqual(list(s), "(a.test/) b.test c.test", "The open page has the slash WebKit adds")
         XCTAssertFalse(s.tabs[1].isInstantiated)
