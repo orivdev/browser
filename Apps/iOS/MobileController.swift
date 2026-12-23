@@ -104,7 +104,8 @@ import WebKit
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         session.handleExternalURL = { [weak self] url in
             guard self?.session.isProfileActive == true else { return }
-            let alert = UIAlertController(title: "Open another app?", message: url.absoluteString, preferredStyle: .alert)
+            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self?.session.selectedTab?.url) { return }
+            let alert = UIAlertController(title: "Open another app?", message: ExternalAppText.detail(url), preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
             alert.addAction(UIAlertAction(title: "Open", style: .default) { [weak self] _ in
                 guard self?.session.isProfileActive == true else { return }

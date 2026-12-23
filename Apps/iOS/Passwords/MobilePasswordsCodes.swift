@@ -6,6 +6,8 @@ import UIKit
 /// copies its code.
 struct MobilePasswordsCodesView: View {
     @Environment(\.browserTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.siteIcons) private var siteIcons
     let passwords: OrivPasswords
     let maskGeneration: Int
     let open: (URL) -> Void
@@ -15,6 +17,7 @@ struct MobilePasswordsCodesView: View {
     @State private var copied: UUID?
     @State private var copies = 0
     @State private var shownDetail: UUID?
+    @State private var adding = false
 
     var body: some View {
         let all = passwords.vault.entries.filter(\.hasOneTimeCode)
@@ -42,6 +45,18 @@ struct MobilePasswordsCodesView: View {
         .navigationDestination(item: $shownDetail) { id in
             MobilePasswordDetail(id: id, passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete)
         }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add Codes", systemImage: "plus") { adding = true }
+                    .disabled(!passwords.isWindowUnlocked)
+                    .accessibilityIdentifier("passwordsCodesAdd")
+            }
+        }
+        .sheet(isPresented: $adding) {
+            NavigationStack { MobilePasswordsAddCodes(passwords: passwords, open: open, close: { adding = false }) }
+                .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
+        }
+        .onChange(of: passwords.isWindowUnlocked) { _, open in if !open { adding = false } }
         .sensoryFeedback(.impact(weight: .light), trigger: copies)
         .task(id: copies) {
             guard copied != nil else { return }

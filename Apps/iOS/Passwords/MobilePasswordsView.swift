@@ -22,6 +22,7 @@ struct MobilePasswordsView: View {
     @State private var search = ""
     @State private var editor: EditorRequest?
     @State private var importing = false
+    @State private var addingCodes = false
     @State private var exporting = false
     @State private var exportError: String?
     @State private var pendingDelete: VaultEntry?
@@ -76,7 +77,11 @@ struct MobilePasswordsView: View {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
         .sheet(isPresented: $importing) {
-            NavigationStack { MobilePasswordsImport(passwords: passwords) }
+            NavigationStack { MobilePasswordsImport(passwords: passwords, open: open, close: { importing = false }) }
+                .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
+        }
+        .sheet(isPresented: $addingCodes) {
+            NavigationStack { MobilePasswordsAddCodes(passwords: passwords, open: open, close: { addingCodes = false }) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
         .confirmationDialog(pendingDelete.map(Self.deleteTitle) ?? "",
@@ -97,7 +102,7 @@ struct MobilePasswordsView: View {
             }
         }
         .onChange(of: isOpen) { _, open in
-            if !open { editor = nil; importing = false; undo = nil }
+            if !open { editor = nil; importing = false; addingCodes = false; undo = nil }
         }
         .sensoryFeedback(.success, trigger: feedback.success)
         .sensoryFeedback(.warning, trigger: feedback.warning)
@@ -147,6 +152,8 @@ struct MobilePasswordsView: View {
         Menu {
             Button("New Password", systemImage: "key") { editor = EditorRequest(draft: PasswordDraft(kind: .login)) }
             Button("New Secure Note", systemImage: "note.text") { editor = EditorRequest(draft: PasswordDraft(kind: .note)) }
+            Button("Verification Codes…", systemImage: "qrcode.viewfinder") { addingCodes = true }
+                .accessibilityIdentifier("passwordsAddCodes")
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down") { importing = true }
         } label: { Label("Add", systemImage: "plus") }

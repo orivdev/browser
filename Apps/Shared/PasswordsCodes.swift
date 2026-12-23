@@ -62,9 +62,9 @@ struct OneTimeCodeRing: View {
 
 enum PasswordsCodeText {
     static let listTitle = "Codes"
-    static let empty = "No verification codes yet. When a website asks you to set up an authenticator app, edit its login here, then scan the QR code on the page or paste the setup key."
+    static let empty = "No verification codes yet. When a website asks you to set up an authenticator app, choose + and scan its QR code. You can also move codes here from another authenticator app."
     static func count(_ value: Int) -> String { PasswordImportText.count(value, "verification code", "verification codes") }
     static let fieldPrompt = "Enter setup key"
-    static let help = "Paste the setup key from the website’s authenticator app setup, or scan the QR code on the open page."
+    static let help = "Paste the setup key from the website’s authenticator app setup, or scan its QR code."
     static let invalid = "This isn’t a setup key or an otpauth://totp link."
 }

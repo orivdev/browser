@@ -78,6 +78,7 @@
 		36856D0F603CA94D967BB01D /* PasswordLeakService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FBEEEB9422F8004A2CF3561 /* PasswordLeakService.swift */; };
 		37AFC6C356D973540E1A601B /* OrivPasswordsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20AADB807980445D4B56F667 /* OrivPasswordsViews.swift */; };
 		3836CC777564DFF253E7E4EC /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = FC3144A9E8E4182209400E53 /* THIRD_PARTY_NOTICES.md */; };
+		38BF9F6600DBA5577413401C /* MobileCodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D19661792401B3C0207C018 /* MobileCodeScanner.swift */; };
 		38D92236F1D06CCF2CB7F9CF /* SiteIconAndSuggestionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57455593DDC0D73552125AB2 /* SiteIconAndSuggestionTests.swift */; };
 		399E641FE1A05FA21AE9981B /* AppearanceSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3724E0FB2115CE38A1205D0B /* AppearanceSettings.swift */; };
 		3AE5F17CEF6747E0149598D4 /* ListSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D1D6921E208F8739CFD3669 /* ListSelection.swift */; };
@@ -106,6 +107,7 @@
 		4DE3AE90BC6594DB05EE478A /* OrivVault in Frameworks */ = {isa = PBXBuildFile; productRef = DA6D823FA0FC5F6E383285C3 /* OrivVault */; };
 		4EB191F92276364B53913D00 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E6C074563F501BA5AF99E0 /* Theme.swift */; };
 		4FBD0C3A65FD133B715AD1C4 /* BackgroundUIModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2461D0FB9AC46A341C1F946 /* BackgroundUIModeTests.swift */; };
+		510DDCF8D42A0A0F859F74F8 /* PasswordsCodeSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905B958B739DD7727E92D465 /* PasswordsCodeSetup.swift */; };
 		511751D19CDF7469DCA52679 /* FindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE81FDA47E0BFA00BF78E881 /* FindBar.swift */; };
 		522597638862FB37485074B1 /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 566CCED9ED81C9E8A3EE2952 /* AppIdentity.swift */; };
 		53D0B836C586B199621467C6 /* ConnectionCue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 622E0BCB491BAEDF28CB58AA /* ConnectionCue.swift */; };
@@ -186,8 +188,10 @@
 		8D3AF2E838D29451C6321A09 /* PageErrorState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70028701CFB892334EC347F /* PageErrorState.swift */; };
 		8E64517E9011D47708DE5982 /* VisualSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7ED141C3ADBFB83171F90D /* VisualSnapshots.swift */; };
 		8E764FA1C1B36A32639FC15D /* PageLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEEF1A4A1672586449E97608 /* PageLocation.swift */; };
+		8EF7519EB97098A6B88F05A3 /* PasswordsAddCodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5EC5DDE91436BF58DC7149 /* PasswordsAddCodes.swift */; };
 		905B3291C34D6A5D141C3993 /* PasswordsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA9FDFBBE85CC04AE90F6EE5 /* PasswordsWindow.swift */; };
 		91E20BE7F559FB597B87CC3B /* PasswordsLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9002C967003B6E2F30351C4E /* PasswordsLocation.swift */; };
+		9223BF08947B5CD59370E897 /* MobilePasswordsAddCodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D4FE3BABF57441052576B22 /* MobilePasswordsAddCodes.swift */; };
 		925F64803F741733391441BB /* AutoFillViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2F44411BEF0F336D17722E /* AutoFillViews.swift */; };
 		92912DE5D09EDFF8F96B7FF8 /* MobilePasswordsSecurity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8B2E085CF710983F55B057E /* MobilePasswordsSecurity.swift */; };
 		933AF8B0EC0A357FE1EBCE42 /* SuggestionChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90E0059799198C954335A6B2 /* SuggestionChrome.swift */; };
@@ -275,6 +279,7 @@
 		D38B548A9E81D06BDC667CA7 /* MobilePageToolsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 416B5B15590C58D74D9F0233 /* MobilePageToolsTests.swift */; };
 		D3B2FC2A4CC349CA60CEA729 /* BrowserCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7461202644629BDE4F81AB96 /* BrowserCommands.swift */; };
 		D3F8FD8F11F278F0CE7B252B /* BrowserEngineeringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11518C9B56976D35E872267C /* BrowserEngineeringTests.swift */; };
+		D40FBC6840C83E04C1E6BE70 /* PasswordsCodeSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905B958B739DD7727E92D465 /* PasswordsCodeSetup.swift */; };
 		D42D927E27704B0C116DE7E4 /* OrivVault in Frameworks */ = {isa = PBXBuildFile; productRef = 3B812F5AA35A9968A7758CEB /* OrivVault */; };
 		D48EBFE0C3B5EA6C9D42C6EE /* SidebarPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAFA8D2D76B5827E97C95E69 /* SidebarPresentation.swift */; };
 		D4FCCDBE0F0E505E157F87EB /* SinglePageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F5A64F3A4C681DE93064E0D /* SinglePageView.swift */; };
@@ -436,6 +441,7 @@
 		195516EEE7D7EB3245F101EA /* PasswordsDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsDetail.swift; sourceTree = "<group>"; };
 		19BF678E94633F8507635E58 /* TabArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabArchiveTests.swift; sourceTree = "<group>"; };
 		1B49CA585737E61C6728DA8B /* BrowserProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserProfiles.swift; sourceTree = "<group>"; };
+		1D4FE3BABF57441052576B22 /* MobilePasswordsAddCodes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordsAddCodes.swift; sourceTree = "<group>"; };
 		1D670FDB7EB9A853088E58D3 /* TabSwitchGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSwitchGeometryTests.swift; sourceTree = "<group>"; };
 		1E0EC8456692C8BC6A674709 /* ExternalPrivateWindowPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalPrivateWindowPresenter.swift; sourceTree = "<group>"; };
 		1FBEEEB9422F8004A2CF3561 /* PasswordLeakService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordLeakService.swift; sourceTree = "<group>"; };
@@ -519,6 +525,7 @@
 		6A3097891142D7EDEB318294 /* PageSourceText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageSourceText.swift; sourceTree = "<group>"; };
 		6A31186A1360C82D5189A5F7 /* SplitViewChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitViewChrome.swift; sourceTree = "<group>"; };
 		6B45444A4BA34A62AA3C0A13 /* BrowserSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSidebar.swift; sourceTree = "<group>"; };
+		6D19661792401B3C0207C018 /* MobileCodeScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCodeScanner.swift; sourceTree = "<group>"; };
 		6FB76D8DF92E50B12564B1B4 /* WebPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPageView.swift; sourceTree = "<group>"; };
 		7292C8E61A364D416C8D497E /* PasswordsPasskeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsPasskeys.swift; sourceTree = "<group>"; };
 		7461202644629BDE4F81AB96 /* BrowserCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserCommands.swift; sourceTree = "<group>"; };
@@ -540,9 +547,11 @@
 		8D2BDF5CE0285B4D638070AE /* ProfileSwipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSwipe.swift; sourceTree = "<group>"; };
 		8D48A78D9C7717BE1CA013CD /* BrowserQualityIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserQualityIntegrationTests.swift; sourceTree = "<group>"; };
 		8DB240FA24C9B2C4593A6F71 /* PageLocationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageLocationTests.swift; sourceTree = "<group>"; };
+		8E5EC5DDE91436BF58DC7149 /* PasswordsAddCodes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsAddCodes.swift; sourceTree = "<group>"; };
 		8E7B7577E600003F62813F89 /* BackgroundUIMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundUIMode.swift; sourceTree = "<group>"; };
 		8F5A64F3A4C681DE93064E0D /* SinglePageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SinglePageView.swift; sourceTree = "<group>"; };
 		9002C967003B6E2F30351C4E /* PasswordsLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsLocation.swift; sourceTree = "<group>"; };
+		905B958B739DD7727E92D465 /* PasswordsCodeSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsCodeSetup.swift; sourceTree = "<group>"; };
 		90AC34E3A5C46619F07AFC10 /* Tile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tile.swift; sourceTree = "<group>"; };
 		90E0059799198C954335A6B2 /* SuggestionChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionChrome.swift; sourceTree = "<group>"; };
 		942AC4469EC07F35658A8613 /* TabSwitchCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSwitchCover.swift; sourceTree = "<group>"; };
@@ -1024,6 +1033,7 @@
 			isa = PBXGroup;
 			children = (
 				20AADB807980445D4B56F667 /* OrivPasswordsViews.swift */,
+				8E5EC5DDE91436BF58DC7149 /* PasswordsAddCodes.swift */,
 				A1BDBFEF4D353B4E5FCDA206 /* PasswordsAgentServer.swift */,
 				547E4F077CFC7E82E2AECA77 /* PasswordsAgentSettings.swift */,
 				5C796060E7E98493A7FDD52D /* PasswordsAgentSocket.swift */,
@@ -1128,6 +1138,7 @@
 				2C31A1D8AD953DC9B1D9CD0C /* PasswordsAutoFillIdentities.swift */,
 				F0647F8777EDB991F18DFB0A /* PasswordsCodes.swift */,
 				A7E7FC20C3FA825049780F42 /* PasswordsCodeScan.swift */,
+				905B958B739DD7727E92D465 /* PasswordsCodeSetup.swift */,
 				56E174710A0B94A5E2059C40 /* PasswordsExchange.swift */,
 				9002C967003B6E2F30351C4E /* PasswordsLocation.swift */,
 				7292C8E61A364D416C8D497E /* PasswordsPasskeys.swift */,
@@ -1164,8 +1175,10 @@
 			isa = PBXGroup;
 			children = (
 				EEDEB9D600CEB398544D48CD /* MobileAutoFillRow.swift */,
+				6D19661792401B3C0207C018 /* MobileCodeScanner.swift */,
 				EA31CF69F9950DC356EA23E7 /* MobilePasswordAssistant.swift */,
 				038A7701D61C33837A2FDED6 /* MobilePasswordDetail.swift */,
+				1D4FE3BABF57441052576B22 /* MobilePasswordsAddCodes.swift */,
 				EFA8F372680382AC01CA62B3 /* MobilePasswordsCodes.swift */,
 				1164E5041D718D6F7675B61F /* MobilePasswordsExchange.swift */,
 				BB2FC727EAE093233F05CCF0 /* MobilePasswordsLifecycle.swift */,
@@ -1573,11 +1586,13 @@
 				79BF7F08B42FBFE32009D73A /* PasswordItems.swift in Sources */,
 				36856D0F603CA94D967BB01D /* PasswordLeakService.swift in Sources */,
 				A071DBFD2EB75C1D5E63A5B8 /* PasswordSuggestions.swift in Sources */,
+				8EF7519EB97098A6B88F05A3 /* PasswordsAddCodes.swift in Sources */,
 				FC52FDDDCBB954DD45A338F4 /* PasswordsAgentServer.swift in Sources */,
 				03EB1A370B19CD5F2E15ABE5 /* PasswordsAgentSettings.swift in Sources */,
 				E7DEDB63B0B34F9ADEF13E32 /* PasswordsAgentSocket.swift in Sources */,
 				145168FFBFC007CE6C2F1703 /* PasswordsAutoFillIdentities.swift in Sources */,
 				B34000916A33C745AFA264BD /* PasswordsCodeScan.swift in Sources */,
+				D40FBC6840C83E04C1E6BE70 /* PasswordsCodeSetup.swift in Sources */,
 				DCB5A4654297F413476F880E /* PasswordsCodes.swift in Sources */,
 				B8924A6EE6BBFCCF8567A01F /* PasswordsDetail.swift in Sources */,
 				2EF543D129D3B08831E90C28 /* PasswordsExchange.swift in Sources */,
@@ -1657,6 +1672,7 @@
 				D1CDE97F1C131A8229BF7046 /* MobileAddressField.swift in Sources */,
 				BD4366A8FE1D3EF5B655608B /* MobileAutoFillRow.swift in Sources */,
 				64EB6A1476930170121E7014 /* MobileBrowserView.swift in Sources */,
+				38BF9F6600DBA5577413401C /* MobileCodeScanner.swift in Sources */,
 				C246A59C85EF09A26B961A2F /* MobileController.swift in Sources */,
 				AB90B584BAAC991A9DE7D697 /* MobileGridMorph.swift in Sources */,
 				D8B4D71C85CB067597514035 /* MobileLibraryView.swift in Sources */,
@@ -1664,6 +1680,7 @@
 				1DBD7C42E51BF827B29ADBED /* MobilePasswordAssistant.swift in Sources */,
 				99B45E5564964421E62B5833 /* MobilePasswordDetail.swift in Sources */,
 				D1DCDB2A73710FB708193770 /* MobilePasswordViews.swift in Sources */,
+				9223BF08947B5CD59370E897 /* MobilePasswordsAddCodes.swift in Sources */,
 				F05CD62A92EB0E8AD944D2CE /* MobilePasswordsCodes.swift in Sources */,
 				86343E88B3D9EC53DE8E206A /* MobilePasswordsExchange.swift in Sources */,
 				4D0773CF87F51443588C293D /* MobilePasswordsLifecycle.swift in Sources */,
@@ -1694,6 +1711,7 @@
 				A8D97AA35DFA4EE0CC2EEC6A /* PasswordLeakService.swift in Sources */,
 				B2DD4BE83A8F70B1F48F9521 /* PasswordsAutoFillIdentities.swift in Sources */,
 				5B76EB44BBF52A5040BDC077 /* PasswordsCodeScan.swift in Sources */,
+				510DDCF8D42A0A0F859F74F8 /* PasswordsCodeSetup.swift in Sources */,
 				2D6E1746AA695DC974DD9A91 /* PasswordsCodes.swift in Sources */,
 				54CA4A28D96BCFC940DF2720 /* PasswordsExchange.swift in Sources */,
 				B6E7D4FCDB898249131E013C /* PasswordsLocation.swift in Sources */,

@@ -150,6 +150,11 @@ targets:
           CFBundleURLSchemes:
           - http
           - https
+        # Verification code setup links, and Google Authenticator's export.
+        - CFBundleURLName: Verification codes
+          CFBundleURLSchemes:
+          - otpauth
+          - otpauth-migration
         OrivBuildChannel: "$(ORIV_BUILD_CHANNEL)"
         OrivContinuityContainer: "$(ORIV_CONTINUITY_CONTAINER)"
         OrivPasswordsGroup: "$(ORIV_PASSWORDS_GROUP)"
@@ -238,7 +243,7 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        NSCameraUsageDescription: Allow websites you choose to use your camera.
+        NSCameraUsageDescription: Scan QR codes for verification codes, and let websites you choose use your camera.
         NSMicrophoneUsageDescription: Allow websites you choose to use your microphone.
         NSLocationWhenInUseUsageDescription: Allow websites you choose to use your
           location.
@@ -255,6 +260,11 @@ targets:
           CFBundleURLSchemes:
           - http
           - https
+        # Verification code setup links, and Google Authenticator's export.
+        - CFBundleURLName: Verification codes
+          CFBundleURLSchemes:
+          - otpauth
+          - otpauth-migration
         OrivBuildChannel: "$(ORIV_BUILD_CHANNEL)"
         OrivContinuityContainer: "$(ORIV_CONTINUITY_CONTAINER)"
         OrivPasswordsGroup: "$(ORIV_PASSWORDS_GROUP)"

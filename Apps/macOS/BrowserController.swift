@@ -326,9 +326,10 @@ final class BrowserController {
         }
         session.handleExternalURL = { [weak self] url in
             guard let self, self.session.isProfileActive || !self.session.windowPages.isEmpty else { return }
+            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self.session.frontTab?.url) { return }
             let alert = NSAlert()
             alert.messageText = "Open another application?"
-            alert.informativeText = url.absoluteString
+            alert.informativeText = ExternalAppText.detail(url)
             alert.addButton(withTitle: "Open")
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }

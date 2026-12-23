@@ -25,6 +25,11 @@ public struct VaultCodeArrival: Sendable, Equatable, Identifiable {
     }
 }
 
+public struct VaultCodeSaveResult: Sendable, Equatable {
+    /// Logins that now make the codes, new ones included.
+    public let logins: [UUID]
+}
+
 public extension Vault {
     /// Works out where each code belongs, without saving anything. `page` is the website whose
     /// setup link or QR code it was, when that's known.
@@ -72,26 +77,26 @@ public extension Vault {
 
     /// Saves reviewed codes. Each one joins the login the person chose or becomes a new login.
     @discardableResult
-    func save(_ arrivals: [VaultCodeArrival], page: URL? = nil) throws -> VaultImportResult {
+    func save(_ arrivals: [VaultCodeArrival], page: URL? = nil) throws -> VaultCodeSaveResult {
         guard !isLocked else { throw VaultError.locked }
-        var added = 0, updated = 0
+        var logins: [UUID] = []
         for arrival in arrivals {
             switch arrival.destination {
             case .skip:
                 continue
             case .login(let id):
                 try update(id, with: VaultEdit(oneTimeCode: arrival.setup.link))
-                updated += 1
+                logins.append(id)
             case .newLogin:
                 // Some setups name the website itself, such as "github.com".
                 let named = arrival.setup.issuer.contains(".") ? VaultSite.normalize(arrival.setup.issuer) : nil
                 let site = page.flatMap(VaultSite.origin) ?? named
-                try add(VaultEdit(title: arrival.setup.issuer, sites: site.map { [$0] } ?? [],
+                let entry = try add(VaultEdit(title: arrival.setup.issuer, sites: site.map { [$0] } ?? [],
                                   username: arrival.setup.account, oneTimeCode: arrival.setup.link))
-                added += 1
+                logins.append(entry.id)
             }
         }
-        return VaultImportResult(added: added, updated: updated)
+        return VaultCodeSaveResult(logins: logins)
     }
 
     /// The names a login's website could go by in an authenticator app: its title, its site and

@@ -37,6 +37,7 @@ import BrowserCore
                 profile: profiles.profiles.first { $0.id == profiles.current.profileID } ?? .personal, open: profiles.openContinuityPage))
             .modifier(PasswordsExchangeReceiver())
             .modifier(MobilePasswordsExchangeSheet())
+            .modifier(MobilePasswordsCodeSetupSheet(open: { profiles.current.route($0) }))
             .onAppear {
                 profiles.foreground()
                 #if DEBUG && targetEnvironment(simulator)
@@ -76,7 +77,8 @@ import BrowserCore
             }
             .modifier(MobilePasswordsLifecycle(profiles: profiles))
             .task { await BrowserUpgradeCleanup.retireOldAlerts() }
-            .onOpenURL { profiles.route($0) }
+            // A verification code setup link goes to Oriv Passwords, not to a tab.
+            .onOpenURL { if !PasswordsCodeSetup.shared.receive($0) { profiles.route($0) } }
             .onChange(of: phase) { _, value in value == .active ? profiles.foreground() : profiles.background() }
     }
 }

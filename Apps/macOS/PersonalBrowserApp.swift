@@ -129,7 +129,8 @@ struct PersonalBrowserApp: App {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         let source = Self.externalSource
-        for url in urls {
+        // A verification code setup link goes to Oriv Passwords, not to a tab.
+        for url in urls where !PasswordsCodeSetup.shared.receive(url) {
             if let profiles {
                 profiles.handleIncomingURL(url, sourceName: source.name, sourceID: source.id)
             } else {
@@ -197,6 +198,8 @@ struct PersonalBrowserApp: App {
         PasswordsWindowPresenter.shared.start()
         PasswordsCodeScan.currentPage = { [weak self] in self?.profiles?.controller.session.frontTab?.webViewIfLoaded }
         PasswordsExchange.shared.present = { PasswordsWindowPresenter.shared.show() }
+        PasswordsCodeSetup.shared.present = { PasswordsWindowPresenter.shared.show() }
+        if PasswordsCodeSetup.shared.pending != nil { PasswordsWindowPresenter.shared.show() }
         // An export that launched Oriv can arrive before this point.
         if PasswordsExchange.shared.isReceiving || PasswordsExchange.shared.hasPending { PasswordsExchange.shared.present() }
         OrivPasswords.shared.launch()

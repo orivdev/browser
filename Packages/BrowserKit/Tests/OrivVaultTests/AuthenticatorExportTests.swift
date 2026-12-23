@@ -131,7 +131,7 @@ final class AuthenticatorExportTests: XCTestCase {
         let arrivals = try vault.codeArrivals(for: [setup("GitHub", "OCTO")])
         XCTAssertEqual(arrivals[0].destination, .login(octo.id))
         XCTAssertEqual(arrivals[0].suggestions, [octo.id, work.id])
-        XCTAssertEqual(try vault.save(arrivals), VaultImportResult(added: 0, updated: 1))
+        XCTAssertEqual(try vault.save(arrivals).logins, [octo.id])
         XCTAssertEqual(vault.entry(octo.id)?.hasOneTimeCode, true)
         XCTAssertEqual(vault.item(octo.id)?.password, "a")
     }
@@ -153,7 +153,7 @@ final class AuthenticatorExportTests: XCTestCase {
         XCTAssertTrue(arrivals[0].isAlreadySaved)
         XCTAssertEqual(arrivals.map(\.destination), [.skip, .newLogin])
         XCTAssertEqual(arrivals[1].suggestions, [login.id])
-        XCTAssertEqual(try vault.save(arrivals), VaultImportResult(added: 1, updated: 0))
+        XCTAssertEqual(try vault.save(arrivals).logins.count, 1)
         XCTAssertEqual(vault.item(login.id)?.oneTimeCode, try setup("GitHub", "octo", 1).link)
     }
 
