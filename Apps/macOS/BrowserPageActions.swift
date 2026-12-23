@@ -51,6 +51,12 @@ extension BrowserController {
         if tab.itemPicker == nil { tab.startHidingItems() } else { tab.stopHidingItems() }
     }
 
+    /// Translates the page, or brings back the original.
+    func translatePage(_ page: BrowserTab? = nil) {
+        guard let tab = page ?? session.frontTab else { return }
+        if tab.translator == nil { tab.translatePage() } else { tab.showOriginalPage() }
+    }
+
     enum PageExport {
         case pdf, webArchive, picture
         var title: String { switch self { case .pdf: "Export page as PDF"; case .webArchive: "Save web archive"; case .picture: "Save page as picture" } }

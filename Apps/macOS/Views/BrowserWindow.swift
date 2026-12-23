@@ -1065,6 +1065,7 @@ struct BrowserWindow: View {
                     .help("Reset Page Zoom")
                     .browserGeometryMarker("browserZoomGeometry")
                 }
+                if tab.translator != nil || tab.foreignLanguage != nil { translateButton(tab) }
                 Button { tab.isLoading ? tab.stop() : tab.reload() } label: {
                     Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise").font(OrivIcon.toolbarFont)
                         .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
@@ -1079,6 +1080,24 @@ struct BrowserWindow: View {
                 Spacer(minLength: .zero).frame(width: OrivTarget.macMinimum.width).accessibilityHidden(true)
             }
         }
+    }
+
+    /// Offers to translate a page in another language, then opens and closes the translation's controls.
+    private func translateButton(_ tab: BrowserTab) -> some View {
+        let label = tab.translator != nil ? "Translation controls"
+            : "Translate from \(tab.foreignLanguage.map(PageTranslator.name) ?? "another language")"
+        return Button {
+            if let translator = tab.translator { translator.showsBar.toggle() } else { tab.translatePage() }
+        } label: {
+            Image(systemName: "translate").font(OrivIcon.toolbarFont)
+                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+        }
+        .buttonStyle(ToolbarButtonStyle(active: tab.translator != nil))
+        .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("translateButton")
+        .help(label)
+        .browserGeometryMarker("browserTranslateGeometry")
     }
 
     private func startPageEngineChip(mode: OrivMacV3.AppearanceMode) -> some View {
@@ -1401,10 +1420,16 @@ struct BrowserWindow: View {
                     .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
                     .padding(.horizontal, OrivSpacing.medium)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+            } else if let translator = tab.translator, translator.showsBar {
+                PageTranslationBar(tab: tab, translator: translator, mode: tab.isPrivate ? .private : v3Mode)
+                    .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
+                    .padding(.horizontal, OrivSpacing.medium)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
             }
         }
         .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: ui.showFind)
         .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: tab.itemPicker == nil)
+        .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: tab.translator?.showsBar)
     }
 
     /// Two panes in the page card. Widths change in one update, never interpolated, so each

@@ -104,7 +104,8 @@ struct MobileBrowserView: View {
             AnyHashable(profiles.externalPrivate?.profileID),
             AnyHashable(profiles.profiles.map(\.id)),AnyHashable(profiles.profiles.map(\.name)),
             AnyHashable(profiles.profiles.map { $0.displayIcon.rawValue }),
-            AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip),AnyHashable(tab?.itemPicker != nil)]
+            AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip),AnyHashable(tab?.itemPicker != nil),
+            AnyHashable(tab?.foreignLanguage),AnyHashable(tab?.translator?.showsBar),AnyHashable(String(describing:tab?.translator?.state))]
     }
     var body: some View {
         GeometryReader { geometry in
@@ -358,6 +359,7 @@ struct MobileBrowserView: View {
 
     private var bottomChrome: some View {
         VStack(spacing: OrivSpacing.small) {
+            if let tab, let translator = tab.translator, translator.showsBar { PageTranslationBar(tab: tab, translator: translator) }
             if showsExternalPrivateBar {
                 ExternalPrivateBar(sourceName: nil, profiles: profiles.profiles.filter { $0.archivedAt == nil },
                     selection: Binding(get: { profiles.externalMoveProfileID }, set: { profiles.externalMoveProfileID = $0 }),
@@ -748,6 +750,15 @@ struct MobileBrowserView: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
                 MobileAddressMenuSource(controller: controller, profiles: profiles, tab: tab) { beginAddressEditing() }
             }.frame(maxWidth: .infinity, minHeight: OrivTarget.touchBar.height)
+            if let tab, tab.foreignLanguage != nil || tab.translator != nil {
+                Button {
+                    if let translator = tab.translator { translator.showsBar.toggle() } else { tab.translatePage() }
+                } label: {
+                    BarButtonIcon(symbol: "translate", secondary: tab.translator == nil, width: OrivTarget.touch.width)
+                }
+                .accessibilityLabel(tab.translator != nil ? "Translation controls" : "Translate from \(tab.foreignLanguage.map(PageTranslator.name) ?? "another language")")
+                .accessibilityIdentifier("translateButton")
+            }
             Button {
                 tab?.isLoading == true ? tab?.stop() : tab?.reload()
             } label: {
@@ -968,6 +979,9 @@ struct MobileBrowserView: View {
                         Button("Zoom Out", systemImage: "minus.magnifyingglass") { tab.zoomOut() }
                         Button("Actual Size") { tab.resetZoom() }
                     }
+                    Button(tab.translator == nil ? "Translate Page" : "Show Original Page", systemImage: "translate") {
+                        if tab.translator == nil { tab.translatePage() } else { tab.showOriginalPage() }
+                    }.disabled(!tab.canTranslate)
                     Button("Hide Part of Page", systemImage: "eye.slash") { tab.startHidingItems() }.disabled(!tab.canHideItems)
                     Button("Images on This Page", systemImage: "photo") { controller.showPageImages() }
                     Button("Save Page as Picture", systemImage: "camera.viewfinder") { controller.savePagePicture() }

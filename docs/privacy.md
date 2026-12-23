@@ -57,6 +57,10 @@ On iPhone, WebKit asks for each site itself.
 
 When you hide part of a page, Oriv saves the site's name and how to find that part again, such as the label the site's code gives it. If the part is hidden on one page only, it saves that page's address too. It doesn't save the part's text or a picture of it. This stays on your device and isn't synced. In a private tab it's kept in memory only and forgotten when private browsing ends. Showing the parts again, forgetting the site, or clearing site permissions removes it. The site isn't told that you're choosing something, but like any browser change, a site's own scripts can notice that a part isn't shown.
 
+## Translation
+
+Oriv translates pages with Apple's translator on your device. The page's text isn't sent to Oriv or to anyone else. To offer a translation, Oriv works out on your device which language the page in front of you is in, and doesn't save the answer. If a language isn't on your device yet, your device downloads it from Apple after asking you. Oriv keeps only the language you last chose to translate into.
+
 ## Saved page pictures
 
 A page picture is made on your device. On iPhone, Oriv keeps a temporary copy for the share sheet and deletes it when you finish.

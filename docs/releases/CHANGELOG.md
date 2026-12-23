@@ -2,6 +2,12 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.49 — public beta (2026-12-23)
+
+- **Translate a page.** When a page is in a language you don't read, a translate button appears in the address bar. Click it to read the page in your own language, with its links, layout and pictures where they were. You can also choose Translate Page from the page menu, or press ⌘T and type "translate" on Mac.
+- **It happens on your device.** The page's text never leaves your Mac or iPhone, in private tabs too. If a language isn't on your device yet, Oriv offers to download it from Apple first. The languages are the ones Apple's translator has.
+- **What you're looking at comes first.** The part on screen is translated before the rest, and more follows as you scroll. Other pages you open on the same site are translated too, until you choose Show Original, which brings the page back without reloading it. Pages are never translated until you ask.
+
 ## 0.30.48 — public beta (2026-12-23)
 
 - **Hide part of a page.** Take away a banner, a sign-up panel or a sidebar you never want to see. On Mac, press ⌃⌘H or right-click the part and choose Hide This Part. On iPhone, open the page menu and choose Hide Part of Page. Make the choice larger or smaller before you hide it, and undo it if it was the wrong one.
