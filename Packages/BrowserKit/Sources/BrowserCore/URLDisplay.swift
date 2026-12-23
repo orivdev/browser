@@ -36,6 +36,8 @@ public enum URLDisplay {
             let text = address.removingPercentEncoding ?? String(address)
             let action = switch url.scheme?.lowercased() { case "mailto": "Email "; case "sms": "Message "; default: "Call " }
             return LinkText(prefix: action, host: visible(String(text.prefix(limit))), rest: "")
+        // The link holds the secret behind the codes, so it isn't shown.
+        case "otpauth", "otpauth-migration": return LinkText(prefix: "", host: "Set up a verification code", rest: "")
         case nil, "javascript", "data", "blob", "about": return nil
         default: return LinkText(prefix: "", host: visible(String(url.absoluteString.prefix(limit))), rest: "")
         }

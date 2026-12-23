@@ -61,6 +61,7 @@ struct URLDisplayTests {
         #expect(URLDisplay.linkText(url("http://localhost:3000/x"))?.full == "http://localhost:3000/x")
         #expect(URLDisplay.linkText(url("https://example.com/%E0%AE%A4"))?.rest == "/த")
         #expect(URLDisplay.linkText(url("mailto:someone@example.com?subject=Hi"))?.full == "Email someone@example.com")
+        #expect(URLDisplay.linkText(url("otpauth://totp/Example:ann?secret=JBSWY3DPEHPK3PXP"))?.full == "Set up a verification code")
         #expect(URLDisplay.linkText(url("sms:+123"))?.full == "Message +123")
         #expect(URLDisplay.linkText(url("javascript:void(0)")) == nil)
         #expect(URLDisplay.linkText(url("data:text/html,hi")) == nil)
