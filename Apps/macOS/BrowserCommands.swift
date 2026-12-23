@@ -79,6 +79,12 @@ struct BrowserCommands: Commands {
                 Button(number == 9 ? "Select Last Tab" : "Select Tab \(number)") { controller.session.selectNumberedTab(number) }
                     .keyboardShortcut(KeyEquivalent(Character(String(number))))
             }
+            Divider()
+            Menu("Sort Tabs") {
+                ForEach(TabSort.allCases) { sort in Button(sort.label) { controller.sortTabs(by: sort) } }
+            }
+            // Always enabled: counting duplicates here would rebuild the menus on every page load.
+            Button("Close Duplicate Tabs") { controller.closeDuplicateTabs() }
         }
         CommandMenu("Profiles") {
             if let profiles {
@@ -129,6 +135,8 @@ struct BrowserCommands: Commands {
             Button("Bookmarks") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .bookmarks }.keyboardShortcut("b", modifiers: [.command, .shift])
             Button("History") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .history }.keyboardShortcut("y")
             Button("Downloads") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .downloads }.keyboardShortcut("j", modifiers: [.command, .option])
+            Button("Earlier Tabs") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .earlier }
+                .disabled(controller.session.isExternalPrivate)
             Button(OrivStrings.otherDevices) { controller.library = .devices }
             Divider()
             Button("Import Bookmarks…") { controller.importBookmarks() }

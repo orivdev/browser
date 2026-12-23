@@ -461,6 +461,19 @@ final class BrowserController {
         let count = session.otherTabIDs(id, toRight: toRight).count
         undoably(count == 1 ? "Close Tab" : "Close \(count) Tabs") { session.closeOtherTabs(id, toRight: toRight) }
     }
+    /// Works on one kind of tab, regular or private: the kind on screen unless told.
+    func closeDuplicateTabs(isPrivate: Bool? = nil) {
+        let isPrivate = isPrivate ?? (session.selectedTab?.isPrivate == true)
+        let count = session.duplicateTabIDs(isPrivate: isPrivate).count
+        guard count > 0 else { NSSound.beep(); return }
+        undoably(count == 1 ? "Close Tab" : "Close \(count) Tabs") { session.closeDuplicateTabs(isPrivate: isPrivate) }
+    }
+    func sortTabs(by sort: TabSort, isPrivate: Bool? = nil) {
+        undoably("Sort Tabs") { session.sortTabs(by: sort, isPrivate: isPrivate ?? (session.selectedTab?.isPrivate == true)) }
+    }
+    func reopenEarlierTabs(_ records: [TabRecord]) {
+        undoably("Open Tabs") { session.reopenEarlierTabs(records) }
+    }
     func togglePinned(_ id: UUID) {
         guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
         undoably(tab.isPinned ? "Unpin Tab" : "Pin Tab") { session.togglePinned(id) }
@@ -525,8 +538,8 @@ struct AddressProblem: Equatable {
 }
 
 enum LibrarySection: String, Identifiable, CaseIterable {
-    case bookmarks = "Bookmarks", history = "History", archived = "Archived Tabs", downloads = "Downloads", devices = "devices"
-    /// The sidebar footer's library buttons. Archived tabs open from the Library and the command bar.
+    case bookmarks = "Bookmarks", history = "History", archived = "Archived Tabs", earlier = "Earlier Tabs", downloads = "Downloads", devices = "devices"
+    /// The sidebar footer's library buttons. Archived and earlier tabs open from the Library and the command bar.
     static let footer: [LibrarySection] = [.bookmarks, .history, .downloads, .devices]
     var id: String { rawValue }
     var title: String { self == .devices ? OrivStrings.otherDevices : rawValue }
@@ -535,6 +548,7 @@ enum LibrarySection: String, Identifiable, CaseIterable {
         case .bookmarks: "bookmark"
         case .history: "clock.arrow.circlepath"
         case .archived: "archivebox"
+        case .earlier: "calendar"
         case .downloads: "arrow.down.circle"
         case .devices: "laptopcomputer.and.iphone"
         }

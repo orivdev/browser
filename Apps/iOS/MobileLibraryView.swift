@@ -19,6 +19,12 @@ struct MobileLibraryView: View {
                         // Dismiss before replacing the sheet's profile owner.
                         Task { @MainActor in try? await Task.sleep(for: .milliseconds(350)); profiles.openContinuityPage(page) }
                     } } label: { rowLabel(OrivStrings.otherDevices, "laptopcomputer.and.iphone", theme) }
+                    NavigationLink { EarlierTabsView(session: controller.session) { tab in
+                        controller.session.openEarlierTab(tab); controller.sheet = nil
+                    } openAll: { tabs in
+                        controller.session.reopenEarlierTabs(tabs); controller.sheet = .tabs
+                    } } label: { rowLabel("Earlier Tabs", "calendar", theme) }
+                        .accessibilityIdentifier("libraryEarlierTabs")
                     NavigationLink { MobileDownloadsView(downloads: controller.downloads) } label: {
                         SettingRow(detail: controller.downloads.activeCount > 0 ? "\(controller.downloads.activeCount) active" : nil) {
                             rowLabel("Downloads", "arrow.down.circle", theme)
@@ -114,6 +120,24 @@ struct MobileSavedPages: View {
     }
 }
 
+/// A view of its own, so counting duplicates doesn't make the whole grid follow every tab's address.
+private struct TabTidyingItems: View {
+    let controller: MobileController
+    let isPrivate: Bool
+    var body: some View {
+        let session = controller.session, duplicates = session.duplicateTabIDs(isPrivate: isPrivate)
+        Menu("Sort Tabs", systemImage: "arrow.up.arrow.down") {
+            ForEach(TabSort.allCases) { sort in Button(sort.label) { session.sortTabs(by: sort, isPrivate: isPrivate) } }
+        }
+        .disabled(session.tabs.count { $0.isPrivate == isPrivate && !$0.isPinned } < 2)
+        if !duplicates.isEmpty {
+            Button(duplicates.count == 1 ? "Close Duplicate Tab" : "Close \(duplicates.count) Duplicate Tabs", systemImage: "square.on.square.dashed") {
+                controller.close(duplicates)
+            }
+        }
+    }
+}
+
 struct MobileTabsView: View {
     @Environment(\.browserTheme) private var theme
     let controller: MobileController
@@ -166,6 +190,7 @@ struct MobileTabsView: View {
                             }
                             Menu("Recently Closed Tabs") { recentlyClosed }
                             Divider()
+                            TabTidyingItems(controller: controller, isPrivate: privateMode)
                             Button("Close All Tabs", role: .destructive) { closeModeTabs() }
                         } label: { BarButtonIcon(symbol: "ellipsis", secondary: true, width: OrivTarget.touch.width) }
                             .accessibilityLabel("Tab actions").menuOrder(.fixed).tint(.primary)

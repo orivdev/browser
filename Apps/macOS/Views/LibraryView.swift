@@ -27,7 +27,7 @@ struct LibraryView: View {
         case .history: controller.session.historyCount
         case .archived: controller.session.archivedTabs.count
         case .downloads: controller.downloads.items.count
-        case .devices: nil
+        case .earlier, .devices: nil
         }
     }
     private var count: Int { count(for: section) ?? 0 }
@@ -36,6 +36,7 @@ struct LibraryView: View {
         switch section {
         case .bookmarks, .history, .downloads: nil
         case .archived: "Tabs closed after going unused"
+        case .earlier: "Open at the end of each day"
         case .devices: "Last synced tabs"
         }
     }
@@ -80,6 +81,9 @@ struct LibraryView: View {
                         if count > 0 {
                             Button("Clear Archive…", role: .destructive) { confirmClearArchive = true }.orivButton(.destructive)
                         }
+                    } else if section == .earlier {
+                        Text(EarlierTabsView.footnote).font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                        Spacer()
                     } else if section == .downloads {
                         Text("Downloads are kept for this session").font(OrivType.caption).foregroundStyle(theme.secondaryText)
                         Spacer()
@@ -261,6 +265,12 @@ struct LibraryView: View {
                     }
                 }.libraryListStyle()
             }
+        case .earlier:
+            EarlierTabsView(session: controller.session, search: search) { tab in
+                controller.session.openEarlierTab(tab); dismiss()
+            } openAll: { tabs in
+                controller.reopenEarlierTabs(tabs); dismiss()
+            }
         case .downloads:
             if controller.downloads.items.isEmpty {
                 BrowserEmptyState("No downloads yet. Save a file from a page to see it here.")
@@ -323,7 +333,7 @@ struct LibraryView: View {
     }
 }
 
-private extension View {
+extension View {
     /// An inset list whose rows line up with the title and search field above it.
     func libraryListStyle() -> some View {
         listStyle(.inset).scrollContentBackground(.hidden)

@@ -53,6 +53,12 @@ A site embedded in a page is named together with that page, is asked about every
 
 On iPhone, WebKit asks for each site itself.
 
+## Earlier tabs
+
+The first time a profile's tabs are saved on a new day, Oriv keeps the regular tabs the day before ended with: their titles, addresses and pinned state. It keeps the newest seven days that had tabs, one owner-only file for each, in the profile's own folder on the device. They aren't synced, and private tabs are never included.
+
+Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address.
+
 ## Maintained rules and licences
 
 See [ad-blocking.md](ad-blocking.md) and the bundled `Resources/Privacy/manifest.json` for exact rule counts, bytes, upstream commits and source digests. Updates arrive only with Oriv releases; the app never subscribes or phones home. Settings → Privacy → Acknowledgements includes attribution and full licences for EasyList (CC BY-SA 3.0) and Autoconsent (MPL-2.0).

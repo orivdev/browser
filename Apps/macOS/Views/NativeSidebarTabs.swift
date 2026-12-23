@@ -1005,6 +1005,22 @@ private struct SidebarSection {
             item.allowed = controller?.session.otherTabIDs(tab.id, toRight: right).isEmpty == false
             menu.addItem(item)
         }
+        if let controller {
+            let duplicates = controller.session.duplicateTabIDs(isPrivate: tab.isPrivate).count
+            let item = SidebarMenuItem(duplicates > 1 ? "Close \(duplicates) Duplicate Tabs" : "Close Duplicate Tab") { [weak controller] in
+                controller?.closeDuplicateTabs(isPrivate: tab.isPrivate)
+            }
+            item.allowed = duplicates > 0
+            menu.addItem(item)
+            let sorting = NSMenu()
+            for sort in TabSort.allCases {
+                sorting.addItem(SidebarMenuItem(sort.label) { [weak controller] in controller?.sortTabs(by: sort, isPrivate: tab.isPrivate) })
+            }
+            let parent = NSMenuItem(title: "Sort Tabs", action: nil, keyEquivalent: "")
+            parent.submenu = sorting
+            menu.addItem(.separator())
+            menu.addItem(parent)
+        }
         menu.addItem(.separator())
         add("New Private Tab", .newPrivate)
         return menu
