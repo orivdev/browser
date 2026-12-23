@@ -17,16 +17,16 @@ enum SettingsPane: String, CaseIterable, Hashable {
     case general, profiles, continuity, appearance, privacy, passwords, about
 
     var title: String { self == .continuity ? OrivStrings.sync : rawValue.capitalized }
-    // oriv:raw-metric Preferred Settings viewport heights, including the native toolbar.
+    // oriv:raw-metric Preferred Settings viewport heights, including the native toolbar and search field.
     var windowHeight: CGFloat {
         switch self {
-        case .general: 720
-        case .profiles: 500
-        case .continuity: 600
-        case .appearance: 770
-        case .privacy: 900
-        case .passwords: 720
-        case .about: AppIdentity.isDevelopment ? 540 : 560
+        case .general: 760
+        case .profiles: 540
+        case .continuity: 640
+        case .appearance: 810
+        case .privacy: 940
+        case .passwords: 760
+        case .about: AppIdentity.isDevelopment ? 580 : 600
         }
     }
 
@@ -78,14 +78,20 @@ struct AppearanceSettings: View {
     @State private var dataSheet: DataSheet?
     @State private var acknowledgments = false
     var initialPane: SettingsPane = .general
-    @State private var pane: SettingsPane?
+    @State var navigation = SettingsNavigation()
     private let runtime = BrowserRuntime.current
     private var panes: [SettingsPane] {
         SettingsPane.allCases.filter { profiles != nil || ($0 != .profiles && $0 != .continuity) }
     }
     private var selectedPane: SettingsPane {
-        let selection = pane ?? initialPane
+        let selection = navigation.pane ?? initialPane
         return panes.contains(selection) ? selection : .general
+    }
+
+    private var entries: [SettingsEntry] {
+        SettingsSearch.entries(SettingsAvailability(
+            profiles: profiles != nil, look: controller.sidebarProfileColor(in: profiles) != nil,
+            updates: AppUpdater.shared.isAvailable, agents: OrivPasswords.shared.isReady))
     }
 
     private var profileScope: String { "This profile · \(controller.profile?.name ?? "Private")" }
@@ -94,7 +100,19 @@ struct AppearanceSettings: View {
     }
 
     var body: some View {
+        let searching = navigation.isSearching
+        let results = searching ? SettingsSearch.matches(navigation.query, in: entries) : []
+        // The pane stays in place behind the results, so a half-finished edit survives a search.
         panel
+            .opacity(searching ? 0 : 1).disabled(searching).accessibilityHidden(searching)
+            .overlay { if searching { SettingsSearchResults(navigation: navigation, results: results) } }
+            .safeAreaBar(edge: .top) { SettingsSearchField(navigation: navigation, results: results) }
+            .environment(\.settingsTarget, navigation.target)
+            .task(id: navigation.target) {
+                guard let target = navigation.target else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                navigation.finish(target)
+            }
             // oriv:raw-metric Fixed width for seven native toolbar items; the height follows the pane.
             .frame(width: 660)
             .frame(minHeight: 300, idealHeight: selectedPane.windowHeight, maxHeight: .infinity)
@@ -103,7 +121,7 @@ struct AppearanceSettings: View {
                 SettingsToolbar(panes: panes, selection: selectedPane,
                                 opaqueBackground: solidBackdrop || BackgroundUIMode.isEnabled,
                                 increasedContrast: contrast == .increased,
-                                opaqueColor: solidBackdrop ? theme.canvas : theme.chrome) { pane = $0 }
+                                opaqueColor: solidBackdrop ? theme.canvas : theme.chrome) { navigation.show($0) }
             }
             .preferredColorScheme(appearance.colorScheme)
             .sheet(item: $dataSheet) { sheet in
@@ -159,9 +177,17 @@ struct AppearanceSettings: View {
                 SettingRow(detail: "Pinned tabs always return. Private tabs are never restored. This takes effect on the next launch.") {
                     Toggle("Restore tabs when Oriv starts", isOn: $settings.restoreTabs)
                 }
-                SettingRow(detail: "Applies to newly opened tabs.") {
+                SettingRow(detail: "Sites you zoom keep their own size on this Mac.") {
                     BrowsingPreferencePicker(title: "Default page zoom", selection: $settings.defaultZoom,
-                                             options: [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2], label: { "\(Int($0 * 100))%" })
+                                             options: [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2], label: { "\(Int(($0 * 100).rounded()))%" })
+                }
+                if !settings.siteZooms.isEmpty {
+                    LabeledContent("Sites with their own zoom: \(settings.siteZooms.count)") {
+                        Button("Reset All") { settings.clearZooms() }
+                            .orivButton(.secondary)
+                            .accessibilityLabel("Reset zoom for all sites")
+                            .accessibilityIdentifier("resetSiteZoomsButton")
+                    }
                 }
             }
             if let profiles {
@@ -170,6 +196,11 @@ struct AppearanceSettings: View {
                         BrowsingPreferencePicker(title: "Control-Tab order", selection: Binding(
                             get: { profiles.controlTabOrder }, set: { profiles.controlTabOrder = $0 }
                         ), options: ControlTabOrder.allCases, label: \.rawValue)
+                    }
+                    SettingRow(detail: OrivStrings.previewLinksDetail) {
+                        Toggle(OrivStrings.previewLinks, isOn: Binding(
+                            get: { profiles.previewsLinks }, set: { profiles.previewsLinks = $0 }
+                        ))
                     }
                     SettingRow(detail: "Closes tabs left unused for the chosen time. Pinned and private tabs, and tabs playing audio or holding unsent text, stay open. Reopen them from ⌘T or Library → Archived Tabs.") {
                         BrowsingPreferencePicker(title: "Archive unused tabs", selection: Binding(
@@ -372,6 +403,8 @@ struct AppearanceSettings: View {
 struct SettingsForm<Content: View>: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.snapshotUnscrolled) private var unscrolled
+    @Environment(\.settingsTarget) private var target
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -379,9 +412,15 @@ struct SettingsForm<Content: View>: View {
             if unscrolled {
                 // Natural height, as inside the scroll view; overflow is clipped, not squeezed.
                 form.fixedSize(horizontal: false, vertical: true)
-                    .frame(maxHeight: .infinity, alignment: .top).clipped()
+                    .frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
             } else {
-                ScrollView { form }.scrollEdgeEffectStyle(.soft, for: .top)
+                ScrollViewReader { reader in
+                    ScrollView { form }.scrollEdgeEffectStyle(.soft, for: .top)
+                        .task(id: target) {
+                            guard let target else { return }
+                            withAnimation(reduceMotion ? nil : OrivMotion.standard) { reader.scrollTo(target.group, anchor: .center) }
+                        }
+                }
             }
         }
         .font(OrivType.body)
@@ -424,18 +463,24 @@ struct SettingsGroup<Content: View>: View {
     var scope: String?
     var detail: String?
     var marker: String?
+    /// Names the group for Settings search when its heading can change.
+    var anchor: String?
+    @Environment(\.settingsTarget) private var target
+    @AccessibilityFocusState private var headingFocused: Bool
     @ViewBuilder let content: () -> Content
 
     init(_ title: String, scope: String? = nil, detail: String? = nil, marker: String? = nil,
-         @ViewBuilder content: @escaping () -> Content) {
+         anchor: String? = nil, @ViewBuilder content: @escaping () -> Content) {
         self.title = title
         self.scope = scope
         self.detail = detail
         self.marker = marker
+        self.anchor = anchor
         self.content = content
     }
 
     var body: some View {
+        let found = target?.group == (anchor ?? title)
         VStack(alignment: .leading, spacing: MacSettingsLayout.headingGap) {
             HStack(alignment: .firstTextBaseline) {
                 if let marker { heading.browserGeometryMarker(marker) }
@@ -462,17 +507,22 @@ struct SettingsGroup<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .settingsGroupSurface()
+        .settingsGroupSurface(found: found)
         .accessibilityElement(children: .contain)
+        .browserGeometryMarker("settingsFoundGroup", when: found)
+        .onChange(of: target, initial: true) { if found { headingFocused = true } }
+        .id(anchor ?? title)
     }
 
     private var heading: some View {
         Text(title).font(OrivType.headline).layoutPriority(1).accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($headingFocused)
     }
 }
 
 extension View {
-    func settingsGroupSurface() -> some View { modifier(SettingsGroupSurface()) }
+    /// `found` outlines the group a search result opened.
+    func settingsGroupSurface(found: Bool = false) -> some View { modifier(SettingsGroupSurface(found: found)) }
 }
 
 /// The hairline between two rows of a Settings group; stronger with Increase Contrast.
@@ -493,6 +543,8 @@ private struct SettingsGroupSurface: ViewModifier {
     @Environment(\.browserTheme) private var theme
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.chromeContrastOverride) private var captureContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let found: Bool
 
     func body(content: Content) -> some View {
         let increased = (captureContrast ?? systemContrast) == .increased
@@ -501,6 +553,8 @@ private struct SettingsGroupSurface: ViewModifier {
             .padding(.vertical, MacSettingsLayout.groupVerticalInset)
             .background(theme.surfaceRaised, in: shape)
             .overlay { shape.strokeBorder(theme.separator, lineWidth: increased ? 1.5 : 0.5) }
+            .overlay { shape.strokeBorder(theme.accent, lineWidth: 2).opacity(found ? 1 : 0) }
+            .animation(reduceMotion ? nil : OrivMotion.standard, value: found)
     }
 }
 

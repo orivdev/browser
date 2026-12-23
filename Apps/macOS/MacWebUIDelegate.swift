@@ -16,9 +16,29 @@ import WebKit
         WebInspector.keepInOwnWindow(inspector)
     }
 
+    /// WebKit's private delegate call as the pointer moves over the page. It already knows the link
+    /// under the pointer, in every frame, so no script has to watch the mouse.
+    @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
+    func webView(_ webView: WKWebView, mouseDidMoveOverElement element: NSObject, flags: NSEvent.ModifierFlags, userInfo: Any?) {
+        let key = "absoluteLinkURL"
+        guard element.responds(to: NSSelectorFromString(key)), let url = element.value(forKey: key) as? URL else {
+            tab?.hoverLink(nil); return
+        }
+        tab?.hoverLink(url, occupied: webView.window.flatMap {
+            Self.occupiedCorner(webView.convert($0.mouseLocationOutsideOfEventStream, from: nil), in: webView)
+        })
+    }
+
+    /// The bottom corner of the page a point is in, wide enough for the longest link address.
+    static func occupiedCorner(_ point: NSPoint, in view: NSView) -> BrowserTab.HoveredLink.Edge? {
+        let height = view.isFlipped ? view.bounds.height - point.y : point.y
+        guard height < 56, view.bounds.width > 0 else { return nil }
+        return point.x < view.bounds.width / 2 ? .left : .right
+    }
+
     func authenticate(_ challenge: URLAuthenticationChallenge,
                       completion: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard let tab, session?.isProfileActive == true, session?.selectedTabID == tab.id, challenge.previousFailureCount < 3,
+        guard let tab, session?.isProfileActive == true, session?.isInFront(tab) == true, challenge.previousFailureCount < 3,
               let window = tab.webView.window, window.attachedSheet == nil else { completion(.cancelAuthenticationChallenge, nil); return }
         let revision = tab.documentRevision
         let space = challenge.protectionSpace
@@ -45,7 +65,7 @@ import WebKit
         var components = URLComponents()
         components.scheme = origin.protocol.lowercased(); components.host = origin.host.lowercased()
         if origin.port > 0 { components.port = origin.port }
-        guard let session, session.isProfileActive, let tab, session.selectedTabID == tab.id, webView.window != nil,
+        guard let session, session.isProfileActive, let tab, session.isInFront(tab), webView.window != nil,
               let url = components.url, SiteOrigin(url) != nil else {
             decisionHandler(.deny); return
         }
@@ -65,12 +85,13 @@ import WebKit
     }
 
     func webViewDidClose(_ webView: WKWebView) {
-        if let tab { session?.closeTab(tab.id) }
+        guard let tab else { return }
+        if session?.linkPreview?.tab === tab { session?.closePreview() } else { session?.closeTab(tab.id) }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        guard let tab, session?.isProfileActive == true, session?.selectedTabID == tab.id, let window = webView.window,
+        guard let tab, session?.isProfileActive == true, session?.isInFront(tab) == true, let window = webView.window,
               window.attachedSheet == nil else { completionHandler(nil); return }
         let revision = tab.documentRevision
         let panel = NSOpenPanel()
@@ -119,7 +140,7 @@ import WebKit
 
     private func present(_ alert: NSAlert, on webView: WKWebView,
                          completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
-        guard session?.isProfileActive == true, session?.selectedTabID == tab?.id, let window = webView.window, window.attachedSheet == nil else {
+        guard session?.isProfileActive == true, session?.isInFront(tab) == true, let window = webView.window, window.attachedSheet == nil else {
             completion(.cancel); return
         }
         alert.beginSheetModal(for: window, completionHandler: completion)

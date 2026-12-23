@@ -691,7 +691,7 @@ struct DesignSystemGallery: View {
         .overlay(alignment: .bottomLeading) {
             if showProgress {
                 Capsule()
-                    .fill(OrivMacV3.Address.progressBar(mode))
+                    .fill(LinearGradient(stops: OrivMacV3.Address.progressStops(mode), startPoint: .leading, endPoint: .trailing))
                     .frame(width: OrivMacV3.ToolbarLayout.addressMinWidth, height: OrivMacV3.ToolbarLayout.progressHeight)
                     .padding(.horizontal, OrivMacV3.ToolbarLayout.progressHorizontalInset)
                     .orivV3Shadow(OrivMacV3.Address.progressGlow(mode))

@@ -6,14 +6,19 @@
 | New Private Tab in the current window | ⌘⇧N |
 | New Private Window | ⌥⇧⌘N |
 | Reopen Closed Tab | ⌘⇧T |
+| Undo / Redo closing, pinning, moving or splitting tabs | ⌘Z / ⇧⌘Z |
 | Switch tabs, most recently used first (see below) | Ctrl+Tab / Ctrl+Shift+Tab |
 | Next / previous tab (existing alternatives) | ⌘⇧] / ⌘⇧[ |
 | Split View with New Tab, or separate the split on screen | ⌥⌘\ |
+| Preview a link over the page | Shift-click it |
+| Keep the preview as a tab | ⌘O |
+| Close the preview | Escape or ⌘W |
 | Reload | ⌘R |
 | Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
 | Open Location | ⌘L |
 | AutoFill Password… (focused login field) | ⌥⇧⌘P |
 | Find in Page | ⌘F |
+| Search Settings (in the Settings window) | ⌘F |
 | Find Next / Find Previous | ⌘G / ⇧⌘G, or Return / Shift-Return in the find field |
 | Use Selection for Find | ⌘E |
 | Close the find bar and its highlights | Escape |
@@ -27,6 +32,25 @@
 
 The **Develop** menu appears only while **Allow Web Inspector** is on in
 Settings → General → Developer, as Safari's does. Its shortcuts match Safari's.
+
+## Link previews (Mac)
+
+Shift-click a link, or right-click it and choose **Preview Link**, to see where it goes without
+leaving the page.
+
+- **It's the real page**, in a card over the one you're on. You can scroll it, sign in and follow
+  its links; links that would open a new tab stay in the card. Back, Reload, Find, Zoom and Print
+  act on the preview while it's open.
+- **⌘O keeps it** as a tab beside the page it came from. The page moves as it is, so anything you
+  typed stays. **Open in Split View** in the card shows both pages side by side.
+- **Escape, ⌘W or a click outside** closes it. Oriv asks first if you typed something there.
+- **It isn't a tab yet.** A preview isn't in the sidebar, isn't saved or synced, and isn't added to
+  History unless you keep it. A preview from a private tab is private.
+- **Going to another tab** leaves it waiting with its page. Opening an address in the address bar
+  closes it.
+
+**Preview links with Shift-click** in Settings → General → Tabs turns the click off. The menu
+item stays.
 
 ## Command bar (Mac)
 
@@ -60,6 +84,10 @@ it without leaving an empty tab.
 
 **Open Start Page** in the command bar opens a new tab with the start page, as ⌘T did
 before 0.30.16.
+
+⌘Z takes back the last change in the window, whether that was typing or a change to the
+tab list. ⌘⇧T reopens closed tabs whatever you've done since. Private and empty tabs can't be brought back. Switching profile, clearing history and
+forgetting a site clear the list.
 
 Each **New Private Window** opens a separate window with its own sidebar and private
 tabs. Use ⌘T there to open another private tab. Closing the window discards its

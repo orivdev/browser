@@ -11,6 +11,9 @@
 # Each upload needs a CURRENT_PROJECT_VERSION higher than any build already uploaded.
 # The team, key and issuer are read from the environment and never printed.
 set -euo pipefail
+# Xcode's packaging step runs two copies of rsync, and finds the second one through PATH. With
+# Homebrew's there, the export ends in "Copy failed".
+export PATH="/usr/bin:/bin:$PATH"
 source "$(dirname "$0")/local-checks.sh"
 run_alone "$0" "$@"
 cd "$(dirname "$0")/.."

@@ -6,6 +6,9 @@ import WebKit
 
 @MainActor @Observable final class BrowserProfileUI {
     var address = ""
+    /// The tab `address` was last set for, and whether someone is typing in the field.
+    @ObservationIgnored private var addressTab: UUID?
+    @ObservationIgnored var editingAddress = false
     let addressMatches = AddressSuggestions()
     var findText = ""
     var findCaseSensitive = false
@@ -18,6 +21,20 @@ import WebKit
     var closeOthers: UUID?
     var closeToRight = false
     var closeOthersRisk: CloseRisk?
+
+    /// Shows a newly selected tab's address in the same update as the tab itself. Left to the
+    /// window's change handler alone, each switch laid the whole window out twice. An address
+    /// being typed waits for that handler, which ends editing first.
+    func show(addressOf tab: BrowserTab) {
+        guard tab.id != addressTab, !editingAddress else { return }
+        setAddress(of: tab)
+    }
+
+    func setAddress(of tab: BrowserTab?) {
+        addressTab = tab?.id
+        let next = tab?.url?.absoluteString ?? ""
+        if address != next { address = next }
+    }
 
     func dismissPresentations() {
         showProtection = false
@@ -65,7 +82,7 @@ final class BrowserController {
     let downloads: DownloadManager
     let sidebar = SidebarPresentation()
     let testing: Bool
-    let sidebarTooltip = SidebarTooltip()
+    let tabHoverCard = TabHoverCardState()
     let profileUI = BrowserProfileUI()
 
     func scoped<Value: Equatable>(_ value: Value) -> ProfileScoped<Value> {
@@ -75,9 +92,10 @@ final class BrowserController {
     func leaveProfile() {
         // Resign the old field editor while its bindings still target this profile.
         sidebarWindow?.makeFirstResponder(nil)
+        forgetUndo()
         sidebarWindow = nil
         sidebar.cancel()
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         tabSearchReturnFocus = nil
         if tabSearchPanel { dismissTabSearch() }
         profileUI.dismissPresentations()
@@ -139,7 +157,7 @@ final class BrowserController {
         guard tabSwitcher.begin(in: session, backward: backward) else { return false }
         if commandBarPresented { dismissCommandBar(restoreFocus: false) }
         if tabSearchPanel { dismissTabSearch() }
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         return true
     }
     /// The ⌘T command bar. While it's open no tab is created; Esc closes it without one.
@@ -150,7 +168,7 @@ final class BrowserController {
     private(set) var commandBarIsPrivate = false
     @ObservationIgnored weak var commandBarReturnFocus: NSResponder?
     func showCommandBar(isPrivate: Bool? = nil) {
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         if tabSearchPanel { dismissTabSearch() }
         if !commandBarPresented {
             let responder = sidebarWindow?.firstResponder
@@ -184,7 +202,7 @@ final class BrowserController {
     }
     let sidebarDragID = UUID()
     func searchTabs() {
-        sidebarTooltip.dismiss()
+        tabHoverCard.dismiss()
         if sidebar.reservesRail {
             if !tabSearchPanel {
                 let responder = sidebarWindow?.firstResponder
@@ -204,7 +222,7 @@ final class BrowserController {
         let previous = compactSidebar
         let next = sidebar.toggle()
         if previous != next { profileDefaults?.set(next, forKey: "compactSidebar") }
-        sidebarTooltip.dismiss(); dismissTabSearch()
+        tabHoverCard.dismiss(); dismissTabSearch()
     }
     var addressFocusRequest = 0
     private(set) var addressFocusRequestAtProfileSwitch: Int?
@@ -222,11 +240,12 @@ final class BrowserController {
     var passwordsGuideRequest = 0
     var passwordFillRequest = 0
     var canAutoFillPassword: Bool {
-        guard let tab = session.selectedTab, tab.isInstantiated else { return false }
+        guard let tab = session.frontTab, tab.isInstantiated else { return false }
         return tab.passwordFields.kind?.supportsPasswordFill == true
     }
     var library: LibrarySection?
-    var addressError: String?
+    /// Why the address just entered can't open, shown under the address field until it's edited.
+    var addressProblem: AddressProblem?
     var browserError: BrowserActionError?
     var browserNotice: String?
     var showWebsiteData = false
@@ -262,7 +281,12 @@ final class BrowserController {
         session = factory.session
         session.makeWebView = { [weak self] configuration in
             let view = PasswordContextWebView(frame: .zero, configuration: configuration)
-            view.refusesKeyboardFocus = { [weak self] in self?.commandBarPresented == true }
+            view.refusesKeyboardFocus = { [weak self, weak view] in
+                guard let self else { return false }
+                // The page under a preview waits its turn, as every page does for the command bar.
+                if let preview = self.session.visiblePreview, let view, preview.webViewIfLoaded !== view { return true }
+                return self.commandBarPresented
+            }
             return view
         }
         bookmarkMigration = factory.importLegacyBookmarks()
@@ -288,10 +312,12 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in self?.adapters.removeValue(forKey: id); self?.privacyMenus.removeValue(forKey: id)?.invalidate() }
+        session.didSelectTab = { [weak self] tab in self?.profileUI.show(addressOf: tab) }
+        session.didForgetClosedTabs = { [weak self] in self?.forgetUndo() }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
-            self?.session.tabs.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
+            self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }
         session.handleDownload = { [weak self] download in
             guard let self, self.session.isProfileActive else { download.cancel { _ in }; return }
@@ -316,7 +342,7 @@ final class BrowserController {
         session.flushPersistence()
     }
 
-    func shutdown() { sidebar.cancel(); sidebarTooltip.dismiss(); bookmarkMigration?.cancel(); session.shutdown(); downloads.shutdown() }
+    func shutdown() { forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); session.shutdown(); downloads.shutdown() }
 
     var savedBookmarks: [Bookmark] { session.bookmarks }
     func saveCurrentPage() { session.toggleBookmark() }
@@ -353,15 +379,16 @@ final class BrowserController {
     func splitWithNewTab() {
         guard let id = session.selectedTabID else { return }
         if commandBarPresented { dismissCommandBar(restoreFocus: false) }
-        session.splitTabWithNewTab(id)
+        undoably("Open in Split View") { session.splitTabWithNewTab(id) }
         focusAddress()
     }
     /// Shows `id` beside the selected tab and moves to it.
     func openInSplit(_ id: UUID) {
         guard let current = session.selectedTabID, session.canSplit(current, with: id) else { return }
-        session.splitTab(current, with: id, focus: id)
+        undoably("Open in Split View") { session.splitTab(current, with: id, focus: id) }
     }
-    func separateSplit() { if let id = session.selectedTabID { session.separateSplit(containing: id) } }
+    func separateSplit() { if let id = session.selectedTabID { separateSplit(containing: id) } }
+    func separateSplit(containing id: UUID) { undoably("Separate Split View") { session.separateSplit(containing: id) } }
     func swapSplit() { if let id = session.selectedTabID { session.swapSplit(containing: id) } }
     func equalizeSplit() { if let id = session.selectedTabID { session.setSplitFraction(TabSplit.defaultFraction, containing: id) } }
     /// ⌥⌘\: a split with a new tab, or back to one tab when a split is on screen.
@@ -381,6 +408,7 @@ final class BrowserController {
         // A browser shortcut must never close a background tab while Settings is active.
         if session.isExternalPrivate {
             if library != nil { library = nil }
+            else if session.visiblePreview != nil { requestClosePreview() }
             else if let id = session.selectedTabID { requestCloseTab(id) }
             return
         }
@@ -392,10 +420,25 @@ final class BrowserController {
             if window.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" {
                 BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))
             }
+        } else if session.visiblePreview != nil {
+            requestClosePreview()
         } else if let id = session.selectedTabID {
             requestCloseTab(id)
         }
     }
+    /// Closes the link preview, asking first if its page has unsent text.
+    func requestClosePreview() {
+        guard let preview = session.visiblePreview else { return }
+        if preview.hasEditedFields {
+            let alert = NSAlert(); alert.messageText = CloseRisk.unsentText(pages: [preview.displayTitle]).title
+            alert.informativeText = "You typed text on \(preview.displayTitle) that hasn’t been sent. Closing the preview may lose it."
+            alert.addButton(withTitle: "Keep preview"); alert.addButton(withTitle: "Close preview")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        session.closePreview()
+    }
+    func keepPreview() { if session.visiblePreview != nil { session.keepPreview() } }
+    func splitPreview() { if session.visiblePreview != nil { session.splitPreview() } }
     func requestCloseTab(_ id: UUID) {
         guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
         // Closing never deletes a pin; unpin it first. ⌘W leaves it for the last normal tab.
@@ -406,24 +449,56 @@ final class BrowserController {
             alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
             guard alert.runModal() == .alertSecondButtonReturn else { return }
         }
-        session.closeTab(id)
+        undoably("Close Tab") { session.closeTab(id) }
     }
+    func closeOtherTabs(_ id: UUID, toRight: Bool) {
+        let count = session.otherTabIDs(id, toRight: toRight).count
+        undoably(count == 1 ? "Close Tab" : "Close \(count) Tabs") { session.closeOtherTabs(id, toRight: toRight) }
+    }
+    func togglePinned(_ id: UUID) {
+        guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
+        undoably(tab.isPinned ? "Unpin Tab" : "Pin Tab") { session.togglePinned(id) }
+    }
+
+    // MARK: Undo
+    /// Makes a change to the tab list that ⌘Z takes back. It joins the window's own undo list, so it
+    /// takes its turn with typing, and the Edit menu names it.
+    func undoably(_ name: String, _ edit: () -> Void) {
+        if let change = session.recordingChange(name, edit) { registerUndo(change) }
+    }
+    private func registerUndo(_ change: TabListChange) {
+        guard let manager = sidebarWindow?.undoManager else { return }
+        manager.registerUndo(withTarget: session) { [weak self] session in
+            MainActor.assumeIsolated {
+                // Registered while undoing, this becomes Redo.
+                if let again = session.revert(change) { self?.registerUndo(again) }
+            }
+        }
+        manager.setActionName(change.name)
+    }
+    /// Undo must not reach into a profile that's no longer on screen.
+    func forgetUndo() { sidebarWindow?.undoManager?.removeAllActions(withTarget: session) }
+
     func openReader() {
-        guard let tab = session.selectedTab, !isPreparingReader else { return }
+        guard let tab = session.frontTab, !isPreparingReader else { return }
         isPreparingReader = true
         Task {
             defer { isPreparingReader = false }
             do {
                 let capture = try await PageCaptureService.readerText(tab)
-                guard session.selectedTabID == tab.id else { return }
+                guard session.frontTab === tab else { return }
                 guard !capture.text.isEmpty else { browserError = BrowserActionError(title: "Couldn’t read page text", message: "No readable text was found on this page."); return }
                 readerCapture = capture
             } catch { browserError = BrowserActionError(title: "Couldn’t read page text", message: error.localizedDescription) }
         }
     }
     func navigate(_ input: String) {
-        do { try session.navigate(input); addressError = nil }
-        catch { addressError = error.localizedDescription }
+        do { try session.navigate(input); addressProblem = nil }
+        catch { addressProblem = AddressProblem(input: input, message: error.localizedDescription) }
+    }
+    func searchForAddressProblem() {
+        guard let problem = addressProblem, problem.canSearch else { return }
+        navigate(session.settings.searchEngine.searchURL(problem.query).absoluteString)
     }
     func openExternal(_ url: URL) {
         guard AddressResolver.isWebURL(url) else { return }
@@ -433,6 +508,14 @@ final class BrowserController {
     func suggestions(for query: String, isPrivate: Bool) -> [BrowserSuggestion] {
         session.suggestions(for: query, isPrivate: isPrivate)
     }
+}
+
+struct AddressProblem: Equatable {
+    let input: String
+    let message: String
+    var query: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Offered only on request: an address someone mistyped isn't sent to a search engine unasked.
+    var canSearch: Bool { !query.isEmpty && query.count <= 200 && !query.lowercased().hasPrefix("data:") }
 }
 
 enum LibrarySection: String, Identifiable, CaseIterable {

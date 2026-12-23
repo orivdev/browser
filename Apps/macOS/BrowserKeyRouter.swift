@@ -71,10 +71,22 @@ struct BrowserKeyRouter: NSViewRepresentable {
                 }
                 return true
             }
-            if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r", session.selectedTab?.url != nil {
-                session.selectedTab?.reloadFromOrigin(); return true
+            if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r", session.frontTab?.url != nil {
+                session.frontTab?.reloadFromOrigin(); return true
+            }
+            if event.keyCode == 53, flags.isEmpty, controller?.commandBarPresented == false,
+               let preview = session.visiblePreview, escapeCloses(preview, in: window) {
+                controller?.requestClosePreview()
+                return true
             }
             return false
+        }
+
+        /// Escape in the preview's own page goes to the page first. In a text field it belongs to the field.
+        private func escapeCloses(_ preview: BrowserTab, in window: NSWindow) -> Bool {
+            guard let view = window.firstResponder as? NSView else { return true }
+            if view is NSText { return false }
+            return preview.webViewIfLoaded.map { !view.isDescendant(of: $0) } ?? true
         }
 
         /// While Control is held: Tab and the arrows move, Return or releasing Control switches,

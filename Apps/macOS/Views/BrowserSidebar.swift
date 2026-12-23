@@ -71,10 +71,10 @@ struct SidebarSearchScope: View {
     static func perform(_ command: SidebarTabCommand, tab: BrowserTab, controller: BrowserController) {
         guard controller.session.tabs.contains(where: { $0 === tab }) else { return }
         switch command {
-        case .pin: controller.session.togglePinned(tab.id)
+        case .pin: controller.togglePinned(tab.id)
         case .duplicate: controller.session.duplicateTab(tab.id)
-        case .moveUp: controller.session.moveTab(tab.id, offset: -1)
-        case .moveDown: controller.session.moveTab(tab.id, offset: 1)
+        case .moveUp: controller.undoably("Move Tab") { controller.session.moveTab(tab.id, offset: -1) }
+        case .moveDown: controller.undoably("Move Tab") { controller.session.moveTab(tab.id, offset: 1) }
         case .reload: tab.reload()
         case .copyLink: if let url = tab.url { PrivacyPasteboard.copy(url) }
         case .mute: tab.toggleAudioMute()
@@ -118,12 +118,17 @@ struct SidebarSearchScope: View {
 
     static func drop(_ items: [SidebarTabTransfer], on target: SidebarDropTarget, controller: BrowserController) -> Bool {
         guard items.count == 1, let item = items.first, canDrop(item, on: target, controller: controller) else { return false }
+        let session = controller.session
+        func isPinned(_ id: UUID) -> Bool? { session.tabs.first { $0.id == id }?.isPinned }
+        func place(pinned: Bool, _ edit: () -> Void) {
+            controller.undoably(isPinned(item.id) == pinned ? "Move Tab" : pinned ? "Pin Tab" : "Unpin Tab", edit)
+        }
         switch target {
-        case .pinned(let pinned, _): controller.session.placeSidebarTab(item.id, pinned: pinned)
-        case .tab(let id): controller.session.moveTab(item.id, to: id)
+        case .pinned(let pinned, _): place(pinned: pinned) { session.placeSidebarTab(item.id, pinned: pinned) }
+        case .tab(let id): controller.undoably("Move Tab") { session.moveTab(item.id, to: id) }
         case .between(let id, let after):
-            guard let destination = controller.session.tabs.first(where: { $0.id == id }) else { return false }
-            controller.session.placeSidebarTab(item.id, pinned: destination.isPinned, relativeTo: id, after: after)
+            guard let pinned = isPinned(id) else { return false }
+            place(pinned: pinned) { session.placeSidebarTab(item.id, pinned: pinned, relativeTo: id, after: after) }
         }
         return true
     }
@@ -164,8 +169,8 @@ struct BrowserSidebar: View {
         let secondary = OrivMacV3.Ink.secondary(mode, increasedContrast: contrast == .increased)
         return VStack(spacing: railLayout ? OrivMacV3.SidebarLayout.pinGap : .zero) {
             VStack(spacing: railLayout ? OrivMacV3.SidebarLayout.pinGap : .zero) {
-                profileHeader
-                searchField(firstResult: request == nil ? nil : tabs.first?.id)
+                profileHeader.typeBoundary()
+                searchField(firstResult: request == nil ? nil : tabs.first?.id).typeBoundary()
                 if !railLayout && (searchFocused || request != nil) {
                     SidebarSearchScope(controller: controller).padding(.bottom, OrivSpacing.small)
                 }
@@ -173,7 +178,7 @@ struct BrowserSidebar: View {
                 if let notice = profiles?.notice, !session.isExternalPrivate, !compact {
                     Text(notice).font(OrivType.caption).foregroundStyle(secondary).padding(.horizontal, OrivSpacing.large)
                 }
-                tabArea(tabs: tabs, request: request)
+                tabArea(tabs: tabs, request: request).typeBoundary()
             }
             .modifier(SidebarProfileCover(switcher: !railLayout && !privateWindow ? profiles?.sidebarSwitch : nil))
             .background {
@@ -189,7 +194,7 @@ struct BrowserSidebar: View {
                 profileDots(profiles)
             }
             if !railLayout, let version = AppUpdater.shared.readyVersion { updateRow(version) }
-            footer
+            footer.typeBoundary()
         }
         .padding(.horizontal, railLayout ? .zero : MacBrowserLayout.sidebarInset)
         .padding(.bottom, railLayout ? .zero : MacBrowserLayout.sidebarInset)
@@ -211,14 +216,14 @@ struct BrowserSidebar: View {
         .onChange(of: controller.scoped(session.selectedTabID)) { old, new in
             guard old.owner == new.owner else { return }
             let id = new.value
-            controller.sidebarTooltip.dismiss()
+            controller.tabHoverCard.dismiss()
             if let id, controller.tabSearchIsFiltering,
                !controller.tabSearchResults(controller.tabSearchRequest).contains(where: { $0.id == id }) {
                 controller.dismissTabSearch()
             }
         }
         .confirmationDialog(controller.profileUI.closeOthersRisk?.title ?? "Close tabs?", isPresented: Binding(get: { controller.profileUI.closeOthers != nil }, set: { if !$0 { controller.profileUI.closeOthers = nil } })) {
-            Button("Close Tabs", role: .destructive) { if let id = controller.profileUI.closeOthers { session.closeOtherTabs(id, toRight: controller.profileUI.closeToRight) }; controller.profileUI.closeOthers = nil }
+            Button("Close Tabs", role: .destructive) { if let id = controller.profileUI.closeOthers { controller.closeOtherTabs(id, toRight: controller.profileUI.closeToRight) }; controller.profileUI.closeOthers = nil }
         } message: { Text(controller.profileUI.closeOthersRisk?.message ?? "") }
     }
 
@@ -240,7 +245,7 @@ struct BrowserSidebar: View {
                                   splitPanesShown: controller.splitPanesShown) { id, right in
                     // Asks only when something would be lost that can't be reopened.
                     guard let risk = session.closeRisk(session.otherTabIDs(id, toRight: right)) else {
-                        return session.closeOtherTabs(id, toRight: right)
+                        return controller.closeOtherTabs(id, toRight: right)
                     }
                     controller.profileUI.closeToRight = right
                     controller.profileUI.closeOthersRisk = risk
@@ -1167,36 +1172,17 @@ struct SidebarTabArtwork: View {
 struct SidebarLoadingRing: View {
     @Environment(\.browserReduceMotion) private var reduceMotion
     let mode: OrivMacV3.AppearanceMode
-    @State private var spinning = false
 
     var body: some View {
-        let animates = Self.animatesRotation(reduceMotion: reduceMotion)
-        let rotating = animates && spinning
         ZStack {
             Circle()
                 .stroke(OrivMacV3.Sidebar.loadingRingTrack(mode), lineWidth: OrivOutline.focus)
-            Circle()
-                .trim(from: .zero, to: 0.25)
-                .stroke(OrivMacV3.Semantic.accent(mode),
-                        style: StrokeStyle(lineWidth: OrivOutline.focus, lineCap: .round))
-                .rotationEffect(.degrees(rotating ? 270 : -90))
-                .animation(OrivMacV3.Motion.tabLoading(reduceMotion: reduceMotion), value: rotating)
+            TurningArc(color: OrivMacV3.Semantic.accent(mode), lineWidth: OrivOutline.focus, turning: !reduceMotion)
         }
         .frame(width: OrivMacV3.SidebarLayout.loadingRingSize, height: OrivMacV3.SidebarLayout.loadingRingSize)
-        .browserGeometryMarker("sidebarLoadingRingStatic", when: !animates)
-        .browserGeometryMarker("sidebarLoadingRingSpinning", when: rotating)
-        .onAppear { syncSpinning() }
-        .onChange(of: reduceMotion) { _, _ in syncSpinning() }
-        .onDisappear { spinning = false }
+        .browserGeometryMarker("sidebarLoadingRingStatic", when: reduceMotion)
+        .browserGeometryMarker("sidebarLoadingRingSpinning", when: !reduceMotion)
         .accessibilityHidden(true)
-    }
-
-    private func syncSpinning() {
-        spinning = Self.animatesRotation(reduceMotion: reduceMotion)
-    }
-
-    static func animatesRotation(reduceMotion: Bool) -> Bool {
-        !reduceMotion && OrivMacV3.Motion.tabLoading(reduceMotion: reduceMotion) != nil
     }
 }
 

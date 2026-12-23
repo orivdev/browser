@@ -341,8 +341,8 @@ All animations check `environment.browserReduceMotion` (`Apps/macOS/Views/Browse
 | `OrivMacV3.Motion.addressFocus` | `.spring(response: 0.24, dampingFraction: 0.88)` (**proposed**) | `nil` (instant frame & border swap) | Address capsule expand (`520 × 34` → `576 × 36`) + focus halo + suggestions popover appear | **Proposed** |
 | `OrivMacV3.Motion.addressMorph` | `.spring(response: 0.34, dampingFraction: 0.90)` with `.glassEffectTransition(.matchedGeometry)` (**proposed**) | `.easeInOut(duration: 0.15)` fade without translation | Single `AddressField` overlay moving between start-page slot (`724 × 52`) and toolbar slot (`520 × 34`) on navigation / new tab | **Proposed** (reconciliation rule §1.2) |
 | `OrivMacV3.Motion.popover` | `.spring(response: 0.22, dampingFraction: 0.92)` + opacity (**proposed**) | `.easeInOut(duration: 0.12)` opacity only | Suggestions dropdown & external-private handoff bar appear/dismiss | **Proposed** |
-| `OrivMacV3.Motion.progressShimmer` | Linear progress width interpolation `0.18 s` easeOut + subtle leading shimmer (**proposed**) | Width update only (no shimmer) | Loading progress bar tucked along bottom of address capsule | `neon-02:348–357` + proposed |
-| `OrivMacV3.Motion.tabLoading` | Continuous `0.9 s` linear rotation of `270°` `16 pt` ring (**proposed**) | Static `270°` arc (no spin) | Loading tab indicator replacing favicon in sidebar | `neon-01:268–275,669–672` + proposed |
+| `OrivMacV3.Motion.progressStepDuration` | Linear progress width interpolation `0.18 s` easeOut + subtle leading shimmer (**proposed**) | Width update only (no shimmer) | Loading progress bar tucked along bottom of address capsule | `neon-02:348–357` + proposed |
+| `OrivMacV3.Motion.tabLoadingDuration` | Continuous `0.9 s` linear rotation of `270°` `16 pt` ring (**proposed**) | Static `270°` arc (no spin) | Loading tab indicator replacing favicon in sidebar | `neon-01:268–275,669–672` + proposed |
 
 ---
 

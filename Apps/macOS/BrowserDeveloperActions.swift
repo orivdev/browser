@@ -4,13 +4,13 @@ import BrowserEngine
 extension BrowserController {
     /// Develop → Show Page Source: the selected page's current markup, read on this Mac and kept in memory.
     func showPageSource() {
-        guard let tab = session.selectedTab, !isPreparingSource else { return }
+        guard let tab = session.frontTab, !isPreparingSource else { return }
         isPreparingSource = true
         Task {
             defer { isPreparingSource = false }
             do {
                 let source = try await PageSourceService.source(of: tab)
-                guard session.selectedTabID == tab.id else { return }
+                guard session.frontTab === tab else { return }
                 pageSource = source
             } catch {
                 browserError = BrowserActionError(title: "Couldn’t show page source", message: error.localizedDescription)

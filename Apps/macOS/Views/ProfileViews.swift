@@ -288,7 +288,7 @@ struct ProfilesView: View {
     }
 
     @ViewBuilder private var editorSections: some View {
-        editorGroup(creating ? "New profile" : selected?.name ?? "Choose a profile",
+        editorGroup(creating ? "New profile" : selected?.name ?? "Choose a profile", anchor: SettingsEntry.profileEditor,
                     detail: "Profiles keep website logins, tabs, history, settings, and bookmarks separate. Anyone using this Mac account can switch profiles. Apple Passwords and saved files use the same macOS account.") {
             LabeledContent("Name") {
                 TextField("Profile name", text: $name).labelsHidden()
@@ -345,10 +345,10 @@ struct ProfilesView: View {
         }
     }
 
-    @ViewBuilder private func editorGroup<Content: View>(_ title: String, detail: String,
+    @ViewBuilder private func editorGroup<Content: View>(_ title: String, anchor: String? = nil, detail: String,
                                                          @ViewBuilder content: @escaping () -> Content) -> some View {
         if inSettings {
-            SettingsGroup(title, detail: detail, content: content)
+            SettingsGroup(title, detail: detail, anchor: anchor, content: content)
         } else {
             Section(content: content, header: { Text(title) }, footer: { Text(detail) })
         }

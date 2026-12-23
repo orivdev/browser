@@ -98,7 +98,7 @@ struct BrowserWindow: View {
         controller.canAutoFillPassword && !addressFocused && !findFocused && !sidebarContainsKeyboardFocus
     }
     private var reservesToolbarPasswordKey: Bool {
-        controller.canAutoFillPassword && tab?.passwordFields.showsGlyph == false
+        controller.canAutoFillPassword && session.frontTab?.passwordFields.showsGlyph == false
     }
     private var trailingToolbarButtonCount: Int {
         2 + (reservesToolbarPasswordKey ? 1 : 0) + (displayedSplit != nil ? 1 : 0)
@@ -115,7 +115,8 @@ struct BrowserWindow: View {
         return ceil(buttons + dividers + gaps + 2 * OrivMacV3.ToolbarLayout.groupPadding)
     }
     private var showsAddressSuggestions: Bool {
-        addressFocused && !ui.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        addressFocused && controller.addressProblem == nil
+            && !ui.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private var addressWidth: CGFloat {
         let cardWidth = max(0, windowWidth - controller.sidebar.reservation - cardInset)
@@ -148,7 +149,7 @@ struct BrowserWindow: View {
 
 
     private var sceneContent: some View {
-        routedContent
+        routedContent.typeBoundary()
             .background(BrowserKeyRouter(session: session, fillPassword: fillPassword, controller: controller,
                                          controlTabOrder: profiles?.controlTabOrder ?? .recent))
             .environment(\.siteIcons, session.siteIcons)
@@ -156,7 +157,7 @@ struct BrowserWindow: View {
     }
 
     private var windowLifecycle: some View {
-        sceneContent
+        sceneContent.typeBoundary()
             .onAppear(perform: prepareWindow)
             .task(id: controller.scoped("\(ui.address)-\(addressFocused)-\(session.selectedTabID?.uuidString ?? "")-\(session.forgottenSiteRevision)")) {
                 await ui.addressMatches.update(addressFocused ? ui.address : "", session: session, isPrivate: tab?.isPrivate == true)
@@ -178,10 +179,15 @@ struct BrowserWindow: View {
                 instant.disablesAnimations = true
                 withTransaction(instant) { addressFocused = false; endAddressEditing() }
                 syncAddress()
+                controller.addressProblem = nil
                 // The find bar belongs to the page it searched; leave no match selected there.
                 if let previous = old.value { session.tabs.first { $0.id == previous }?.clearFind() }
                 ui.showFind = false; ui.showSiteInfo = false; ui.showProtection = false
                 moveKeysToFocusedPane(from: old.value)
+            }
+            .onChange(of: controller.scoped(session.visiblePreview?.id)) { old, new in
+                guard old.owner == new.owner else { return }
+                previewChanged()
             }
             .onChange(of: displayedSplit != nil, initial: true) { _, shown in controller.splitPanesShown = shown }
             .onChange(of: controller.sidebar.dragging) { _, dragging in if !dragging { splitDrop = nil } }
@@ -216,12 +222,15 @@ struct BrowserWindow: View {
                 }
             }
             .onChange(of: addressFocused) { _, focused in
-                if !focused { inlineCompletionActive = false }
+                ui.editingAddress = focused
+                if !focused { inlineCompletionActive = false; controller.addressProblem = nil }
             }
+            // Correcting the address clears the message about it.
+            .onChange(of: ui.address) { _, _ in controller.addressProblem = nil }
     }
 
     var body: some View {
-        windowLifecycle
+        windowLifecycle.typeBoundary()
             .onChange(of: controller.scoped(controller.findRequest)) { old, new in
                 guard old.owner == new.owner else { return }
                 // Reopening shows the last query's matches again, as other browsers do. Focusing
@@ -234,7 +243,7 @@ struct BrowserWindow: View {
                 findFocused = true
             }
             .onChange(of: controller.scoped(controller.findSelectionRequest)) { old, new in
-                guard old.owner == new.owner, let tab else { return }
+                guard old.owner == new.owner, let tab = session.frontTab else { return }
                 Task {
                     guard let text = await tab.selectedText(), !text.isEmpty else { return }
                     ui.findText = text
@@ -245,7 +254,7 @@ struct BrowserWindow: View {
 
                 ui.showFind = true
                 if ui.findText.isEmpty { findFocused = true }
-                else { tab?.find(ui.findText, backwards: controller.findBackwards, caseSensitive: ui.findCaseSensitive) }
+                else { session.frontTab?.find(ui.findText, backwards: controller.findBackwards, caseSensitive: ui.findCaseSensitive) }
             }
             .onChange(of: controller.scoped(controller.passwordsGuideRequest)) { old, new in
                 guard old.owner == new.owner else { return }
@@ -287,8 +296,8 @@ struct BrowserWindow: View {
     private func fillPassword() {
         guard !requestingPassword else { return }
         // Oriv Passwords first when it has logins for this field; Apple Passwords otherwise.
-        if let tab, canFillPassword, PasswordAssistant.shared.requestSuggestions(in: tab) { return }
-        guard canFillPassword, let tab, let window = windowContext.window else {
+        if let tab = session.frontTab, canFillPassword, PasswordAssistant.shared.requestSuggestions(in: tab) { return }
+        guard canFillPassword, let tab = session.frontTab, let window = windowContext.window else {
             showPasswordHelp(fallback: true)
             return
         }
@@ -296,9 +305,9 @@ struct BrowserWindow: View {
         Task { @MainActor in
             defer { requestingPassword = false }
             let requested = await ApplePasswords.requestFill(in: tab, window: window, picker: AppKitPasswordPicker()) {
-                session.selectedTab === tab
+                session.frontTab === tab
             }
-            if !requested, session.selectedTab === tab { showPasswordHelp(fallback: true) }
+            if !requested, session.frontTab === tab { showPasswordHelp(fallback: true) }
         }
     }
 
@@ -372,18 +381,18 @@ struct BrowserWindow: View {
                 .accessibilityHidden(true)
             }
             ZStack(alignment: .top) {
-                page
+                page.typeBoundary()
                 if showsAddressSuggestions && !webpageFullscreen {
                     addressSuggestionsScrim
                         .zIndex(0.5)
                         .transition(.opacity)
                 }
-                mainTopBar.zIndex(1)
+                mainTopBar.typeBoundary().zIndex(1)
                     .opacity(webpageFullscreen ? 0 : 1)
                     .allowsHitTesting(!webpageFullscreen)
                     .accessibilityHidden(webpageFullscreen)
-                splitFocusBars.zIndex(2)
-                splitDropLayer.zIndex(3)
+                splitFocusBars.typeBoundary().zIndex(2)
+                splitDropLayer.typeBoundary().zIndex(3)
             }
             // The start page reports its address slot in this space, which is the
             // overlay's own origin, so top bars above the start page are included.
@@ -417,7 +426,7 @@ struct BrowserWindow: View {
                         }
                         return (MacBrowserLayout.headerHeight - targetHeight) / 2
                     }()
-                    addressCapsule(isBigField: useStartSlot, width: targetWidth, height: targetHeight)
+                    addressCapsule(isBigField: useStartSlot, width: targetWidth, height: targetHeight).typeBoundary()
                         .padding(.leading, max(0, leading))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .offset(y: top)
@@ -459,7 +468,7 @@ struct BrowserWindow: View {
             .transaction(value: controller.sidebar.reservation) { $0.animation = nil; $0.disablesAnimations = true }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: .zero) {
-                sidebarPanel
+                sidebarPanel.typeBoundary()
                 if !railHeader {
                     SidebarResizeGrip(width: controller.sidebar.expandedWidth, direction: layoutDirection,
                                       resize: resizeSidebar)
@@ -472,6 +481,7 @@ struct BrowserWindow: View {
             .allowsHitTesting(!webpageFullscreen)
             .accessibilityHidden(webpageFullscreen)
         }
+        .typeBoundary()
         .environment(\.colorScheme, isPrivateWindow ? .dark : colorScheme)
         .environment(\.v3AppearanceMode, v3Mode)
         .accessibilityElement(children: .contain)
@@ -515,7 +525,8 @@ struct BrowserWindow: View {
             let open = new.value
             if !open { restoreSearchFocus() }
         }
-        .onDisappear { controller.sidebar.cancel(); controller.sidebarTooltip.dismiss() }
+        .typeBoundary()
+        .onDisappear { controller.sidebar.cancel(); controller.tabHoverCard.dismiss() }
         .background(SidebarWindowEvents(controller: controller, profiles: controller === profiles?.controller ? profiles : nil, tabList: sidebarTabs, layoutDirection: layoutDirection, dismiss: dismissSidebarOverlay))
         .navigationTitle(session.isExternalPrivate ? "Oriv — Private" : profiles.map { "\(AppIdentity.name) — \($0.active.name)" } ?? AppIdentity.name)
         .background(BrowserWindowChrome(windowContext: windowContext, compact: controller.sidebar.reservesRail, sidebarWidth: controller.sidebar.width,
@@ -526,23 +537,7 @@ struct BrowserWindow: View {
             externalPresentationRequest: session.isExternalPrivate ? profiles?.externalPresentationRequest : nil,
             stateChanged: { fullscreen = $0; windowActive = $1 },
             contentWidthChanged: { controller.sidebar.resize(availableWidth: $0) }))
-        .overlay {
-            GeometryReader { geometry in
-                if let id = controller.sidebarTooltip.tabID, let rect = sidebarTabs.frame(for: id), !controller.tabSearchPanel {
-                    let width = min(320, max(1, geometry.size.width - 16))
-                    SidebarTooltipBubble(text: controller.sidebarTooltip.text, width: width,
-                                         maximumHeight: min(180, geometry.size.height - 32))
-                    .browserGeometryMarker("sidebarTooltipGeometry")
-                    .onHover { controller.sidebarTooltip.hold($0) }
-                    .padding(.leading, max(MacBrowserLayout.windowInset,
-                                           min(MacBrowserLayout.windowInset + controller.sidebar.width + MacBrowserLayout.sidebarCardGap,
-                                               geometry.size.width - width - MacBrowserLayout.windowInset)))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .offset(y: min(max(16, geometry.size.height - rect.maxY), max(16, geometry.size.height - 196)))
-                    .accessibilityHidden(true)
-                }
-            }
-        }
+        .overlay { TabHoverCardOverlay(controller: controller, tabs: sidebarTabs) }
         .overlay(alignment: .topLeading) {
             if controller.tabSearchPanel {
                 SidebarSearchPanel(controller: controller, profileColor: controller.sidebarProfileColor(in: profiles), dismiss: { controller.dismissTabSearch() })
@@ -581,7 +576,8 @@ struct BrowserWindow: View {
             }
         }
         .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: controller.commandBarPresented)
-        .overlay { tabSwitcherOverlay }
+        .overlay { tabSwitcherOverlay.typeBoundary() }
+        .typeBoundary()
         .overlayPreferenceValue(MacAddressBounds.self) { anchor in
             GeometryReader { geometry in
                 if let anchor, showsAddressSuggestions {
@@ -596,8 +592,25 @@ struct BrowserWindow: View {
                         .offset(y: rect.maxY + OrivMacV3.ToolbarLayout.suggestionsTopGap)
                         .transition(.opacity)
                 }
+                if let anchor, let problem = controller.addressProblem, !webpageFullscreen {
+                    let rect = geometry[anchor]
+                    let leading = layoutDirection == .rightToLeft ? geometry.size.width - rect.maxX : rect.minX
+                    AddressProblemView(problem: problem, mode: effectiveAddressMode, increasedContrast: increasedContrast) {
+                        controller.searchForAddressProblem()
+                        dismissAddressEditing()
+                    }
+                    .frame(width: rect.width)
+                    .environment(\.v3AppearanceMode, effectiveAddressMode)
+                    .environment(\.colorScheme, effectiveAddressMode.isDark ? .dark : colorScheme)
+                    .browserGeometryMarker("browserAddressProblemGeometry")
+                    .padding(.leading, max(0, leading))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .offset(y: rect.maxY + OrivMacV3.ToolbarLayout.suggestionsTopGap)
+                    .transition(.opacity)
+                }
             }
             .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: showsAddressSuggestions)
+            .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: controller.addressProblem)
         }
     }
 
@@ -684,7 +697,7 @@ struct BrowserWindow: View {
         }
     }
     private func dismissSidebarOverlay() {
-        controller.sidebarTooltip.dismiss()
+        controller.tabHoverCard.dismiss()
         controller.dismissTabSearch(); controller.sidebar.dismissOverlay()
         if let peekReturnFocus { windowContext.window?.makeFirstResponder(peekReturnFocus) }
         peekReturnFocus = nil
@@ -797,10 +810,10 @@ struct BrowserWindow: View {
 
     private var navigationControls: some View {
         HStack(spacing: OrivMacV3.ToolbarLayout.groupGap) {
-            ToolbarButton(label: "Back", symbol: "chevron.backward", help: "Back (⌘[)") { tab?.goBack() }
+            ToolbarButton(label: "Back", symbol: "chevron.backward", help: "Back (⌘[)", identifier: "backButton") { tab?.goBack() }
                 .disabled(tab?.canGoBack != true)
             toolbarGroupDivider
-            ToolbarButton(label: "Forward", symbol: "chevron.forward", help: "Forward (⌘])") { tab?.goForward() }
+            ToolbarButton(label: "Forward", symbol: "chevron.forward", help: "Forward (⌘])", identifier: "forwardButton") { tab?.goForward() }
                 .disabled(tab?.canGoForward != true)
         }
         .padding(OrivMacV3.ToolbarLayout.groupPadding)
@@ -868,7 +881,7 @@ struct BrowserWindow: View {
                     return true
                 }
                 controller.navigate(ui.address)
-                return controller.addressError == nil
+                return controller.addressProblem == nil
             }, cancel: { syncAddress() }, completion: ui.addressMatches.completion,
                          hasSelectedSuggestion: ui.addressMatches.selected != nil && ui.addressMatches.query == ui.address,
                          moveSelection: { ui.addressMatches.move($0) },
@@ -894,8 +907,7 @@ struct BrowserWindow: View {
         .orivV3Glass(recipe, in: Capsule())
         .overlay(alignment: .bottomLeading) {
             AddressProgressBar(
-                isLoading: !isBigField && tab?.isLoading == true,
-                progress: tab?.progress ?? 0,
+                tab: isBigField ? nil : tab,
                 mode: mode,
                 solid: requiresSolidScrollEdge,
                 reduceMotion: reduceMotion
@@ -1037,16 +1049,17 @@ struct BrowserWindow: View {
             } else if isBigField {
                 startPageEngineChip(mode: mode)
             } else if let tab, tab.url != nil {
-                if tab.pageZoom != 1 {
-                    Button { tab.resetZoom() } label: {
-                        Text("\(Int(tab.pageZoom * 100))%").font(OrivType.caption.monospacedDigit())
+                if !tab.usesDefaultZoom {
+                    Button { tab.resetToDefaultZoom() } label: {
+                        Text("\(tab.zoomPercent)%").font(OrivType.caption.monospacedDigit())
                             .padding(.horizontal, OrivSpacing.xs)
                             .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
                     }
                     .buttonStyle(ToolbarButtonStyle())
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                     .accessibilityLabel("Reset Page Zoom")
-                    .accessibilityValue("\(Int(tab.pageZoom * 100)) percent")
+                    .accessibilityValue("\(tab.zoomPercent) percent")
+                    .accessibilityIdentifier("resetZoomButton")
                     .help("Reset Page Zoom")
                     .browserGeometryMarker("browserZoomGeometry")
                 }
@@ -1057,6 +1070,7 @@ struct BrowserWindow: View {
                 .buttonStyle(ToolbarButtonStyle())
                 .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                 .accessibilityLabel(tab.isLoading ? "Stop loading" : "Reload page")
+                .accessibilityIdentifier("reloadButton")
                 .help(tab.isLoading ? "Stop loading" : "Reload (⌘R)")
                 .browserGeometryMarker("browserReloadGeometry")
             } else {
@@ -1102,7 +1116,7 @@ struct BrowserWindow: View {
         @Bindable var ui = self.ui
         return HStack(spacing: OrivMacV3.ToolbarLayout.groupGap) {
             if reservesToolbarPasswordKey {
-                ToolbarButton(label: "AutoFill from Passwords", symbol: "key.fill", action: fillPassword)
+                ToolbarButton(label: "AutoFill from Passwords", symbol: "key.fill", identifier: "fillPasswordButton", action: fillPassword)
                     .opacity(canFillPassword ? 1 : 0)
                     .disabled(!canFillPassword)
                     .allowsHitTesting(canFillPassword)
@@ -1114,7 +1128,7 @@ struct BrowserWindow: View {
                 ToolbarDownloadsButton(indicator: controller.downloads.indicator) { controller.library = .downloads }
                 toolbarGroupDivider
             }
-            ToolbarButton(label: OrivStrings.sitePrivacy, symbol: "shield.lefthalf.filled", active: ui.showProtection) {
+            ToolbarButton(label: OrivStrings.sitePrivacy, symbol: "shield.lefthalf.filled", active: ui.showProtection, identifier: "sitePrivacyButton") {
                 ui.showProtection.toggle()
             }
             .overlay(alignment: .topTrailing) {
@@ -1148,7 +1162,7 @@ struct BrowserWindow: View {
                     Image(systemName: "square.and.arrow.up").font(OrivIcon.toolbarFont)
                         .frame(width: OrivTarget.macToolbar.width, height: OrivTarget.macToolbar.height)
                 }
-                .buttonStyle(ToolbarButtonStyle()).help("Share Page").accessibilityLabel("Share Page")
+                .buttonStyle(ToolbarButtonStyle()).help("Share Page").accessibilityLabel("Share Page").accessibilityIdentifier("shareButton")
                 .browserGeometryMarker("browserShareGeometry")
             }
             toolbarGroupDivider
@@ -1213,7 +1227,7 @@ struct BrowserWindow: View {
 
     private var panels: some View {
         @Bindable var ui = self.ui
-        return shell
+        return shell.typeBoundary()
         .sheet(item: $controller.library) { section in
             LibraryView(controller: controller, profiles: profiles, section: section)
         }
@@ -1239,9 +1253,6 @@ struct BrowserWindow: View {
 
     private var routedContent: some View {
         panels
-        .alert("Unable to open address", isPresented: Binding(get: { controller.addressError != nil }, set: { if !$0 { controller.addressError = nil } })) {
-            Button("OK") { controller.addressError = nil }
-        } message: { Text(controller.addressError ?? "") }
     }
 
     private var page: some View {
@@ -1272,13 +1283,17 @@ struct BrowserWindow: View {
                 }
                 .padding(.top, hasPageTopBars ? topInset : .zero)
                 .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: showsExternalPrivateBar)
-                if let tab {
-                    if let displayed = displayedSplit {
-                        splitPanes(displayed.split, focused: tab, partner: displayed.partner, topInset: topInset)
-                    } else {
-                        pane(tab, focused: true, topInset: topInset)
+                ZStack(alignment: .top) {
+                    if let tab {
+                        if let displayed = displayedSplit {
+                            splitPanes(displayed.split, focused: tab, partner: displayed.partner, topInset: topInset)
+                        } else {
+                            pane(tab, focused: true, topInset: topInset)
+                        }
                     }
+                    linkPreview(topInset: hasPageTopBars ? 0 : topInset)
                 }
+                .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: session.visiblePreview?.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(isStartPage ? OrivMacV3.Card.fillStartPage : OrivMacV3.Card.fill(v3Mode), ignoresSafeAreaEdges: [])
@@ -1288,8 +1303,9 @@ struct BrowserWindow: View {
         @Bindable var ui = self.ui
         return HStack(spacing: OrivSpacing.small) {
             OrivSearchField(text: $ui.findText, focused: findFocused, clearLabel: "Clear find query",
-                            onClear: { tab?.clearFind(); findFocused = true }) {
+                            onClear: { session.frontTab?.clearFind(); findFocused = true }) {
                 TextField("Find in page", text: $ui.findText)
+                    .accessibilityIdentifier("findField")
                     .foregroundStyle(theme.text)
                     .focused($findFocused)
                     // Return finds the next match and Shift-Return the previous one.
@@ -1307,11 +1323,11 @@ struct BrowserWindow: View {
                     .browserGeometryMarker("browserFindStatus")
             }
             Toggle("Match case", isOn: $ui.findCaseSensitive).toggleStyle(.checkbox)
-            ToolbarButton(label: "Find previous", symbol: "chevron.up") { searchPage(backwards: true) }
+            ToolbarButton(label: "Find previous", symbol: "chevron.up", identifier: "findPreviousButton") { searchPage(backwards: true) }
                 .disabled(ui.findText.isEmpty)
-            ToolbarButton(label: "Find next", symbol: "chevron.down") { searchPage() }
+            ToolbarButton(label: "Find next", symbol: "chevron.down", identifier: "findNextButton") { searchPage() }
                 .disabled(ui.findText.isEmpty)
-            ToolbarButton(label: "Close find bar", symbol: "xmark", action: closeFindBar)
+            ToolbarButton(label: "Close find bar", symbol: "xmark", identifier: "closeFindButton", action: closeFindBar)
         }
         // Matches update as you type, as in Safari, Chrome and Firefox.
         .onChange(of: ui.findText) { _, _ in if ui.showFind { searchPage() } }
@@ -1327,7 +1343,7 @@ struct BrowserWindow: View {
 
     /// "3 of 12" once the page has been searched; "No matches" when nothing matched.
     private var findStatus: (text: String, spoken: String)? {
-        guard !ui.findText.isEmpty, let tab, let found = tab.findResult else { return nil }
+        guard !ui.findText.isEmpty, let tab = session.frontTab, let found = tab.findResult else { return nil }
         guard found else { return ("No matches", "No matches") }
         guard let count = tab.findMatchCount else { return nil }
         let total = count > PageFind.maxCount ? "\(PageFind.maxCount)+" : "\(count)"
@@ -1336,7 +1352,7 @@ struct BrowserWindow: View {
     }
 
     private func searchPage(backwards: Bool = false) {
-        tab?.find(ui.findText, backwards: backwards, caseSensitive: ui.findCaseSensitive)
+        session.frontTab?.find(ui.findText, backwards: backwards, caseSensitive: ui.findCaseSensitive)
     }
 
     /// Closes the bar and removes its highlights. Keys go back to the page when they were in
@@ -1345,8 +1361,8 @@ struct BrowserWindow: View {
         let refocusPage = findFocused
         ui.showFind = false
         findFocused = false
-        tab?.clearFind()
-        guard refocusPage, let page = tab?.webViewIfLoaded, let window = page.window else { return }
+        session.frontTab?.clearFind()
+        guard refocusPage, let page = session.frontTab?.webViewIfLoaded, let window = page.window else { return }
         window.makeFirstResponder(page)
     }
 
@@ -1355,6 +1371,33 @@ struct BrowserWindow: View {
         guard ui.showFind else { return false }
         closeFindBar()
         return true
+    }
+
+    /// The page a link was opened over keeps its place underneath; the preview covers both panes of a split.
+    @ViewBuilder private func linkPreview(topInset: CGFloat) -> some View {
+        if let preview = session.visiblePreview {
+            LinkPreviewPanel(tab: preview, controller: controller, mode: preview.isPrivate ? .private : v3Mode,
+                             increasedContrast: increasedContrast, topInset: topInset,
+                             canSplit: displayedSplit == nil && splitFits,
+                             onEscape: {
+                                 if !pageEscape() { controller.requestClosePreview() }
+                                 return true
+                             }) {
+                if ui.showFind { findBar.padding(OrivSpacing.small) }
+            }
+            .environment(\.colorScheme, preview.isPrivate || v3Mode.isDark ? .dark : colorScheme)
+            .id(preview.id)
+        }
+    }
+
+    /// The find bar belongs to the page it searched. Once a preview is gone, keys go back to the page
+    /// it was over, unless they are already somewhere else.
+    private func previewChanged() {
+        if ui.showFind { ui.showFind = false; tab?.clearFind() }
+        guard session.visiblePreview == nil, let window = windowContext.window,
+              window.firstResponder == nil || window.firstResponder === window || window.firstResponder is WKWebView,
+              let page = tab?.webViewIfLoaded, page.window === window else { return }
+        window.makeFirstResponder(page)
     }
 
     /// Moving between the two panes of a split takes the keyboard along when it was in the page
@@ -1386,8 +1429,13 @@ struct BrowserWindow: View {
         }
         // The find bar floats over the page, so opening and closing it never
         // resizes the web view or moves the page under the reader.
+        .overlay {
+            if tab.url != nil, !webpageFullscreen {
+                LinkAddressView(tab: tab, mode: tab.isPrivate ? .private : v3Mode, increasedContrast: increasedContrast)
+            }
+        }
         .overlay(alignment: .topTrailing) {
-            if focused && ui.showFind {
+            if focused && ui.showFind && session.visiblePreview == nil {
                 findBar
                     .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
                     .padding(.horizontal, OrivSpacing.medium)
@@ -1492,7 +1540,9 @@ struct BrowserWindow: View {
                 SplitDropZone(owner: controller.sidebarDragID, topInset: topInset, boundary: boundary,
                               allows: { if case .open = splitDropOutcome($0) { true } else { false } },
                               hover: { splitDrop = $0 },
-                              drop: { [weak session] in session?.dropTabInSplit($0.tab, leading: $0.leading) })
+                              drop: { [weak controller] drop in
+                                  controller?.undoably("Open in Split View") { controller?.session.dropTabInSplit(drop.tab, leading: drop.leading) }
+                              })
             }
             .animation(OrivMacV3.Motion.splitDropAppear(reduceMotion: reduceMotion), value: outcome == nil)
             .animation(OrivMacV3.Motion.splitDropSwitch(reduceMotion: reduceMotion), value: outcome)
@@ -1507,6 +1557,12 @@ struct BrowserWindow: View {
         return .private
     }
 
+    /// Whether the page is wide enough for two panes.
+    private var splitFits: Bool {
+        OrivMacV3.SplitView.fraction(TabSplit.defaultFraction,
+                                     width: windowWidth - controller.sidebar.reservation - cardInset) != nil
+    }
+
     /// What dropping a sidebar tab on one half would do, or nil when it would change nothing.
     private func splitDropOutcome(_ drop: SplitDropHover) -> SplitDropOutcome? {
         guard let dragged = session.tabs.first(where: { $0.id == drop.tab }) else { return nil }
@@ -1516,8 +1572,7 @@ struct BrowserWindow: View {
                   other.isPrivate != dragged.isPrivate else { return nil }
             return .blocked("Can’t split private and regular tabs")
         }
-        let pageWidth = windowWidth - controller.sidebar.reservation - cardInset
-        guard OrivMacV3.SplitView.fraction(TabSplit.defaultFraction, width: pageWidth) != nil else {
+        guard splitFits else {
             return .blocked("Widen window for Split View")
         }
         if kept == drop.tab { return .open(leading: drop.leading, label: "Swap Panes") }
@@ -1544,7 +1599,7 @@ struct BrowserWindow: View {
         if tab.isResettingSiteData {
             Color.clear
         } else if tab.url != nil || tab.hasLoaded {
-            WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape, onPageClick: focusOnClick(tab, focused: focused, inSplit: inSplit))
+            WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape, onPageClick: focusOnClick(tab, focused: focused, inSplit: inSplit), isCovered: session.visiblePreview != nil)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .overlay(alignment: .topTrailing) {
                     if let prompt = OrivPasswords.shared.prompt(for: tab.id) {
@@ -1593,7 +1648,7 @@ struct BrowserWindow: View {
         AddressSuggestionList(suggestions: suggestions, selectedIndex: ui.addressMatches.selected, address: ui.address,
                               engine: session.settings.searchEngine, isPrivate: tab?.isPrivate == true,
                               choose: chooseSuggestion,
-                              submit: { controller.navigate(ui.address); if controller.addressError == nil { addressFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) } })
+                              submit: { controller.navigate(ui.address); if controller.addressProblem == nil { addressFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) } })
     }
     private func chooseSuggestion(_ match: BrowserSuggestion) {
         addressFocused = false
@@ -1601,7 +1656,7 @@ struct BrowserWindow: View {
         if let id = match.tabID { session.selectTab(id) } else { controller.navigate(match.url.absoluteString) }
         syncAddress()
     }
-    private func syncAddress() { ui.address = tab?.url?.absoluteString ?? "" }
+    private func syncAddress() { ui.setAddress(of: tab) }
 
 
 }
@@ -1659,93 +1714,29 @@ private struct AddressBarLayout: Layout {
 }
 
 /// Integrated 2 pt loading progress line tucked along the inside bottom edge of
-/// the address capsule, animating width smoothly and fading out on completion.
+/// the address capsule. It reads the tab's progress itself, so a step redraws only the line.
 private struct AddressProgressBar: View {
     @Environment(\.browserTheme) private var theme
-    let isLoading: Bool
-    let progress: Double
+    @Environment(\.colorSchemeContrast) private var contrast
+    let tab: BrowserTab?
     let mode: OrivMacV3.AppearanceMode
     let solid: Bool
     let reduceMotion: Bool
-    @State private var displayedProgress: Double = 0
-    @State private var visible = false
-    @State private var opacity: Double = 0
-    @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            OrivMacV3.Card.fillStartPage
-            if visible {
-                GeometryReader { proxy in
-                    let trackWidth = max(0, proxy.size.width - 2 * OrivMacV3.ToolbarLayout.progressHorizontalInset)
-                    let fillWidth = trackWidth * max(0.03, min(1, displayedProgress))
-                    Group {
-                        if solid {
-                            Capsule().fill(theme.accent)
-                        } else {
-                            Capsule()
-                                .fill(OrivMacV3.Address.progressBar(mode))
-                                .orivV3Shadow(OrivMacV3.Address.progressGlow(mode))
-                        }
-                    }
-                    .frame(width: fillWidth, height: OrivMacV3.ToolbarLayout.progressHeight)
-                    .padding(.horizontal, OrivMacV3.ToolbarLayout.progressHorizontalInset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                }
-                .opacity(opacity)
-                .browserGeometryMarker("browserAddressProgressGeometry")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Loading page")
-                .accessibilityValue("\(Int(max(0, min(1, progress)) * 100)) percent")
-                .accessibilityHidden(!isLoading)
-            }
-        }
-        .allowsHitTesting(false)
-        .onAppear { syncState(loading: isLoading, value: progress, animated: false) }
-        .onChange(of: isLoading) { _, loading in syncState(loading: loading, value: progress, animated: true) }
-        .onChange(of: progress) { _, value in
-            guard isLoading else { return }
-            withAnimation(OrivMacV3.Motion.progressShimmer(reduceMotion: reduceMotion)) {
-                displayedProgress = max(0.03, min(1, value))
-            }
-        }
-        .onDisappear { hideTask?.cancel(); hideTask = nil }
-    }
-
-    private func syncState(loading: Bool, value: Double, animated: Bool) {
-        hideTask?.cancel()
-        hideTask = nil
-        if loading {
-            visible = true
-            opacity = 1
-            let clamped = max(0.03, min(1, value))
-            if animated {
-                withAnimation(OrivMacV3.Motion.progressShimmer(reduceMotion: reduceMotion)) {
-                    displayedProgress = clamped
-                }
-            } else {
-                displayedProgress = clamped
-            }
-        } else if visible {
-            if reduceMotion || !animated {
-                visible = false
-                opacity = 0
-                displayedProgress = 0
-            } else {
-                withAnimation(OrivMacV3.Motion.progressShimmer(reduceMotion: false)) {
-                    displayedProgress = 1
-                }
-                withAnimation(OrivMacV3.Motion.standard) {
-                    opacity = 0
-                }
-                hideTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(OrivMacV3.Motion.progressFinishDelayMilliseconds))
-                    guard !Task.isCancelled, !isLoading else { return }
-                    visible = false
-                    displayedProgress = 0
-                }
-            }
-        }
+        let isLoading = tab?.isLoading == true
+        let progress = tab?.progress ?? 0
+        ProgressLine(page: tab?.id, loading: isLoading, progress: progress,
+                     stops: solid ? [.init(color: theme.accent, location: 0), .init(color: theme.accent, location: 1)]
+                         : OrivMacV3.Address.progressStops(mode),
+                     glow: solid || contrast == .increased ? nil : OrivMacV3.Address.progressGlow(mode).primary,
+                     reduceMotion: reduceMotion)
+            .browserGeometryMarker("browserAddressProgressGeometry", when: isLoading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading page")
+            .accessibilityValue("\(Int(max(0, min(1, progress)) * 100)) percent")
+            .accessibilityHidden(!isLoading)
+            .allowsHitTesting(false)
     }
 }
 
@@ -2086,4 +2077,11 @@ private struct BrowserPopover<Content: View>: NSViewRepresentable {
             popover.close()
         }
     }
+}
+
+extension View {
+    /// Ends the view's Swift type here. Every modifier otherwise wraps the type of everything
+    /// before it, and at launch Swift has to resolve each of those types by name, one by one.
+    /// Only for parts that always exist: the hidden type never changes, so state is kept.
+    func typeBoundary() -> AnyView { AnyView(self) }
 }

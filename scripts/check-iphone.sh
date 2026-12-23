@@ -60,6 +60,7 @@ suites=(
   WebPlatformTests
   DeveloperToolsIntegrationTests
   MobileSuggestionTests
+  MobileGridCardTests
   MobileDownloadRecoveryTests
   MobilePasswordsTests
   TabGestureTests
@@ -74,6 +75,7 @@ suites=(
   MobileGestureIntegrationTests/testInactiveProfileSuppressesExternalPromptAndDownload
   MobileGestureIntegrationTests/testArchivingInactiveProfileRefusesUnfinishedWorkAndReleasesController
   MobileGestureIntegrationTests/testSwitchTrimsInactiveProfileToSelectedPage
+  MobileGestureIntegrationTests/testSwitchTrimsPagesThatWereBusyAtFirst
   MobileGestureIntegrationTests/testExternalPrivateInheritsPreferencesAtCreationAndCanDeleteInactiveProfile
   MobileGestureIntegrationTests/testDeleteProfileConfirmationCapture
 )

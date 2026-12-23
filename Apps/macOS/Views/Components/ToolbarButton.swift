@@ -5,6 +5,8 @@ struct ToolbarButton: View {
     let symbol: String
     var help: String? = nil
     var active = false
+    /// The same in every language, for UI tests and assistive tools.
+    var identifier = ""
     let action: () -> Void
 
     var body: some View {
@@ -14,6 +16,7 @@ struct ToolbarButton: View {
         }
         .buttonStyle(ToolbarButtonStyle(active: active))
         .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
         .help(help ?? label)
     }
 }
@@ -29,6 +32,7 @@ struct ToolbarDownloadsButton: View {
         }
         .buttonStyle(ToolbarButtonStyle(active: true))
         .accessibilityLabel(indicator.accessibilityLabel ?? "Downloads")
+        .accessibilityIdentifier("downloadsButton")
         .help(indicator == .completed ? "View downloads" : "View downloads in progress")
         .browserGeometryMarker("toolbarDownloads")
     }

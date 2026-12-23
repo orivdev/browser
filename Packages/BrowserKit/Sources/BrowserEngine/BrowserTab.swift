@@ -41,6 +41,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public private(set) var hasRenderedContent = false
     /// The native host owns this weak presentation marker until its destination
     /// cover is gone. Optional document work must not compete with that handoff.
+    /// Set when this page moves, already painted, from one place on screen to another. The host
+    /// that receives it clears this and shows no cover.
+    @ObservationIgnored public var arrivesPainted = false
     public weak var switchPresentation: AnyObject? {
         didSet { if switchPresentation == nil { notifyDocumentReady() } }
     }
@@ -52,6 +55,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored private var paintedDocuments: Set<Double> = []
     public private(set) var isPinned: Bool
     public private(set) var pageZoom: Double = 1
+    @ObservationIgnored private var temporaryZoom: (url: URL?, zoom: Double)?
     public private(set) var findResult: Bool?
     /// How many matches the last search found and which one is current (from 0), on Mac.
     /// Nil when unknown: WebKit's public find, used on iPhone, reports neither.
@@ -78,6 +82,18 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored private var audioHold: Task<Void, Never>?
     @ObservationIgnored var audioHoldTime: Duration = .seconds(2)
     public private(set) var isAudioMuted = false
+    /// The link under the pointer, for the address shown at the foot of the page.
+    public private(set) var hoveredLink: HoveredLink?
+    public struct HoveredLink: Equatable, Sendable {
+        public enum Edge: Sendable { case left, right }
+        public let text: URLDisplay.LinkText
+        /// The bottom corner the pointer is in, where the address would cover the link.
+        public let occupied: Edge?
+    }
+    public func hoverLink(_ url: URL?, occupied: HoveredLink.Edge? = nil) {
+        let link = isClosed ? nil : url.flatMap(URLDisplay.linkText).map { HoveredLink(text: $0, occupied: occupied) }
+        if hoveredLink != link { hoveredLink = link }
+    }
     @ObservationIgnored private var audibleFrames: Set<String> = []
     @ObservationIgnored private var presentingFrames: Set<String> = []
     @ObservationIgnored private var muteRevision = 0
@@ -114,6 +130,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public var onDownload: ((WKDownload) -> Void)?
     @ObservationIgnored public var onExternalURL: ((URL) -> Void)?
     @ObservationIgnored public var onOpenLink: ((URL, Bool) -> Void)?
+    /// Shows a Shift-clicked link over this page. Returns false to let WebKit handle the click.
+    @ObservationIgnored public var onPreviewLink: ((URL) -> Bool)?
+    /// Whether a clicked link meant for a new window opens here instead, as in a preview.
+    @ObservationIgnored var staysInPlace: (() -> Bool)?
     @ObservationIgnored public var onAuthentication: ((URLAuthenticationChallenge, @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) -> Void)?
     @ObservationIgnored var discardTimeout:Duration = .seconds(8)
     /// When this page last refused an idle discard because it holds media. Each attempt sends IPC
@@ -192,7 +212,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         isPinned = record.isPinned && !isPrivate
         self.isPrivate = isPrivate
         self.settings = settings
-        pageZoom = settings?.defaultZoom ?? 1
+        pageZoom = settings?.zoom(for: record.url, isPrivate: isPrivate) ?? settings?.defaultZoom ?? 1
         let suppliedConfiguration = configuration != nil
         let configuration = configuration ?? WKWebViewConfiguration()
         self.configuration = configuration
@@ -691,7 +711,27 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public func zoomIn() { setZoom(pageZoom + 0.1) }
     public func zoomOut() { setZoom(pageZoom - 0.1) }
     public func resetZoom() { setZoom(1) }
-    private func setZoom(_ value: Double) { pageZoom = min(max((value * 100).rounded() / 100, 0.5), 3); backingWebView?.pageZoom = pageZoom }
+    /// Back to the default zoom from Settings, which is what an unzoomed site uses.
+    public func resetToDefaultZoom() { setZoom(settings?.defaultZoom ?? 1) }
+    public var usesDefaultZoom: Bool { pageZoom == settings?.defaultZoom ?? 1 }
+    /// Whole percent for labels. 1.15 is stored a hair under 115, so truncating would show 114.
+    public var zoomPercent: Int { Int((pageZoom * 100).rounded()) }
+    private func setZoom(_ value: Double) {
+        let zoom = min(max((value * 100).rounded() / 100, SiteZoom.range.lowerBound), SiteZoom.range.upperBound)
+        // The settings hand a kept zoom to every tab on that site, this one included.
+        if settings?.setZoom(zoom, for: url, isPrivate: isPrivate) != true { temporaryZoom = (url, zoom) }
+        showZoom(zoom)
+    }
+    /// Shows this page at its site's zoom. A page that can't have its own, such as a data
+    /// address, keeps what was chosen for it until the tab goes elsewhere.
+    func applyZoom() {
+        if let temporary = temporaryZoom, temporary.url != url { temporaryZoom = nil }
+        showZoom(settings?.zoom(for: url, isPrivate: isPrivate) ?? temporaryZoom?.zoom ?? settings?.defaultZoom ?? 1)
+    }
+    private func showZoom(_ zoom: Double) {
+        if pageZoom != zoom { pageZoom = zoom }
+        if let view = backingWebView, view.pageZoom != zoom { view.pageZoom = zoom }
+    }
     public func setPinned(_ value: Bool) {
         if updatePinned(value) { onChange?() }
     }
@@ -1282,15 +1322,24 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // The callback never blocks selection, nor initiates a page load.
         config.afterScreenUpdates = true
         view.takeSnapshot(with:config) { [weak self,weak view,weak cache] image,_ in
-            guard let cache, cache.finishCapture(token), let self, let view, !self.isClosed,
+            guard let cache else { return }
+            guard let self, let view, !self.isClosed,
                   self.snapshotGeneration == generation, self.documentRevision == revision,
-                  self.backingWebView === view, view.bounds == viewport, let image else { return }
+                  self.backingWebView === view, view.bounds == viewport, let image else { _ = cache.finishCapture(token); return }
             #if os(macOS)
             let cg = image.cgImage(forProposedRect:nil,context:nil,hints:nil)
             #else
             let cg = image.cgImage
             #endif
-            if let cg, let snapshot = TabSnapshotCache.compress(cg, pointSize: viewport.size, topInset: topInset) { cache.insert(snapshot,for:self.id) }
+            guard let cg else { _ = cache.finishCapture(token); return }
+            // Scaling and compressing take a few milliseconds, just as the next page is about to
+            // appear, so they stay off the main thread. The capture's deadline covers them too.
+            Task { @MainActor [weak self, weak cache] in
+                let snapshot = await TabSnapshotCache.compressed(cg, pointSize: viewport.size, topInset: topInset)
+                guard let cache, cache.finishCapture(token), let self, !self.isClosed,
+                      self.snapshotGeneration == generation, self.documentRevision == revision, let snapshot else { return }
+                cache.insert(snapshot, for: self.id)
+            }
         }
     }
 
@@ -1321,6 +1370,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // The page can outlive the tab; its inspector window goes with the tab.
         WebInspector.close(in: view)
         passwordFields.reset()
+        hoverLink(nil)
         #endif
         passwordForms.reset()
         // Unregister adapters while the outgoing view is still available.
@@ -1547,6 +1597,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         updateInactiveScheduling()
         #endif
         refresh(from: webView)
+        // Before the new page first draws, so it never appears at the last site's size.
+        applyZoom()
+        #if os(macOS)
+        hoverLink(nil)
+        #endif
         if historyResponseAllowed, let committed = webView.url, AddressResolver.isWebURL(committed) {
             if isRestoringWebView || isReloadingForgottenSite {
                 historyDocumentURL = committed
@@ -1764,6 +1819,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #if os(macOS)
         if navigationAction.navigationType == .linkActivated, navigationAction.modifierFlags.contains(.command), AddressResolver.isWebURL(url) {
             onOpenLink?(url, navigationAction.modifierFlags.contains(.shift)); decisionHandler(.cancel); return
+        }
+        if navigationAction.navigationType == .linkActivated, !navigationAction.shouldPerformDownload, AddressResolver.isWebURL(url) {
+            if navigationAction.modifierFlags.intersection([.shift, .option, .control]) == .shift, onPreviewLink?(url) == true {
+                decisionHandler(.cancel); return
+            }
+            if navigationAction.targetFrame == nil, staysInPlace?() == true {
+                decisionHandler(.cancel); webView.load(navigationAction.request); return
+            }
         }
         #endif
         if ["http", "https", "about", "blob", "data"].contains(scheme) {

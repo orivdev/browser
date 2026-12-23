@@ -44,6 +44,8 @@ Liquid Glass belongs to the navigation layer, the Mac sidebar, iPhone bars and f
 
 Mac: a floating Liquid Glass sidebar, an inset rounded page card, and a floating glass toolbar with grouped capsules and one shared `AddressField` instance whose overlay moves between the start-page search slot and the toolbar address capsule (see [the Mac design v3 spec](design/spec-mac-v3.md)). Suggestions are available from any page. The sidebar footer opens Bookmarks, History, Downloads, Other devices and Settings.
 
+**Notices over the page** (`Apps/macOS/Views/PageNotices.swift`). The hovered link's address is a solid capsule 8 pt from the bottom leading corner of its pane, at most two thirds of the pane or 560 pt wide; the host uses primary ink, the rest secondary, and only the end is cut. It appears after 120 ms, changes at once between links, leaves after 180 ms and swaps corners when the pointer is in its own. The full-screen notice is always the solid black-mode capsule, because it sits on video and games. An address that can't open is explained in a popover-glass row under the address field, never in an alert. The first two ignore clicks and are hidden from VoiceOver, which reads links itself and hears the full-screen notice as an announcement. Capture all three with `ORIV_GLASS_SCENE=page-notices`.
+
 The Mac header’s **Browser Actions** ellipsis opens a native SwiftUI pull-down `Menu`. In Mac v3 it sits inside the trailing glass pill group at 28 × 28 pt (see [the Mac design v3 spec](design/spec-mac-v3.md)); the menu inherits system material, selection, dismissal, keyboard navigation and accessibility. Group Bookmark (with its current state), Copy Link / Copy Original Link and Find first, followed by a zoom section (Zoom In, Zoom Out, Actual Size with the current percentage; a palette hid the reset label in practice), tab actions (including active downloads), and Sync / reading / privacy / Password AutoFill Help. Keep page-dependent and private-tab disabled states. Password help opens a popover from its menu action. Do not reintroduce a full-window tap-catcher or a custom menu panel. The native menu inherits the platform’s accessibility material preferences. Off-screen captures verify toolbar layout only; a menu tracking window must not be opened under the background-only policy.
 
 On iPhone, the bottom browser controls contain Back, Forward when available,
@@ -57,10 +59,13 @@ separate profile chip. The chip shows the active profile name and icon in
 its profile tint. At accessibility text sizes it moves into the top toolbar.
 New Tab follows the selected segment. Done returns to a tab in that mode or
 opens a blank tab when the mode is empty. The grid retains swipe-to-close and
-the browser address capsule retains swipe-up to open the grid.
+the browser address capsule retains swipe-up to open the grid. Each title has the
+site's cached icon, with the monogram as fallback. A selected private tab has the
+private border. Close buttons are solid, since glass over a light page hid the glyph in Dark.
 
 The resting address shows the host, or **Search** on a blank tab. The editor
-exposes the full URL with native selection and a clear button. Its keyboard
+exposes the full URL with native selection and a clear button. Until something is
+typed, the start page's sites stay under it, except over a private page. Its keyboard
 layout guide anchors the editor and sets the available height for suggestions.
 Suggestions grow upward from the field as a solid panel. The highest-ranked
 result is closest to the field. VoiceOver traversal follows rank within each
@@ -272,7 +277,7 @@ in its 724 × 52 pt in-page slot (hiding the toolbar capsule), one row of up to
 eight 52 pt app-icon bookmark tiles, a two-column Frequently Visited card, and
 shortcut hints. The private start page shows "Private Browsing", the private
 search field, and a two-column privacy summary card.
-iPhone uses three flexible columns at standard text sizes and one column at
+iPhone uses three flexible columns, with tiles in a row as tall as the tallest, at standard text sizes and one column at
 accessibility text sizes. iPhone uses
 solid tiles and secondary section labels. Library counts appear beside their
 section names on the surface, with list content on the canvas. Find in Page
@@ -295,7 +300,11 @@ Increase Contrast also strengthens secondary ink, group boundaries and the
 titlebar separator. Preferred window heights follow the selected pane and
 fit the available display. Scroll views keep all controls reachable as content
 grows. The Settings scene keeps its selected pane when the active profile
-changes. An open browsing-data sheet retains the session it was opened for.
+changes. A search field sits above every pane (⌘F). Results replace the pane's
+content while text is present and give each setting's title and place. Opening one
+scrolls to its group, outlines it in the accent for two seconds and moves VoiceOver
+to its heading. Add new settings to `SettingsSearch.entries`; the tests open every
+entry, so a renamed group must be renamed there too. An open browsing-data sheet retains the session it was opened for.
 
 Use **This profile** with the profile name for profile-scoped controls and
 **All profiles on this Mac** for Mac-wide browser defaults. Show **Synced**

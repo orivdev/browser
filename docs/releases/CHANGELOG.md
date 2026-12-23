@@ -2,6 +2,44 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.43 — public beta (2026-12-23)
+
+- **Look at a link without leaving the page, on Mac.** Shift-click a link and its page opens in a card over the one you're on. Press Esc or click outside to close it, or ⌘O to keep it as a tab. You can also open both side by side. The right-click menu has Preview Link too.
+- **Previews leave nothing behind.** A preview isn't in your tab list or your History unless you keep it, and a preview from a private tab stays private. If you typed something in it, Oriv asks before closing it. You can turn off Shift-click in Settings → General → Tabs.
+
+## 0.30.42 — public beta (2026-12-23)
+
+- **Pages load with less work on Mac.** The turning ring on a loading tab and the progress line in the address bar now run apart from the rest of Oriv. In our tests, that cut Oriv's own work during a page load by about 70%. They look the same as before.
+- **Faster switching between tabs on Mac.** The window now updates once per switch instead of twice. In our tests a page appeared in 41 thousandths of a second instead of 48.
+- **Steadier tab dragging on Mac.** A short tab list no longer jumps for a moment when you start dragging a tab.
+
+## 0.30.41 — public beta (2026-12-23)
+
+- **Your last page comes back sooner when you open Oriv on Mac.** In our tests on a rested Mac, a small page appeared in 0.68 seconds instead of 0.73, and starting up took 13% less work.
+- **No wait for the blocking lists on a busy Mac.** Oriv now finds its ad and tracker lists while the window is still opening. Before, the first page could wait up to a third of a second for them. Pages still never load without protection.
+
+## 0.30.40 — public beta (2026-12-22)
+
+- **Undo changes to your tabs on Mac.** ⌘Z brings back the tab you just closed, in its old place, and ⇧⌘Z closes it again. It also takes back Close Other Tabs, pinning, moving, and opening or separating a split. The Edit menu names what it will undo. Undo leaves alone anything you've done since, and never brings back private tabs. Clearing history or forgetting a site also clears what undo remembers.
+- **Site icons in the tab grid on iPhone.** Each tab shows its site's icon instead of a letter. The close button stays readable over any page, and the private tab you're on has a purple border.
+- **Your sites stay in reach on iPhone.** Tapping the address bar keeps your bookmarks and frequently visited sites on screen until you type. Before, the page went blank.
+- **Tidier iPhone screens.** Ad blocking comes first under Privacy, Acknowledgments moved to About, and Sync, Appearance, Bookmarks and History now match the other screens. Start page tiles no longer leave a gap under short names.
+- **Less memory after switching profiles on iPhone.** If a page was busy as you switched, Oriv now tries a few more times to put that page to sleep. Before, it could stay in memory.
+- **Small fixes on Mac and iPhone.** A site's settings show its address without ":443", and the System appearance has its own preview, half light and half dark.
+
+## 0.30.39 — public beta (2026-12-22)
+
+- **Search Settings on Mac.** A search field sits at the top of every Settings pane, and ⌘F goes to it. Use the setting's name or everyday words, such as "incognito" or "dark mode". Opening a result goes to its section and outlines it for a moment.
+- **A card for each tab on Mac.** Rest the pointer on a tab to see its full title and address, whether it's muted or playing, and when you last used it. The card has buttons to mute, reload, copy the link, pin or close the tab. The same actions stay in the tab's right-click menu.
+
+## 0.30.38 — public beta (2026-12-22)
+
+- **See where a link goes on Mac.** Point at a link and its address appears at the bottom of the page, with the site's name standing out. It moves aside when the pointer is in its corner.
+- **Zoom is remembered for each site.** Zoom in on a site once and it opens at that size next time, in every tab, on Mac and iPhone. Private tabs forget it. A new default zoom now applies to open pages straight away. The zoom choices are kept on this device and cleared with site permissions or Forget Site.
+- **A notice when a page fills the screen on Mac.** It names the site and shows that esc exits, then fades.
+- **Clearer help with addresses on Mac.** An address Oriv can't open now gets a short message under the address field instead of an alert. What you typed stays there to correct, or you can search for it.
+- **Zoom percentages are exact.** 115% no longer shows as 114%.
+
 ## 0.30.37 — public beta (2026-12-22)
 
 - **Links open sooner when Oriv isn't running.** Oriv on Mac prepares more in the background as it starts, and the link uses the empty tab instead of leaving a blank one behind.

@@ -1038,9 +1038,6 @@ import XCTest
     }
 
     func testSidebarLoadingRingSpinsNormallyAndStaysStaticUnderReduceMotion() async throws {
-        XCTAssertTrue(SidebarLoadingRing.animatesRotation(reduceMotion: false))
-        XCTAssertFalse(SidebarLoadingRing.animatesRotation(reduceMotion: true))
-
         for reduceMotion in [false, true] {
             let controller = BrowserController(testing: true); defer { controller.shutdown() }
             let tab = try XCTUnwrap(controller.session.selectedTab)
@@ -1067,6 +1064,10 @@ import XCTest
             }
             XCTAssertNil(marker(unexpectedMarker, in: window),
                          "Loading indicator rotation state must match reduceMotion=\(reduceMotion)")
+            func arcs(_ view: NSView) -> [TurningArc.ArcView] { [view as? TurningArc.ArcView].compactMap { $0 } + view.subviews.flatMap(arcs) }
+            let arc = try XCTUnwrap(window.contentView.flatMap { arcs($0).first })
+            XCTAssertEqual(arc.arc.animation(forKey: TurningArc.ArcView.animationKey) != nil, !reduceMotion)
+            XCTAssertEqual(arc.bounds.size, CGSize(width: OrivMacV3.SidebarLayout.loadingRingSize, height: OrivMacV3.SidebarLayout.loadingRingSize))
             let row = try frame("sidebarItem-\(tab.id)", in: window)
             XCTAssertEqual(row.height, OrivMacV3.SidebarLayout.tabRowHeight, accuracy: 1,
                            "Loading tab row must keep 34 pt height")

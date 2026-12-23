@@ -782,9 +782,20 @@ struct AppearancePreview: View {
     let choice: BrowserAppearance
     @Environment(\.colorScheme) private var systemScheme
     var body: some View {
+        Group {
+            if choice == .system {
+                // Half light, half dark, so it doesn't look like the one in use now.
+                preview(.light).overlay {
+                    preview(.dark).mask { HStack(spacing: 0) { Color.clear; Color.black } }
+                }
+            } else {
+                preview(choice)
+            }
+        }.accessibilityHidden(true)
+    }
+    private func preview(_ choice: BrowserAppearance) -> some View {
         PreviewContent().environment(\.browserTheme, choice.theme)
             .environment(\.colorScheme, choice.colorScheme ?? systemScheme)
-            .accessibilityHidden(true)
     }
     private struct PreviewContent: View {
         @Environment(\.browserTheme) private var theme
@@ -2492,38 +2503,23 @@ enum OrivMacV3 {
             )
         }
 
-        static func progressBar(_ mode: AppearanceMode) -> LinearGradient {
+        /// From the line's leading end to its tip.
+        static func progressStops(_ mode: AppearanceMode) -> [Gradient.Stop] {
             switch mode {
             case .light:
-                LinearGradient(
-                    stops: [
-                        .init(color: rgba(0x007AFF, 0.18), location: 0),
-                        .init(color: Theme.hex(0x007AFF), location: 0.70),
-                        .init(color: Theme.hex(0x60A5FA), location: 1),
-                    ],
-                    startPoint: .leading, endPoint: .trailing
-                )
+                [.init(color: rgba(0x007AFF, 0.18), location: 0),
+                 .init(color: Theme.hex(0x007AFF), location: 0.70),
+                 .init(color: Theme.hex(0x60A5FA), location: 1)]
             case .dark:
-                LinearGradient(
-                    stops: [
-                        .init(color: rgba(0x60A5FA, 0.15), location: 0),
-                        .init(color: Theme.hex(0x60A5FA), location: 0.70),
-                        .init(color: Theme.hex(0x93C5FD), location: 1),
-                    ],
-                    startPoint: .leading, endPoint: .trailing
-                )
+                [.init(color: rgba(0x60A5FA, 0.15), location: 0),
+                 .init(color: Theme.hex(0x60A5FA), location: 0.70),
+                 .init(color: Theme.hex(0x93C5FD), location: 1)]
             case .black:
-                LinearGradient(colors: [Theme.hex(0x60A5FA), Theme.hex(0x60A5FA)],
-                               startPoint: .leading, endPoint: .trailing)
+                [.init(color: Theme.hex(0x60A5FA), location: 0), .init(color: Theme.hex(0x60A5FA), location: 1)]
             case .private:
-                LinearGradient(
-                    stops: [
-                        .init(color: rgba(0xC084FC, 0.20), location: 0),
-                        .init(color: Theme.hex(0xC084FC), location: 0.70),
-                        .init(color: Theme.hex(0xE9D5FF), location: 1),
-                    ],
-                    startPoint: .leading, endPoint: .trailing
-                )
+                [.init(color: rgba(0xC084FC, 0.20), location: 0),
+                 .init(color: Theme.hex(0xC084FC), location: 0.70),
+                 .init(color: Theme.hex(0xE9D5FF), location: 1)]
             }
         }
 
@@ -3535,6 +3531,24 @@ enum OrivMacV3 {
 
     /// Two tabs side by side in one page card, split by a hairline. A short bar on the
     /// card's top edge marks the pane the toolbar acts on.
+    /// A link shown over its page (Mac).
+    enum LinkPreview {
+        static let headerHeight: CGFloat = 40
+        static let maxWidth: CGFloat = 1180
+        static let sideMargin: CGFloat = 40
+        static let narrowSideMargin: CGFloat = OrivSpacing.medium
+        static let narrowPage: CGFloat = 760
+        static let topMargin: CGFloat = OrivSpacing.small
+        static let bottomMargin: CGFloat = OrivSpacing.large
+        /// Below this the header drops its labels and keeps its symbols.
+        static let labelledHeaderWidth: CGFloat = 560
+        static let siteIconSize: CGFloat = 16
+
+        static func width(page: CGFloat) -> CGFloat {
+            min(maxWidth, max(0, page - 2 * (page < narrowPage ? narrowSideMargin : sideMargin)))
+        }
+    }
+
     enum SplitView {
         /// Below two of these the window shows only the focused pane.
         static let minPaneWidth: CGFloat = 320
@@ -3952,7 +3966,6 @@ enum OrivMacV3 {
         static let standardDuration: TimeInterval = 0.20
         static let reducedDuration: TimeInterval = 0.15
         static let popoverReducedDuration: TimeInterval = 0.12
-        static let progressFinishDelayMilliseconds: Int = 220
         static let profileSettleDuration: TimeInterval = 0.30
         static let profileSettleMass: CGFloat = 1
         static let profileSettleStiffness: CGFloat = 320
@@ -3973,12 +3986,13 @@ enum OrivMacV3 {
         static let addressMorphReduced = Animation.easeInOut(duration: reducedDuration)
         static let popover = Animation.spring(response: 0.22, dampingFraction: 0.92)
         static let popoverReduced = Animation.easeInOut(duration: popoverReducedDuration)
-        static let progressShimmer = Animation.easeOut(duration: 0.18)
+        static let progressStepDuration: TimeInterval = 0.18
         static let splitDropAppear = Animation.easeOut(duration: 0.14)
         static let splitDropSwitch = Animation.spring(response: 0.22, dampingFraction: 0.88)
         static func splitDropAppear(reduceMotion: Bool) -> Animation { reduceMotion ? addressSwitchFadeReduced : splitDropAppear }
         static func splitDropSwitch(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : splitDropSwitch }
-        static let tabLoading = Animation.linear(duration: 0.90).repeatForever(autoreverses: false)
+        /// One turn of a loading ring.
+        static let tabLoadingDuration: TimeInterval = 0.90
 
         static func quick(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : quick }
         static func standard(reduceMotion: Bool) -> Animation { reduceMotion ? standardReduced : standard }
@@ -3987,8 +4001,6 @@ enum OrivMacV3 {
         static func addressMorph(reduceMotion: Bool) -> Animation { reduceMotion ? addressMorphReduced : addressMorph }
         static func addressMorphGeometry(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : addressMorph }
         static func popover(reduceMotion: Bool) -> Animation { reduceMotion ? popoverReduced : popover }
-        static func progressShimmer(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : progressShimmer }
-        static func tabLoading(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : tabLoading }
         static func caFadeDuration(reduceMotion: Bool) -> TimeInterval { reduceMotion ? reducedDuration : standardDuration }
     }
 }

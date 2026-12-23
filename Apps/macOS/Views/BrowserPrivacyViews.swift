@@ -106,7 +106,7 @@ struct ClearBrowsingDataView: View {
             Toggle("Browsing history", isOn: $clearHistory).tint(theme.accent)
             Toggle("Cached website files", isOn: $clearCache).tint(theme.accent)
             Toggle("Cookies and website data", isOn: $clearSites).tint(theme.accent)
-            Toggle("All saved site permissions", isOn: $clearPermissions).tint(theme.accent)
+            Toggle("Site permissions and page zoom", isOn: $clearPermissions).tint(theme.accent)
             Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Open tabs, bookmarks and downloaded files remain.")
                 .font(OrivType.body).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
         } actions: {
@@ -122,7 +122,7 @@ struct ClearBrowsingDataView: View {
                     Task {
                         let since = hours == 0 ? Date.distantPast : Date.now.addingTimeInterval(-Double(hours) * 3600)
                         if clearHistory { session.clearHistory(since: since) }
-                        if clearPermissions { session.settings.clearRules(); session.tabs.forEach { $0.stopCapture() } }
+                        if clearPermissions { session.settings.clearRules(); session.livePages.forEach { $0.stopCapture() } }
                         if clearCache || clearSites { await session.websiteData.clear(since: since, cacheOnly: !clearSites) }
                         if clearCache || clearSites { await session.siteIcons.clear() }
                         working = false; dismiss()

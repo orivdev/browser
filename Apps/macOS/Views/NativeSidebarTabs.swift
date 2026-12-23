@@ -378,6 +378,7 @@ final class SidebarTabScrollView: ProfileSidebarScrollView {
     }
     private var viewportWidth: CGFloat = 0
     private var listOffset: CGFloat = 0
+    private var cardOffset: CGFloat = 0
 
     /// The width the tabs are laid out in. An overlay scroller leaves the clip view full width, so
     /// the gutter is taken off it; a legacy scroller already takes its own width off the clip view.
@@ -390,6 +391,11 @@ final class SidebarTabScrollView: ProfileSidebarScrollView {
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
+        if clipView.bounds.minY != cardOffset {
+            cardOffset = clipView.bounds.minY
+            // The rows moved, so a card would point at the wrong one.
+            (documentView as? SidebarTabCollection)?.sidebar?.controller?.tabHoverCard.dismiss()
+        }
         profiles?.sidebarSwitch.listViewportChanged(self)
     }
 
@@ -460,6 +466,9 @@ private struct SidebarSection {
         if isIconLayout { return MacBrowserLayout.railItemHeight }
         return environment.dynamicTypeSize.isAccessibilitySize ? OrivLayout.sidebarAccessibilityRowHeight : OrivMacV3.SidebarLayout.tabRowHeight
     }
+
+    /// True while the list is as tall as its tabs. A longer list, the rail and the peek keep their height and scroll.
+    fileprivate var growsWithContent: Bool { !isIconLayout && configuration?.overflowing == false }
 
     private var lastPublishedHeight: CGFloat?
 
@@ -791,8 +800,8 @@ private struct SidebarSection {
         }
         guard movedRows else { return }
         if let path, let tab = tab(at: path), !sections[path.section].grid, drag == nil {
-            controller?.sidebarTooltip.hover(id: tab.id, text: SidebarTabs.label(tab, selected: tab.id == activeID))
-        } else { controller?.sidebarTooltip.exit() }
+            controller?.tabHoverCard.hover(id: tab.id)
+        } else { controller?.tabHoverCard.exit() }
     }
 
     func numberOfSections(in collectionView: NSCollectionView) -> Int { sections.count }
@@ -972,7 +981,7 @@ private struct SidebarSection {
                     menu.addItem(SidebarMenuItem("Swap Split Panes") { [weak controller] in controller?.swapSplit() })
                 }
                 menu.addItem(SidebarMenuItem("Separate Split View") { [weak controller, weak tab] in
-                    if let tab { controller?.session.separateSplit(containing: tab.id) }
+                    if let tab { controller?.separateSplit(containing: tab.id) }
                 })
             } else if let current = session.selectedTabID, session.canSplit(current, with: tab.id) {
                 menu.addItem(SidebarMenuItem("Open in Split View") { [weak controller, weak tab] in
@@ -1033,7 +1042,7 @@ private struct SidebarSection {
         defer { list?.recordDragWork("dragSetup", started: started) }
         os_signpost(.begin, log: sidebarDragLog, name: "DragSetup")
         defer { os_signpost(.end, log: sidebarDragLog, name: "DragSetup") }
-        controller.sidebarTooltip.dismiss()
+        controller.tabHoverCard.dismiss()
         setHovered(nil)
         list?.hideDragSource(at: dragPath)
         controller.sidebar.dragging = true
@@ -1547,7 +1556,7 @@ final class SidebarTabCollection: NSCollectionView {
         return 580 * (bottom * bottom - top * top)
     }
 
-    private func scrollDuringDrag() {
+    func scrollDuringDrag() {
         let workStarted = dragWorkStart
         defer { recordDragWork("edgeScroll", started: workStarted) }
         let now = ProcessInfo.processInfo.systemUptime
@@ -1557,6 +1566,12 @@ final class SidebarTabCollection: NSCollectionView {
         let local = convert(dragLocation, from: nil)
         let velocity = edgeVelocity(at: local, viewport: visibleRect)
         guard velocity != 0 else { stopEdgeScrolling(); return }
+        // A short list grows to fit the drop gap just after its content does. Until then it only
+        // looks scrollable, and scrolling would make its rows jump for a frame.
+        if sidebar?.growsWithContent == true {
+            if visibleRect.maxY >= bounds.maxY { stopEdgeScrolling() }
+            return
+        }
         let clip = scroll.contentView
         let origin = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: velocity * elapsed)).origin
         guard origin != clip.bounds.origin else { stopEdgeScrolling(); return }
@@ -1677,7 +1692,7 @@ final class SidebarTabCollection: NSCollectionView {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         if selectionIndexPaths.isEmpty { sidebar?.focus(nil) }
-        sidebar?.controller?.sidebarTooltip.dismiss()
+        sidebar?.controller?.tabHoverCard.dismiss()
         publishFocus(true)
         return true
     }

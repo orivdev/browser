@@ -6,8 +6,8 @@ public enum AddressError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .empty: "Enter a website address or search terms."
-        case .invalidURL: "This address could not be opened. Check the hostname and try again."
-        case .unsupportedScheme: "Enter an HTTP, HTTPS, or data address."
+        case .invalidURL: "This address isn’t valid. Check it for typing mistakes."
+        case .unsupportedScheme: "Oriv can’t open this kind of address."
         }
     }
 }
