@@ -61,6 +61,7 @@ struct MobilePasswordsAddCodes: View {
                 // oriv:raw-metric Square enough to frame a QR code, with room for the choices under it.
                 .frame(height: 300)
                 .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
                 PhotosPicker(selection: $pictures, matching: .images) {
                     HStack(spacing: OrivSpacing.small) {
                         Label("Choose Pictures…", systemImage: "photo.on.rectangle").foregroundStyle(theme.accent)
@@ -174,8 +175,12 @@ struct MobilePasswordsAddCodes: View {
                 Text(arrival.setup.account).font(OrivType.detail).foregroundStyle(theme.textSecondary)
                     .lineLimit(1).truncationMode(.middle)
             }
-            Label(PasswordsCodeSetupText.destination(arrival, entry: entry), systemImage: MobileCodeDestination.symbol(arrival.destination))
-                .font(OrivType.detail).foregroundStyle(arrival.destination == .skip ? theme.textTertiary : theme.accent)
+            // A list spaces a Label's symbol like a row's; this one belongs to a line of text.
+            HStack(spacing: OrivSpacing.xxs) {
+                Image(systemName: MobileCodeDestination.symbol(arrival.destination)).accessibilityHidden(true)
+                Text(PasswordsCodeSetupText.destination(arrival, entry: entry))
+            }
+            .font(OrivType.detail).foregroundStyle(arrival.destination == .skip ? theme.textTertiary : theme.accent)
             if entry?.hasOneTimeCode == true {
                 Text(PasswordsCodeSetupText.replaces).font(OrivType.caption).foregroundStyle(theme.warning)
             }

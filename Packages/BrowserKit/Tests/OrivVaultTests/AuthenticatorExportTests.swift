@@ -36,7 +36,7 @@ enum ExportFixture {
 }
 
 final class AuthenticatorExportTests: XCTestCase {
-    /// A widely published sample, so the format isn't only checked against this file's own encoder.
+    /// A widely published sample, with its account moved to example.com, so the format isn't only checked against this file's own encoder.
     func testAPublishedSample() throws {
         let export = try XCTUnwrap(AuthenticatorExport("otpauth-migration://offline?data=CjIKCkhlbGxvId6tvu8SGUV4YW1wbGU6YWxpY2VAZXhhbXBsZS5jb20aB0V4YW1wbGUgASgBMAIQARgBIAAo6%2BCSivv%2F%2F%2F%2F%2FAQ%3D%3D"))
         XCTAssertEqual(export.setups.count, 1)

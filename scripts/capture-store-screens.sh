@@ -3,7 +3,8 @@
 #
 # usage: ORIV_IOS_SIMULATOR_ID=<simulator> scripts/capture-store-screens.sh <empty folder>
 #
-# The screens are the real app with made-up sites (Apps/iOS/StoreScenes.swift).
+# The screens are the real app with made-up sites (Apps/iOS/StoreScenes.swift). Start it once for each
+# simulator size rather than from one script, so other heavy jobs get a turn in between.
 set -euo pipefail
 source "$(dirname "$0")/local-checks.sh"
 run_alone "$0" "$@"
