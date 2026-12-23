@@ -42,9 +42,7 @@ extension BrowserController {
     }
     func printPage(_ page: BrowserTab? = nil) {
         guard let tab = page ?? session.frontTab, tab.url != nil, !tab.isLoading else { return }
-        let operation = tab.webView.printOperation(with: NSPrintInfo.shared)
-        operation.showsPrintPanel = true; operation.showsProgressPanel = true
-        operation.run()
+        PagePrinter.print(tab.webView, title: tab.displayTitle)
     }
 
     func exportPage(_ page: BrowserTab? = nil, asPDF: Bool) {

@@ -62,17 +62,121 @@ import WebKit
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        var components = URLComponents()
-        components.scheme = origin.protocol.lowercased(); components.host = origin.host.lowercased()
-        if origin.port > 0 { components.port = origin.port }
         guard let session, session.isRunning(tab), let tab, session.isInFront(tab), webView.window != nil,
-              let url = components.url, SiteOrigin(url) != nil else {
+              let url = Self.url(of: origin) else {
             decisionHandler(.deny); return
         }
         let rule = session.settings.rule(for: url, isPrivate: tab.isPrivate)
         let camera = type == .camera || type == .cameraAndMicrophone
         let microphone = type == .microphone || type == .cameraAndMicrophone
         decisionHandler((camera && rule.camera == .block) || (microphone && rule.microphone == .block) ? .deny : .prompt)
+    }
+
+    private static func url(of origin: WKSecurityOrigin) -> URL? {
+        var components = URLComponents()
+        components.scheme = origin.protocol.lowercased(); components.host = origin.host.lowercased()
+        if origin.port > 0 { components.port = origin.port }
+        return components.url.flatMap { SiteOrigin($0) == nil ? nil : $0 }
+    }
+
+    // MARK: Location
+
+    /// macOS 27's name for the question below.
+    @objc(webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:)
+    func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        decideLocation(webView, origin: origin, frame: frame, decide: decisionHandler)
+    }
+    /// The same question on macOS 26, where no header lists it.
+    @objc(_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:)
+    func webView(_ webView: WKWebView, requestLocationFor origin: WKSecurityOrigin,
+                 frame: WKFrameInfo, decision: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        decideLocation(webView, origin: origin, frame: frame, decide: decision)
+    }
+
+    private func decideLocation(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
+                                decide: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        guard let session, session.isRunning(tab), let tab, session.isInFront(tab), webView.window != nil,
+              let page = Self.url(of: origin), let url = Self.url(of: frame.securityOrigin) else { decide(.deny); return }
+        // `origin` is always the page's own site, even when a site embedded in it is the one asking.
+        let embedded = SiteOrigin(page) != SiteOrigin(url)
+        var rule = session.settings.rule(for: url, isPrivate: tab.isPrivate)
+        guard rule.location != .block, session.settings.rule(for: page, isPrivate: tab.isPrivate).location != .block,
+              PageLocation.shared.attach(to: webView) else { decide(.deny); return }
+        guard !PageLocation.shared.source.isRefused else {
+            decide(.deny)
+            explainRefusedLocation(webView)
+            return
+        }
+        // An embedded site is named with the page it's in, and is asked about every time.
+        if rule.location == .allow, !embedded { decide(.grant); return }
+        let host = SiteOrigin(url)?.displayName ?? frame.securityOrigin.host
+        let alert = NSAlert()
+        alert.messageText = "Allow “\(host)” to use your location?"
+        alert.informativeText = embedded
+            ? "This site is part of the page from \(SiteOrigin(page)?.displayName ?? origin.host). Your location goes to \(host)."
+            : "The site can use it while this page is open."
+        alert.addButton(withTitle: "Allow"); alert.addButton(withTitle: "Don’t Allow")
+        alert.buttons.last?.keyEquivalent = "\u{1b}"
+        alert.showsSuppressionButton = !embedded
+        alert.suppressionButton?.title = "Remember for this site"
+        let revision = tab.documentRevision
+        present(alert, on: webView) { [weak tab] response in
+            guard let tab, tab.documentRevision == revision else { decide(.deny); return }
+            let allowed = response == .alertFirstButtonReturn
+            if alert.suppressionButton?.state == .on, allowed || response == .alertSecondButtonReturn {
+                rule = session.settings.rule(for: url, isPrivate: tab.isPrivate)
+                rule.location = allowed ? .allow : .block
+                session.settings.setRule(rule, for: url, isPrivate: tab.isPrivate)
+            }
+            decide(allowed ? .grant : .deny)
+        }
+    }
+    /// Once for each page: a site may ask again and again.
+    private var explainedLocation: Int?
+    private func explainRefusedLocation(_ webView: WKWebView) {
+        guard let revision = tab?.documentRevision, explainedLocation != revision else { return }
+        explainedLocation = revision
+        let alert = NSAlert()
+        alert.messageText = "Location is turned off for Oriv"
+        alert.informativeText = "This page asked for your location. To allow it, turn on Oriv in System Settings → Privacy & Security → Location Services, then reload the page."
+        alert.addButton(withTitle: "Open System Settings"); alert.addButton(withTitle: "Not Now")
+        present(alert, on: webView) { response in
+            guard response == .alertFirstButtonReturn,
+                  let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") else { return }
+            NSWorkspace.shared.open(settings)
+        }
+    }
+
+    /// What a page is told when it checks a permission without using it. Left unanswered, WebKit says
+    /// "denied", and some sites then never ask.
+    @objc(_webView:queryPermission:forOrigin:completionHandler:)
+    func webView(_ webView: WKWebView, queryPermission name: String, origin: WKSecurityOrigin,
+                 completion: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        guard let session, let tab, let url = Self.url(of: origin) else { completion(.deny); return }
+        let rule = session.settings.rule(for: url, isPrivate: tab.isPrivate)
+        switch name {
+        case "geolocation": completion(rule.location == .block ? .deny : rule.location == .allow ? .grant : .prompt)
+        case "camera": completion(rule.camera == .block ? .deny : .prompt)
+        case "microphone": completion(rule.microphone == .block ? .deny : .prompt)
+        default: completion(.deny)
+        }
+    }
+
+    // MARK: Printing
+
+    /// When someone last cancelled a print the page asked for.
+    private var cancelledPrint: ContinuousClock.Instant?
+    /// A page's own Print button. WebKit holds the page until `completion`.
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func webView(_ webView: WKWebView, printFrame frame: NSObject, firstPageSize: CGSize, completion: @escaping @MainActor () -> Void) {
+        // A page that prints again the moment it's cancelled would hold its window.
+        if let cancelledPrint, .now - cancelledPrint < .seconds(2) { completion(); return }
+        guard let tab, session?.isRunning(tab) == true, session?.isInFront(tab) == true,
+              PagePrinter.print(webView, frame: frame, title: tab.displayTitle, finished: { [weak self] printed in
+                  self?.cancelledPrint = printed ? nil : .now
+                  completion()
+              }) else { completion(); return }
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

@@ -119,6 +119,10 @@ targets:
           camera.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Allow websites you choose to use
           your microphone.
+        INFOPLIST_KEY_NSLocationUsageDescription: Allow websites you choose to use your
+          location.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Allow websites you choose to
+          use your location.
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoadsInWebContent: true
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/PersonalBrowser.entitlements
         ENABLE_HARDENED_RUNTIME: true

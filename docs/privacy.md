@@ -45,6 +45,14 @@ Localhost, single-label intranet names, `.local`, loopback, link-local, RFC1918/
 
 Native GPC is enabled by default on macOS/iOS 27+, using `WKWebpagePreferences.globalPrivacyControlEnabled`. The OS supplies `Sec-GPC: 1` and `navigator.globalPrivacyControl`. On OS 26 the UI reports unavailable and no header/property shim is installed. It is a preference signal, not a guarantee that a website honors it.
 
+## Location on Mac
+
+A site gets your location only after you allow it. Oriv's question names the site that asked, and Oriv looks up nothing before you answer. **Remember for this site** keeps the answer; site information has **Ask**, **Allow** and **Block** for each site. Answers in private tabs are forgotten with the private session. The first time you allow a site, macOS asks separately whether Oriv may use your location.
+
+A site embedded in a page is named together with that page, is asked about every time, and never uses the page's own answer. Blocking the page blocks the sites embedded in it. Positions come from macOS and go to the page that was allowed. Oriv doesn't store them, and stops looking when no page is waiting for one.
+
+On iPhone, WebKit asks for each site itself.
+
 ## Maintained rules and licences
 
 See [ad-blocking.md](ad-blocking.md) and the bundled `Resources/Privacy/manifest.json` for exact rule counts, bytes, upstream commits and source digests. Updates arrive only with Oriv releases; the app never subscribes or phones home. Settings → Privacy → Acknowledgements includes attribution and full licences for EasyList (CC BY-SA 3.0) and Autoconsent (MPL-2.0).

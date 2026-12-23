@@ -6,6 +6,8 @@ Oriv's public beta starts after 0.29.0. Every version listed below was a private
 
 - **Send links to the right profile, on Mac.** Link rules choose where links from other apps open. Pick an app, a site, or both, and a profile or a private window. For example, everything from Slack can open in Work. A rule can cover part of a site, such as github.com/acme.
 - **See what a rule does before you rely on it.** Paste a link in the box under your rules to see where it would open and which rule decides. The first rule that matches is used, and you can change their order. Find them in Settings → General → Link rules. Without rules, links open as before.
+- **Sites can ask for your location on Mac.** Maps, delivery and weather sites that ask now get a question from Oriv, naming the site. Allow or refuse once, or have Oriv remember. Change your answer later from the site information button by the address. The first time, macOS also asks whether Oriv may use your location. A site embedded in a page is named separately and asked about every time.
+- **Save as PDF from the print window works again on Mac.** The preview looked right, but the saved file had only blank pages. A page's own Print button now works too.
 
 ## 0.30.44 — public beta (2026-12-23)
 

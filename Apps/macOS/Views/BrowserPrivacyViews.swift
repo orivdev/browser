@@ -20,6 +20,9 @@ struct SiteInformationView: View {
                 permission("Camera", path: \.camera, url: url)
                     .focused($cameraFocused)
                 permission("Microphone", path: \.microphone, url: url)
+                Picker("Location", selection: Binding(get: { rule.location }, set: {
+                    var updated = rule; updated.location = $0; session.settings.setRule(updated, for: url, isPrivate: tab.isPrivate)
+                })) { ForEach(LocationPermission.allCases) { Text($0.rawValue).tag($0) } }.focusable()
                 Toggle("Allow automatic pop-ups", isOn: Binding(get: { rule.allowsAutomaticPopups }, set: {
                     var updated = rule; updated.allowsAutomaticPopups = $0; session.settings.setRule(updated, for: url, isPrivate: tab.isPrivate)
                 })).tint(theme.accent).focusable()
