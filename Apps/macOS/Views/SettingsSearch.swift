@@ -40,6 +40,9 @@ enum SettingsSearch {
                 (OrivStrings.openLinksPrivately, "external apps mail other apps incognito signed out"),
                 (OrivStrings.smallWindowLinks, "external apps mail compact mini window popup quick look"),
             ])
+            add(.general, OrivStrings.linkRules, [
+                (OrivStrings.addLinkRule, "links rules routing always open in profile work slack mail app site account test"),
+            ])
         }
         add(.general, "Browsing", [
             ("Search engine", "google duckduckgo bing address bar default suggestions"),
