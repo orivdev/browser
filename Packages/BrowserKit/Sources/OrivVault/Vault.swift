@@ -46,6 +46,7 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
     public let username: String
     public let sites: [String]
     public let hasPassword: Bool
+    public let createdAt: Date
     public let modifiedAt: Date
     public let deletedAt: Date?
     public let hidesSecurityWarnings: Bool
@@ -63,6 +64,7 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
         username = item.username
         sites = item.sites
         hasPassword = !item.password.isEmpty
+        createdAt = item.createdAt
         modifiedAt = item.modifiedAt
         deletedAt = item.deletedAt
         hidesSecurityWarnings = item.hidesSecurityWarnings
@@ -337,6 +339,14 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         }
         guard item.passwordHistory.indices.contains(index) else { throw VaultError.notFound }
         return item.passwordHistory[index].password
+    }
+
+    /// Forgets a login's replaced passwords, on every device it syncs to. The current password stays.
+    public func clearHistory(_ id: UUID) throws {
+        var item = try existing(id)
+        guard !item.passwordHistory.isEmpty else { return }
+        item.clearHistory(at: now())
+        try persist(item)
     }
 
     /// Shows the strong password waiting to be confirmed. Same rules as `reveal`.
