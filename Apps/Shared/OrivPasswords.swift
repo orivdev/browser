@@ -121,6 +121,7 @@ enum PasswordDevice {
     private static let enabledKey = "OrivPasswordsEnabled"
     private static let neverSaveKey = "OrivPasswordsNeverSave"
     private static let leakCheckKey = "OrivPasswordsLeakCheck"
+    private static let sortKey = "OrivPasswordsSort"
     static let promptLifetime: TimeInterval = 10 * 60
     static let usernameLifetime: TimeInterval = 5 * 60
 
@@ -168,6 +169,14 @@ enum PasswordDevice {
         }
     }
 
+    /// The order of the Passwords list on this device.
+    var sort: VaultSort {
+        didSet { if sort != oldValue { defaults?.set(sort.rawValue, forKey: Self.sortKey) } }
+    }
+
+    /// Every login and note, in the order the person chose.
+    var sortedEntries: [VaultEntry] { sort.sorted(vault.entries) }
+
     enum LeakCheckStatus: Equatable {
         case idle
         case checking
@@ -199,6 +208,7 @@ enum PasswordDevice {
         neverSave = configuration.defaults?.stringArray(forKey: Self.neverSaveKey) ?? []
         isEnabled = configuration.defaults?.bool(forKey: Self.enabledKey) ?? false
         leakCheckEnabled = configuration.defaults?.bool(forKey: Self.leakCheckKey) ?? false
+        sort = configuration.defaults?.string(forKey: Self.sortKey).flatMap(VaultSort.init) ?? .title
         configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
     }
@@ -559,6 +569,8 @@ enum PasswordDevice {
     /// A Touch ID check from the last minute, or a new one.
     private func freshProof(reason: String) async -> PresenceProof? {
         if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
+            isVerifying = true
+            defer { isVerifying = false }
             proof = await configuration.presence.verify(reason: reason)
         }
         return proof
@@ -569,6 +581,8 @@ enum PasswordDevice {
     /// The Passwords window shows logins only after Touch ID, and locks again when it closes,
     /// the screen locks, or Oriv has been in the background for a while.
     private(set) var isWindowUnlocked = false
+    /// The Touch ID or Face ID question is on screen.
+    private(set) var isVerifying = false
 
     func unlockWindow() async -> Bool {
         guard isReady else { return false }
@@ -615,6 +629,35 @@ enum PasswordDevice {
     func revealHistory(_ entry: VaultEntry, at index: Int) async -> String? {
         guard windowRequester != nil, let proof = await freshProof(reason: "show an old password for \(entry.title)") else { return nil }
         return try? vault.revealHistory(entry.id, at: index, for: .person(proof))
+    }
+
+    /// Forgets a login's old passwords on every device.
+    @discardableResult
+    func clearHistory(_ entry: VaultEntry) -> Bool {
+        guard windowRequester != nil, (try? vault.clearHistory(entry.id)) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
+    // MARK: Someone nearby
+
+    /// A login to show as a QR code. Same check as showing its password.
+    func sharedLogin(_ entry: VaultEntry, includesCode: Bool) async -> VaultSharedLogin? {
+        guard windowRequester != nil, let proof = await freshProof(reason: "share the login for \(entry.title)") else { return nil }
+        return try? vault.sharedLogin(entry.id, includesCode: includesCode, for: .person(proof))
+    }
+
+    /// What saving a login someone shared would do. Nil while locked.
+    func plan(for login: VaultSharedLogin) -> VaultSharedLoginPlan? {
+        guard windowRequester != nil else { return nil }
+        return try? vault.plan(for: login)
+    }
+
+    func save(_ login: VaultSharedLogin) -> VaultEntry? {
+        guard windowRequester != nil, let entry = try? vault.save(login) else { return nil }
+        syncSoon()
+        checkForLeaks()
+        return entry
     }
 
     @discardableResult

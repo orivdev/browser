@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 struct MobilePasswordDetail: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.siteIcons) private var siteIcons
     let id: UUID
     let passwords: OrivPasswords
     let maskGeneration: Int
@@ -20,6 +22,8 @@ struct MobilePasswordDetail: View {
     @State private var historyExpanded = false
     @State private var copied: Copied?
     @State private var revealCount = 0
+    @State private var clearsHistory = false
+    @State private var sharing = false
     @State private var copies = 0
     @State private var presence = PasswordDevice.presence
 
@@ -109,6 +113,14 @@ struct MobilePasswordDetail: View {
                 Section { historyGroup(entry, changes) }
                     .listRowBackground(theme.surfaceRaised)
             }
+            if entry.kind == .login {
+                Section {
+                    Button { sharing = true } label: { Label(PasswordsSharingText.menu, systemImage: "qrcode") }
+                        .foregroundStyle(theme.accent)
+                        .accessibilityIdentifier("passwordsShareButton")
+                }
+                .listRowBackground(theme.surfaceRaised)
+            }
             Section {
                 Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
                     .foregroundStyle(theme.danger)
@@ -131,6 +143,14 @@ struct MobilePasswordDetail: View {
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
+        .sheet(isPresented: $sharing) {
+            NavigationStack { MobileShareLoginView(entry: entry, passwords: passwords) }
+                .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
+        }
+        .confirmationDialog("Clear the password history for “\(entry.displayTitle)”?", isPresented: $clearsHistory, titleVisibility: .visible) {
+            Button("Clear History", role: .destructive) { if passwords.clearHistory(entry) { mask() } }
+                .accessibilityIdentifier("passwordsConfirmClearHistory")
+        } message: { Text(PasswordsSharingText.clearHistoryDetail) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Edit") {
@@ -269,6 +289,9 @@ struct MobilePasswordDetail: View {
                     }
                 }
             }
+            Button("Clear History…", role: .destructive) { clearsHistory = true }
+                .foregroundStyle(theme.danger)
+                .accessibilityIdentifier("passwordsClearHistory")
         } label: {
             HStack(spacing: OrivSpacing.small) {
                 Text("Password History").font(OrivType.body).foregroundStyle(theme.text)

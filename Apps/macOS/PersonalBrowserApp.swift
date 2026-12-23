@@ -202,12 +202,16 @@ struct PersonalBrowserApp: App {
         if PasswordsCodeSetup.shared.pending != nil { PasswordsWindowPresenter.shared.show() }
         // An export that launched Oriv can arrive before this point.
         if PasswordsExchange.shared.isReceiving || PasswordsExchange.shared.hasPending { PasswordsExchange.shared.present() }
+        PasswordsMenuBar.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
+        PasswordsMenuBar.shared.currentPage = { [weak self] in self?.profiles?.controller.session.frontTab?.url }
+        PasswordsMenuBar.shared.update()
         OrivPasswords.shared.launch()
         PasswordsAgentServer.shared.frontTab = { [weak self] in self?.profiles?.controller.session.frontTab }
         PasswordsAgentServer.shared.launch()
         NotificationCenter.default.addObserver(forName: OrivPasswords.enabledDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if !OrivPasswords.shared.isEnabled { PasswordAssistant.shared.hide() }
+                PasswordsMenuBar.shared.update()
                 for controller in self?.profiles?.allControllers ?? [] {
                     for tab in controller.session.livePages { tab.updatePasswordForms() }
                 }

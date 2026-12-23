@@ -171,6 +171,7 @@ struct PasswordsWindowView: View {
     @State private var exportError: String?
     @State private var exporting = false
     @State private var undo: VaultEntry?
+    @State private var sharing: VaultEntry?
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
     @State private var hovered: UUID?
@@ -194,7 +195,7 @@ struct PasswordsWindowView: View {
     }
 
     private var isOpen: Bool { passwords.isReady && passwords.isWindowUnlocked }
-    private var entries: [VaultEntry] { passwords.vault.entries }
+    private var entries: [VaultEntry] { passwords.sortedEntries }
     private var deletedEntries: [VaultEntry] {
         passwords.vault.recentlyDeleted.sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
     }
@@ -231,6 +232,7 @@ struct PasswordsWindowView: View {
             PasswordsImportSheet(passwords: passwords, step: importStep, error: importError,
                                  addCodes: { showImport = false; codes = CodesRequest() })
         }
+        .sheet(item: $sharing) { PasswordShareSheet(entry: $0, passwords: passwords) }
         .sheet(item: $codes) { PasswordsAddCodesSheet(passwords: passwords, collector: $0.collector, step: $0.step) }
         .alert("Export Didn’t Finish", isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
             Button("OK") { exportError = nil }
@@ -241,7 +243,7 @@ struct PasswordsWindowView: View {
                                             deletedCount: deletedEntries.count, removeForGood: removeForGood,
                                             emptyAll: { if passwords.emptyRecentlyDeleted() { selection = nil } }))
         .onChange(of: isOpen, initial: true) { _, open in
-            if open { takeRequests() } else { draft = nil; showImport = false; codes = nil; undo = nil }
+            if open { takeRequests() } else { draft = nil; showImport = false; codes = nil; undo = nil; sharing = nil }
         }
         .onChange(of: state.importRequested) { _, _ in takeRequests() }
         .onChange(of: PasswordsExchange.shared.hasPending) { _, _ in takeRequests() }
@@ -318,6 +320,12 @@ struct PasswordsWindowView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if draft == nil, scope != .deleted, let selected {
+                if selected.kind == .login {
+                    Button("Share", systemImage: "qrcode") { sharing = selected }
+                        .help("Share this login with someone nearby")
+                        .accessibilityLabel("Share with someone nearby")
+                        .accessibilityIdentifier("passwordsShareButton")
+                }
                 Button("Edit") { Task { await edit(selected) } }
                     .help("Edit this item")
                     .accessibilityIdentifier("passwordsEditButton")
@@ -350,17 +358,20 @@ struct PasswordsWindowView: View {
     private var panes: some View {
         HStack(spacing: .zero) {
             VStack(spacing: .zero) {
-                OrivSearchField(text: $search, shortcut: searchFocused ? nil : "⌘F", focused: searchFocused, onClear: { searchFocused = true }) {
-                    TextField("Search", text: $search)
-                        .focused($searchFocused)
-                        .accessibilityLabel("Search passwords")
-                        .accessibilityIdentifier("passwordsSearchField")
-                        .onKeyPress(.downArrow) {
-                            guard let first = shown.first else { return .ignored }
-                            selection = first.id
-                            listFocused = true
-                            return .handled
-                        }
+                HStack(spacing: OrivSpacing.xs) {
+                    OrivSearchField(text: $search, shortcut: searchFocused ? nil : "⌘F", focused: searchFocused, onClear: { searchFocused = true }) {
+                        TextField("Search", text: $search)
+                            .focused($searchFocused)
+                            .accessibilityLabel("Search passwords")
+                            .accessibilityIdentifier("passwordsSearchField")
+                            .onKeyPress(.downArrow) {
+                                guard let first = shown.first else { return .ignored }
+                                selection = first.id
+                                listFocused = true
+                                return .handled
+                            }
+                    }
+                    if scope == .all || scope == .codes { sortMenu }
                 }
                 .padding(.horizontal, OrivSpacing.medium)
                 .padding(.vertical, OrivSpacing.small)
@@ -416,6 +427,20 @@ struct PasswordsWindowView: View {
                 }
             }
         }
+    }
+
+    private var sortMenu: some View {
+        Menu { PasswordsSortPicker(passwords: passwords) } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .tint(theme.textSecondary)
+        .fixedSize()
+        .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
+        .help("Sort by \(PasswordsSharingText.name(passwords.sort))")
+        .accessibilityLabel("Sort by \(PasswordsSharingText.name(passwords.sort))")
+        .accessibilityIdentifier("passwordsSortMenu")
     }
 
     /// Categories above the list, while nothing is searched.
@@ -550,6 +575,7 @@ struct PasswordsWindowView: View {
             }
             .disabled(!entry.hasPassword)
             Divider()
+            Button(PasswordsSharingText.menu) { selection = entry.id; sharing = entry }
         }
         Button("Edit") { selection = entry.id; Task { await edit(entry) } }
         Button("Delete…", role: .destructive) { selection = entry.id; pendingDelete = entry }
@@ -629,6 +655,24 @@ struct PasswordsWindowView: View {
         undo = entry
         let remaining = shown.filter { $0.id != entry.id }
         selection = index.flatMap { remaining.indices.contains($0) ? remaining[$0].id : remaining.last?.id }
+    }
+}
+
+/// One login as a QR code, over the Passwords window.
+struct PasswordShareSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let entry: VaultEntry
+    let passwords: OrivPasswords
+
+    var body: some View {
+        OrivSheet(title: "Share “\(entry.displayTitle)”", subtitle: entry.username.isEmpty ? nil : entry.username, size: .small) {
+            PasswordShareCode(entry: entry, passwords: passwords)
+        } actions: {
+            Button("Done") { dismiss() }
+                .orivButton(.primary)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("passwordsShareDone")
+        }
     }
 }
 

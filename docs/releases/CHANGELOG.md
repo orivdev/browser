@@ -9,6 +9,10 @@ Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every versio
 - **Move from Google Authenticator.** Scan the QR codes it shows under Transfer accounts, or choose screenshots of them. Oriv tells you how many are left, then matches each code to the login it belongs to. You check the list before anything is saved, and a login's current code is never replaced unless you choose it.
 - **Help with Microsoft Authenticator.** It has no way to export codes, so Oriv helps you set each account up again: it lists your logins without a code and opens their websites.
 - **Setup links stay private.** Pointing at one no longer shows its secret key.
+- **Passwords in the menu bar, on Mac.** Find a login from any app and copy its user name, password or code. Logins for the page open in Oriv come first. Turn it on in Settings → Passwords → Show in the menu bar.
+- **Share a login with someone nearby.** Oriv shows it as a QR code, and the other person scans it with Oriv on their iPhone. Nothing is sent over a network, and the code hides after a minute. Verification codes are included only if you choose to.
+- **Sort your passwords** by title, website, recently changed or recently added.
+- **Clear a login's password history.** Open Password History and choose Clear History. The old passwords are removed from all your devices.
 
 ## 1.0 (2026-12-24)
 

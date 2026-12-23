@@ -29,6 +29,9 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         /// A strong password Oriv put into the website's change-password form that the person
         /// hasn't confirmed yet. Kept so it can't be lost; empty once used or discarded.
         case pendingPassword
+        /// When the person cleared the password history, in seconds. Passwords replaced before
+        /// then stay gone, even when an older copy of the login arrives from another device.
+        case historyCleared
     }
 
     public struct AdditionValue: Codable, Sendable, Equatable {
@@ -81,6 +84,15 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
     public var pendingPasswordDate: Date? {
         pendingPassword.isEmpty ? nil : additions?[Addition.pendingPassword.rawValue]?.date
     }
+    var historyClearedAt: Date? {
+        Double(value(.historyCleared)).map(Date.init(timeIntervalSinceReferenceDate:))
+    }
+
+    mutating func clearHistory(at date: Date) {
+        passwordHistory = []
+        set(.historyCleared, "\(date.timeIntervalSinceReferenceDate)", at: date)
+    }
+
     public var passkey: VaultPasskey? { VaultPasskey(encoded: value(.passkey)) }
 
     mutating func setPasskey(_ passkey: VaultPasskey?, at date: Date) { set(.passkey, passkey?.encoded ?? "", at: date) }
@@ -165,17 +177,23 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
             result.additions = merged
         }
 
+        let cleared = result.historyClearedAt ?? .distantPast
         var history = a.passwordHistory + b.passwordHistory
+        // The losing password stays recoverable, unless it dates from before the history was cleared.
+        func keep(_ loser: VaultItem, replacedBy winner: VaultItem) {
+            guard loser.password != winner.password, loser.fieldDates[.password] ?? .distantFuture > cleared else { return }
+            history.append(PasswordRecord(password: loser.password, replacedAt: winner.fieldDates[.password] ?? .now))
+        }
         if newer(.password, a.password, b.password) {
             result.password = b.password
             take(.password)
-            if a.password != b.password { history.append(PasswordRecord(password: a.password, replacedAt: b.fieldDates[.password] ?? .now)) }
-        } else if a.password != b.password {
-            history.append(PasswordRecord(password: b.password, replacedAt: a.fieldDates[.password] ?? .now))
+            keep(a, replacedBy: b)
+        } else {
+            keep(b, replacedBy: a)
         }
         result.passwordHistory = []
         for record in history.sorted(by: { ($0.replacedAt, $0.password) > ($1.replacedAt, $1.password) })
-        where !record.password.isEmpty && record.password != result.password
+        where !record.password.isEmpty && record.password != result.password && record.replacedAt > cleared
             && !result.passwordHistory.contains(where: { $0.password == record.password }) {
             result.passwordHistory.append(record)
         }

@@ -39,6 +39,25 @@ import XCTest
         return passwords
     }
 
+    func testALoginShownNearbyIsReadThenSaved() async throws {
+        let passwords = try await makePasswords()
+        _ = await passwords.unlockWindow()
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(title: "Example", sites: ["https://example.com"], username: "ann", password: "pw", oneTimeCode: Self.link), kind: .login))
+        let found = await passwords.sharedLogin(entry, includesCode: true)
+        let login = try XCTUnwrap(found)
+        XCTAssertNotNil(PasswordsQRCode.image(try XCTUnwrap(login.text)))
+        let image = try XCTUnwrap(PasswordsCodeSetupPicture.image(try screenshot(try XCTUnwrap(login.text))))
+        XCTAssertEqual(PasswordsCodeScan.texts(in: image).compactMap(VaultSharedLogin.init), [login])
+
+        let receiver = try await makePasswords()
+        XCTAssertNil(receiver.plan(for: login), "nothing about the vault while it's locked")
+        XCTAssertNil(receiver.save(login))
+        _ = await receiver.unlockWindow()
+        XCTAssertEqual(receiver.plan(for: login), .new)
+        XCTAssertEqual(receiver.save(login)?.username, "ann")
+        XCTAssertEqual(receiver.vault.entries.count, 1)
+    }
+
     func testScreenshotsOfAnExportBecomeCodes() async throws {
         let passwords = try await makePasswords()
         _ = await passwords.unlockWindow()

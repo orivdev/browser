@@ -284,6 +284,44 @@ import XCTest
         #endif
     }
 
+    func testCaptureSharing() async throws {
+        #if targetEnvironment(simulator)
+        let stage = try await prepareStage()
+        let (passwords, controller, example) = (stage.passwords, stage.controller, stage.example)
+        let icons = controller.session.siteIcons
+        passwords.sort = .recentlyChanged
+        let receiver = OrivPasswords(.testing(presence: CapturePresence()))
+        receiver.isEnabled = true
+        try await eventually("receiver opens") { receiver.isReady }
+        _ = await receiver.unlockWindow()
+        for dark in [false, true] {
+            let p = try await setAppearance(dark: dark, stage)
+            let entry = try XCTUnwrap(passwords.vault.entry(example.id))
+            try await present("\(p)-31-share", controller, siteIcons: icons) {
+                NavigationStack { MobileShareLoginView(entry: entry, passwords: passwords) }
+            }
+            try await present("\(p)-32-receive", controller, siteIcons: icons) {
+                NavigationStack { MobileSharedLoginView(passwords: passwords, close: {}) }
+            }
+            let known = await passwords.sharedLogin(entry, includesCode: true)
+            let shared = try XCTUnwrap(known)
+            try await present("\(p)-33-shared-new", controller, siteIcons: icons) {
+                NavigationStack { MobileSharedLoginView(passwords: receiver, login: shared, close: {}) }
+            }
+            let json = #"{"t":"Example","s":["https://example.com"],"u":"me@example.com","p":"another"}"#
+            let changed = try XCTUnwrap(VaultSharedLogin("ORIV-LOGIN:1:" + Data(json.utf8).base64EncodedString()))
+            try await present("\(p)-34-shared-update", controller, siteIcons: icons) {
+                NavigationStack { MobileSharedLoginView(passwords: passwords, login: changed, close: {}) }
+            }
+            try await present("\(p)-35-list-recent", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsView(passwords: passwords, open: { _ in }) }
+            }
+        }
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
+    }
+
     func testCaptureAddingCodes() async throws {
         #if targetEnvironment(simulator)
         let stage = try await prepareStage()

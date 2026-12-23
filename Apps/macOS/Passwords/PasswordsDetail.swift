@@ -14,6 +14,7 @@ struct PasswordDetailView: View {
     @State private var historyExpanded = false
     @State private var copied: Copied?
     @State private var revealCount = 0
+    @State private var clearsHistory = false
 
     private enum Copied: Equatable { case username, password, code, history(Int) }
 
@@ -43,6 +44,10 @@ struct PasswordDetailView: View {
             .frame(maxWidth: OrivLayout.contentMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .confirmationDialog("Clear the password history for “\(entry.displayTitle)”?", isPresented: $clearsHistory) {
+            Button("Clear History", role: .destructive) { if passwords.clearHistory(entry) { mask() } }
+                .accessibilityIdentifier("passwordsConfirmClearHistory")
+        } message: { Text(PasswordsSharingText.clearHistoryDetail) }
         .onChange(of: state.maskGeneration) { _, _ in mask() }
         .task(id: revealCount) {
             // Shown passwords hide again when the Touch ID check that showed them runs out.
@@ -211,6 +216,13 @@ struct PasswordDetailView: View {
                         }
                     }
                 }
+                SettingsRowDivider()
+                Button("Clear History…", role: .destructive) { clearsHistory = true }
+                    .buttonStyle(.plain)
+                    .font(OrivType.body).foregroundStyle(theme.danger)
+                    .frame(minHeight: OrivTarget.macMinimum.height)
+                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("passwordsClearHistory")
             }
             .padding(.top, OrivSpacing.small)
         } label: {
