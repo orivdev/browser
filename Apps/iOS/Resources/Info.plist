@@ -29,6 +29,15 @@
 				<string>https</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Verification codes</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>otpauth</string>
+				<string>otpauth-migration</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
@@ -40,7 +49,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Allow websites you choose to use your camera.</string>
+	<string>Scan QR codes for verification codes, and let websites you choose use your camera.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Oriv Passwords uses Face ID before it fills or shows a saved password.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

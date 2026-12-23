@@ -58,8 +58,14 @@ import XCTest
     private static let titles = ["Atlas", "Bank of Example", "Calendar", "Docs", "Evening Radio", "Forum", "Garden Club",
                                  "Home Wi-Fi", "Library", "Mail", "News", "Paper Shop", "Radio Archive", "Zoo Tickets"]
 
-    func testCapturePasswords() async throws {
-        #if targetEnvironment(simulator)
+    /// The window, vaults and sample logins every picture uses.
+    private struct Stage {
+        let shared: OrivPasswords, passwords: OrivPasswords, locked: OrivPasswords, controller: MobileController
+        let example: VaultEntry, atlas: VaultEntry, garden: VaultEntry
+        let passkeyLogin: UUID
+    }
+
+    private func prepareStage() async throws -> Stage {
         guard let path = ProcessInfo.processInfo.environment["ORIV_PASSWORDS_CAPTURE_DIR"] else {
             throw XCTSkip("Set ORIV_PASSWORDS_CAPTURE_DIR to render Oriv Passwords' iPhone screens.")
         }
@@ -111,16 +117,16 @@ import XCTest
         let garden = try XCTUnwrap(passwords.vault.entries.first { $0.title == "Garden Club" })
         try passwords.vault.keepGenerated(VaultSubmission(page: try XCTUnwrap(URL(string: "https://garden-club.example.com")),
                                                           username: garden.username, password: "kodbyp-3exhuc-Fazhoq"))
-        let passkeyLogin = try passwords.vault.createPasskey(relyingParty: "github.com", userName: "octocat@example.com",
+        let passkey = try passwords.vault.createPasskey(relyingParty: "github.com", userName: "octocat@example.com",
                                                             userHandle: Data("octocat".utf8), requester: .person(PresenceProof(verifiedAt: .now)))
 
         let profiles = MobileProfiles(forceEphemeral: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.windows.first(where: \.isKeyWindow)
         window = UIWindow(windowScene: scene)
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
+        addTeardownBlock { @MainActor in
+            self.window.isHidden = true
+            self.window.rootViewController = nil
             previousWindow?.makeKeyAndVisible()
         }
         let controller = profiles.current
@@ -128,16 +134,34 @@ import XCTest
             .id(controller.profileID).browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
         window.makeKeyAndVisible()
         try await Task.sleep(for: .milliseconds(1200))
+        let locked = OrivPasswords(.testing(presence: CapturePresence()))
+        locked.isEnabled = true
+        try await eventually("locked vault opens") { locked.isReady }
+        return Stage(shared: shared, passwords: passwords, locked: locked, controller: controller,
+                     example: example, atlas: atlas, garden: garden, passkeyLogin: passkey.itemID)
+    }
+
+    private func setAppearance(dark: Bool, _ stage: Stage) async throws -> String {
+        // Other vaults made for these captures switch the app-wide form script; the app has one.
+        PasswordForms.isEnabled = stage.shared.isEnabled
+        stage.controller.appearance = dark ? .dark : .light
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        try await Task.sleep(for: .milliseconds(600))
+        return dark ? "dark" : "light"
+    }
+
+    func testCapturePasswords() async throws {
+        #if targetEnvironment(simulator)
+        let stage = try await prepareStage()
+        let (shared, passwords, locked, controller) = (stage.shared, stage.passwords, stage.locked, stage.controller)
+        let (example, atlas, garden) = (stage.example, stage.atlas, stage.garden)
         let session = controller.session
         let icons = session.siteIcons
+        // The first page waits for the blocking rules, which a fresh simulator compiles slowly.
+        try await session.adBlocker.prepare()
 
         for dark in [false, true] {
-            let p = dark ? "dark" : "light"
-            // Other vaults made for these captures switch the app-wide form script; the app has one.
-            PasswordForms.isEnabled = shared.isEnabled
-            controller.appearance = dark ? .dark : .light
-            window.overrideUserInterfaceStyle = dark ? .dark : .light
-            try await Task.sleep(for: .milliseconds(600))
+            let p = try await setAppearance(dark: dark, stage)
 
             // Strip with saved logins.
             let tab = session.addTab(select: true, load: false)
@@ -189,7 +213,7 @@ import XCTest
                 MobilePasswordEditor(draft: PasswordDraft(kind: .login), passwords: passwords) { _ in }
             }
             try await present("\(p)-10-import-choose", controller, siteIcons: icons) {
-                NavigationStack { MobilePasswordsImport(passwords: passwords) }
+                NavigationStack { MobilePasswordsImport(passwords: passwords, open: { _ in }) }
             }
             let csv = """
             name,url,username,password
@@ -215,9 +239,6 @@ import XCTest
             try await present("\(p)-14-recovery-key", controller, siteIcons: icons) {
                 MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345") {}
             }
-            let locked = OrivPasswords(.testing(presence: CapturePresence()))
-            locked.isEnabled = true
-            try await eventually("locked vault opens") { locked.isReady }
             try await present("\(p)-15-empty", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsEmptyCapture(passwords: locked) }
             }
@@ -237,10 +258,10 @@ import XCTest
             }
             try await present("\(p)-20-passkey", controller, siteIcons: icons) {
                 NavigationStack {
-                    MobilePasswordDetail(id: passkeyLogin.itemID, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
+                    MobilePasswordDetail(id: stage.passkeyLogin, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
                 }
             }
-            if let passkeyEntry = passwords.vault.entry(passkeyLogin.itemID) {
+            if let passkeyEntry = passwords.vault.entry(stage.passkeyLogin) {
                 try await present("\(p)-21-passkey-edit", controller, siteIcons: icons) {
                     MobilePasswordEditor(draft: PasswordDraft(entry: passkeyEntry, password: "", notes: ""), passwords: passwords) { _ in }
                 }
@@ -257,6 +278,47 @@ import XCTest
                 }
             }
             session.closeTab(tab.id)
+        }
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
+    }
+
+    func testCaptureAddingCodes() async throws {
+        #if targetEnvironment(simulator)
+        let stage = try await prepareStage()
+        let (passwords, controller, example) = (stage.passwords, stage.controller, stage.example)
+        let icons = controller.session.siteIcons
+        for dark in [false, true] {
+            let p = try await setAppearance(dark: dark, stage)
+            // Adding codes: the scanner (no camera here), Google's export part-way, the review, and the guides.
+            let part = PasswordsCodeCollector()
+            part.read(MobilePasswordsCodeSetupTests.parts[0])
+            try await present("\(p)-25-codes-add", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsAddCodes(passwords: passwords, collector: part, open: { _ in }, close: {}) }
+            }
+            let ready = PasswordsCodeCollector()
+            MobilePasswordsCodeSetupTests.parts.forEach { ready.read($0) }
+            ready.review(with: passwords)
+            try await present("\(p)-26-codes-review", controller, siteIcons: icons) {
+                NavigationStack { MobilePasswordsAddCodes(passwords: passwords, collector: ready, step: .review, open: { _ in }, close: {}) }
+            }
+            let arrival = try XCTUnwrap(ready.arrivals?.first { $0.title == "Example" })
+            try await present("\(p)-27-codes-destination", controller, siteIcons: icons) {
+                NavigationStack { MobileCodeDestination(arrival: .constant(arrival), passwords: passwords) }
+            }
+            try await present("\(p)-28-codes-done", controller, siteIcons: icons) {
+                NavigationStack {
+                    MobilePasswordsAddCodes(passwords: passwords, collector: ready, step: .done(VaultCodeSaveResult(logins: [example.id])),
+                                            open: { _ in }, close: {})
+                }
+            }
+            try await present("\(p)-29-google", controller, siteIcons: icons) {
+                NavigationStack { MobileGoogleAuthenticatorGuide(passwords: passwords, open: { _ in }, close: {}) }
+            }
+            try await present("\(p)-30-microsoft", controller, siteIcons: icons) {
+                NavigationStack { MobileMicrosoftAuthenticatorGuide(passwords: passwords, open: { _ in }) }
+            }
         }
         #else
         throw XCTSkip("Simulator only")

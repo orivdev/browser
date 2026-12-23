@@ -1,4 +1,5 @@
 import OrivVault
+import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -374,6 +375,9 @@ struct MobilePasswordEditor: View {
     /// The saved setup key is as secret as a password, so it starts hidden.
     @State private var showsCode = false
     @State private var scanning = false
+    @State private var showsCamera = false
+    @State private var choosesPicture = false
+    @State private var picture: PhotosPickerItem?
     @FocusState private var titleFocused: Bool
 
     var body: some View {
@@ -461,9 +465,20 @@ struct MobilePasswordEditor: View {
                             }
                         }
                         HStack(spacing: OrivSpacing.small) {
-                            Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
-                                .disabled(scanning)
-                                .accessibilityIdentifier("passwordsScanCodeButton")
+                            Menu {
+                                Button(PasswordsCodeText.scanCamera, systemImage: "camera") { showsCamera = true }
+                                    .accessibilityIdentifier("passwordsScanCamera")
+                                Button(PasswordsCodeText.scanPicture, systemImage: "photo") { choosesPicture = true }
+                                    .accessibilityIdentifier("passwordsScanPicture")
+                                Button("On the Current Page", systemImage: "safari", action: scan)
+                                    .accessibilityIdentifier("passwordsScanCodeButton")
+                            } label: {
+                                Label("Scan QR Code", systemImage: "qrcode.viewfinder")
+                                    .frame(maxWidth: .infinity, minHeight: OrivTarget.touch.height, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .disabled(scanning)
+                            .accessibilityIdentifier("passwordsScanCodeMenu")
                             if scanning { ProgressView().controlSize(.small).accessibilityHidden(true) }
                         }
                         .frame(minHeight: OrivTarget.touch.height)
@@ -540,6 +555,16 @@ struct MobilePasswordEditor: View {
             }
         }
         .interactiveDismissDisabled(draft.isDirty)
+        .photosPicker(isPresented: $choosesPicture, selection: $picture, matching: .images)
+        .onChange(of: picture) { _, item in if let item { read(item) } }
+        .sheet(isPresented: $showsCamera) {
+            MobileCodeCameraSheet(theme: theme) { text in
+                let collector = PasswordsCodeCollector()
+                collector.read(text)
+                showsCamera = false
+                use(collector)
+            }
+        }
         .sensoryFeedback(.selection, trigger: suggestions)
         .sensoryFeedback(.error, trigger: failed) { _, now in now }
         .sensoryFeedback(trigger: scanNote) { _, note in note.map { $0.isProblem ? .error : .success } }
@@ -636,6 +661,10 @@ struct MobilePasswordsImport: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     let passwords: OrivPasswords
+    /// Opens a website from the authenticator guides.
+    let open: ((URL) -> Void)?
+    /// Closes the whole sheet from a pushed screen.
+    let close: () -> Void
     @State private var step: Step
     @State private var choosing = false
     @State private var error: String?
@@ -646,8 +675,10 @@ struct MobilePasswordsImport: View {
 
     enum TrashState { case notTried, trashed, failed }
 
-    init(passwords: OrivPasswords, step: Step = .choose) {
+    init(passwords: OrivPasswords, step: Step = .choose, open: ((URL) -> Void)? = nil, close: @escaping () -> Void = {}) {
         self.passwords = passwords
+        self.open = open
+        self.close = close
         _step = State(initialValue: step)
     }
 
@@ -679,13 +710,7 @@ struct MobilePasswordsImport: View {
     }
 
     private func bottomButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
-            .orivButton(.primary)
-            .controlSize(.large)
-            .padding(OrivSpacing.large)
-            .background(theme.surface.ignoresSafeArea(edges: .bottom))
-            .overlay(alignment: .top) { Divider() }
-            .accessibilityIdentifier(id)
+        MobilePasswordsBottomButton(title: title, id: id, action: action)
     }
 
     private var choose: some View {
@@ -707,6 +732,7 @@ struct MobilePasswordsImport: View {
                 }
             }
             .listRowBackground(theme.surfaceRaised)
+            if let open { MobileAuthenticatorRows(passwords: passwords, open: open, close: close) }
         }
         .navigationTitle("Import Passwords")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -899,9 +925,29 @@ extension MobilePasswordEditor {
                 draft.oneTimeCode = link
                 showsCode = false
             }
-            let note = PasswordsScanNote(outcome, action: draft.isNew ? "Save" : "Done")
-            scanNote = note
-            AccessibilityNotification.Announcement(note.text).post()
+            show(PasswordsScanNote(outcome, action: draft.isNew ? "Save" : "Done"))
         }
+    }
+
+    fileprivate func read(_ item: PhotosPickerItem) {
+        scanning = true
+        Task {
+            defer { scanning = false; picture = nil }
+            let collector = PasswordsCodeCollector()
+            await collector.read(pictures: [(try? await item.loadTransferable(type: Data.self)) ?? Data()])
+            use(collector)
+        }
+    }
+
+    /// Puts a scanned setup into the draft, or says why it doesn't fit.
+    private func use(_ collector: PasswordsCodeCollector) {
+        let (note, link) = PasswordsScanNote.reading(collector, action: draft.isNew ? "Save" : "Done")
+        if let link { draft.oneTimeCode = link; showsCode = false }
+        show(note)
+    }
+
+    private func show(_ note: PasswordsScanNote) {
+        scanNote = note
+        AccessibilityNotification.Announcement(note.text).post()
     }
 }

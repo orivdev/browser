@@ -17,6 +17,8 @@ struct PasswordsImportSheet: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     let passwords: OrivPasswords
+    /// Switches to adding codes from an authenticator app.
+    let addCodes: () -> Void
     @State private var step: Step
     @State private var choosing = false
     @State private var error: String?
@@ -24,8 +26,9 @@ struct PasswordsImportSheet: View {
     @State private var trashed = false
     @State private var trashFailed = false
 
-    init(passwords: OrivPasswords, step: Step = .choose, error: String? = nil) {
+    init(passwords: OrivPasswords, step: Step = .choose, error: String? = nil, addCodes: @escaping () -> Void = {}) {
         self.passwords = passwords
+        self.addCodes = addCodes
         _step = State(initialValue: step)
         _error = State(initialValue: error)
     }
@@ -61,6 +64,9 @@ struct PasswordsImportSheet: View {
             Label("No file needed from Apple Passwords and apps that support it: choose File → Export Data to Another App there, then Oriv.", systemImage: "arrow.right.arrow.left")
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Button("Move codes from Google or Microsoft Authenticator…", action: addCodes)
+                .orivButton(.link)
+                .accessibilityIdentifier("passwordsImportCodes")
             Label("The file is read on this Mac. Passwords are encrypted before they’re saved.", systemImage: "lock.shield")
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
         } actions: {

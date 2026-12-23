@@ -141,6 +141,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public var onWebViewDiscarded: (() -> Void)?
     @ObservationIgnored public var onWebViewCreated: ((WKWebView) -> Void)?
     @ObservationIgnored public var onDownload: ((WKDownload) -> Void)?
+    /// Links a click may hand to another app, or to Oriv Passwords for verification codes.
+    static let externalSchemes: Set<String> = ["mailto", "tel", "otpauth", "otpauth-migration"]
     @ObservationIgnored public var onExternalURL: ((URL) -> Void)?
     @ObservationIgnored public var onOpenLink: ((URL, Bool) -> Void)?
     /// Shows a Shift-clicked link over this page. Returns false to let WebKit handle the click.
@@ -1967,7 +1969,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         } else {
             if mainFrame { requestedNavigation = nil }
             decisionHandler(.cancel)
-            if navigationAction.navigationType == .linkActivated, ["mailto", "tel"].contains(scheme) {
+            if navigationAction.navigationType == .linkActivated, Self.externalSchemes.contains(scheme) {
                 onExternalURL?(url)
             }
         }

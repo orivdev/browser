@@ -645,6 +645,18 @@ enum PasswordDevice {
         return try vault.importPlan(for: file)
     }
 
+    /// Where codes from a QR code, link or authenticator app would go. Nil while locked.
+    func codeArrivals(for setups: [OneTimeCodeSetup], page: URL?) -> [VaultCodeArrival]? {
+        guard windowRequester != nil else { return nil }
+        return try? vault.codeArrivals(for: setups, page: page)
+    }
+
+    func save(_ arrivals: [VaultCodeArrival], page: URL?) -> VaultCodeSaveResult? {
+        guard windowRequester != nil, let result = try? vault.save(arrivals, page: page) else { return nil }
+        syncSoon()
+        return result
+    }
+
     /// Every login and note, with passwords, for the app the person chose in the system's export
     /// sheet. Always asks for Touch ID or Face ID again, even with the Passwords screen open.
     func exchangeExport(version: ASExportedCredentialData.FormatVersion) async -> ASExportedCredentialData? {

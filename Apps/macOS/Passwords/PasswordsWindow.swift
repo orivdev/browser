@@ -167,6 +167,7 @@ struct PasswordsWindowView: View {
     @State private var showImport = false
     @State private var importStep = PasswordsImportSheet.Step.choose
     @State private var importError: String?
+    @State private var codes: CodesRequest?
     @State private var exportError: String?
     @State private var exporting = false
     @State private var undo: VaultEntry?
@@ -177,6 +178,13 @@ struct PasswordsWindowView: View {
     @State private var scope: PasswordsScope
     @State private var pendingRemoval: VaultEntry?
     @State private var confirmsEmpty = false
+
+    /// The Add Verification Codes sheet, with what a setup link brought, if anything.
+    struct CodesRequest: Identifiable {
+        let id = UUID()
+        var collector: PasswordsCodeCollector?
+        var step = PasswordsAddCodesSheet.Step.capture
+    }
 
     init(passwords: OrivPasswords, state: PasswordsWindowState, selection: UUID? = nil, scope: PasswordsScope = .all) {
         self.passwords = passwords
@@ -220,8 +228,10 @@ struct PasswordsWindowView: View {
         .background(theme.canvas)
         .toolbar { if isOpen { toolbar } }
         .sheet(isPresented: $showImport, onDismiss: { importStep = .choose; importError = nil }) {
-            PasswordsImportSheet(passwords: passwords, step: importStep, error: importError)
+            PasswordsImportSheet(passwords: passwords, step: importStep, error: importError,
+                                 addCodes: { showImport = false; codes = CodesRequest() })
         }
+        .sheet(item: $codes) { PasswordsAddCodesSheet(passwords: passwords, collector: $0.collector, step: $0.step) }
         .alert("Export Didn’t Finish", isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
@@ -231,10 +241,13 @@ struct PasswordsWindowView: View {
                                             deletedCount: deletedEntries.count, removeForGood: removeForGood,
                                             emptyAll: { if passwords.emptyRecentlyDeleted() { selection = nil } }))
         .onChange(of: isOpen, initial: true) { _, open in
-            if open { takeRequests() } else { draft = nil; showImport = false; undo = nil }
+            if open { takeRequests() } else { draft = nil; showImport = false; codes = nil; undo = nil }
         }
         .onChange(of: state.importRequested) { _, _ in takeRequests() }
         .onChange(of: PasswordsExchange.shared.hasPending) { _, _ in takeRequests() }
+        .onChange(of: PasswordsCodeSetup.shared.pending != nil) { _, _ in takeRequests() }
+        // A setup link that arrived during an edit waits for it to finish.
+        .onChange(of: draft == nil) { _, finished in if finished { takeRequests() } }
         .onChange(of: state.newItemRequest) { _, _ in takeRequests() }
         .onChange(of: state.searchFocusRequest) { _, _ in if isOpen, draft == nil { searchFocused = true } }
         .onChange(of: scoped.map(\.id)) { _, ids in if let id = selection, !ids.contains(id) { selection = nil } }
@@ -256,6 +269,9 @@ struct PasswordsWindowView: View {
                 importError = error ?? "Oriv couldn’t receive the passwords. Export them again from the other app."
             }
             showImport = true
+        }
+        if !showImport, draft == nil, let collector = PasswordsCodeSetup.shared.take() {
+            codes = CodesRequest(collector: collector, step: PasswordsAddCodesSheet.step(for: collector, passwords: passwords))
         }
         if let kind = state.newItemRequest { state.newItemRequest = nil; startNew(kind) }
     }
@@ -282,6 +298,7 @@ struct PasswordsWindowView: View {
             Menu {
                 Button("New Password", systemImage: "key") { startNew(.login) }.keyboardShortcut("n")
                 Button("New Secure Note", systemImage: "note.text") { startNew(.note) }
+                Button("Verification Codes…", systemImage: "qrcode.viewfinder") { codes = CodesRequest() }
                 Divider()
                 Button("Import…", systemImage: "square.and.arrow.down") { draft = nil; showImport = true }
                     .keyboardShortcut("i", modifiers: [.command, .shift])

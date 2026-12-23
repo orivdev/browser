@@ -61,6 +61,10 @@ When you hide part of a page, Oriv saves the site's name and how to find that pa
 
 Oriv translates pages with Apple's translator on your device. The page's text isn't sent to Oriv or to anyone else. To offer a translation, Oriv works out on your device which language the page in front of you is in, and doesn't save the answer. If a language isn't on your device yet, your device downloads it from Apple after asking you. Oriv keeps only the language you last chose to translate into.
 
+## Scanning QR codes
+
+When you scan a QR code to add a verification code, the camera is used only while the scanner is open, and nothing is recorded. Pictures you choose are read on your device, and Oriv doesn't keep a copy. The code is saved only after you review it, encrypted with your other passwords.
+
 ## Saved page pictures
 
 A page picture is made on your device. On iPhone, Oriv keeps a temporary copy for the share sheet and deletes it when you finish.

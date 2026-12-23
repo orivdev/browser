@@ -306,6 +306,7 @@ struct PasswordEditor: View {
     /// The saved setup key is as secret as a password, so it starts hidden.
     @State private var showsCode = false
     @State private var scanning = false
+    @State private var choosesPicture = false
     @FocusState private var titleFocused: Bool
 
     var body: some View {
@@ -435,10 +436,19 @@ struct PasswordEditor: View {
                             .accessibilityLabel("Remove verification code")
                             }
                         }
-                        Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
-                            .orivButton(.secondary, busy: scanning)
-                            .disabled(scanning)
-                            .accessibilityIdentifier("passwordsScanCodeButton")
+                        HStack(spacing: OrivSpacing.small) {
+                            Button(PasswordsCodeText.scanCurrentPage, systemImage: "qrcode.viewfinder", action: scan)
+                                .orivButton(.secondary, busy: scanning)
+                                .accessibilityIdentifier("passwordsScanCodeButton")
+                            Button(PasswordsCodeText.scanPicture) { choosesPicture = true }
+                                .orivButton(.secondary)
+                                .help("Read the QR code in a picture or screenshot")
+                                .accessibilityIdentifier("passwordsScanPicture")
+                        }
+                        .disabled(scanning)
+                        .fileImporter(isPresented: $choosesPicture, allowedContentTypes: [.image]) { result in
+                            if case .success(let url) = result { read(url) }
+                        }
                         Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote?.text ?? PasswordsCodeText.help)
                             .font(OrivType.caption).foregroundStyle(codeNoteInk)
                             .fixedSize(horizontal: false, vertical: true)
@@ -548,10 +558,27 @@ extension PasswordEditor {
                 draft.oneTimeCode = link
                 showsCode = false
             }
-            let note = PasswordsScanNote(outcome, action: draft.isNew ? "Save" : "Done")
-            scanNote = note
-            AccessibilityNotification.Announcement(note.text).post()
+            show(PasswordsScanNote(outcome, action: draft.isNew ? "Save" : "Done"))
         }
+    }
+
+    fileprivate func read(_ url: URL) {
+        scanning = true
+        Task {
+            defer { scanning = false }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let collector = PasswordsCodeCollector()
+            await collector.read(pictures: [(try? Data(contentsOf: url, options: .mappedIfSafe)) ?? Data()])
+            let (note, link) = PasswordsScanNote.reading(collector, action: draft.isNew ? "Save" : "Done")
+            if let link { draft.oneTimeCode = link; showsCode = false }
+            show(note)
+        }
+    }
+
+    private func show(_ note: PasswordsScanNote) {
+        scanNote = note
+        AccessibilityNotification.Announcement(note.text).post()
     }
 
     fileprivate var codeNoteInk: Color {

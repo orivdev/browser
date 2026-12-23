@@ -93,7 +93,8 @@ for platform in ('macOS', 'iOS'):
     if any('Calendar' in key or 'Reminder' in key or 'Cloud' in key or 'Workspace' in key for key in values):
         failures.append(f'{path.relative_to(root)} declares retired service metadata')
     schemes = [scheme for item in values.get('CFBundleURLTypes', []) for scheme in item.get('CFBundleURLSchemes', [])]
-    if set(schemes) != {'http', 'https'}:
+    # Web links, plus setup links and Google Authenticator's export for verification codes.
+    if set(schemes) != {'http', 'https', 'otpauth', 'otpauth-migration'}:
         failures.append(f'{path.relative_to(root)} has unexpected URL registrations: {schemes}')
 if failures:
     raise SystemExit('\n'.join(failures))
