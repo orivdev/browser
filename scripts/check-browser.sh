@@ -30,6 +30,7 @@ if [[ $# == 0 ]]; then
   python3 scripts/check-background-ui.py
   python3 scripts/check-contrast.py
   python3 scripts/check-design-tokens.py
+  python3 scripts/check-project-version.py
 fi
 # Test builds have their own folders, shared by every script that tests or captures. Never use a plain
 # `build` there: it lays out the packages differently, and the next test build can pick up its old modules.
