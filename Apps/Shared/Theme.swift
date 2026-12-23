@@ -3549,6 +3549,12 @@ enum OrivMacV3 {
         }
     }
 
+    /// A compact window for one page (Mac).
+    enum SmallWindow {
+        /// The close, minimize and zoom buttons at the start of its header.
+        static let windowButtonsWidth: CGFloat = 86
+    }
+
     enum SplitView {
         /// Below two of these the window shows only the focused pane.
         static let minPaneWidth: CGFloat = 320

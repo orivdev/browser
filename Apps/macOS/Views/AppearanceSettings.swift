@@ -167,6 +167,11 @@ struct AppearanceSettings: View {
                             set: { profiles.openExternalLinksPrivately = $0 }
                         ))
                     }
+                    SettingRow(detail: OrivStrings.smallWindowLinksDetail) {
+                        Toggle(OrivStrings.smallWindowLinks, isOn: Binding(
+                            get: { profiles.opensLinksInSmallWindow }, set: { profiles.opensLinksInSmallWindow = $0 }
+                        ))
+                    }
                 }
             }
             SettingsGroup("Browsing", scope: syncedScope) {

@@ -38,7 +38,7 @@ import WebKit
 
     func authenticate(_ challenge: URLAuthenticationChallenge,
                       completion: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard let tab, session?.isProfileActive == true, session?.isInFront(tab) == true, challenge.previousFailureCount < 3,
+        guard let tab, session?.isRunning(tab) == true, session?.isInFront(tab) == true, challenge.previousFailureCount < 3,
               let window = tab.webView.window, window.attachedSheet == nil else { completion(.cancelAuthenticationChallenge, nil); return }
         let revision = tab.documentRevision
         let space = challenge.protectionSpace
@@ -65,7 +65,7 @@ import WebKit
         var components = URLComponents()
         components.scheme = origin.protocol.lowercased(); components.host = origin.host.lowercased()
         if origin.port > 0 { components.port = origin.port }
-        guard let session, session.isProfileActive, let tab, session.isInFront(tab), webView.window != nil,
+        guard let session, session.isRunning(tab), let tab, session.isInFront(tab), webView.window != nil,
               let url = components.url, SiteOrigin(url) != nil else {
             decisionHandler(.deny); return
         }
@@ -79,19 +79,21 @@ import WebKit
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Window creation can reach the UI delegate before navigation policy.
         guard navigationAction.targetFrame == nil, navigationAction.request.url?.scheme?.lowercased() != "data",
-              let session, session.isProfileActive, let tab else { return nil }
+              let session, session.isRunning(tab), let tab else { return nil }
         // WebKit loads the original request, preserving POST bodies and opener semantics.
         return session.openPopup(from: tab, url: navigationAction.request.url, configuration: configuration)
     }
 
     func webViewDidClose(_ webView: WKWebView) {
         guard let tab else { return }
-        if session?.linkPreview?.tab === tab { session?.closePreview() } else { session?.closeTab(tab.id) }
+        if session?.linkPreview?.tab === tab { session?.closePreview() }
+        else if session?.isWindowPage(tab) == true { session?.closeWindowPage(tab) }
+        else { session?.closeTab(tab.id) }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        guard let tab, session?.isProfileActive == true, session?.isInFront(tab) == true, let window = webView.window,
+        guard let tab, session?.isRunning(tab) == true, session?.isInFront(tab) == true, let window = webView.window,
               window.attachedSheet == nil else { completionHandler(nil); return }
         let revision = tab.documentRevision
         let panel = NSOpenPanel()
@@ -140,7 +142,7 @@ import WebKit
 
     private func present(_ alert: NSAlert, on webView: WKWebView,
                          completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
-        guard session?.isProfileActive == true, session?.isInFront(tab) == true, let window = webView.window, window.attachedSheet == nil else {
+        guard session?.isRunning(tab) == true, session?.isInFront(tab) == true, let window = webView.window, window.attachedSheet == nil else {
             completion(.cancel); return
         }
         alert.beginSheetModal(for: window, completionHandler: completion)

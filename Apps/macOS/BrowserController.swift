@@ -320,11 +320,12 @@ final class BrowserController {
             self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }
         session.handleDownload = { [weak self] download in
-            guard let self, self.session.isProfileActive else { download.cancel { _ in }; return }
+            let page = self?.session.windowPages.first { $0.webViewIfLoaded === download.webView }
+            guard let self, self.session.isRunning(page) else { download.cancel { _ in }; return }
             self.downloads.begin(download)
         }
         session.handleExternalURL = { [weak self] url in
-            guard self?.session.isProfileActive == true else { return }
+            guard let self, self.session.isProfileActive || !self.session.windowPages.isEmpty else { return }
             let alert = NSAlert()
             alert.messageText = "Open another application?"
             alert.informativeText = url.absoluteString
@@ -428,14 +429,19 @@ final class BrowserController {
     }
     /// Closes the link preview, asking first if its page has unsent text.
     func requestClosePreview() {
-        guard let preview = session.visiblePreview else { return }
-        if preview.hasEditedFields {
-            let alert = NSAlert(); alert.messageText = CloseRisk.unsentText(pages: [preview.displayTitle]).title
-            alert.informativeText = "You typed text on \(preview.displayTitle) that hasn’t been sent. Closing the preview may lose it."
-            alert.addButton(withTitle: "Keep preview"); alert.addButton(withTitle: "Close preview")
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
-        }
+        guard let preview = session.visiblePreview,
+              confirmClosing(preview, title: "Keep preview", close: "Close preview", closing: "Closing the preview") else { return }
         session.closePreview()
+    }
+    // Tests answer the question without a dialog on screen.
+    @ObservationIgnored var askBeforeClosing: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+    /// Asks before closing a page outside the tab list that holds unsent text.
+    func confirmClosing(_ page: BrowserTab, title keep: String, close: String, closing: String) -> Bool {
+        guard page.hasEditedFields else { return true }
+        let alert = NSAlert(); alert.messageText = CloseRisk.unsentText(pages: [page.displayTitle]).title
+        alert.informativeText = "You typed text on \(page.displayTitle) that hasn’t been sent. \(closing) may lose it."
+        alert.addButton(withTitle: keep); alert.addButton(withTitle: close)
+        return askBeforeClosing(alert) == .alertSecondButtonReturn
     }
     func keepPreview() { if session.visiblePreview != nil { session.keepPreview() } }
     func splitPreview() { if session.visiblePreview != nil { session.splitPreview() } }

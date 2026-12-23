@@ -44,6 +44,13 @@ import Observation
     var controlTabOrder: ControlTabOrder {
         didSet { linkDefaults?.set(controlTabOrder.rawValue, forKey: ControlTabOrder.key) }
     }
+    /// Links from other apps open in a compact window with only the page.
+    var opensLinksInSmallWindow: Bool {
+        didSet { linkDefaults?.set(opensLinksInSmallWindow, forKey: Self.smallWindowKey) }
+    }
+    static let smallWindowKey = "browser.openExternalLinksInSmallWindow"
+    let smallWindows = SmallWindows()
+    @ObservationIgnored var showPrivateWindow: ((UUID) -> Void)?
     /// Whether Shift-clicking a link shows it over the page, for every profile on this Mac.
     var previewsLinks: Bool {
         didSet {
@@ -65,6 +72,7 @@ import Observation
     var archived: [BrowserProfile] { registry.profiles.filter { $0.archivedAt != nil && !continuity.state.isProfileDeleted($0.id) } }
     var allControllers: [BrowserController] {
         Array(controllers.values) + Array(privateWindows.values) + (externalPrivate.map { [$0] } ?? [])
+            + smallWindows.privateControllers.filter { small in !privateWindows.values.contains { $0 === small } }
     }
 
     init(rootDirectory: URL? = nil, testing: Bool? = nil) {
@@ -76,6 +84,7 @@ import Observation
             .flatMap(ProfileSwipePreference.init(rawValue:)) ?? .system
         controlTabOrder = linkDefaults?.string(forKey: ControlTabOrder.key).flatMap(ControlTabOrder.init(rawValue:)) ?? .recent
         autoArchive = linkDefaults?.string(forKey: AutoArchivePolicy.key).flatMap(AutoArchivePolicy.init(rawValue:)) ?? .never
+        opensLinksInSmallWindow = linkDefaults?.bool(forKey: Self.smallWindowKey) ?? false
         previewsLinks = linkDefaults?.object(forKey: Self.previewsLinksKey) as? Bool ?? true
         openExternalLinksPrivately = ExternalLinkRouting.opensPrivately(defaults: isTesting ? nil : .standard)
         root = rootDirectory ?? (isTesting ? nil : URL.applicationSupportDirectory.appendingPathComponent("PersonalBrowser", isDirectory: true))
@@ -98,6 +107,7 @@ import Observation
         let selected = loaded.profiles.first { $0.id == loaded.activeID } ?? .personal
         controller = BrowserController(profile: selected, rootDirectory: root, testing: isTesting, privateTabIsolation: privateTabIsolation)
         controller.session.previewsLinks = previewsLinks
+        smallWindows.profiles = self
         controllers[selected.id] = controller
         if let loadError { canModify = false; notice = loadError }
         else if recovered { notice = "Your profile list was recovered from its last valid backup." }
@@ -399,7 +409,7 @@ import Observation
         var next = registry
         guard let index = next.profiles.firstIndex(where: { $0.id == id && $0.archivedAt == nil }) else { throw ProfileError.missing }
         next.profiles[index].archivedAt = .now; try commit(next)
-        if let old = controllers.removeValue(forKey: id) { old.shutdown() }
+        if let old = controllers.removeValue(forKey: id) { smallWindows.closeAll(using: old); old.shutdown() }
     }
     func restore(_ id: UUID) throws {
         guard !continuity.state.isProfileDeleted(id) else { throw ProfileError.missing }
@@ -418,6 +428,7 @@ import Observation
         archiveSweep?.cancel(); archiveSweep = nil
         flushSelection()
         continuity.shutdown()
+        smallWindows.closeAll()
         allControllers.forEach { $0.shutdown() }
     }
 
@@ -441,33 +452,50 @@ import Observation
     }
     func createPrivateWindow() -> UUID {
         let id = UUID()
+        privateWindows[id] = privateController()
+        return id
+    }
+    private func privateController() -> BrowserController {
         let context = BrowserController(profile: nil, testing: testing, privateTabIsolation: privateTabIsolation)
         context.session.previewsLinks = previewsLinks
         context.appearance = controller.appearance
         context.session.inheritPrivatePreferences(from: controller.session)
+        return context
+    }
+    /// Gives a small private window's session a full window, or finds the one it already has.
+    func adoptPrivateWindow(_ context: BrowserController) -> UUID? {
+        if let id = privateWindows.first(where: { $0.value === context })?.key { return id }
+        guard testing || showPrivateWindow != nil else { return nil }
+        let id = UUID()
         privateWindows[id] = context
         return id
     }
+    func presentRegularWindow() {
+        showRegularWindow?()
+        if !testing { BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" })) }
+    }
 
     func endPrivateWindow(_ id: UUID) {
-        privateWindows.removeValue(forKey: id)?.shutdown()
+        guard let context = privateWindows[id] else { return }
+        smallWindows.closeAll(using: context)
+        privateWindows.removeValue(forKey: id)
+        context.shutdown()
     }
 
     func handleIncomingURL(_ url: URL, sourceName: String? = nil) {
         guard ExternalLinkRouting.accepts(url) else { return }
+        if opensLinksInSmallWindow {
+            smallWindows.show(url, in: openExternalLinksPrivately ? privateController() : controller,
+                              isPrivateSession: openExternalLinksPrivately, sourceName: sourceName)
+            return
+        }
         guard openExternalLinksPrivately else {
             controller.openExternal(url)
-            showRegularWindow?()
-            if !testing {
-                BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))
-            }
+            presentRegularWindow()
             return
         }
         if externalPrivate == nil {
-            let context = BrowserController(profile: nil, testing: testing, privateTabIsolation: privateTabIsolation)
-            context.session.previewsLinks = previewsLinks
-            context.appearance = controller.appearance
-            context.session.inheritPrivatePreferences(from: controller.session)
+            let context = privateController()
             // The private-only session starts with an empty private tab. Replace it on first arrival.
             let initial = context.session.selectedTabID
             context.session.addTab(url: url, isPrivate: true)
