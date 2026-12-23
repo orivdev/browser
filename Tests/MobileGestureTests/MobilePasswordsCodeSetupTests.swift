@@ -1,3 +1,4 @@
+import BrowserEngine
 import CoreImage
 import OrivVault
 import SwiftUI
@@ -42,7 +43,11 @@ import XCTest
         let passwords = try await makePasswords()
         _ = await passwords.unlockWindow()
         let collector = PasswordsCodeCollector()
-        await collector.read(pictures: try Self.parts.map(screenshot))
+        let pictures = try Self.parts.map(screenshot)
+        let image = try XCTUnwrap(PasswordsCodeSetupPicture.image(pictures[0]), "a HEIC screenshot opens")
+        XCTAssertEqual([image.width, image.height], [1170, 2200])
+        XCTAssertEqual(PasswordsCodeScan.coreImageTexts(in: image), [Self.parts[0]], "the second reader works on its own")
+        await collector.read(pictures: pictures)
         XCTAssertTrue(collector.isComplete)
         XCTAssertEqual(collector.note, .init(text: "Found 3 verification codes.", isProblem: false))
         collector.review(with: passwords)

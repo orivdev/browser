@@ -130,6 +130,8 @@ import XCTest
         try await Task.sleep(for: .milliseconds(1200))
         let session = controller.session
         let icons = session.siteIcons
+        // The first page waits for the blocking rules, which a fresh simulator compiles slowly.
+        try await session.adBlocker.prepare()
 
         for dark in [false, true] {
             let p = dark ? "dark" : "light"

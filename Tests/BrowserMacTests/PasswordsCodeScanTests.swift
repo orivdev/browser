@@ -24,6 +24,7 @@ import XCTest
     func testOnlyTOTPSetupLinksComeOutOfAPicture() throws {
         let links = PasswordsCodeScan.links(in: try qr(Self.link))
         XCTAssertEqual(links, [try XCTUnwrap(OneTimeCodeSetup(Self.link)).link])
+        XCTAssertEqual(PasswordsCodeScan.coreImageTexts(in: try qr(Self.link)), [Self.link], "the fallback reads the same")
         XCTAssertEqual(PasswordsCodeScan.links(in: try qr("https://example.com/JBSWY3DPEHPK3PXP")), [])
         XCTAssertEqual(PasswordsCodeScan.links(in: try qr("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")), [], "a bare key in a QR code isn't a setup code")
         XCTAssertEqual(PasswordsCodeScan.links(in: try qr("otpauth://hotp/Example?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&counter=1")), [])

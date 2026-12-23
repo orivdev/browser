@@ -1,3 +1,5 @@
+import CoreImage
+import os
 import OrivVault
 import Vision
 import WebKit
@@ -41,12 +43,23 @@ import WebKit
         texts(in: image).compactMap(link)
     }
 
-    /// The text of every QR code in a picture.
+    /// The text of every QR code in a picture. Core Image reads it again when Vision finds nothing
+    /// or can't run, as in the iPhone simulator.
     nonisolated static func texts(in image: CGImage) -> [String] {
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.qr]
-        try? VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap(\.payloadStringValue)
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([request])
+        } catch {
+            Logger(subsystem: "Oriv", category: "PasswordsCodeScan").error("Vision couldn’t read a picture: \(String(describing: error), privacy: .public)")
+        }
+        let texts = (request.results ?? []).compactMap(\.payloadStringValue)
+        return texts.isEmpty ? coreImageTexts(in: image) : texts
+    }
+
+    nonisolated static func coreImageTexts(in image: CGImage) -> [String] {
+        let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+        return (detector?.features(in: CIImage(cgImage: image)) ?? []).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
     }
 
     #if os(macOS)

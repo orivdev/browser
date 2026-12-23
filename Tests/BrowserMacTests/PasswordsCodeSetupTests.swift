@@ -156,6 +156,10 @@ import XCTest
                 ready.arrivals?[example].destination = .login(id)
             }
             try await attach("codes-4-review-\(name)", appearance) { PasswordsAddCodesSheet(passwords: passwords, collector: ready, step: step) }
+            let many = PasswordsCodeCollector()
+            for index in 0..<12 { many.read(try XCTUnwrap(OneTimeCodeSetup(secret: Data(repeating: UInt8(40 + index), count: 20), issuer: "Site \(index + 1)", account: "me@example.com")).link) }
+            let manyStep = PasswordsAddCodesSheet.step(for: many, passwords: passwords)
+            try await attach("codes-6-many-\(name)", appearance) { PasswordsAddCodesSheet(passwords: passwords, collector: many, step: manyStep) }
             let id = try XCTUnwrap(passwords.vault.entries.first { $0.hasOneTimeCode }?.id)
             try await attach("codes-5-done-\(name)", appearance) {
                 PasswordsAddCodesSheet(passwords: passwords, collector: ready, step: .done(VaultCodeSaveResult(logins: [id])))

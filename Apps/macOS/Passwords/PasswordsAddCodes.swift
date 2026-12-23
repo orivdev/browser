@@ -88,7 +88,7 @@ struct PasswordsAddCodesSheet: View {
             }
             VStack(alignment: .leading, spacing: OrivSpacing.medium) {
                 Picker("Move from another app", selection: $guide) {
-                    Text("None").tag(Guide?.none)
+                    Text("Choose an App").tag(Guide?.none)
                     Text(PasswordsCodeSetupText.googleTitle).tag(Guide?.some(.google))
                     Text(PasswordsCodeSetupText.microsoftTitle).tag(Guide?.some(.microsoft))
                 }
@@ -174,19 +174,12 @@ struct PasswordsAddCodesSheet: View {
             if arrivals.isEmpty {
                 paragraph(collector.note?.text ?? PasswordsCodeSetupText.unsupported)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                        ForEach(arrivals) { arrival in
-                            if arrival.id != arrivals.first?.id { SettingsRowDivider() }
-                            row(arrival)
-                        }
-                    }
-                    .settingsGroupSurface()
+                if arrivals.count > 5 {
+                    // oriv:raw-metric About six codes before the list scrolls.
+                    ScrollView { list(arrivals) }.frame(height: 340)
+                } else {
+                    list(arrivals)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                // oriv:raw-metric About six codes before the list scrolls.
-                .frame(maxHeight: 340)
-                .fixedSize(horizontal: false, vertical: arrivals.count <= 5)
             }
             if collector.collection.unsupported > 0 { paragraph(PasswordsCodeSetupText.skipped(collector.collection.unsupported)) }
         } actions: {
@@ -198,6 +191,17 @@ struct PasswordsAddCodesSheet: View {
                     .accessibilityIdentifier("passwordsCodesSave")
             }
         }
+    }
+
+    private func list(_ arrivals: [VaultCodeArrival]) -> some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.small) {
+            ForEach(arrivals) { arrival in
+                if arrival.id != arrivals.first?.id { SettingsRowDivider() }
+                row(arrival)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGroupSurface()
     }
 
     private func row(_ arrival: VaultCodeArrival) -> some View {
