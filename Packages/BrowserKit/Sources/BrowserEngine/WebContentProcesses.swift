@@ -64,11 +64,18 @@ import WebKit
 extension BrowserTab {
     /// The web content process showing this tab, if its web view exists. Uses WebKit's
     /// `_webProcessIdentifier`, checked first so a WebKit without it returns nil instead of failing.
+    /// Only Oriv Pulse, a Mac app, needs it, so the iPhone app never contains the name.
     var webContentProcessID: Int32? {
+        #if os(macOS)
         guard let view = webViewIfLoaded, view.responds(to: Self.processSelector),
               let pid = (view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return nil }
         return pid
+        #else
+        return nil
+        #endif
     }
 
+    #if os(macOS)
     private static let processSelector = NSSelectorFromString("_webProcessIdentifier")
+    #endif
 }

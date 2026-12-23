@@ -69,6 +69,8 @@ struct MobileBrowserView: View {
         let systemScheme = tab?.url == nil ? colorScheme : pageSystemScheme
         return PageChrome.resolveCanvas(theme.canvas, scheme: controller.appearance.colorScheme ?? systemScheme)
     }
+    /// Oriv's own appearance for its start and error pages. A Dark profile stays dark on a light iPhone.
+    private var ownScheme: ColorScheme { controller.appearance.colorScheme ?? colorScheme }
     private var statusScheme:ColorScheme? {
         if tab?.url == nil { return controller.appearance.colorScheme }
         let dark = controller.topChrome.isDark
@@ -174,16 +176,18 @@ struct MobileBrowserView: View {
                 pageChrome.color.opacity(hasLivePage && !editingAddress ? 0 : 1).ignoresSafeArea().allowsHitTesting(false)
                     .animation(reduceMotion || !pageChrome.animatesColor ? nil : OrivMotion.standard, value: pageChrome.color)
                 if editingAddress {
-                    theme.canvas.ignoresSafeArea()
+                    theme.canvas.ignoresSafeArea().environment(\.colorScheme, ownScheme)
                     // Sites to go to until something is typed. The start page stays in place under the field.
                     if tab?.isPrivate != true || tab?.url == nil, address.isEmpty || address == tab?.url?.absoluteString {
                         startPage(top: max(geometry.safeAreaInsets.top, windowInsets.top),
                                   bottom: max(geometry.safeAreaInsets.bottom, windowInsets.bottom, keyboardOverlap) + barHeight)
                             .scrollDismissesKeyboard(.never)
                             .ignoresSafeArea()
+                            .environment(\.colorScheme, ownScheme)
                     }
                 } else {
                     page(top: max(geometry.safeAreaInsets.top, windowInsets.top), bottom: max(geometry.safeAreaInsets.bottom, windowInsets.bottom) + (nativeFinding ? 0 : barHeight))
+                        .environment(\.colorScheme, ownScheme)
                         .opacity(reduceMotion ? 1-min(abs(gestures.translation)/max(geometry.size.width,1),1) : 1)
                         .overlay { swipePreview(width: geometry.size.width) }
                         .offset(x: reduceMotion ? 0 : gestures.translation)

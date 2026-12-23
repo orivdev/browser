@@ -135,6 +135,9 @@ enum PasswordDevice {
         #else
         let isolated = isTesting
         #endif
+        #if DEBUG && os(iOS) && targetEnvironment(simulator)
+        if StoreScenes.requested { return OrivPasswords(.testing(presence: StoreScenes.Presence())) }
+        #endif
         return OrivPasswords(isolated ? .testing(presence: DevicePasswordPresence()) : .live())
     }()
 

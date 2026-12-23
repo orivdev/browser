@@ -2,6 +2,10 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.46 — public beta (2026-12-23)
+
+- **Dark start pages stay dark on iPhone.** If your iPhone is in light mode and Oriv is set to Dark or Black, the start page, private page and error page now use dark colors throughout. Before, their text and cards were drawn for a light page.
+
 ## 0.30.45 — public beta (2026-12-23)
 
 - **Send links to the right profile, on Mac.** Link rules choose where links from other apps open. Pick an app, a site, or both, and a profile or a private window. For example, everything from Slack can open in Work. A rule can cover part of a site, such as github.com/acme.

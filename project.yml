@@ -126,8 +126,8 @@ targets:
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoadsInWebContent: true
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/PersonalBrowser.entitlements
         ENABLE_HARDENED_RUNTIME: true
-        MARKETING_VERSION: 0.30.45
-        CURRENT_PROJECT_VERSION: '96'
+        MARKETING_VERSION: 0.30.46
+        CURRENT_PROJECT_VERSION: '97'
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.qa
@@ -214,8 +214,8 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         # iPhone only for the public beta.
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: 0.30.45
-        CURRENT_PROJECT_VERSION: '96'
+        MARKETING_VERSION: 0.30.46
+        CURRENT_PROJECT_VERSION: '97'
         INFOPLIST_KEY_CFBundleDisplayName: Oriv-Dev
       configs:
         BrowserDevelopment:
@@ -320,6 +320,18 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Oriv-Mobile-Dev.app/Oriv-Mobile-Dev"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  # App Store screenshots, only through scripts/capture-store-screens.sh.
+  OrivStoreScreensTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+    - Tests/StoreScreens
+    dependencies:
+    - target: OrivMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: OrivMobile
   OrivAccessibilityMacTests:
     type: bundle.ui-testing
     platform: macOS
@@ -363,8 +375,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: 0.30.45
-        CURRENT_PROJECT_VERSION: '96'
+        MARKETING_VERSION: 0.30.46
+        CURRENT_PROJECT_VERSION: '97'
         SKIP_INSTALL: true
       configs:
         ContinuityDevelopment:
@@ -417,8 +429,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.mac.autofill
         PRODUCT_NAME: OrivAutoFill
         ENABLE_HARDENED_RUNTIME: true
-        MARKETING_VERSION: 0.30.45
-        CURRENT_PROJECT_VERSION: '96'
+        MARKETING_VERSION: 0.30.46
+        CURRENT_PROJECT_VERSION: '97'
         SKIP_INSTALL: true
       configs:
         # Debug builds are ad hoc and unsandboxed, so macOS never offers their extension.
@@ -515,6 +527,15 @@ schemes:
       - OrivMobileTests
     run:
       config: Debug
+  OrivStoreScreens:
+    build:
+      targets:
+        OrivMobile: all
+        OrivStoreScreensTests:
+        - test
+    test:
+      targets:
+      - OrivStoreScreensTests
   OrivBrowserMobile:
     build:
       targets:

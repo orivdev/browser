@@ -62,6 +62,12 @@ done
 [[ "$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -extract com\\.apple\\.developer\\.web-browser raw - 2>/dev/null)" == "true" ]] \
   || { echo "The signed app lacks the default-browser entitlement." >&2; exit 1; }
 
+# Oriv for Mac uses a few WebKit names Apple hasn't published. App Review rejects apps that contain them.
+if strings - "$app"/Oriv-Mobile "$app"/PlugIns/*.appex/OrivAutoFill \
+    | grep -E '^(_webProcessIdentifier|_WKInspector|_inspector|_setDeveloperExtrasEnabled:|_findString:options:maxCount:|_setFindDelegate:|_hideFindUI|WK(Page|Context|Geolocation)[A-Z][A-Za-z_]*)$'; then
+  echo "The iPhone app contains the private names above." >&2; exit 1
+fi
+
 log "Upload to App Store Connect"
 options="$out/ExportOptions.plist"
 cat > "$options" <<PLIST
