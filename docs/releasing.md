@@ -1,6 +1,6 @@
 # Releasing Oriv for Mac
 
-The public beta ships as a notarized DMG on GitHub Releases. Sparkle updates installed copies from the feed at `https://oriv.dev/appcast.xml`. Only the `OrivReleaseMac` scheme (ContinuityRelease configuration) has a feed URL. Development, test and ad-hoc builds never start the updater.
+Oriv for Mac ships as a notarized DMG on GitHub Releases. Sparkle updates installed copies from the feed at `https://oriv.dev/appcast.xml`. Only the `OrivReleaseMac` scheme (ContinuityRelease configuration) has a feed URL. Development, test and ad-hoc builds never start the updater.
 
 ## One-time setup on the release Mac
 
@@ -39,7 +39,7 @@ Publish the GitHub release before the appcast reaches oriv.dev, so the DMG link 
 
 ## Versions
 
-`docs/releases/history.json` maps every private build (0.5.0–0.29.0) to its commit, and each has a `v<version>` tag. The public beta starts at 0.30.0. Versions before it were never distributed.
+`docs/releases/history.json` maps every private build (0.5.0–0.29.0) to its commit, and each has a `v<version>` tag. The public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Versions before it were never distributed.
 
 # Releasing Oriv for iPhone
 

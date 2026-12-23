@@ -72,13 +72,8 @@ struct OrivPasswordsSettings: View {
     var body: some View {
         SettingsGroup("Oriv Passwords", scope: passwords.syncsWithICloud ? "All profiles · Synced with iCloud" : "All profiles on this Mac") {
             SettingRow(detail: "Offers your saved logins on websites, asks to save new ones, and suggests strong passwords on sign-up forms. Every fill needs Touch ID or your Mac password.") {
-                Toggle(isOn: $passwords.isEnabled) {
-                    HStack(spacing: OrivSpacing.small) {
-                        Text("Save and fill passwords with Oriv")
-                        Badge(text: "Beta")
-                    }
-                }
-                .accessibilityIdentifier("orivPasswordsToggle")
+                Toggle("Save and fill passwords with Oriv", isOn: $passwords.isEnabled)
+                    .accessibilityIdentifier("orivPasswordsToggle")
             }
             if passwords.isEnabled { status }
             if passwords.isReady {

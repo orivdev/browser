@@ -36,7 +36,7 @@ struct MobilePasswordsSettings: View {
                 }
             }
         } header: {
-            HStack(spacing: OrivSpacing.small) { Text("Passwords"); Badge(text: "Beta") }
+            Text("Passwords")
         } footer: {
             Text(passwords.syncsWithICloud ? "Shared across all profiles · Synced with iCloud." : "Shared across all profiles on this iPhone.")
         }

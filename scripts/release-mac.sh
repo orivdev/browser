@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the notarized Developer ID public beta with the release script from the OrivKit version
+# Builds the notarized Developer ID app with the release script from the OrivKit version
 # pinned in project.yml, using the settings in Config/release.env. See docs/releasing.md.
 #
 #   ORIV_DEVELOPMENT_TEAM=<team> scripts/release-mac.sh [--verify-only | --publish]

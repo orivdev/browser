@@ -3,7 +3,7 @@ import Observation
 import Sparkle
 import SwiftUI
 
-/// Sparkle updates for the Developer ID public beta. Builds without a feed URL
+/// Sparkle updates for the Developer ID app. Builds without a feed URL
 /// (development, tests, ad-hoc packages) never create an updater or contact oriv.dev.
 ///
 /// Like other browsers, Oriv checks about once a day and downloads a new version in the
