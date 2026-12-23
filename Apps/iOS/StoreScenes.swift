@@ -34,9 +34,16 @@ import UIKit
             guard let tab = index == 0 ? session.selectedTab : session.addTab(select: false, load: false) else { continue }
             tab.stop(); tab.dismissError()
             tab.webView.frame = UIScreen.main.bounds
-            tab.webView.loadHTMLString(site.html, baseURL: site.url)
-            // The first page waits while the blocking lists are prepared.
-            await until { tab.title == site.title && !tab.isLoading && session.siteIcons.icon(for: site.url, isPrivate: false) != nil }
+            // A page opened while the app is still starting can be lost, so it's opened again.
+            var shown = false
+            for _ in 0..<6 where !shown {
+                tab.webView.loadHTMLString(site.html, baseURL: site.url)
+                shown = await until(.seconds(20)) {
+                    tab.title == site.title && !tab.isLoading && session.siteIcons.icon(for: site.url, isPrivate: false) != nil
+                }
+            }
+            // No picture is better than one with an empty page: without the signal the capture fails.
+            guard shown else { return }
         }
         try? await Task.sleep(for: .seconds(1))
         switch scene {
@@ -45,7 +52,7 @@ import UIKit
         case "privacy": controller.sheet = .site
         case "private": session.addTab(isPrivate: true)
         case "passwords":
-            await fillVault()
+            guard await fillVault() else { return }
             controller.sheet = .passwords
         default: break
         }
@@ -54,15 +61,19 @@ import UIKit
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("dev.oriv.store.ready" as CFString), nil, nil, true)
     }
 
-    private static func until(_ done: () -> Bool) async {
-        let limit = ContinuousClock.now + .seconds(120)
-        while !done(), ContinuousClock.now < limit { try? await Task.sleep(for: .milliseconds(50)) }
+    @discardableResult private static func until(_ limit: Duration, _ done: () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + limit
+        while !done() {
+            guard ContinuousClock.now < end else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return true
     }
 
-    private static func fillVault() async {
+    private static func fillVault() async -> Bool {
         let passwords = OrivPasswords.shared
         passwords.isEnabled = true
-        await until { passwords.isReady }
+        guard await until(.seconds(120), { passwords.isReady }) else { return false }
         _ = await passwords.unlockWindow()
         for (index, site) in sites.enumerated() {
             let edit = VaultEdit(title: site.name, sites: [site.url.absoluteString], username: "alex@example.com",
@@ -71,6 +82,7 @@ import UIKit
             passwords.add(edit, kind: .login)
         }
         passwords.newRecoveryKey = nil
+        return true
     }
 
     // MARK: Sample sites

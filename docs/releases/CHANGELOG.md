@@ -2,6 +2,12 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.47 — public beta (2026-12-23)
+
+- **Close duplicate tabs.** One command closes the extra tabs when a page is open more than once, and keeps the one you used last. Pinned tabs, tabs in a split, and tabs that are playing something or hold text you typed stay open. On Mac, right-click a tab, or press ⌘T and type "duplicate". On iPhone, use the tab view's menu. ⌘Z brings them back on Mac.
+- **Sort your tabs.** Put them in order by site, by title or by last used. Pinned tabs stay where they are, and split tabs stay together.
+- **Earlier tabs.** Oriv now keeps the tabs you had open at the end of each day, for the last seven days you used it. Open one page or a whole day again from the Library. They stay on your device, private tabs are never included, and clearing your history removes them.
+
 ## 0.30.46 — public beta (2026-12-23)
 
 - **Dark start pages stay dark on iPhone.** If your iPhone is in light mode and Oriv is set to Dark or Black, the start page, private page and error page now use dark colors throughout. Before, their text and cards were drawn for a light page.

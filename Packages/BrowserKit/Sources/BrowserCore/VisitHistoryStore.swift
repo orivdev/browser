@@ -102,8 +102,11 @@ public final class VisitHistoryStore: @unchecked Sendable {
         return updated
     }
 
-    public func remove(_ id: UUID) throws {
-        try write { try delete(where: "id = ?", [.text(id.uuidString)]) }
+    /// Returns the address of the visit it removed.
+    @discardableResult public func remove(_ id: UUID) throws -> URL? {
+        var removed: [URL] = []
+        try write { removed = try delete(where: "id = ?", [.text(id.uuidString)]); return removed }
+        return removed.first
     }
 
     public func forget(_ site: BrowserSite) throws -> [UUID: SiteHistoryDeletion] {

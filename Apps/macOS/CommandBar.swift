@@ -89,6 +89,15 @@ struct OrivCommand: Identifiable {
                                 icon: .symbol("rectangle.split.2x1"), shortcut: "⌥⌘\\") { controller.splitWithNewTab() })
             }
         }
+        let duplicates = session.duplicateTabIDs(isPrivate: tab?.isPrivate == true).count
+        add(OrivCommand(id: "close-duplicates", title: duplicates == 1 ? "Close Duplicate Tab" : "Close \(duplicates) Duplicate Tabs",
+                        subtitle: "Pages open in more than one tab", keywords: ["same", "tidy", "clean up", "repeated"],
+                        icon: .symbol("square.on.square.dashed")) { controller.closeDuplicateTabs() }, when: duplicates > 0)
+        for sort in TabSort.allCases {
+            add(OrivCommand(id: "sort-tabs-\(sort.rawValue)", title: "Sort Tabs \(sort.label)", subtitle: "Pinned tabs stay where they are",
+                            keywords: ["order", "arrange", "tidy", "group"], icon: .symbol("arrow.up.arrow.down")) { controller.sortTabs(by: sort) },
+                when: session.tabsInSelectedMode.count { !$0.isPinned } > 1)
+        }
         add(OrivCommand(id: "search-tabs", title: "Search Tabs", keywords: ["find tab"],
                         icon: .symbol("rectangle.and.text.magnifyingglass"), shortcut: "⇧⌘A") {
             controller.searchTabs()
@@ -146,6 +155,10 @@ struct OrivCommand: Identifiable {
         }, when: !external)
         add(OrivCommand(id: "archived-tabs", title: "Archived Tabs", keywords: ["archive", "idle", "unused", "closed"],
                         icon: .symbol("archivebox")) { controller.library = .archived },
+            when: !external)
+        add(OrivCommand(id: "earlier-tabs", title: "Earlier Tabs", subtitle: "Tabs open at the end of recent days",
+                        keywords: ["yesterday", "backup", "restore", "session", "lost"],
+                        icon: .symbol("calendar")) { controller.library = .earlier },
             when: !external)
         add(OrivCommand(id: "devices", title: OrivStrings.otherDevices, keywords: ["continuity", "iphone", "sync"],
                         icon: .symbol("laptopcomputer.and.iphone")) { controller.library = .devices }, when: !external)

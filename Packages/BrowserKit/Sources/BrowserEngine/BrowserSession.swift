@@ -134,6 +134,14 @@ public final class BrowserSession {
     public private(set) var archivedTabs: [ArchivedTab] = []
     /// Pairs of tabs shown side by side. Regular pairs are saved with the session on this device only.
     public private(set) var splits: [TabSplit] = []
+    /// Changes when earlier tabs are kept or erased, so a list of them can reload.
+    public private(set) var tabBackupRevision = 0
+    @ObservationIgnored private let tabBackups: TabBackupStore?
+    /// Copies wait their turn behind everything else, except when erasing.
+    @ObservationIgnored private let tabBackupWriter = OrderedFileWriter()
+    /// When `lastSavedSnapshot` was saved: the tabs it holds belong to that day.
+    @ObservationIgnored private var lastSavedAt: Date?
+    @ObservationIgnored var now: () -> Date = { Date() }
     @ObservationIgnored private let regularDataStore: WKWebsiteDataStore
     @ObservationIgnored private var privateDataStore: WKWebsiteDataStore?
     @ObservationIgnored private var prewarmWebView: WKWebView?
@@ -157,6 +165,8 @@ public final class BrowserSession {
         self.recordsQAFixtureHistory = recordsQAFixtureHistory
         self.store = externalPrivate ? nil : store
         writer = externalPrivate ? nil : store.map { OrderedSessionWriter(store: $0) }
+        let sessionFile = externalPrivate ? nil : (store as? SessionFileStore)?.fileURL
+        tabBackups = sessionFile.map { TabBackupStore(directory: $0.deletingLastPathComponent().appendingPathComponent("Earlier Tabs", isDirectory: true)) }
         self.adBlocker = adBlocker
         self.settings = settings
         websiteData = WebsiteDataManager(store: dataStore)
@@ -170,6 +180,7 @@ public final class BrowserSession {
                 siteHistoryDeletions = try historyStore.siteHistoryDeletions()
                 if let snapshot = result?.snapshot {
                     lastSavedSnapshot = snapshot; lastQueuedSnapshot = snapshot
+                    lastSavedAt = sessionFile.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
                     legacyBookmarksImported = snapshot.legacyBookmarksImported == true
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
                     bookmarks = snapshot.bookmarks
@@ -220,6 +231,7 @@ public final class BrowserSession {
         siteIcons.document = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: false) }
         siteIcons.paintedDocument = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: true) }
         updateTabSelection()
+        keepTabsOfEarlierDay()
         // Restoring stamps the selected tab, and tabs saved without an idle time, as used now.
         // That alone isn't worth a write or a Continuity notice; it's saved with the next real change.
         if let saved = lastSavedSnapshot {
@@ -560,9 +572,14 @@ public final class BrowserSession {
     /// nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
         !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id && tab.url != nil
-            && linkPreview?.opener != tab.id
-            && !tab.hasEditedFields && !tab.isPlayingAudio && !tab.isCapturingCamera && !tab.isCapturingMicrophone
-            && !tab.hasRequestedDisplayCapture && tab.hasActiveDownloads?() != true
+            && !isBusy(tab)
+    }
+
+    /// Something on the page would be lost or interrupted by closing it.
+    func isBusy(_ tab: BrowserTab) -> Bool {
+        linkPreview?.opener == tab.id
+            || tab.hasEditedFields || tab.isPlayingAudio || tab.isCapturingCamera || tab.isCapturingMicrophone
+            || tab.hasRequestedDisplayCapture || tab.hasActiveDownloads?() == true
     }
 
     /// Closes tabs unused for at least `interval` into the archive, newest first, and returns their ids.
@@ -935,6 +952,18 @@ public final class BrowserSession {
         let privateGroup = ordered[selected].isPrivate
         return ordered.enumerated().filter { $0.element.id != id && !$0.element.isPinned && $0.element.isPrivate == privateGroup && (!toRight || $0.offset > selected) }.map { $0.element.id }
     }
+    public func closeDuplicateTabs(isPrivate: Bool) {
+        duplicateTabIDs(isPrivate: isPrivate).forEach { closeTab($0) }
+    }
+    /// Pinned tabs keep the order you gave them.
+    public func sortTabs(by sort: TabSort, isPrivate: Bool) {
+        func moves(_ tab: BrowserTab) -> Bool { tab.isPrivate == isPrivate && !tab.isPinned }
+        var next = sorted(tabs.filter(moves), by: sort).makeIterator()
+        let reordered = tabs.map { moves($0) ? next.next()! : $0 }
+        guard !zip(reordered, tabs).allSatisfy({ $0 === $1 }) else { return }
+        tabs = reordered
+        if !isPrivate { scheduleSave() }
+    }
     public func selectNumberedTab(_ number: Int) {
         let ordered = orderedTabs
         if number == 9, let last = ordered.last { selectTab(last.id) }
@@ -1171,6 +1200,7 @@ public final class BrowserSession {
             recentlyClosed = []
             archivedTabs = []
             didForgetClosedTabs?()
+            eraseEarlierTabs { try $0.removeAll() }
             onContinuityHistoryCleared?(date)
             Task { await siteIcons.clearRegular() }
             saveNow(discardPrevious: true)
@@ -1178,7 +1208,7 @@ public final class BrowserSession {
     }
     public func removeHistory(_ id: UUID) {
         do {
-            try historyStore?.remove(id)
+            if let url = try historyStore?.remove(id) { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
             refreshSharedHistory()
             historyRevision += 1
             onContinuityHistoryRemoved?(id)
@@ -1211,6 +1241,7 @@ public final class BrowserSession {
         recentlyClosed.removeAll { $0.url.map(site.contains) == true }
         archivedTabs.removeAll { $0.record.url.map(site.contains) == true }
         didForgetClosedTabs?()
+        eraseEarlierTabs { try $0.removeTabs(where: site.contains) }
         settings.forgetZooms(of: site)
         onContinuitySnapshotChange?()
         previewVisits.removeAll { site.contains($0.entry.url) }
@@ -1287,7 +1318,8 @@ public final class BrowserSession {
                 try writer.saveAndWait(snapshot, discardPrevious: true)
                 completeWrites()
                 let changed = snapshot != lastSavedSnapshot
-                lastQueuedSnapshot = snapshot; lastSavedSnapshot = snapshot
+                keepTabsOfEarlierDay()
+                lastQueuedSnapshot = snapshot; lastSavedSnapshot = snapshot; lastSavedAt = now()
                 if changed { onContinuityChange?() }
             } catch { lastQueuedSnapshot = nil; persistenceNotice = "Your session could not be saved: \(error.localizedDescription)" }
         } else {
@@ -1300,7 +1332,8 @@ public final class BrowserSession {
         for completion in writer?.takeCompletions() ?? [] {
             switch completion.result {
             case .success(let wrote):
-                lastSavedSnapshot = completion.snapshot
+                keepTabsOfEarlierDay()
+                lastSavedSnapshot = completion.snapshot; lastSavedAt = now()
                 if wrote { onContinuityChange?() }
             case .failure(let error):
                 if lastQueuedSnapshot == completion.snapshot { lastQueuedSnapshot = nil }
@@ -1308,6 +1341,59 @@ public final class BrowserSession {
             }
         }
     }
+
+    // MARK: Earlier tabs
+
+    /// The first save of a new day, or the first launch, keeps the tabs the day before ended with.
+    private func keepTabsOfEarlierDay() {
+        guard let tabBackups, canPersist, let saved = lastSavedSnapshot, let savedAt = lastSavedAt,
+              !Calendar.current.isDate(savedAt, inSameDayAs: now()) else { return }
+        lastSavedAt = now()
+        guard let backup = TabBackup(savedAt: savedAt, tabs: saved.tabs) else { return }
+        tabBackupWriter.enqueue { try tabBackups.save(backup) }
+        tabBackupRevision += 1
+    }
+
+    /// The tabs open at the end of each of the last days Oriv was used, newest first.
+    public func earlierTabs() async -> [TabBackup] {
+        guard let tabBackups else { return [] }
+        return await withCheckedContinuation { continuation in
+            tabBackupWriter.enqueue { continuation.resume(returning: tabBackups.load()) }
+        }
+    }
+
+    /// Opens the pages that aren't open already, in the order they were in and without loading
+    /// them. The tab on screen stays there.
+    public func reopenEarlierTabs(_ records: [TabRecord]) {
+        var open = Set(tabs.filter { !$0.isPrivate }.compactMap(\.url?.pageAddress))
+        let opened = records.filter { $0.url.map { open.insert($0.pageAddress).inserted } == true }.map { closed in
+            var record = closed; record.id = UUID()
+            return makeTab(record: record)
+        }
+        guard !opened.isEmpty else { return }
+        tabs += opened
+        scheduleSave()
+    }
+
+    /// Shows an earlier page: its tab if it's still open, a new one if not.
+    public func openEarlierTab(_ record: TabRecord) {
+        guard let url = record.url else { return }
+        if let tab = tabs.first(where: { !$0.isPrivate && $0.url?.pageAddress == url.pageAddress }) { selectTab(tab.id) }
+        else { addTab(url: url) }
+    }
+
+    /// Erasing waits for the files, as clearing history does.
+    private func eraseEarlierTabs(_ erase: @escaping @Sendable (TabBackupStore) throws -> Void) {
+        guard let tabBackups else { return }
+        // A day not kept yet is kept first, so it's erased with the others.
+        keepTabsOfEarlierDay()
+        // An earlier copy that couldn't be written must not stop the erasing.
+        try? tabBackupWriter.flush()
+        do { try tabBackupWriter.writeAndWait { try erase(tabBackups) } }
+        catch { persistenceNotice = "Earlier tabs could not be erased: \(error.localizedDescription)" }
+        tabBackupRevision += 1
+    }
+
     public func flushPersistence() {
         do { try writer?.flush() }
         catch { lastQueuedSnapshot = nil; persistenceNotice = "Your session could not be saved: \(error.localizedDescription)" }
@@ -1369,7 +1455,7 @@ public final class BrowserSession {
             }
             refreshSharedHistory()
             historyRevision += 1
-            if store != nil { completeWrites(); lastSavedSnapshot = current; lastQueuedSnapshot = current }
+            if store != nil { completeWrites(); keepTabsOfEarlierDay(); lastSavedSnapshot = current; lastQueuedSnapshot = current; lastSavedAt = now() }
         } catch { self.bookmarks = oldBookmarks; throw error }
     }
 
