@@ -19,6 +19,8 @@ enum OrivStrings {
     static let black = "Black"
     static let smallWindowLinks = "Open links from other apps in a small window"
     static let smallWindowLinksDetail = "A compact window with only the page. Press Command-O to open it in a full window, or Esc to close it."
+    static let linkRules = "Link rules"
+    static let addLinkRule = "Add link rule"
     static let previewLinks = "Preview links with Shift-click"
     static let previewLinksDetail = "Shows a link over the page you’re on. Press Command-O to keep it as a tab, or Esc to close it."
     static let allowWebInspector = "Allow Web Inspector"

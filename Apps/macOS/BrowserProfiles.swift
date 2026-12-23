@@ -50,6 +50,10 @@ import Observation
     }
     static let smallWindowKey = "browser.openExternalLinksInSmallWindow"
     let smallWindows = SmallWindows()
+    /// Where links from chosen apps and sites open, first match first. Kept on this Mac.
+    var linkRules: [LinkRule] {
+        didSet { LinkRules.save(linkRules, to: linkDefaults) }
+    }
     @ObservationIgnored var showPrivateWindow: ((UUID) -> Void)?
     /// Whether Shift-clicking a link shows it over the page, for every profile on this Mac.
     var previewsLinks: Bool {
@@ -85,6 +89,7 @@ import Observation
         controlTabOrder = linkDefaults?.string(forKey: ControlTabOrder.key).flatMap(ControlTabOrder.init(rawValue:)) ?? .recent
         autoArchive = linkDefaults?.string(forKey: AutoArchivePolicy.key).flatMap(AutoArchivePolicy.init(rawValue:)) ?? .never
         opensLinksInSmallWindow = linkDefaults?.bool(forKey: Self.smallWindowKey) ?? false
+        linkRules = LinkRules.load(from: linkDefaults)
         previewsLinks = linkDefaults?.object(forKey: Self.previewsLinksKey) as? Bool ?? true
         openExternalLinksPrivately = ExternalLinkRouting.opensPrivately(defaults: isTesting ? nil : .standard)
         root = rootDirectory ?? (isTesting ? nil : URL.applicationSupportDirectory.appendingPathComponent("PersonalBrowser", isDirectory: true))
@@ -482,16 +487,42 @@ import Observation
         context.shutdown()
     }
 
-    func handleIncomingURL(_ url: URL, sourceName: String? = nil) {
-        guard ExternalLinkRouting.accepts(url) else { return }
-        if opensLinksInSmallWindow {
-            smallWindows.show(url, in: openExternalLinksPrivately ? privateController() : controller,
-                              isPrivateSession: openExternalLinksPrivately, sourceName: sourceName)
-            return
+    /// Where a link from an app opens, and the rule that says so.
+    func linkDestination(for url: URL, from sourceID: String?) -> (destination: LinkDestination, rule: LinkRule?) {
+        if let rule = LinkRules.match(url, from: sourceID, in: linkRules, profiles: Set(available.map(\.id))) {
+            return (rule.destination, rule)
         }
-        guard openExternalLinksPrivately else {
+        return (openExternalLinksPrivately ? .privately : .profile(active.id), nil)
+    }
+    func handleIncomingURL(_ url: URL, sourceName: String? = nil, sourceID: String? = nil) {
+        guard ExternalLinkRouting.accepts(url) else { return }
+        switch linkDestination(for: url, from: sourceID).destination {
+        case .privately: openIncomingPrivately(url, sourceName: sourceName)
+        case .profile(let id): openIncoming(url, in: id, sourceName: sourceName)
+        }
+    }
+    private func openIncoming(_ url: URL, in id: UUID, sourceName: String?) {
+        do {
+            if opensLinksInSmallWindow {
+                // The small window has its profile's sign-ins without the main window changing profile.
+                smallWindows.show(url, in: try obtain(id), isPrivateSession: false, sourceName: sourceName)
+                return
+            }
+            let target = try obtain(id)
+            do { try select(id) } catch {
+                // The switch has to wait, but the link isn't lost.
+                target.session.openExternalURL(url)
+                self.error = "\(error.localizedDescription) The link is open in \(target.profile?.name ?? "its profile")."
+                presentRegularWindow()
+                return
+            }
             controller.openExternal(url)
             presentRegularWindow()
+        } catch { self.error = error.localizedDescription }
+    }
+    private func openIncomingPrivately(_ url: URL, sourceName: String?) {
+        if opensLinksInSmallWindow {
+            smallWindows.show(url, in: privateController(), isPrivateSession: true, sourceName: sourceName)
             return
         }
         if externalPrivate == nil {

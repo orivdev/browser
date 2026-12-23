@@ -35,7 +35,7 @@ public struct BrowserSite: Hashable, Sendable {
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }
 
-    private static func normalizedHost(_ value: String) -> String? {
+    static func normalizedHost(_ value: String) -> String? {
         let host = value.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
         guard !host.isEmpty else { return nil }
         let ip = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host

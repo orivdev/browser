@@ -113,25 +113,25 @@ struct PersonalBrowserApp: App {
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Only attribute an active URL Apple event with a resolvable sender process.
-    static var externalSourceName: String? {
+    static var externalSource: (name: String?, id: String?) {
         guard let event = NSAppleEventManager.shared().currentAppleEvent,
               event.eventClass == AEEventClass(kInternetEventClass), event.eventID == AEEventID(kAEGetURL),
               let sender = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr)),
               let app = NSRunningApplication(processIdentifier: pid_t(sender.int32Value)),
-              app.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }
-        return app.localizedName
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else { return (nil, nil) }
+        return (app.localizedName, app.bundleIdentifier)
     }
     weak var controller: BrowserController?
     weak var profiles: BrowserProfiles? {
         didSet { flushPendingIncomingURLs() }
     }
-    private var pendingIncomingURLs: [(url: URL, sourceName: String?)] = []
+    private var pendingIncomingURLs: [(url: URL, source: (name: String?, id: String?))] = []
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        let source = Self.externalSourceName
+        let source = Self.externalSource
         for url in urls {
             if let profiles {
-                profiles.handleIncomingURL(url, sourceName: source)
+                profiles.handleIncomingURL(url, sourceName: source.name, sourceID: source.id)
             } else {
                 pendingIncomingURLs.append((url, source))
             }
@@ -143,7 +143,7 @@ struct PersonalBrowserApp: App {
         let queued = pendingIncomingURLs
         pendingIncomingURLs.removeAll()
         for item in queued {
-            profiles.handleIncomingURL(item.url, sourceName: item.sourceName)
+            profiles.handleIncomingURL(item.url, sourceName: item.source.name, sourceID: item.source.id)
         }
     }
 

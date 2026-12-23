@@ -174,6 +174,7 @@ struct AppearanceSettings: View {
                     }
                 }
             }
+            if let profiles { LinkRulesGroup(profiles: profiles) }
             SettingsGroup("Browsing", scope: syncedScope) {
                 SettingRow(detail: "Searches are sent only when you submit them. Address suggestions use local tabs, saved pages and history.") {
                     BrowsingPreferencePicker(title: "Search engine", selection: $settings.searchEngine,

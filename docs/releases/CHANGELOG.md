@@ -2,6 +2,13 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.45 — public beta (2026-12-23)
+
+- **Send links to the right profile, on Mac.** Link rules choose where links from other apps open. Pick an app, a site, or both, and a profile or a private window. For example, everything from Slack can open in Work. A rule can cover part of a site, such as github.com/acme.
+- **See what a rule does before you rely on it.** Paste a link in the box under your rules to see where it would open and which rule decides. The first rule that matches is used, and you can change their order. Find them in Settings → General → Link rules. Without rules, links open as before.
+- **Sites can ask for your location on Mac.** Maps, delivery and weather sites that ask now get a question from Oriv, naming the site. Allow or refuse once, or have Oriv remember. Change your answer later from the site information button by the address. The first time, macOS also asks whether Oriv may use your location. A site embedded in a page is named separately and asked about every time.
+- **Save as PDF from the print window works again on Mac.** The preview looked right, but the saved file had only blank pages. A page's own Print button now works too.
+
 ## 0.30.44 — public beta (2026-12-23)
 
 - **Open links from other apps in a small window, on Mac.** A link you click in Mail or Slack can open in a compact window with only the page, on the display you're using. Press Esc to close it, or ⌘O to open it in a full window with everything you typed still there. Turn it on in Settings → General → External links. It's off to begin with.

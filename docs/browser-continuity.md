@@ -63,6 +63,16 @@ On the Mac, **Open links from other apps in a small window** (off by default, Se
 - The header's profile menu opens the address again in a chosen profile. No cookies or form state are copied.
 - Small windows aren't tabs: they're never saved, synced or restored. Closing one that holds unsent text asks first.
 
+### Link rules (Mac)
+
+**Link rules** in Settings → General choose where links from other apps open, before the settings above apply.
+
+- A rule names an app, a site, or both, and opens those links in a profile or a private window. Rules are tried from top to bottom, and the first match is used. A rule whose profile is archived or deleted is skipped.
+- A site covers its subdomains and everything under its path: `github.com/acme` covers `github.com/acme/app` but not `github.com/acme-labs`. The address that was clicked decides, so a link through a redirecting address is matched by that address, not by where it ends up.
+- macOS says which app sent a link. When it can't, rules that name an app don't match, and rules about sites still do.
+- A rule that opens a profile brings that profile to the front. With small windows on, the link opens in a small window of that profile, and the main window stays where it is.
+- Rules stay on this Mac. They aren't synced.
+
 The private banner says “Opened privately”, adding a source app name only when the active Mac URL Apple event reliably identifies its sender. iPhone does not infer a source application. Its profile picker starts at the last regular profile. **Move to [Profile]** opens the selected private tab's current HTTP(S) URL as a new regular tab in that profile, focuses it, then closes the private tab (and an empty external-private Mac window). Only the URL crosses this boundary: the destination uses its own sign-ins, with no private cookies, form data or session state copied. Non-HTTP(S) pages have no Move action. **Keep Private** dismisses the banner and leaves the page private. The iPhone page menu can return to the last regular profile or reopen a retained external-private group.
 
 The banner uses native pickers and buttons, semantic theme tokens and solid surfaces, respects the app's Reduce Motion/Transparency settings, and provides keyboard/VoiceOver labels and 44-point iPhone controls.

@@ -724,13 +724,23 @@ import XCTest
 
         let field = try XCTUnwrap(address(in: window))
         print("POPOVER_FOCUS fullKeyboardAccess=\(NSApp.isFullKeyboardAccessEnabled) parentKey=\(window.isKeyWindow)")
-        for (panel, isPresented, show) in [
-            ("sitePrivacyPanelGeometry", { controller.profileUI.showProtection }, { try click("browserPrivacyGeometry") }),
-            ("siteInformationPanelGeometry", { controller.profileUI.showSiteInfo }, { controller.profileUI.showSiteInfo = true }),
-            ("passwordsGuidePanelGeometry", { controller.profileUI.showPasswords }, { controller.passwordsGuideRequest += 1 }),
+        // The site information button makes way while the address is edited, so that panel opens from the page.
+        for (panel, fromPage, isPresented, show) in [
+            ("sitePrivacyPanelGeometry", false, { controller.profileUI.showProtection }, { try click("browserPrivacyGeometry") }),
+            ("siteInformationPanelGeometry", true, { controller.profileUI.showSiteInfo }, { try click("browserSiteInformationGeometry") }),
+            ("passwordsGuidePanelGeometry", false, { controller.profileUI.showPasswords }, { controller.passwordsGuideRequest += 1 }),
         ] {
-            controller.focusAddress()
-            try await eventually("Address editor focused before opening \(panel)") { field.currentEditor() != nil }
+            if fromPage {
+                controller.dismissAddressFocus()
+                try await eventually("The address bar is left before opening \(panel)") {
+                    field.currentEditor() == nil && !controller.profileUI.editingAddress
+                        && self.marker("browserSiteInformationGeometry", in: window) != nil
+                }
+                XCTAssertTrue(window.makeFirstResponder(tab.webView))
+            } else {
+                controller.focusAddress()
+                try await eventually("Address editor focused before opening \(panel)") { field.currentEditor() != nil }
+            }
             let parentWasKey = window.isKeyWindow
             try show()
             try await eventually("\(panel) was presented") {
@@ -755,8 +765,9 @@ import XCTest
 
             try sendKey(53, "\u{1b}", to: popover)
             try await eventually("Escape dismissed \(panel)") { !popover.isVisible && !isPresented() }
-            try await eventually("Closing \(panel) restored the address editor") {
-                field.currentEditor() != nil && (!parentWasKey || window.isKeyWindow)
+            try await eventually("Closing \(panel) restored the \(fromPage ? "page" : "address editor")") {
+                (fromPage ? window.firstResponder === tab.webView : field.currentEditor() != nil)
+                    && (!parentWasKey || window.isKeyWindow)
             }
         }
         let audit = BackgroundUIMode.audit()

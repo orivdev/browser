@@ -39,10 +39,25 @@ public enum SitePermission: String, Codable, CaseIterable, Identifiable, Sendabl
     public var id: String { rawValue }
 }
 
+/// Oriv asks about location itself, so it can remember a yes. WebKit asks about the camera and microphone.
+public enum LocationPermission: String, Codable, CaseIterable, Identifiable, Sendable {
+    case ask = "Ask", allow = "Allow", block = "Block"
+    public var id: String { rawValue }
+}
+
 public struct SiteRule: Codable, Equatable, Sendable {
     public var camera: SitePermission = .ask
     public var microphone: SitePermission = .ask
+    public var location: LocationPermission = .ask
     public var allowsAutomaticPopups = false
     public init() {}
+    /// Rules saved before 0.30.46 have no location.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        camera = try values.decode(SitePermission.self, forKey: .camera)
+        microphone = try values.decode(SitePermission.self, forKey: .microphone)
+        allowsAutomaticPopups = try values.decode(Bool.self, forKey: .allowsAutomaticPopups)
+        location = (try? values.decodeIfPresent(LocationPermission.self, forKey: .location)) ?? .ask
+    }
     public var isDefault: Bool { self == Self() }
 }
