@@ -240,7 +240,7 @@ final class BrowserController {
     var passwordsGuideRequest = 0
     var passwordFillRequest = 0
     var canAutoFillPassword: Bool {
-        guard let tab = session.selectedTab, tab.isInstantiated else { return false }
+        guard let tab = session.frontTab, tab.isInstantiated else { return false }
         return tab.passwordFields.kind?.supportsPasswordFill == true
     }
     var library: LibrarySection?
@@ -281,7 +281,12 @@ final class BrowserController {
         session = factory.session
         session.makeWebView = { [weak self] configuration in
             let view = PasswordContextWebView(frame: .zero, configuration: configuration)
-            view.refusesKeyboardFocus = { [weak self] in self?.commandBarPresented == true }
+            view.refusesKeyboardFocus = { [weak self, weak view] in
+                guard let self else { return false }
+                // The page under a preview waits its turn, as every page does for the command bar.
+                if let preview = self.session.visiblePreview, let view, preview.webViewIfLoaded !== view { return true }
+                return self.commandBarPresented
+            }
             return view
         }
         bookmarkMigration = factory.importLegacyBookmarks()
@@ -312,7 +317,7 @@ final class BrowserController {
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
-            self?.session.tabs.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
+            self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }
         session.handleDownload = { [weak self] download in
             guard let self, self.session.isProfileActive else { download.cancel { _ in }; return }
@@ -403,6 +408,7 @@ final class BrowserController {
         // A browser shortcut must never close a background tab while Settings is active.
         if session.isExternalPrivate {
             if library != nil { library = nil }
+            else if session.visiblePreview != nil { requestClosePreview() }
             else if let id = session.selectedTabID { requestCloseTab(id) }
             return
         }
@@ -414,10 +420,25 @@ final class BrowserController {
             if window.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" {
                 BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))
             }
+        } else if session.visiblePreview != nil {
+            requestClosePreview()
         } else if let id = session.selectedTabID {
             requestCloseTab(id)
         }
     }
+    /// Closes the link preview, asking first if its page has unsent text.
+    func requestClosePreview() {
+        guard let preview = session.visiblePreview else { return }
+        if preview.hasEditedFields {
+            let alert = NSAlert(); alert.messageText = CloseRisk.unsentText(pages: [preview.displayTitle]).title
+            alert.informativeText = "You typed text on \(preview.displayTitle) that hasn’t been sent. Closing the preview may lose it."
+            alert.addButton(withTitle: "Keep preview"); alert.addButton(withTitle: "Close preview")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        session.closePreview()
+    }
+    func keepPreview() { if session.visiblePreview != nil { session.keepPreview() } }
+    func splitPreview() { if session.visiblePreview != nil { session.splitPreview() } }
     func requestCloseTab(_ id: UUID) {
         guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
         // Closing never deletes a pin; unpin it first. ⌘W leaves it for the last normal tab.
@@ -459,13 +480,13 @@ final class BrowserController {
     func forgetUndo() { sidebarWindow?.undoManager?.removeAllActions(withTarget: session) }
 
     func openReader() {
-        guard let tab = session.selectedTab, !isPreparingReader else { return }
+        guard let tab = session.frontTab, !isPreparingReader else { return }
         isPreparingReader = true
         Task {
             defer { isPreparingReader = false }
             do {
                 let capture = try await PageCaptureService.readerText(tab)
-                guard session.selectedTabID == tab.id else { return }
+                guard session.frontTab === tab else { return }
                 guard !capture.text.isEmpty else { browserError = BrowserActionError(title: "Couldn’t read page text", message: "No readable text was found on this page."); return }
                 readerCapture = capture
             } catch { browserError = BrowserActionError(title: "Couldn’t read page text", message: error.localizedDescription) }

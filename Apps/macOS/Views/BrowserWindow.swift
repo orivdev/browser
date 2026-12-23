@@ -98,7 +98,7 @@ struct BrowserWindow: View {
         controller.canAutoFillPassword && !addressFocused && !findFocused && !sidebarContainsKeyboardFocus
     }
     private var reservesToolbarPasswordKey: Bool {
-        controller.canAutoFillPassword && tab?.passwordFields.showsGlyph == false
+        controller.canAutoFillPassword && session.frontTab?.passwordFields.showsGlyph == false
     }
     private var trailingToolbarButtonCount: Int {
         2 + (reservesToolbarPasswordKey ? 1 : 0) + (displayedSplit != nil ? 1 : 0)
@@ -185,6 +185,10 @@ struct BrowserWindow: View {
                 ui.showFind = false; ui.showSiteInfo = false; ui.showProtection = false
                 moveKeysToFocusedPane(from: old.value)
             }
+            .onChange(of: controller.scoped(session.visiblePreview?.id)) { old, new in
+                guard old.owner == new.owner else { return }
+                previewChanged()
+            }
             .onChange(of: displayedSplit != nil, initial: true) { _, shown in controller.splitPanesShown = shown }
             .onChange(of: controller.sidebar.dragging) { _, dragging in if !dragging { splitDrop = nil } }
             .onChange(of: controller.scoped(controller.addressFocusDismissRequest)) { old, new in
@@ -239,7 +243,7 @@ struct BrowserWindow: View {
                 findFocused = true
             }
             .onChange(of: controller.scoped(controller.findSelectionRequest)) { old, new in
-                guard old.owner == new.owner, let tab else { return }
+                guard old.owner == new.owner, let tab = session.frontTab else { return }
                 Task {
                     guard let text = await tab.selectedText(), !text.isEmpty else { return }
                     ui.findText = text
@@ -250,7 +254,7 @@ struct BrowserWindow: View {
 
                 ui.showFind = true
                 if ui.findText.isEmpty { findFocused = true }
-                else { tab?.find(ui.findText, backwards: controller.findBackwards, caseSensitive: ui.findCaseSensitive) }
+                else { session.frontTab?.find(ui.findText, backwards: controller.findBackwards, caseSensitive: ui.findCaseSensitive) }
             }
             .onChange(of: controller.scoped(controller.passwordsGuideRequest)) { old, new in
                 guard old.owner == new.owner else { return }
@@ -292,8 +296,8 @@ struct BrowserWindow: View {
     private func fillPassword() {
         guard !requestingPassword else { return }
         // Oriv Passwords first when it has logins for this field; Apple Passwords otherwise.
-        if let tab, canFillPassword, PasswordAssistant.shared.requestSuggestions(in: tab) { return }
-        guard canFillPassword, let tab, let window = windowContext.window else {
+        if let tab = session.frontTab, canFillPassword, PasswordAssistant.shared.requestSuggestions(in: tab) { return }
+        guard canFillPassword, let tab = session.frontTab, let window = windowContext.window else {
             showPasswordHelp(fallback: true)
             return
         }
@@ -301,9 +305,9 @@ struct BrowserWindow: View {
         Task { @MainActor in
             defer { requestingPassword = false }
             let requested = await ApplePasswords.requestFill(in: tab, window: window, picker: AppKitPasswordPicker()) {
-                session.selectedTab === tab
+                session.frontTab === tab
             }
-            if !requested, session.selectedTab === tab { showPasswordHelp(fallback: true) }
+            if !requested, session.frontTab === tab { showPasswordHelp(fallback: true) }
         }
     }
 
@@ -1279,13 +1283,17 @@ struct BrowserWindow: View {
                 }
                 .padding(.top, hasPageTopBars ? topInset : .zero)
                 .animation(OrivMacV3.Motion.popover(reduceMotion: reduceMotion), value: showsExternalPrivateBar)
-                if let tab {
-                    if let displayed = displayedSplit {
-                        splitPanes(displayed.split, focused: tab, partner: displayed.partner, topInset: topInset)
-                    } else {
-                        pane(tab, focused: true, topInset: topInset)
+                ZStack(alignment: .top) {
+                    if let tab {
+                        if let displayed = displayedSplit {
+                            splitPanes(displayed.split, focused: tab, partner: displayed.partner, topInset: topInset)
+                        } else {
+                            pane(tab, focused: true, topInset: topInset)
+                        }
                     }
+                    linkPreview(topInset: hasPageTopBars ? 0 : topInset)
                 }
+                .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: session.visiblePreview?.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(isStartPage ? OrivMacV3.Card.fillStartPage : OrivMacV3.Card.fill(v3Mode), ignoresSafeAreaEdges: [])
@@ -1295,7 +1303,7 @@ struct BrowserWindow: View {
         @Bindable var ui = self.ui
         return HStack(spacing: OrivSpacing.small) {
             OrivSearchField(text: $ui.findText, focused: findFocused, clearLabel: "Clear find query",
-                            onClear: { tab?.clearFind(); findFocused = true }) {
+                            onClear: { session.frontTab?.clearFind(); findFocused = true }) {
                 TextField("Find in page", text: $ui.findText)
                     .accessibilityIdentifier("findField")
                     .foregroundStyle(theme.text)
@@ -1335,7 +1343,7 @@ struct BrowserWindow: View {
 
     /// "3 of 12" once the page has been searched; "No matches" when nothing matched.
     private var findStatus: (text: String, spoken: String)? {
-        guard !ui.findText.isEmpty, let tab, let found = tab.findResult else { return nil }
+        guard !ui.findText.isEmpty, let tab = session.frontTab, let found = tab.findResult else { return nil }
         guard found else { return ("No matches", "No matches") }
         guard let count = tab.findMatchCount else { return nil }
         let total = count > PageFind.maxCount ? "\(PageFind.maxCount)+" : "\(count)"
@@ -1344,7 +1352,7 @@ struct BrowserWindow: View {
     }
 
     private func searchPage(backwards: Bool = false) {
-        tab?.find(ui.findText, backwards: backwards, caseSensitive: ui.findCaseSensitive)
+        session.frontTab?.find(ui.findText, backwards: backwards, caseSensitive: ui.findCaseSensitive)
     }
 
     /// Closes the bar and removes its highlights. Keys go back to the page when they were in
@@ -1353,8 +1361,8 @@ struct BrowserWindow: View {
         let refocusPage = findFocused
         ui.showFind = false
         findFocused = false
-        tab?.clearFind()
-        guard refocusPage, let page = tab?.webViewIfLoaded, let window = page.window else { return }
+        session.frontTab?.clearFind()
+        guard refocusPage, let page = session.frontTab?.webViewIfLoaded, let window = page.window else { return }
         window.makeFirstResponder(page)
     }
 
@@ -1363,6 +1371,33 @@ struct BrowserWindow: View {
         guard ui.showFind else { return false }
         closeFindBar()
         return true
+    }
+
+    /// The page a link was opened over keeps its place underneath; the preview covers both panes of a split.
+    @ViewBuilder private func linkPreview(topInset: CGFloat) -> some View {
+        if let preview = session.visiblePreview {
+            LinkPreviewPanel(tab: preview, controller: controller, mode: preview.isPrivate ? .private : v3Mode,
+                             increasedContrast: increasedContrast, topInset: topInset,
+                             canSplit: displayedSplit == nil && splitFits,
+                             onEscape: {
+                                 if !pageEscape() { controller.requestClosePreview() }
+                                 return true
+                             }) {
+                if ui.showFind { findBar.padding(OrivSpacing.small) }
+            }
+            .environment(\.colorScheme, preview.isPrivate || v3Mode.isDark ? .dark : colorScheme)
+            .id(preview.id)
+        }
+    }
+
+    /// The find bar belongs to the page it searched. Once a preview is gone, keys go back to the page
+    /// it was over, unless they are already somewhere else.
+    private func previewChanged() {
+        if ui.showFind { ui.showFind = false; tab?.clearFind() }
+        guard session.visiblePreview == nil, let window = windowContext.window,
+              window.firstResponder == nil || window.firstResponder === window || window.firstResponder is WKWebView,
+              let page = tab?.webViewIfLoaded, page.window === window else { return }
+        window.makeFirstResponder(page)
     }
 
     /// Moving between the two panes of a split takes the keyboard along when it was in the page
@@ -1400,7 +1435,7 @@ struct BrowserWindow: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if focused && ui.showFind {
+            if focused && ui.showFind && session.visiblePreview == nil {
                 findBar
                     .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
                     .padding(.horizontal, OrivSpacing.medium)
@@ -1522,6 +1557,12 @@ struct BrowserWindow: View {
         return .private
     }
 
+    /// Whether the page is wide enough for two panes.
+    private var splitFits: Bool {
+        OrivMacV3.SplitView.fraction(TabSplit.defaultFraction,
+                                     width: windowWidth - controller.sidebar.reservation - cardInset) != nil
+    }
+
     /// What dropping a sidebar tab on one half would do, or nil when it would change nothing.
     private func splitDropOutcome(_ drop: SplitDropHover) -> SplitDropOutcome? {
         guard let dragged = session.tabs.first(where: { $0.id == drop.tab }) else { return nil }
@@ -1531,8 +1572,7 @@ struct BrowserWindow: View {
                   other.isPrivate != dragged.isPrivate else { return nil }
             return .blocked("Can’t split private and regular tabs")
         }
-        let pageWidth = windowWidth - controller.sidebar.reservation - cardInset
-        guard OrivMacV3.SplitView.fraction(TabSplit.defaultFraction, width: pageWidth) != nil else {
+        guard splitFits else {
             return .blocked("Widen window for Split View")
         }
         if kept == drop.tab { return .open(leading: drop.leading, label: "Swap Panes") }
@@ -1559,7 +1599,7 @@ struct BrowserWindow: View {
         if tab.isResettingSiteData {
             Color.clear
         } else if tab.url != nil || tab.hasLoaded {
-            WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape, onPageClick: focusOnClick(tab, focused: focused, inSplit: inSplit))
+            WebPageView(tab: tab, chrome: chrome, contentUnderChrome: contentUnderChrome, headerInset: webHeaderInset, profileTransition: profiles?.sidebarSwitch.isPresenting(controller.profile?.id) == true, profileEpoch: controller.sidebarDragID, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: escape, onPageClick: focusOnClick(tab, focused: focused, inSplit: inSplit), isCovered: session.visiblePreview != nil)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .overlay(alignment: .topTrailing) {
                     if let prompt = OrivPasswords.shared.prompt(for: tab.id) {

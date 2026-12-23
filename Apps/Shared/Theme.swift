@@ -3531,6 +3531,24 @@ enum OrivMacV3 {
 
     /// Two tabs side by side in one page card, split by a hairline. A short bar on the
     /// card's top edge marks the pane the toolbar acts on.
+    /// A link shown over its page (Mac).
+    enum LinkPreview {
+        static let headerHeight: CGFloat = 40
+        static let maxWidth: CGFloat = 1180
+        static let sideMargin: CGFloat = 40
+        static let narrowSideMargin: CGFloat = OrivSpacing.medium
+        static let narrowPage: CGFloat = 760
+        static let topMargin: CGFloat = OrivSpacing.small
+        static let bottomMargin: CGFloat = OrivSpacing.large
+        /// Below this the header drops its labels and keeps its symbols.
+        static let labelledHeaderWidth: CGFloat = 560
+        static let siteIconSize: CGFloat = 16
+
+        static func width(page: CGFloat) -> CGFloat {
+            min(maxWidth, max(0, page - 2 * (page < narrowPage ? narrowSideMargin : sideMargin)))
+        }
+    }
+
     enum SplitView {
         /// Below two of these the window shows only the focused pane.
         static let minPaneWidth: CGFloat = 320

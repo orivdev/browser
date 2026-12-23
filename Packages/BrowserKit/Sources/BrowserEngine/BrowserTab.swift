@@ -41,6 +41,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public private(set) var hasRenderedContent = false
     /// The native host owns this weak presentation marker until its destination
     /// cover is gone. Optional document work must not compete with that handoff.
+    /// Set when this page moves, already painted, from one place on screen to another. The host
+    /// that receives it clears this and shows no cover.
+    @ObservationIgnored public var arrivesPainted = false
     public weak var switchPresentation: AnyObject? {
         didSet { if switchPresentation == nil { notifyDocumentReady() } }
     }
@@ -127,6 +130,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public var onDownload: ((WKDownload) -> Void)?
     @ObservationIgnored public var onExternalURL: ((URL) -> Void)?
     @ObservationIgnored public var onOpenLink: ((URL, Bool) -> Void)?
+    /// Shows a Shift-clicked link over this page. Returns false to let WebKit handle the click.
+    @ObservationIgnored public var onPreviewLink: ((URL) -> Bool)?
+    /// Whether a clicked link meant for a new window opens here instead, as in a preview.
+    @ObservationIgnored var staysInPlace: (() -> Bool)?
     @ObservationIgnored public var onAuthentication: ((URLAuthenticationChallenge, @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) -> Void)?
     @ObservationIgnored var discardTimeout:Duration = .seconds(8)
     /// When this page last refused an idle discard because it holds media. Each attempt sends IPC
@@ -1812,6 +1819,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #if os(macOS)
         if navigationAction.navigationType == .linkActivated, navigationAction.modifierFlags.contains(.command), AddressResolver.isWebURL(url) {
             onOpenLink?(url, navigationAction.modifierFlags.contains(.shift)); decisionHandler(.cancel); return
+        }
+        if navigationAction.navigationType == .linkActivated, !navigationAction.shouldPerformDownload, AddressResolver.isWebURL(url) {
+            if navigationAction.modifierFlags.intersection([.shift, .option, .control]) == .shift, onPreviewLink?(url) == true {
+                decisionHandler(.cancel); return
+            }
+            if navigationAction.targetFrame == nil, staysInPlace?() == true {
+                decisionHandler(.cancel); webView.load(navigationAction.request); return
+            }
         }
         #endif
         if ["http", "https", "about", "blob", "data"].contains(scheme) {

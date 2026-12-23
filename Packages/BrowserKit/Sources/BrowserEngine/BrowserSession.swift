@@ -91,6 +91,11 @@ public final class BrowserSession {
     @ObservationIgnored public var handleExternalURL: ((URL) -> Void)?
     @ObservationIgnored public var shouldSelectTab: ((BrowserTab) -> Bool)?
     @ObservationIgnored public var didSelectTab: ((BrowserTab) -> Void)?
+    public private(set) var linkPreview: LinkPreview?
+    /// Visits made in the preview, kept until it becomes a tab.
+    @ObservationIgnored private var previewVisits: [(entry: HistoryEntry, shared: Bool)] = []
+    /// Whether Shift-clicking a link opens a preview.
+    @ObservationIgnored public var previewsLinks = false
     @ObservationIgnored public var didCloseTab: ((UUID) -> Void)?
     @ObservationIgnored var onContinuitySnapshotChange: (() -> Void)?
     @ObservationIgnored public var onContinuityChange: (() -> Void)?
@@ -200,11 +205,11 @@ public final class BrowserSession {
         settings.privacy.onChange = { [weak self] in
             guard let self else { return }
             self.adBlocker.cookieBannersEnabled = self.settings.privacy.isEnabled(.cookieBanners)
-            self.tabs.forEach { $0.refreshContentBlocking() }
+            self.livePages.forEach { $0.refreshContentBlocking() }
         }
-        adBlocker.onChange = { [weak self] in self?.tabs.forEach { $0.refreshContentBlocking() } }
-        settings.onRulesChanged = { [weak self] in self?.tabs.forEach { $0.applySiteSettings() } }
-        settings.onZoomChanged = { [weak self] in self?.tabs.forEach { $0.applyZoom() } }
+        adBlocker.onChange = { [weak self] in self?.livePages.forEach { $0.refreshContentBlocking() } }
+        settings.onRulesChanged = { [weak self] in self?.livePages.forEach { $0.applySiteSettings() } }
+        settings.onZoomChanged = { [weak self] in self?.livePages.forEach { $0.applyZoom() } }
         siteIcons.document = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: false) }
         siteIcons.paintedDocument = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: true) }
         updateTabSelection()
@@ -237,6 +242,7 @@ public final class BrowserSession {
     private func updateTabSelection() {
         let partner = split(containing: selectedTabID)?.partner(of: selectedTabID)
         tabs.forEach { $0.setSelected($0.id == selectedTabID || $0.id == partner) }
+        linkPreview?.tab.setSelected(visiblePreview != nil)
     }
 
     public func activateSelectedTab() {
@@ -259,7 +265,7 @@ public final class BrowserSession {
     /// tab that started it has closed. A private store only qualifies while one of this
     /// session's tabs still uses it, so a private download never outlives its private session.
     public func makeDownloadHost(for store: WKWebsiteDataStore) -> WKWebView? {
-        guard !isShutDown, store === regularDataStore || tabs.contains(where: { $0.websiteDataStore === store }) else { return nil }
+        guard !isShutDown, store === regularDataStore || livePages.contains(where: { $0.websiteDataStore === store }) else { return nil }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         return WKWebView(frame: .zero, configuration: configuration)
@@ -324,10 +330,11 @@ public final class BrowserSession {
     private func applyProfileActivity(_ active: Bool) {
         isProfileActive = active
         if active { adBlocker.warmUp() }
-        tabs.forEach { $0.setProfileActive(active) }
+        livePages.forEach { $0.setProfileActive(active) }
     }
     public func shutdown() {
         releasePrewarmWebView()
+        closePreview()
         saveNow(); flushPersistence()
         onContinuitySnapshotChange = nil; onContinuityChange = nil; onContinuityHistoryRemoved = nil; onContinuityHistoryCleared = nil
         siteIcons.shutdown()
@@ -433,6 +440,8 @@ public final class BrowserSession {
     /// Use WebKit's related configuration and the opener's store, including
     /// when the preference changed after the opener was created.
     public func openPopup(from opener: BrowserTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
+        // The new page needs a tab to come back to, so a preview that opens one becomes a tab.
+        if isPreview(opener) { keepPreview() }
         guard !isShutDown, isProfileActive, tabs.contains(where: { $0 === opener }),
               let dataStore = opener.websiteDataStore else { return nil }
         #if os(macOS)
@@ -542,6 +551,7 @@ public final class BrowserSession {
     /// nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
         !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id && tab.url != nil
+            && linkPreview?.opener != tab.id
             && !tab.hasEditedFields && !tab.isPlayingAudio && !tab.isCapturingCamera && !tab.isCapturingMicrophone
             && !tab.hasRequestedDisplayCapture && tab.hasActiveDownloads?() != true
     }
@@ -585,6 +595,7 @@ public final class BrowserSession {
 
     private func removeTab(_ id: UUID, rememberInRecentlyClosed: Bool) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if linkPreview?.opener == id { closePreview() }
         let tab = tabs[index]
         // Closing one side of a split leaves the other on screen.
         let partner = split(containing: id)?.partner(of: id)
@@ -620,6 +631,79 @@ public final class BrowserSession {
             if selectedTabID == id { addTab() }
         }
         scheduleSave()
+    }
+
+    // MARK: Link preview (Mac)
+
+    /// A link opened over the page it's on. It isn't one of `tabs`, so it is never saved, synced or
+    /// listed as closed, and its visits reach History only if it becomes a tab. It belongs to the tab
+    /// it was opened from: it waits while another tab is selected, and closes with its own.
+    public struct LinkPreview {
+        public let tab: BrowserTab
+        public let opener: UUID
+    }
+    /// The preview on screen: its tab is selected, or beside the selected one.
+    public var visiblePreview: BrowserTab? {
+        guard let linkPreview, linkPreview.opener == selectedTabID || linkPreview.opener == splitPartner?.id else { return nil }
+        return linkPreview.tab
+    }
+    /// The page in front: what page commands act on.
+    public var frontTab: BrowserTab? { visiblePreview ?? selectedTab }
+    public func isInFront(_ tab: BrowserTab?) -> Bool {
+        guard let tab else { return false }
+        return tab.id == selectedTabID || visiblePreview === tab
+    }
+    /// Every page that can be running: the tabs and the preview.
+    public var livePages: [BrowserTab] { tabs + (linkPreview.map { [$0.tab] } ?? []) }
+    private func isPreview(_ tab: BrowserTab?) -> Bool { tab != nil && linkPreview?.tab === tab }
+
+    @discardableResult public func openPreview(_ url: URL, from opener: BrowserTab) -> BrowserTab? {
+        guard !isShutDown, isProfileActive, AddressResolver.isWebURL(url), tabs.contains(where: { $0 === opener }) else { return nil }
+        setPreviewAside()
+        let tab = makeTab(record: TabRecord(title: url.host ?? "Preview", url: url), isPrivate: opener.isPrivate)
+        linkPreview = LinkPreview(tab: tab, opener: opener.id)
+        updateTabSelection()
+        tab.activate()
+        return tab
+    }
+
+    /// Moves the live page into the tab list, beside the tab it was opened from.
+    @discardableResult public func keepPreview(select: Bool = true) -> BrowserTab? {
+        guard let preview = linkPreview, let opener = tabs.first(where: { $0.id == preview.opener }) else { return nil }
+        let tab = preview.tab, visits = previewVisits
+        linkPreview = nil; previewVisits = []
+        tabs.insert(tab, at: insertionIndex(for: tab, after: opener))
+        openers[tab.id] = opener.id
+        for visit in visits { tab.recordHistoryVisit?(visit.entry, visit.shared) }
+        if select {
+            // Its page is already painted on screen, so nothing needs covering while it moves.
+            tab.arrivesPainted = tab.hasRenderedContent
+            returnToOpener = (tab.id, opener.id)
+            selectedTabID = tab.id; didSelectTab?(tab)
+        } else { updateTabSelection() }
+        if let url = tab.url, tab.hasRenderedContent { tab.onDocumentReady?(url) }
+        scheduleSave()
+        return tab
+    }
+
+    /// Keeps the preview as a tab, side by side with the one it was opened from.
+    @discardableResult public func splitPreview() -> TabSplit? {
+        guard let opener = linkPreview?.opener, let tab = keepPreview(select: false) else { return nil }
+        tab.arrivesPainted = tab.hasRenderedContent
+        return splitTab(opener, with: tab.id, focus: tab.id)
+    }
+
+    /// Makes way for something else over the same page. A preview holding text someone typed
+    /// becomes a background tab instead of being thrown away.
+    private func setPreviewAside() {
+        if linkPreview?.tab.hasEditedFields == true { keepPreview(select: false) } else { closePreview() }
+    }
+
+    public func closePreview() {
+        guard let preview = linkPreview else { return }
+        linkPreview = nil; previewVisits = []
+        preview.tab.close()
+        didCloseTab?(preview.tab.id)
     }
 
     // MARK: Split view
@@ -912,6 +996,8 @@ public final class BrowserSession {
         let engine = settings.searchEngine
         let url = try AddressResolver.resolve(text, searchEngine: engine)
         if selectedTab == nil { addTab() }
+        // The address bar belongs to the page underneath, so its new page shows.
+        if visiblePreview != nil { setPreviewAside() }
         if AddressResolver.isDataURL(url) { selectedTab?.navigateToUserDataURL(url) }
         else { selectedTab?.navigate(to: url, typed: url != engine.searchURL(text)) }
     }
@@ -947,6 +1033,7 @@ public final class BrowserSession {
     public func closeRisk(_ ids: [UUID]) -> CloseRisk? {
         let closing = tabs.filter { ids.contains($0.id) }
         let edited = closing.filter(\.hasEditedFields)
+            + (linkPreview.map { ids.contains($0.opener) && $0.tab.hasEditedFields ? [$0.tab] : [] } ?? [])
         if !edited.isEmpty { return .unsentText(pages: edited.map(\.displayTitle)) }
         let privateCount = closing.count { $0.isPrivate }
         if privateCount > 1 { return .privatePages(privateCount) }
@@ -978,8 +1065,8 @@ public final class BrowserSession {
         return bookmarks.contains { $0.url == url }
     }
 
-    public func toggleBookmark() {
-        guard let tab = selectedTab, !tab.isPrivate, let url = tab.url, AddressResolver.isBookmarkURL(url) else { return }
+    public func toggleBookmark(_ page: BrowserTab? = nil) {
+        guard let tab = page ?? selectedTab, !tab.isPrivate, let url = tab.url, AddressResolver.isBookmarkURL(url) else { return }
         if let existing = bookmarks.first(where: { $0.url == url }) { removeBookmark(existing.id); return }
         else { bookmarks.append(Bookmark(title: tab.displayTitle, url: url)) }
         saveNow()
@@ -1031,7 +1118,7 @@ public final class BrowserSession {
             try historyStore.clear(since: date)
             let index = suggestionIndex
             Task(priority: .utility) { await index.refreshHistory(from: historyStore) }
-            tabs.forEach { $0.cancelPendingHistory() }
+            livePages.forEach { $0.cancelPendingHistory() }; previewVisits = []
             refreshSharedHistory()
             historyRevision += 1
             recentlyClosed = []
@@ -1079,6 +1166,8 @@ public final class BrowserSession {
         didForgetClosedTabs?()
         settings.forgetZooms(of: site)
         onContinuitySnapshotChange?()
+        previewVisits.removeAll { site.contains($0.entry.url) }
+        if let preview = linkPreview?.tab, !preview.isPrivate, preview.url.map(site.contains) == true { closePreview() }
         let affected = tabs.filter { !$0.isPrivate && $0.url.map(site.contains) == true }
         let resetTabs = affected.map { tab in
             let wasLive = tab.beginSiteDataReset()
@@ -1227,7 +1316,7 @@ public final class BrowserSession {
             appliedSiteHistoryDeletions.formUnion(siteDeletions)
             if !siteDeletions.isEmpty { forgottenSiteRevision += 1 }
             if !clearRanges.isEmpty {
-                tabs.forEach { $0.cancelPendingHistory() }
+                livePages.forEach { $0.cancelPendingHistory() }; previewVisits = []
                 Task { await siteIcons.clearRegular() }
             }
             refreshSharedHistory()
@@ -1277,7 +1366,8 @@ public final class BrowserSession {
         let recordVisits = !isPrivate
         #endif
         if recordVisits {
-            tab.recordHistoryVisit = { [weak self] entry, shared in
+            tab.recordHistoryVisit = { [weak self, weak tab] entry, shared in
+                if let self, self.isPreview(tab) { self.previewVisits.append((entry, shared)); return }
                 guard let self, !self.isShutDown, self.historyAllows(entry.url),
                       self.forgettingSite?.contains(entry.url) != true,
                       let historyStore = self.historyStore else { return }
@@ -1290,8 +1380,15 @@ public final class BrowserSession {
                     }
                 } catch { self.persistenceNotice = error.localizedDescription }
             }
-            tab.discardHistoryVisit = { [weak self] id in self?.removeHistory(id) }
-            tab.correctHistoryTitle = { [weak self] id, url, title in
+            tab.discardHistoryVisit = { [weak self, weak tab] id in
+                if let self, self.isPreview(tab) { self.previewVisits.removeAll { $0.entry.id == id }; return }
+                self?.removeHistory(id)
+            }
+            tab.correctHistoryTitle = { [weak self, weak tab] id, url, title in
+                if let self, self.isPreview(tab) {
+                    if let index = self.previewVisits.firstIndex(where: { $0.entry.id == id }) { self.previewVisits[index].entry.title = title }
+                    return
+                }
                 guard let self, !self.isShutDown, let historyStore = self.historyStore else { return }
                 do {
                     guard try historyStore.updateTitle(id: id, url: url, title: title) else { return }
@@ -1305,13 +1402,13 @@ public final class BrowserSession {
         }
         tab.onDocumentReady = { [weak self, weak tab] url in
             Task { @MainActor [weak self, weak tab] in
-                guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
+                guard let self, !self.isShutDown, self.isProfileActive, !self.isPreview(tab), let isPrivate = tab?.isPrivate else { return }
                 await self.siteIcons.load(url, isPrivate: isPrivate)
             }
         }
         tab.onDocumentPainted = { [weak self, weak tab] url in
             Task { @MainActor [weak self, weak tab] in
-                guard let self, !self.isShutDown, self.isProfileActive, let isPrivate = tab?.isPrivate else { return }
+                guard let self, !self.isShutDown, self.isProfileActive, !self.isPreview(tab), let isPrivate = tab?.isPrivate else { return }
                 await self.siteIcons.loadEarly(url, isPrivate: isPrivate)
             }
         }
@@ -1320,12 +1417,25 @@ public final class BrowserSession {
             self?.releasePrewarmWebView()
             self?.configureWebView?(view, tab)
         }
-        tab.onDownload = { [weak self] download in self?.handleDownload?(download) }
+        tab.onDownload = { [weak self, weak tab] download in
+            guard let self else { return }
+            self.handleDownload?(download)
+            // A link that turned out to be a file leaves nothing to preview.
+            if self.isPreview(tab), tab?.hasRenderedContent == false { self.closePreview() }
+        }
         tab.onExternalURL = { [weak self] url in self?.handleExternalURL?(url) }
         tab.onOpenLink = { [weak self, weak tab] url, select in
-            guard let tab else { return }
-            self?.addTab(url: url, isPrivate: tab.isPrivate, select: select, from: tab)
+            guard let self, let tab else { return }
+            let source = self.isPreview(tab) ? self.tabs.first { $0.id == self.linkPreview?.opener } : tab
+            self.addTab(url: url, isPrivate: tab.isPrivate, select: select, from: source)
         }
+        tab.onPreviewLink = { [weak self, weak tab] url in
+            guard let self, self.previewsLinks, let tab else { return false }
+            // One preview at a time: from inside it, a link opens in place.
+            if self.isPreview(tab) { tab.webView.load(URLRequest(url: url)); return true }
+            return self.openPreview(url, from: tab) != nil
+        }
+        tab.staysInPlace = { [weak self, weak tab] in self?.isPreview(tab) == true }
         return tab
     }
 }

@@ -34,6 +34,8 @@ final class TabSwitchCover: CoverView {
     var containsSnapshot: Bool { imageView.image != nil }
     #if os(macOS)
     var fadesWhenReady = false
+    /// Fills the cover of a page not seen before, in place of a message, where loading shows elsewhere.
+    var emptyFill: NSColor? { didSet { if emptyFill != oldValue { showEmptyFill() } } }
     private let label = NSTextField(labelWithString: "Loading page…")
     override var isOpaque: Bool { true }
     #else
@@ -113,10 +115,20 @@ final class TabSwitchCover: CoverView {
         backgroundColor = UIColor(red:background.red,green:background.green,blue:background.blue,alpha:1)
         label.textColor = (background.whiteForeground ? UIColor.white : .black).withAlphaComponent(0.75)
         #endif
+        #if os(macOS)
+        showEmptyFill()
+        #endif
         isHidden = false
         confirmIfReady(tab)
         watchReadiness(tab)
     }
+    #if os(macOS)
+    private func showEmptyFill() {
+        guard let emptyFill, imageView.image == nil, presentedTab?.lastPageBackground == nil else { return }
+        layer?.backgroundColor = emptyFill.cgColor
+        label.isHidden = true
+    }
+    #endif
     func layoutDidSettle(_ tab: BrowserTab) {
         waitingForLayout = false
         confirmIfReady(tab)

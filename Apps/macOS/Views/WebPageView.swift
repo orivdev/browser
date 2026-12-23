@@ -15,16 +15,31 @@ struct WebPageView: NSViewRepresentable {
     var onEscape: (() -> Bool)? = nil
     /// Runs as a click reaches the page, before the page handles it.
     var onPageClick: (() -> Void)? = nil
+    /// A preview is over this page, which then no longer follows the pointer underneath it.
+    var isCovered = false
+    /// Takes the keyboard as it appears, unless someone is typing elsewhere in Oriv.
+    var takesFocus = false
+    /// Whether the page still belongs here. A view on its way out can get one more update, and must not
+    /// take back a page that has moved on, as when a preview becomes a tab.
+    var showsPage: (() -> Bool)? = nil
+    /// Drawn until the page paints for the first time, where loading shows elsewhere.
+    var emptyFill: Color? = nil
     @Environment(\.browserReduceMotion) private var reduceMotion
 
-    func makeNSView(context: Context) -> WebViewHost { WebViewHost(webView: tab.webView, tab: tab, profileTransition: profileTransition, profileEpoch: profileEpoch) }
+    func makeNSView(context: Context) -> WebViewHost {
+        let host = WebViewHost(webView: tab.webView, tab: tab, profileTransition: profileTransition, profileEpoch: profileEpoch)
+        host.takesFocus = takesFocus
+        return host
+    }
     static func dismantleNSView(_ host: WebViewHost, coordinator: ()) { host.switchCover.cancel() }
     func updateNSView(_ host: WebViewHost, context: Context) {
         host.fullscreenChanged = fullscreenChanged
         host.onEscape = onEscape
         host.switchCover.reduceMotion = reduceMotion
+        host.switchCover.emptyFill = emptyFill.map { NSColor($0) }
         host.setTab(tab, profileEpoch: profileEpoch)
         (host.webView as? PasswordContextWebView)?.willReceiveClick = onPageClick
+        host.isCovered = isCovered; host.showsPage = showsPage
         host.headerInset = headerInset; host.onGeometryChange = { chrome?.requestSample() }
         host.clipsToBounds = headerInset > 0 || !contentUnderChrome; host.attachIfWindowed(); host.needsLayout = true
     }
@@ -46,6 +61,10 @@ final class WebViewHost: NSView {
     private var closingPresentation = false
     private weak var tab: BrowserTab?
     let switchCover = TabSwitchCover()
+    var takesFocus = false
+    var showsPage: (() -> Bool)?
+    /// Set on every update: a page can arrive from a host that a preview still covered.
+    var isCovered = false { didSet { if webView.ignoresPointerMovement != isCovered { webView.ignoresPointerMovement = isCovered } } }
     let fullscreenNotice = FullscreenNotice()
 
     init(webView: WKWebView, tab: BrowserTab? = nil, profileTransition: Bool = false, profileEpoch: UUID? = nil) {
@@ -59,8 +78,13 @@ final class WebViewHost: NSView {
         // WebKit tracks the pointer itself and doesn't always say when it leaves the page.
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         attachIfWindowed()
-        if let tab { switchCover.begin(tab,in:webView,waitForLayout:true) }
+        if let tab { cover(tab, in: webView) }
         observeFullscreen()
+    }
+    /// Covers a page until it has painted at its new size. One that arrives painted needs no cover.
+    private func cover(_ tab: BrowserTab, in view: WKWebView) {
+        if tab.arrivesPainted { tab.arrivesPainted = false; switchCover.cancel() }
+        else { switchCover.begin(tab, in: view, waitForLayout: true) }
     }
     func setTab(_ tab: BrowserTab, profileEpoch: UUID? = nil) {
         // A retained SwiftUI graph can receive one final update after close.
@@ -89,10 +113,11 @@ final class WebViewHost: NSView {
             let keepsPageFocus = pageHasKeyboardFocus
             // In split view the outgoing page may already sit in the other pane's host.
             if webView.superview === self { webView.removeFromSuperview() }
+            if webView.ignoresPointerMovement { webView.ignoresPointerMovement = false }
             webView = view; self.tab = tab
             switchCover.fadesWhenReady = self.profileEpoch != profileEpoch
             self.profileEpoch = profileEpoch
-            attachIfWindowed(); switchCover.begin(tab,in:view,waitForLayout:true); needsLayout = true; observeFullscreen()
+            attachIfWindowed(); cover(tab, in: view); needsLayout = true; observeFullscreen()
             // Typing went to the page before the switch, so it goes to this page now. WebKit then
             // focuses the field that had focus in it, as in Safari (#27).
             if keepsPageFocus, let window, view.superview === self { window.makeFirstResponder(view) }
@@ -146,10 +171,15 @@ final class WebViewHost: NSView {
         super.viewDidMoveToWindow()
         needsLayout = true
         if let tab { switchCover.confirmIfReady(tab) }
+        if takesFocus, let window, webView.superview === self {
+            takesFocus = false
+            let responder = window.firstResponder as? NSView
+            if responder == nil || responder is WKWebView { window.makeFirstResponder(webView) }
+        }
     }
 
     func attachIfWindowed() {
-        guard webView.fullscreenState == .notInFullscreen else { return }
+        guard webView.fullscreenState == .notInFullscreen, showsPage?() != false else { return }
         if webView.superview !== self {
             webView.translatesAutoresizingMaskIntoConstraints = true
             webView.autoresizingMask = [.width, .height]
@@ -291,4 +321,16 @@ struct BrowserToolbarBackdrop: NSViewRepresentable {
             }
         }
     }
+}
+
+private extension WKWebView {
+    /// A page follows the pointer over its whole frame, even where another view covers it, so links
+    /// under a preview would light up and change the pointer. Uses WebKit's `_setIgnoresMouseMoveEvents:`,
+    /// checked first so a WebKit without it changes nothing.
+    var ignoresPointerMovement: Bool {
+        get { responds(to: Self.getter) && value(forKey: "_ignoresMouseMoveEvents") as? Bool == true }
+        set { if responds(to: Self.setter) { setValue(newValue, forKey: "ignoresMouseMoveEvents") } }
+    }
+    private static var getter: Selector { NSSelectorFromString("_ignoresMouseMoveEvents") }
+    private static var setter: Selector { NSSelectorFromString("_setIgnoresMouseMoveEvents:") }
 }
