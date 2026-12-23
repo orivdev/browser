@@ -21,6 +21,25 @@ run_alone() {
   exec /usr/bin/lockf -k "$lock" "$@"
 }
 
+# Deletes one folder of rebuildable build files once a release is out; each is over 400 MB. Takes
+# only a folder under build/ in this checkout, never through a link. The release is already
+# published, so a problem here is reported without failing it.
+remove_build_files() {
+  local folder="$1" part="$1"
+  case "$folder" in
+    build/release/DerivedData|build/iPhoneReleaseDerivedData) ;;
+    *) echo "Kept $folder: not a release's build files." >&2; return 0 ;;
+  esac
+  [[ -e "$folder" || -L "$folder" ]] || return 0
+  while [[ "$part" != . ]]; do
+    [[ ! -L "$part" ]] || { echo "Kept $folder: $part is a link." >&2; return 0; }
+    part=$(dirname "$part")
+  done
+  if rm -rf -- "$folder"; then echo "Deleted the build files in $folder."
+  else echo "Couldn't delete all of $folder. The release itself is fine." >&2; fi
+  return 0
+}
+
 # macOS turns cores off when the Mac is hot, and a simulator that has just started keeps them busy.
 # Waits up to four minutes until every core is available and at least half of them are idle, three
 # checks in a row because a starting simulator has short lulls, then goes on with a warning. Call it just before tests that depend on time.
