@@ -65,6 +65,10 @@ Oriv translates pages with Apple's translator on your device. The page's text is
 
 When you scan a QR code to add a verification code, the camera is used only while the scanner is open, and nothing is recorded. Pictures you choose are read on your device, and Oriv doesn't keep a copy. The code is saved only after you review it, encrypted with your other passwords.
 
+## Sharing a login
+
+A login you share with someone nearby is shown as a QR code on your screen and read by their camera. It isn't sent over a network or stored in a file, and Oriv hides it after a minute.
+
 ## Saved page pictures
 
 A page picture is made on your device. On iPhone, Oriv keeps a temporary copy for the share sheet and deletes it when you finish.

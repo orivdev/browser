@@ -569,6 +569,8 @@ enum PasswordDevice {
     /// A Touch ID check from the last minute, or a new one.
     private func freshProof(reason: String) async -> PresenceProof? {
         if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
+            isVerifying = true
+            defer { isVerifying = false }
             proof = await configuration.presence.verify(reason: reason)
         }
         return proof
@@ -579,6 +581,8 @@ enum PasswordDevice {
     /// The Passwords window shows logins only after Touch ID, and locks again when it closes,
     /// the screen locks, or Oriv has been in the background for a while.
     private(set) var isWindowUnlocked = false
+    /// The Touch ID or Face ID question is on screen.
+    private(set) var isVerifying = false
 
     func unlockWindow() async -> Bool {
         guard isReady else { return false }

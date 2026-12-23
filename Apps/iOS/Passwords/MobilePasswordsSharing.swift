@@ -24,7 +24,7 @@ struct MobileShareLoginView: View {
             .multilineTextAlignment(.center)
             .padding(OrivSpacing.large)
         }
-        .background(theme.canvas)
+        .background(theme.surface)
         .navigationTitle("Share Login")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("passwordsShareDone") } }

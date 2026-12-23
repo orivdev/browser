@@ -93,6 +93,10 @@ struct OrivPasswordsSettings: View {
                         Text(count == 0 ? "Saved passwords" : "Saved passwords (\(count))").font(OrivType.body)
                     }
                 }
+                SettingRow(detail: "Find a login and copy its user name, password or code from any app, while Oriv is running.") {
+                    Toggle("Show in the menu bar", isOn: Bindable(PasswordsMenuBar.shared).isShown)
+                        .accessibilityIdentifier("orivPasswordsMenuBarToggle")
+                }
                 if passwords.offersAutoFill { PasswordsAutoFillRow() }
             }
         }

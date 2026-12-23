@@ -2,6 +2,13 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.2 (2026-12-24)
+
+- **Passwords in the menu bar, on Mac.** Find a login from any app and copy its user name, password or code. Logins for the page open in Oriv come first. Turn it on in Settings → Passwords → Show in the menu bar.
+- **Share a login with someone nearby.** Oriv shows it as a QR code, and the other person scans it with Oriv on their iPhone. Nothing is sent over a network, and the code hides after a minute. Verification codes are included only if you choose to.
+- **Sort your passwords** by title, website, recently changed or recently added.
+- **Clear a login's password history.** Open Password History and choose Clear History. The old passwords are removed from all your devices.
+
 ## 1.1 (2026-12-24)
 
 - **Scan QR codes for verification codes.** When a website asks you to set up an authenticator app, scan its QR code with your iPhone's camera, choose a screenshot, or let Oriv read it from the open page. On Mac, choose or drop a picture, or scan the page.

@@ -132,8 +132,14 @@ struct PasswordShareCode: View {
                     Text(PasswordsSharingText.includeCodeDetail).font(OrivType.detail).foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(macOS)
                 .settingsGroupSurface()
+                #else
+                .padding(OrivSpacing.large)
+                .background(theme.surfaceRaised, in: RoundedRectangle(cornerRadius: OrivRadius.panel))
+                #endif
             }
         }
         .frame(maxWidth: .infinity)

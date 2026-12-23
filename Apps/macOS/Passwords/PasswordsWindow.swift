@@ -435,6 +435,7 @@ struct PasswordsWindowView: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .tint(theme.textSecondary)
         .fixedSize()
         .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
         .help("Sort by \(PasswordsSharingText.name(passwords.sort))")

@@ -49,7 +49,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan QR codes for verification codes, and let websites you choose use your camera.</string>
+	<string>Scan QR codes for verification codes and shared logins, and let websites you choose use your camera.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Oriv Passwords uses Face ID before it fills or shows a saved password.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
