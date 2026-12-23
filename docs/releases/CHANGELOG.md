@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.44 — public beta (2026-12-23)
+
+- **Open links from other apps in a small window, on Mac.** A link you click in Mail or Slack can open in a compact window with only the page, on the display you're using. Press Esc to close it, or ⌘O to open it in a full window with everything you typed still there. Turn it on in Settings → General → External links. It's off to begin with.
+- **It keeps to your privacy choice.** If links from other apps open privately, the small window is private too, with its own session that ends when you close it. You can also open the page in any of your profiles from its header.
+
 ## 0.30.43 — public beta (2026-12-23)
 
 - **Look at a link without leaving the page, on Mac.** Shift-click a link and its page opens in a card over the one you're on. Press Esc or click outside to close it, or ⌘O to keep it as a tab. You can also open both side by side. The right-click menu has Preview Link too.

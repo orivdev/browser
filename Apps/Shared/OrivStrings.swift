@@ -17,6 +17,8 @@ enum OrivStrings {
     static let setupSyncInSettings = "Set Up Sync in Settings"
     static let otherDevices = "Other devices"
     static let black = "Black"
+    static let smallWindowLinks = "Open links from other apps in a small window"
+    static let smallWindowLinksDetail = "A compact window with only the page. Press Command-O to open it in a full window, or Esc to close it."
     static let previewLinks = "Preview links with Shift-click"
     static let previewLinksDetail = "Shows a link over the page you’re on. Press Command-O to keep it as a tab, or Esc to close it."
     static let allowWebInspector = "Allow Web Inspector"

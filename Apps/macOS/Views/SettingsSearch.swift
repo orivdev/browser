@@ -38,6 +38,7 @@ enum SettingsSearch {
         if available.profiles {
             add(.general, "External links", [
                 (OrivStrings.openLinksPrivately, "external apps mail other apps incognito signed out"),
+                (OrivStrings.smallWindowLinks, "external apps mail compact mini window popup quick look"),
             ])
         }
         add(.general, "Browsing", [

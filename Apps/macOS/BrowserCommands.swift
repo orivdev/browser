@@ -9,6 +9,10 @@ struct BrowserCommands: Commands {
     var profiles: BrowserProfiles? = nil
     @Environment(\.openWindow) private var openWindow
 
+    /// The small window in front, if one is. Page commands act on its page.
+    private var small: SmallWindow? { profiles?.smallWindows.key }
+    private var front: BrowserTab? { small?.tab ?? controller.session.frontTab }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             // ⌘T opens the command bar; a tab is made only when a result opens.
@@ -21,53 +25,53 @@ struct BrowserCommands: Commands {
                 if !controller.session.isExternalPrivate { openWindow(id: "browser") }
                 controller.newTab(isPrivate: true)
             }.keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("Close") { controller.closeTabOrPanel() }.keyboardShortcut("w")
+            Button("Close") { if let small { small.requestClose() } else { controller.closeTabOrPanel() } }.keyboardShortcut("w")
             Button("Reopen Closed Tab") { controller.session.reopenClosedTab() }
                 .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(!controller.session.canReopenTab)
         }
         CommandGroup(after: .textEditing) {
-            Button("AutoFill Password…") { controller.passwordFillRequest += 1 }
+            Button("AutoFill Password…") { if let small { small.fillPassword() } else { controller.passwordFillRequest += 1 } }
                 .keyboardShortcut("p", modifiers: [.command, .option, .shift])
             Divider()
-            Button("Find in Page…") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.findRequest += 1 }.keyboardShortcut("f")
-                .disabled(controller.session.frontTab?.url == nil)
-            Button("Find Next") { controller.findBackwards = false; controller.findNextRequest += 1 }.keyboardShortcut("g")
-            Button("Find Previous") { controller.findBackwards = true; controller.findNextRequest += 1 }.keyboardShortcut("g", modifiers: [.command, .shift])
-            Button("Use Selection for Find") { controller.findSelectionRequest += 1 }.keyboardShortcut("e")
-                .disabled(controller.session.frontTab?.url == nil)
+            Button("Find in Page…") { if let small { small.find(); return }; if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.findRequest += 1 }.keyboardShortcut("f")
+                .disabled(front?.url == nil)
+            Button("Find Next") { if let small { small.findNext(backwards: false); return }; controller.findBackwards = false; controller.findNextRequest += 1 }.keyboardShortcut("g")
+            Button("Find Previous") { if let small { small.findNext(backwards: true); return }; controller.findBackwards = true; controller.findNextRequest += 1 }.keyboardShortcut("g", modifiers: [.command, .shift])
+            Button("Use Selection for Find") { if let small { small.useSelectionForFind(); return }; controller.findSelectionRequest += 1 }.keyboardShortcut("e")
+                .disabled(front?.url == nil)
         }
         CommandGroup(after: .undoRedo) {
             Button("Undo Remove Bookmark") { controller.session.undoBookmarkRemoval() }.disabled(!controller.session.canUndoBookmarkRemoval)
         }
         CommandGroup(replacing: .printItem) {
-            Button("Print…") { controller.printPage() }.keyboardShortcut("p")
-                .disabled(controller.session.frontTab?.url == nil || controller.session.frontTab?.isLoading == true)
-            Button("Export as PDF…") { controller.exportPage(asPDF: true) }.disabled(controller.session.frontTab?.url == nil || controller.isExportingPage)
-            Button("Save Web Archive…") { controller.exportPage(asPDF: false) }.keyboardShortcut("s")
-                .disabled(controller.session.frontTab?.url == nil || controller.isExportingPage)
+            Button("Print…") { controller.printPage(front) }.keyboardShortcut("p")
+                .disabled(front?.url == nil || front?.isLoading == true)
+            Button("Export as PDF…") { controller.exportPage(front, asPDF: true) }.disabled(front?.url == nil || controller.isExportingPage)
+            Button("Save Web Archive…") { controller.exportPage(front, asPDF: false) }.keyboardShortcut("s")
+                .disabled(front?.url == nil || controller.isExportingPage)
         }
         CommandMenu("Navigate") {
             Button("Open Location…") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.focusAddress() }.keyboardShortcut("l")
             Divider()
-            Button("Open Preview as Tab") { controller.keepPreview() }.keyboardShortcut("o")
-                .disabled(controller.session.visiblePreview == nil)
+            Button("Open as Tab") { if let small { small.keep() } else { controller.keepPreview() } }.keyboardShortcut("o")
+                .disabled(small == nil && controller.session.visiblePreview == nil)
             Divider()
-            Button("Back") { controller.session.frontTab?.goBack() }.keyboardShortcut("[")
-                .disabled(controller.session.frontTab?.canGoBack != true)
-            Button("Forward") { controller.session.frontTab?.goForward() }.keyboardShortcut("]")
-                .disabled(controller.session.frontTab?.canGoForward != true)
-            Button("Reload Page") { controller.session.frontTab?.reload() }.keyboardShortcut("r")
-                .disabled(controller.session.frontTab?.url == nil)
-            Button("Reload Page From Origin") { controller.session.frontTab?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(controller.session.frontTab?.url == nil)
-            Button("Stop Loading") { controller.session.frontTab?.stop() }.keyboardShortcut(".")
-            Button(controller.session.frontTab?.isAudioMuted == true ? "Unmute Tab" : "Mute Tab") {
-                controller.session.frontTab?.toggleAudioMute()
+            Button("Back") { front?.goBack() }.keyboardShortcut("[")
+                .disabled(front?.canGoBack != true)
+            Button("Forward") { front?.goForward() }.keyboardShortcut("]")
+                .disabled(front?.canGoForward != true)
+            Button("Reload Page") { front?.reload() }.keyboardShortcut("r")
+                .disabled(front?.url == nil)
+            Button("Reload Page From Origin") { front?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(front?.url == nil)
+            Button("Stop Loading") { front?.stop() }.keyboardShortcut(".")
+            Button(front?.isAudioMuted == true ? "Unmute Tab" : "Mute Tab") {
+                front?.toggleAudioMute()
             }
             .keyboardShortcut("m", modifiers: [.command, .control])
-            .disabled(controller.session.frontTab?.url == nil)
-            Button("Reload Without Cache") { controller.session.frontTab?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .option])
-                .disabled(controller.session.frontTab?.url == nil)
+            .disabled(front?.url == nil)
+            Button("Reload Without Cache") { front?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(front?.url == nil)
             Divider()
             Button("Next Tab") { controller.session.selectRelativeTab(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { controller.session.selectRelativeTab(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
@@ -108,20 +112,20 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .option])
             Button("Search Tabs…") { controller.searchTabs() }.keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Read Page Text") { controller.openReader() }
-                .disabled(controller.session.frontTab?.url == nil || controller.session.frontTab?.isLoading == true || controller.isPreparingReader)
+                .disabled(front?.url == nil || front?.isLoading == true || controller.isPreparingReader || small != nil)
             Divider()
             SplitViewMenuItems(controller: controller)
             Divider()
-            Button("Zoom In") { controller.session.frontTab?.zoomIn() }.keyboardShortcut("+")
-            Button("Zoom Out") { controller.session.frontTab?.zoomOut() }.keyboardShortcut("-")
-            Button("Actual Size") { controller.session.frontTab?.resetZoom() }.keyboardShortcut("0")
+            Button("Zoom In") { front?.zoomIn() }.keyboardShortcut("+")
+            Button("Zoom Out") { front?.zoomOut() }.keyboardShortcut("-")
+            Button("Actual Size") { front?.resetZoom() }.keyboardShortcut("0")
         }
         if controller.session.settings.developerTools.allowsWebInspector {
-            CommandMenu("Develop") { DevelopMenu(controller: controller) }
+            CommandMenu("Develop") { DevelopMenu(controller: controller, small: small) }
         }
         CommandMenu("Library") {
-            Button("Toggle Bookmark") { controller.session.toggleBookmark(controller.session.frontTab) }.keyboardShortcut("d")
-                .disabled(controller.session.frontTab?.url == nil || controller.session.frontTab?.isPrivate == true)
+            Button("Toggle Bookmark") { (small?.controller ?? controller).session.toggleBookmark(front) }.keyboardShortcut("d")
+                .disabled(front?.url == nil || front?.isPrivate == true)
             Button("Bookmarks") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .bookmarks }.keyboardShortcut("b", modifiers: [.command, .shift])
             Button("History") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .history }.keyboardShortcut("y")
             Button("Downloads") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .downloads }.keyboardShortcut("j", modifiers: [.command, .option])
@@ -144,7 +148,8 @@ struct BrowserCommands: Commands {
 /// Every change here applies to the selected tab alone and lasts until it closes.
 private struct DevelopMenu: View {
     let controller: BrowserController
-    private var tab: BrowserTab? { controller.session.frontTab }
+    let small: SmallWindow?
+    private var tab: BrowserTab? { small?.tab ?? controller.session.frontTab }
 
     var body: some View {
         // Hidden when this version of macOS no longer has WebKit's private inspector.
@@ -162,7 +167,7 @@ private struct DevelopMenu: View {
         }
         Button("Show Page Source") { controller.showPageSource() }
             .keyboardShortcut("u", modifiers: [.command, .option])
-            .disabled(tab?.url == nil || tab?.isLoading == true || controller.isPreparingSource)
+            .disabled(tab?.url == nil || tab?.isLoading == true || controller.isPreparingSource || small != nil)
         Divider()
         Button("Empty Caches") { controller.emptyCaches() }
             .keyboardShortcut("e", modifiers: [.command, .option])

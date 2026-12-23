@@ -40,15 +40,15 @@ extension BrowserController {
             catch { browserError = BrowserActionError(title: "Couldn’t export bookmarks", message: error.localizedDescription) }
         }
     }
-    func printPage() {
-        guard let tab = session.frontTab, tab.url != nil, !tab.isLoading else { return }
+    func printPage(_ page: BrowserTab? = nil) {
+        guard let tab = page ?? session.frontTab, tab.url != nil, !tab.isLoading else { return }
         let operation = tab.webView.printOperation(with: NSPrintInfo.shared)
         operation.showsPrintPanel = true; operation.showsProgressPanel = true
         operation.run()
     }
 
-    func exportPage(asPDF: Bool) {
-        guard !isExportingPage, let tab = session.frontTab, tab.url != nil else { return }
+    func exportPage(_ page: BrowserTab? = nil, asPDF: Bool) {
+        guard !isExportingPage, let tab = page ?? session.frontTab, tab.url != nil else { return }
         let revision = tab.documentRevision, title = tab.displayTitle
         isExportingPage = true
         Task { @MainActor in

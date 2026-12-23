@@ -56,6 +56,13 @@ Before acknowledging a request, the receiver atomically saves its request receip
 
 On both platforms, **Open Links from Other Apps Privately** defaults to on in Settings → Browsing (Mac: Settings → General → Browsing). Incoming HTTP(S) links open signed out in a profile-less, memory-only private context. Repeated links add tabs to one external-private Mac window or iPhone private tab group. At creation they copy the active profile’s blocker mode, search engine, privacy-layer switches and appearance. They use independent website data and never enter continuity. Links clicked inside Oriv retain their existing behavior. Turning the setting off restores opening external links as new regular tabs in the last regular profile.
 
+On the Mac, **Open links from other apps in a small window** (off by default, Settings → General → External links) shows each link in a compact window of its own instead:
+
+- **Private links on:** each small window has its own memory-only session. Links it opens in a new tab get small windows sharing that session, which ends when the last of them closes. ⌘O moves the live page and its session to a full private window.
+- **Private links off:** the page runs in the profile that was active, with its sign-ins, and is recorded in History. ⌘O moves the live page into that profile's tabs, coming back to the profile if another is on screen.
+- The header's profile menu opens the address again in a chosen profile. No cookies or form state are copied.
+- Small windows aren't tabs: they're never saved, synced or restored. Closing one that holds unsent text asks first.
+
 The private banner says “Opened privately”, adding a source app name only when the active Mac URL Apple event reliably identifies its sender. iPhone does not infer a source application. Its profile picker starts at the last regular profile. **Move to [Profile]** opens the selected private tab's current HTTP(S) URL as a new regular tab in that profile, focuses it, then closes the private tab (and an empty external-private Mac window). Only the URL crosses this boundary: the destination uses its own sign-ins, with no private cookies, form data or session state copied. Non-HTTP(S) pages have no Move action. **Keep Private** dismisses the banner and leaves the page private. The iPhone page menu can return to the last regular profile or reopen a retained external-private group.
 
 The banner uses native pickers and buttons, semantic theme tokens and solid surfaces, respects the app's Reduce Motion/Transparency settings, and provides keyboard/VoiceOver labels and 44-point iPhone controls.

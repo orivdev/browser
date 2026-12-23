@@ -17,7 +17,6 @@ struct LinkPreviewPanel<Find: View>: View {
     let onEscape: () -> Bool
     @ViewBuilder let findBar: Find
 
-    @Environment(\.browserTheme) private var theme
     @Environment(\.browserReduceMotion) private var reduceMotion
 
     private var session: BrowserSession { controller.session }
@@ -43,7 +42,7 @@ struct LinkPreviewPanel<Find: View>: View {
         VStack(spacing: .zero) {
             header(labelled: width >= Metrics.labelledHeaderWidth)
                 .frame(height: Metrics.headerHeight)
-                .overlay(alignment: .bottom) { LinkPreviewProgress(tab: tab, mode: mode, reduceMotion: reduceMotion) }
+                .overlay(alignment: .bottom) { SinglePageProgress(tab: tab, mode: mode, reduceMotion: reduceMotion) }
             page
         }
         .background {
@@ -74,7 +73,7 @@ struct LinkPreviewPanel<Find: View>: View {
                     tab.goBack()
                 }
             }
-            address.frame(maxWidth: .infinity, alignment: .leading)
+            SinglePageAddress(tab: tab, mode: mode, increasedContrast: increasedContrast).frame(maxWidth: .infinity, alignment: .leading)
             if canSplit {
                 ToolbarButton(label: "Open preview in Split View", symbol: "rectangle.split.2x1", help: "Open in Split View",
                               identifier: "splitPreviewButton") { controller.splitPreview() }
@@ -97,76 +96,9 @@ struct LinkPreviewPanel<Find: View>: View {
         .padding(.horizontal, OrivSpacing.xs)
     }
 
-    /// The site always reads in full before the page's own title, which could say anything.
-    private var address: some View {
-        let cue = ConnectionCue(tab, includeRecording: false)
-        let site = tab.url.flatMap(URLDisplay.site) ?? tab.displayTitle
-        return HStack(spacing: OrivSpacing.small) {
-            SiteIdentity(url: tab.url, size: Metrics.siteIconSize, isPrivate: tab.isPrivate)
-                .accessibilityHidden(true)
-            HStack(spacing: OrivSpacing.xs) {
-                if cue == .notSecure || cue == .mixedContent {
-                    Image(systemName: cue.symbol).foregroundStyle(cue.color(theme)).help(cue.label)
-                }
-                Text(site).font(OrivMacV3.Typography.detailSemibold)
-                    .lineLimit(1).truncationMode(.head)
-            }
-            .layoutPriority(1)
-            if tab.displayTitle != site {
-                Text(tab.displayTitle).font(OrivMacV3.Typography.detail)
-                    .foregroundStyle(OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
-                    .lineLimit(1).truncationMode(.tail)
-            }
-        }
-        .help(tab.url?.absoluteString ?? "")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(site), \(cue.label)")
-        .accessibilityIdentifier("previewAddress")
-    }
-
     private var page: some View {
-        ZStack {
-            WebPageView(tab: tab, fullscreenChanged: { controller.sidebar.fullscreen($0) }, onEscape: onEscape,
-                        takesFocus: true, showsPage: { [weak session, weak tab] in session?.linkPreview?.tab === tab }, emptyFill: OrivMacV3.Card.fill(mode))
-            if tab.httpWarningURL != nil {
-                HTTPFallbackView(tab: tab)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(theme.canvas)
-            }
-            if let error = tab.errorMessage {
-                PageErrorState(message: error, host: tab.url?.host, retry: tab.reload)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .overlay { LinkAddressView(tab: tab, mode: mode, increasedContrast: increasedContrast) }
-        .overlay(alignment: .topTrailing) {
-            VStack(alignment: .trailing, spacing: .zero) {
-                findBar
-                if let prompt = OrivPasswords.shared.prompt(for: tab.id) {
-                    PasswordSavePromptView(prompt: prompt, passwords: .shared).padding(OrivSpacing.small)
-                }
-            }
-        }
-    }
-}
-
-/// The preview's loading line. It reads the page's progress itself, so a step redraws only the line.
-private struct LinkPreviewProgress: View {
-    @Environment(\.browserTheme) private var theme
-    let tab: BrowserTab
-    let mode: OrivMacV3.AppearanceMode
-    let reduceMotion: Bool
-
-    var body: some View {
-        ProgressLine(page: tab.id, loading: tab.isLoading, progress: tab.progress,
-                     stops: theme.isT3Code ? [.init(color: theme.accent, location: 0), .init(color: theme.accent, location: 1)]
-                         : OrivMacV3.Address.progressStops(mode),
-                     glow: nil, reduceMotion: reduceMotion)
-            .frame(height: OrivMacV3.ToolbarLayout.progressHeight)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Loading preview")
-            .accessibilityValue("\(Int(max(0, min(1, tab.progress)) * 100)) percent")
-            .accessibilityHidden(!tab.isLoading)
-            .allowsHitTesting(false)
+        SinglePageView(tab: tab, mode: mode, increasedContrast: increasedContrast, onEscape: onEscape,
+                       fullscreenChanged: { controller.sidebar.fullscreen($0) },
+                       showsPage: { [weak session, weak tab] in session?.linkPreview?.tab === tab }) { findBar }
     }
 }

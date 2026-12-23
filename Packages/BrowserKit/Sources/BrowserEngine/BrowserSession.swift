@@ -96,6 +96,13 @@ public final class BrowserSession {
     @ObservationIgnored private var previewVisits: [(entry: HistoryEntry, shared: Bool)] = []
     /// Whether Shift-clicking a link opens a preview.
     @ObservationIgnored public var previewsLinks = false
+    /// Pages in small windows of their own (Mac). They aren't tabs: never saved, synced or listed.
+    public private(set) var windowPages: [BrowserTab] = []
+    /// Opens a link from a window page that asked for a tab: its address, its page, whether it
+    /// comes forward and whether it's private.
+    @ObservationIgnored public var openFromWindowPage: ((URL, BrowserTab, Bool, Bool) -> Void)?
+    /// Moves a window page into its full window, which may first need its profile to come forward.
+    @ObservationIgnored public var bringWindowPageForward: ((BrowserTab) -> Void)?
     @ObservationIgnored public var didCloseTab: ((UUID) -> Void)?
     @ObservationIgnored var onContinuitySnapshotChange: (() -> Void)?
     @ObservationIgnored public var onContinuityChange: (() -> Void)?
@@ -330,7 +337,8 @@ public final class BrowserSession {
     private func applyProfileActivity(_ active: Bool) {
         isProfileActive = active
         if active { adBlocker.warmUp() }
-        livePages.forEach { $0.setProfileActive(active) }
+        // A small window stays on screen when the main window moves to another profile.
+        (tabs + [linkPreview?.tab].compactMap { $0 }).forEach { $0.setProfileActive(active) }
     }
     public func shutdown() {
         releasePrewarmWebView()
@@ -343,6 +351,7 @@ public final class BrowserSession {
         tabReclamationMonitor?.stop(); tabReclamationMonitor = nil
         tabReclamationTask?.cancel(); tabReclamationTask = nil
         #endif
+        windowPages.forEach { $0.close() }; windowPages = []; openFromWindowPage = nil; bringWindowPageForward = nil
         tabs.forEach { $0.close() }
         if isExternalPrivate {
             tabs.removeAll()
@@ -441,7 +450,7 @@ public final class BrowserSession {
     /// when the preference changed after the opener was created.
     public func openPopup(from opener: BrowserTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
         // The new page needs a tab to come back to, so a preview that opens one becomes a tab.
-        if isPreview(opener) { keepPreview() }
+        if isPreview(opener) { keepPreview() } else if isWindowPage(opener) { bringWindowPageForward?(opener) }
         guard !isShutDown, isProfileActive, tabs.contains(where: { $0 === opener }),
               let dataStore = opener.websiteDataStore else { return nil }
         #if os(macOS)
@@ -651,10 +660,12 @@ public final class BrowserSession {
     public var frontTab: BrowserTab? { visiblePreview ?? selectedTab }
     public func isInFront(_ tab: BrowserTab?) -> Bool {
         guard let tab else { return false }
-        return tab.id == selectedTabID || visiblePreview === tab
+        return tab.id == selectedTabID || visiblePreview === tab || isWindowPage(tab)
     }
-    /// Every page that can be running: the tabs and the preview.
-    public var livePages: [BrowserTab] { tabs + (linkPreview.map { [$0.tab] } ?? []) }
+    /// Whether a page may show dialogs and start downloads: its profile is on screen, or it has a window of its own.
+    public func isRunning(_ tab: BrowserTab?) -> Bool { isProfileActive || isWindowPage(tab) }
+    /// Every page that can be running: the tabs, the preview and the pages in small windows.
+    public var livePages: [BrowserTab] { tabs + (linkPreview.map { [$0.tab] } ?? []) + windowPages }
     private func isPreview(_ tab: BrowserTab?) -> Bool { tab != nil && linkPreview?.tab === tab }
 
     @discardableResult public func openPreview(_ url: URL, from opener: BrowserTab) -> BrowserTab? {
@@ -704,6 +715,42 @@ public final class BrowserSession {
         linkPreview = nil; previewVisits = []
         preview.tab.close()
         didCloseTab?(preview.tab.id)
+    }
+
+    // MARK: Small windows (Mac)
+
+    public func isWindowPage(_ tab: BrowserTab?) -> Bool { tab != nil && windowPages.contains { $0 === tab } }
+
+    /// Opens a page for a small window. It counts as a visit, as any page someone opens does.
+    public func openWindowPage(_ url: URL, isPrivate: Bool = false) -> BrowserTab? {
+        guard !isShutDown, AddressResolver.isWebURL(url) else { return nil }
+        let tab = makeTab(record: TabRecord(title: url.host ?? "Page", url: url), isPrivate: isPrivate)
+        windowPages.append(tab)
+        tab.setProfileActive(true); tab.setSelected(true)
+        tab.activate()
+        return tab
+    }
+
+    /// Moves a small window's live page into the tab list and selects it. An unused empty tab makes way for it.
+    @discardableResult public func attachWindowPage(_ tab: BrowserTab) -> Bool {
+        guard !isShutDown, isWindowPage(tab) else { return false }
+        windowPages.removeAll { $0 === tab }
+        let unused = selectedTab.flatMap { !$0.isInstantiated && $0.url == nil && !$0.hasLoaded && !$0.isPinned && $0.isPrivate == tab.isPrivate ? $0.id : nil }
+        tab.arrivesPainted = tab.hasRenderedContent
+        tab.setProfileActive(isProfileActive)
+        tabs.append(tab)
+        selectedTabID = tab.id; didSelectTab?(tab)
+        if let unused { removeTab(unused, rememberInRecentlyClosed: false) }
+        if let url = tab.url, tab.hasRenderedContent { tab.onDocumentReady?(url) }
+        scheduleSave()
+        return true
+    }
+
+    public func closeWindowPage(_ tab: BrowserTab) {
+        guard isWindowPage(tab) else { return }
+        windowPages.removeAll { $0 === tab }
+        tab.close()
+        didCloseTab?(tab.id)
     }
 
     // MARK: Split view
@@ -1168,6 +1215,7 @@ public final class BrowserSession {
         onContinuitySnapshotChange?()
         previewVisits.removeAll { site.contains($0.entry.url) }
         if let preview = linkPreview?.tab, !preview.isPrivate, preview.url.map(site.contains) == true { closePreview() }
+        for page in windowPages where !page.isPrivate && page.url.map(site.contains) == true { closeWindowPage(page) }
         let affected = tabs.filter { !$0.isPrivate && $0.url.map(site.contains) == true }
         let resetTabs = affected.map { tab in
             let wasLive = tab.beginSiteDataReset()
@@ -1402,13 +1450,13 @@ public final class BrowserSession {
         }
         tab.onDocumentReady = { [weak self, weak tab] url in
             Task { @MainActor [weak self, weak tab] in
-                guard let self, !self.isShutDown, self.isProfileActive, !self.isPreview(tab), let isPrivate = tab?.isPrivate else { return }
+                guard let self, !self.isShutDown, self.isRunning(tab), !self.isPreview(tab), let isPrivate = tab?.isPrivate else { return }
                 await self.siteIcons.load(url, isPrivate: isPrivate)
             }
         }
         tab.onDocumentPainted = { [weak self, weak tab] url in
             Task { @MainActor [weak self, weak tab] in
-                guard let self, !self.isShutDown, self.isProfileActive, !self.isPreview(tab), let isPrivate = tab?.isPrivate else { return }
+                guard let self, !self.isShutDown, self.isRunning(tab), !self.isPreview(tab), let isPrivate = tab?.isPrivate else { return }
                 await self.siteIcons.loadEarly(url, isPrivate: isPrivate)
             }
         }
@@ -1421,21 +1469,25 @@ public final class BrowserSession {
             guard let self else { return }
             self.handleDownload?(download)
             // A link that turned out to be a file leaves nothing to preview.
-            if self.isPreview(tab), tab?.hasRenderedContent == false { self.closePreview() }
+            guard let tab, !tab.hasRenderedContent else { return }
+            if self.isPreview(tab) { self.closePreview() }
+            // The full window shows the download.
+            else if self.isWindowPage(tab) { self.bringWindowPageForward?(tab) }
         }
         tab.onExternalURL = { [weak self] url in self?.handleExternalURL?(url) }
         tab.onOpenLink = { [weak self, weak tab] url, select in
             guard let self, let tab else { return }
+            if self.isWindowPage(tab) { self.openFromWindowPage?(url, tab, select, tab.isPrivate); return }
             let source = self.isPreview(tab) ? self.tabs.first { $0.id == self.linkPreview?.opener } : tab
             self.addTab(url: url, isPrivate: tab.isPrivate, select: select, from: source)
         }
         tab.onPreviewLink = { [weak self, weak tab] url in
             guard let self, self.previewsLinks, let tab else { return false }
-            // One preview at a time: from inside it, a link opens in place.
-            if self.isPreview(tab) { tab.webView.load(URLRequest(url: url)); return true }
+            // One preview at a time: from inside it, or a small window, a link opens in place.
+            if self.isPreview(tab) || self.isWindowPage(tab) { tab.webView.load(URLRequest(url: url)); return true }
             return self.openPreview(url, from: tab) != nil
         }
-        tab.staysInPlace = { [weak self, weak tab] in self?.isPreview(tab) == true }
+        tab.staysInPlace = { [weak self, weak tab] in self?.isPreview(tab) == true || self?.isWindowPage(tab) == true }
         return tab
     }
 }

@@ -33,6 +33,13 @@
 The **Develop** menu appears only while **Allow Web Inspector** is on in
 Settings → General → Developer, as Safari's does. Its shortcuts match Safari's.
 
+## Small windows (Mac)
+
+With **Open links from other apps in a small window** on in Settings → General → External links, a
+link from another app opens in a compact window with only the page. **⌘O** opens it in a full window,
+and **Esc** or **⌘W** closes it. Back, Reload, Find, Zoom, Print and AutoFill act on the small window
+while it's in front. See [links from other apps](browser-continuity.md#links-from-other-apps).
+
 ## Link previews (Mac)
 
 Shift-click a link, or right-click it and choose **Preview Link**, to see where it goes without

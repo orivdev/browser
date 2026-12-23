@@ -320,10 +320,12 @@ struct BrowserWindow: View {
             controller.focusAddress()
         }
         if !session.isExternalPrivate {
+            profiles?.showPrivateWindow = { openWindow(id: "private-browser", value: $0) }
             profiles?.showRegularWindow = { openWindow(id: "browser") }
             profiles?.showExternalWindow = { openWindow(id: "external-private") }
             profiles?.closeExternalWindow = { dismissWindow(id: "external-private") }
             if profiles?.externalPrivate != nil { openWindow(id: "external-private") }
+            profiles?.smallWindows.bringForward()
         }
     }
 
@@ -1301,54 +1303,8 @@ struct BrowserWindow: View {
 
     private var findBar: some View {
         @Bindable var ui = self.ui
-        return HStack(spacing: OrivSpacing.small) {
-            OrivSearchField(text: $ui.findText, focused: findFocused, clearLabel: "Clear find query",
-                            onClear: { session.frontTab?.clearFind(); findFocused = true }) {
-                TextField("Find in page", text: $ui.findText)
-                    .accessibilityIdentifier("findField")
-                    .foregroundStyle(theme.text)
-                    .focused($findFocused)
-                    // Return finds the next match and Shift-Return the previous one.
-                    .onKeyPress(.return, phases: .down) { press in
-                        searchPage(backwards: press.modifiers.contains(.shift))
-                        return .handled
-                    }
-                    .onSubmit { searchPage() }
-                    .onExitCommand(perform: closeFindBar)
-            }
-            if let status = findStatus {
-                Text(status.text).font(OrivType.caption).monospacedDigit()
-                    .foregroundStyle(theme.textSecondary).fixedSize()
-                    .accessibilityLabel(status.spoken)
-                    .browserGeometryMarker("browserFindStatus")
-            }
-            Toggle("Match case", isOn: $ui.findCaseSensitive).toggleStyle(.checkbox)
-            ToolbarButton(label: "Find previous", symbol: "chevron.up", identifier: "findPreviousButton") { searchPage(backwards: true) }
-                .disabled(ui.findText.isEmpty)
-            ToolbarButton(label: "Find next", symbol: "chevron.down", identifier: "findNextButton") { searchPage() }
-                .disabled(ui.findText.isEmpty)
-            ToolbarButton(label: "Close find bar", symbol: "xmark", identifier: "closeFindButton", action: closeFindBar)
-        }
-        // Matches update as you type, as in Safari, Chrome and Firefox.
-        .onChange(of: ui.findText) { _, _ in if ui.showFind { searchPage() } }
-        .onChange(of: ui.findCaseSensitive) { _, _ in if ui.showFind { searchPage() } }
-        .padding(.leading, OrivSpacing.small)
-        .padding(.trailing, OrivSpacing.xs)
-        .padding(.vertical, OrivSpacing.xs)
-        .frame(maxWidth: 460)
-        .modifier(BrowserGlass(radius: OrivRadius.control + OrivSpacing.xs))
-        .orivV3Shadow(OrivMacV3.Popover.elevation(v3Mode))
-        .browserGeometryMarker("browserFindBarGeometry")
-    }
-
-    /// "3 of 12" once the page has been searched; "No matches" when nothing matched.
-    private var findStatus: (text: String, spoken: String)? {
-        guard !ui.findText.isEmpty, let tab = session.frontTab, let found = tab.findResult else { return nil }
-        guard found else { return ("No matches", "No matches") }
-        guard let count = tab.findMatchCount else { return nil }
-        let total = count > PageFind.maxCount ? "\(PageFind.maxCount)+" : "\(count)"
-        guard let index = tab.findMatchIndex else { return (total, "\(total) matches") }
-        return ("\(index + 1) of \(total)", "Match \(index + 1) of \(total)")
+        return FindBar(page: session.frontTab, text: $ui.findText, caseSensitive: $ui.findCaseSensitive, isShown: ui.showFind,
+                       focused: $findFocused, mode: v3Mode, search: { searchPage(backwards: $0) }, close: closeFindBar)
     }
 
     private func searchPage(backwards: Bool = false) {
