@@ -52,6 +52,9 @@ public final class BrowserSettings {
     private var privateHiddenItems: [String: SiteHiddenItems] = [:]
     static let hiddenSiteLimit = 300
     @ObservationIgnored var onHiddenItemsChanged: (() -> Void)?
+    /// The language pages are translated into, once the person has chosen one. Otherwise the first one they read.
+    var translationLanguage: String? { didSet { defaults?.set(translationLanguage, forKey: "browser.translationLanguage") } }
+    public var translationTarget: Locale.Language { translationLanguage.map(Locale.Language.init(identifier:)) ?? PageTranslator.preferredTarget() }
 
     public init(defaults: UserDefaults? = .standard, privateTabIsolation: PrivateTabIsolation? = nil,
                 developerTools: DeveloperTools? = nil) {
@@ -60,6 +63,7 @@ public final class BrowserSettings {
         self.developerTools = developerTools ?? .shared
         privacy = BrowserPrivacy(defaults: defaults)
         searchEngine = defaults?.string(forKey: "browser.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .duckDuckGo
+        translationLanguage = defaults?.string(forKey: "browser.translationLanguage")
         restoreTabs = defaults?.object(forKey: "browser.restoreTabs") as? Bool ?? true
         let zoom = defaults?.double(forKey: "browser.defaultZoom") ?? 1
         defaultZoom = SiteZoom.range.contains(zoom) ? zoom : 1

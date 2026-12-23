@@ -1,0 +1,236 @@
+import BrowserCore
+import Foundation
+import WebKit
+import XCTest
+@testable import BrowserEngine
+
+@MainActor final class PageTranslatorTests: XCTestCase {
+    private var windows: [NSWindow] = []
+    private let english = Locale.Language(identifier: "en")
+    override func tearDown() async throws { windows.forEach { $0.contentView = nil; $0.close() }; windows = [] }
+
+    private func open(_ body: String, lang: String = "fr") async throws -> WKWebView {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; windows.append(window)
+        let view = WKWebView(frame: window.contentLayoutRect)
+        window.contentView = view
+        view.loadHTMLString("<!doctype html><html lang=\(lang)><title>x</title><style>*{margin:0}p,li{height:40px}</style><body>" + body, baseURL: URL(string: "https://example.test/"))
+        try await wait("page loads") { !view.isLoading && view.title == "x" }
+        return view
+    }
+    private func wait(_ what: String, _ done: () async throws -> Bool) async throws {
+        let end = Date().addingTimeInterval(8)
+        while Date() < end { if try await done() { return }; try await Task.sleep(for: .milliseconds(20)) }
+        XCTFail("Timed out: \(what)")
+    }
+    private func js<T>(_ script: String, _ view: WKWebView) async throws -> T? {
+        try await view.callAsyncJavaScript("return " + script, arguments: [:], in: nil, contentWorld: .page) as? T
+    }
+    /// Stands in for Apple's translator: capitals, so every change can be told apart.
+    private nonisolated static func capitals(_ block: TranslationBlock) -> [TranslatedRun] {
+        block.parts.enumerated().map { TranslatedRun(part: $0.offset, text: $0.element.uppercased()) }
+    }
+    private func translator(_ view: WKWebView, _ one: @escaping @Sendable (TranslationBlock) async throws -> [TranslatedRun]) -> PageTranslator {
+        PageTranslator(webView: view, target: english) { _, _ in
+            { blocks in
+                var answers: [[TranslatedRun]] = []
+                for block in blocks { answers.append(try await one(block)) }
+                return answers
+            }
+        }
+    }
+    private static let sentence = "Après onze ans, le bateau du matin est de retour au vieux port."
+
+    func testWhatIsOnScreenIsTranslatedFirstAndTheRestWhenScrolledTo() async throws {
+        let view = try await open((1...60).map { "<p>\(Self.sentence) \($0)</p>" }.joined())
+        let asked = Recorder()
+        let page = translator(view) { block in
+            await asked.add(block.parts.joined()); return Self.capitals(block)
+        }
+        try await wait("the screen is translated") { page.state == .translated }
+        XCTAssertEqual(page.source?.languageCode?.identifier, "fr")
+        let first = await asked.all
+        XCTAssertTrue(first[0].hasSuffix(" 1")); XCTAssertTrue(first[1].hasSuffix(" 2"))
+        XCTAssertLessThanOrEqual(first.count, 22, "Two screens at most, not the whole page")
+        XCTAssertGreaterThanOrEqual(first.count, 10)
+        _ = try await view.callAsyncJavaScript("scrollTo(0, document.documentElement.scrollHeight)", arguments: [:], in: nil, contentWorld: .page)
+        try await wait("the end follows") { try await self.js("document.querySelector('p:last-of-type').textContent", view) == "\(Self.sentence) 60".uppercased() }
+        let middle: String? = try await js("document.querySelectorAll('p')[30].textContent", view)
+        XCTAssertEqual(middle, "\(Self.sentence) 31", "What was skipped past waits")
+    }
+
+    func testLinksKeepTheirWordsAndTheirListenersAndTheOriginalComesBack() async throws {
+        let body = "<p id=a>Ich habe <a id=link href='/book'>gestern</a> das <b>rote Buch</b> gelesen und es war sehr gut.</p><p id=b>Ein zweiter Satz ohne Verweise steht hier unten.</p>"
+        let view = try await open(body, lang: "de")
+        _ = try await view.callAsyncJavaScript("link.addEventListener('click', e => { e.preventDefault(); document.title = 'clicked'; }); window.nodes = [...a.childNodes]", arguments: [:], in: nil, contentWorld: .page)
+        let original: String? = try await js("document.body.innerHTML", view)
+        let page = translator(view) { block in
+            guard block.parts.count == 5 else { return [TranslatedRun(part: 0, text: "A second sentence.")] }
+            return [.init(part: 0, text: "I "), .init(part: 4, text: "read "), .init(part: 2, text: "the "), .init(part: 3, text: "red book "), .init(part: 1, text: "yesterday"), .init(part: 4, text: ".")]
+        }
+        try await wait("translated") { page.state == .translated }
+        let text: String? = try await js("a.textContent", view), link: String? = try await js("link.textContent", view), bold: String? = try await js("a.querySelector('b').textContent", view)
+        XCTAssertEqual(text, "I read the red book yesterday."); XCTAssertEqual(link, "yesterday"); XCTAssertEqual(bold, "red book ")
+        _ = try await view.callAsyncJavaScript("link.click()", arguments: [:], in: nil, contentWorld: .page)
+        let title: String? = try await js("document.title", view), kept: Bool? = try await js("nodes.every(n => n.parentNode === a)", view), lang: String? = try await js("document.documentElement.lang", view)
+        XCTAssertEqual(title, "clicked"); XCTAssertEqual(kept, true, "The site's own pieces stay in the page"); XCTAssertEqual(lang, "en")
+        page.restore()
+        try await wait("original is back") { try await self.js("document.body.innerHTML", view) == original }
+        let back: String? = try await js("document.documentElement.lang", view)
+        XCTAssertEqual(back, "de")
+    }
+
+    func testCodeAndFieldsStayAndNewTextIsTranslated() async throws {
+        let view = try await open("<p>\(Self.sentence)</p><pre>let valeur = nombre</pre><p translate=no>Maison Dupont</p><textarea>bonjour</textarea><p>12:45</p>")
+        let page = translator(view) { Self.capitals($0) }
+        try await wait("translated") { page.state == .translated }
+        let text: [String]? = try await js("[...document.querySelectorAll('p,pre')].map(e => e.textContent)", view)
+        XCTAssertEqual(text, [Self.sentence.uppercased(), "let valeur = nombre", "Maison Dupont", "12:45"])
+        _ = try await view.callAsyncJavaScript("const p = document.createElement('p'); p.id = 'new'; p.textContent = 'Une nouvelle phrase arrive.'; document.body.prepend(p)", arguments: [:], in: nil, contentWorld: .page)
+        try await wait("new text follows") { try await self.js("document.getElementById('new').textContent", view) == "UNE NOUVELLE PHRASE ARRIVE." }
+        try await wait("settled") { page.state == .translated }
+    }
+
+    func testTheArticleComesBeforeMenusAndShortTextsShareARequest() async throws {
+        let view = try await open("<nav>\((1...4).map { "<li>Rubrique \($0)</li>" }.joined())</nav><p>\(Self.sentence)</p><p>Un <a href=/a>lien</a> ici.</p><p>Fin.</p>")
+        let asked = Recorder()
+        let page = PageTranslator(webView: view, target: english) { _, _ in
+            { blocks in await asked.add(blocks.map { $0.parts.joined() }.joined(separator: "|")); return blocks.map(Self.capitals) }
+        }
+        try await wait("translated") { page.state == .translated }
+        let all = await asked.all
+        XCTAssertEqual(all, ["\(Self.sentence)|Fin.|Rubrique 1|Rubrique 2|Rubrique 3|Rubrique 4", "Un lien ici."])
+    }
+
+    func testATabKeepsTranslatingASiteUntilTheOriginalIsAskedFor() async throws {
+        let tab = BrowserTab(record: TabRecord(url: nil), settings: BrowserSettings(defaults: nil))
+        tab.makeTranslate = { _, _ in { $0.map(Self.capitals) } }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; windows.append(window)
+        tab.webView.frame = window.contentLayoutRect; window.contentView = tab.webView
+        tab.setSelected(true)
+        func load(_ address: String, _ text: String = Self.sentence) async throws {
+            tab.webView.loadHTMLString("<!doctype html><html lang=fr><title>\(address)</title><p>\(text)</p>", baseURL: URL(string: address))
+            try await wait("\(address) loads") { tab.title == address && !tab.isLoading }
+        }
+        func text() async throws -> String? { try await js("document.querySelector('p').textContent", tab.webView) }
+        try await load("https://example.test/a")
+        XCTAssertNil(tab.translator, "Never without being asked")
+        try await wait("it's offered") { tab.foreignLanguage?.languageCode?.identifier == "fr" }
+        tab.translatePage()
+        try await wait("translated") { try await text() == Self.sentence.uppercased() }
+        tab.translator?.showsBar = false
+        try await load("https://example.test/b")
+        try await wait("the next page too") { try await text() == Self.sentence.uppercased() }
+        XCTAssertEqual(tab.translator?.showsBar, false, "The controls stay away")
+        tab.showOriginalPage()
+        try await wait("original") { try await text() == Self.sentence }
+        try await load("https://example.test/c")
+        try await wait("offered again") { tab.foreignLanguage != nil }
+        XCTAssertNil(tab.translator)
+        tab.translatePage(); try await load("https://other.test/")
+        try await wait("another site is only offered") { tab.foreignLanguage != nil }
+        XCTAssertNil(tab.translator)
+        try await load("https://english.test/", "After eleven years the morning boat is back at the old harbour.")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(tab.foreignLanguage)
+        try await load("https://example.test/d"); tab.translatePage()
+        try await wait("translated") { try await text() == Self.sentence.uppercased() }
+        try await load("https://example.test/english", "After eleven years the morning boat is back at the old harbour.")
+        try await wait("a page already in English shows no error") { tab.translator == nil }
+        try await load("https://example.test/e")
+        try await wait("and the site is still translated") { try await text() == Self.sentence.uppercased() }
+        tab.close()
+    }
+
+    func testAPageReturnedToGoesOnWhereItStopped() async throws {
+        let view = try await open((1...5).map { "<p>\(Self.sentence) <b>\($0)</b></p>" }.joined())
+        let asked = Recorder()
+        let first = translator(view) { block in
+            if await asked.all.count == 2 { try await Task.sleep(for: .seconds(60)) }
+            await asked.add(block.parts.joined()); return Self.capitals(block)
+        }
+        try await wait("two are done") { await asked.all.count == 2 }
+        try await Task.sleep(for: .milliseconds(200))
+        first.detach()
+        let second = translator(view) { Self.capitals($0) }
+        try await wait("the rest follow") { second.state == .translated }
+        XCTAssertEqual(second.source?.languageCode?.identifier, "fr")
+        let done: Bool? = try await js("[...document.querySelectorAll('p')].every(p => p.textContent === p.textContent.toUpperCase())", view)
+        XCTAssertEqual(done, true)
+        second.restore()
+        try await wait("all originals are back") { try await self.js("document.querySelectorAll('p')[4].textContent", view) == "\(Self.sentence) 5" }
+    }
+
+    func testStoppingLetsThePageGo() async throws {
+        weak var gone: WKWebView?
+        try await { @MainActor in
+            let view = try await open("<p>\(Self.sentence)</p>")
+            gone = view
+            let page = translator(view) { Self.capitals($0) }
+            try await wait("translated") { page.state == .translated }
+            page.detach()
+            windows.forEach { $0.contentView = nil }
+        }()
+        try await wait("the page is freed") { gone == nil }
+    }
+
+    func testAnotherLanguageStartsFromTheOriginalAndIsRemembered() async throws {
+        let view = try await open("<p>\(Self.sentence)</p>")
+        let first = translator(view) { Self.capitals($0) }
+        try await wait("translated") { first.state == .translated }
+        first.detach()
+        let second = PageTranslator(webView: view, target: .init(identifier: "de"), restoresFirst: true) { _, _ in { $0.map { [TranslatedRun(part: 0, text: "DE " + $0.parts[0])] } } }
+        try await wait("again") { second.state == .translated }
+        let text: String? = try await js("document.querySelector('p').textContent", view)
+        XCTAssertEqual(text, "DE " + Self.sentence)
+        let suite = "PageTranslatorTests-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        BrowserSettings(defaults: defaults).translationLanguage = "de"
+        XCTAssertEqual(BrowserSettings(defaults: defaults).translationTarget.languageCode?.identifier, "de")
+    }
+
+    func testItSaysWhenItCannotTranslate() async throws {
+        let same = translator(try await open("<p>After eleven years the morning boat is back at the old harbour.</p>", lang: "en")) { _ in [] }
+        try await wait("same language") { if case .failed = same.state { true } else { false } }
+        let arrived = Recorder()
+        let all: PageTranslator.Translate = { $0.map { Self.capitals($0) } }
+        let missing = PageTranslator(webView: try await open("<p>\(Self.sentence)</p>"), target: english) { _, _ in await arrived.all.isEmpty ? nil : all }
+        try await wait("needs a download") { missing.state == .needsDownload }
+        missing.downloadStarted()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(missing.state, .downloading)
+        await arrived.add("French")
+        try await wait("goes on when it arrives") { missing.state == .translated }
+        struct Broken: Error {}
+        let broken = translator(try await open((1...5).map { "<p>\(Self.sentence) \($0)</p>" }.joined())) { _ in throw Broken() }
+        try await wait("gives up") { if case .failed = broken.state { true } else { false } }
+        let single = translator(try await open("<p>\(Self.sentence)</p>")) { _ in throw Broken() }
+        try await wait("a page with one paragraph too") { if case .failed = single.state { true } else { false } }
+        let view = try await open((1...5).map { "<p>\(Self.sentence) \($0)</p>" }.joined())
+        let odd = translator(view) { block in
+            if block.parts[0].hasSuffix("3") { throw Broken() }
+            return Self.capitals(block)
+        }
+        try await wait("the others are translated") { odd.state == .translated }
+        let ends: [Bool]? = try await js("[...document.querySelectorAll('p')].map(p => p.textContent === p.textContent.toUpperCase())", view)
+        XCTAssertEqual(ends, [true, true, false, true, true])
+    }
+
+    func testLanguageComesFromTheTextAndThenFromThePage() {
+        XCTAssertEqual(PageTranslator.language(of: Self.sentence, declared: "en")?.languageCode?.identifier, "fr", "Sites often declare the wrong language")
+        XCTAssertEqual(PageTranslator.language(of: "OK", declared: "ja")?.languageCode?.identifier, "ja")
+        XCTAssertNil(PageTranslator.language(of: "", declared: nil)); XCTAssertNil(PageTranslator.language(of: "", declared: "??"))
+        XCTAssertEqual(PageTranslator.name(of: .init(identifier: "zh-Hant-TW")), PageTranslator.name(of: .init(identifier: "zh-HK")))
+        XCTAssertNotEqual(PageTranslator.name(of: .init(identifier: "zh-Hant")), PageTranslator.name(of: .init(identifier: "zh-Hans")))
+        XCTAssertEqual(PageTranslator.preferredTarget(["en-IN", "ta"]).languageCode?.identifier, "en")
+    }
+
+    func testMarksComeBackAsPieces() {
+        guard #available(macOS 26.4, *) else { return }
+        var text = PageTranslator.marked(["Le ", "bateau"])
+        text += AttributedString(" est")
+        XCTAssertEqual(PageTranslator.runs(in: text, parts: 2), [.init(part: 0, text: "Le "), .init(part: 1, text: "bateau est")])
+    }
+}
+private actor Recorder { private(set) var all: [String] = []; func add(_ text: String) { all.append(text) } }

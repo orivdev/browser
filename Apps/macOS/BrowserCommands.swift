@@ -120,6 +120,8 @@ struct BrowserCommands: Commands {
             Button("Search Tabs…") { controller.searchTabs() }.keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Read Page Text") { controller.openReader() }
                 .disabled(front?.url == nil || front?.isLoading == true || controller.isPreparingReader || small != nil)
+            Button(front?.translator == nil ? "Translate Page" : "Show Original Page") { controller.translatePage(front) }
+                .disabled(front?.canTranslate != true)
             Button("Hide Part of Page…") { controller.hidePartOfPage(front) }.keyboardShortcut("h", modifiers: [.command, .control])
                 .disabled(front?.canHideItems != true)
             Divider()

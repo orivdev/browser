@@ -97,6 +97,43 @@ import BrowserCore
         let shot = XCTAttachment(data: picture.png, uniformTypeIdentifier: "public.png"); shot.name = "phone-page"; shot.lifetime = .keepAlways; add(shot)
     }
 
+    func testTranslatingAPageAndGoingBack() async throws {
+        let profiles = MobileProfiles(), controller = profiles.current
+        let chosen = controller.session.settings.translationLanguage
+        defer { controller.session.settings.translationLanguage = chosen; controller.session.shutdown(); profiles.continuity.shutdown() }
+        controller.session.settings.translationLanguage = "en"
+        try await controller.session.adBlocker.prepare()
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        tab.makeTranslate = { _, _ in { blocks in blocks.map { [TranslatedRun(part: 0, text: $0.parts[0].hasPrefix("Le") ? "The ferry returns to the old harbour" : "After eleven years the morning boat is back.")] } } }
+        tab.webView.loadHTMLString("""
+            <!doctype html><html lang=fr><title>Nouvelles du port</title><meta name=viewport content="width=device-width,initial-scale=1">
+            <style>*{margin:0;font-family:-apple-system}body{padding:16px;font-size:17px;line-height:1.5}h1{font-size:32px;line-height:1.2}</style>
+            <h1>Le bateau revient au vieux port</h1><p>Après onze ans, le bateau du matin est de retour.</p>
+            """, baseURL: URL(string: "https://example.test/port"))
+        try await wait("page loads") { tab.title == "Nouvelles du port" && !tab.isLoading }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        try await wait("page is on screen") { tab.webView.window === window }
+        func heading() async throws -> String? {
+            try await tab.webView.callAsyncJavaScript("return document.querySelector('h1').textContent", arguments: [:], in: nil, contentWorld: .page) as? String
+        }
+        XCTAssertNil(tab.translator, "Never without being asked")
+        tab.translatePage()
+        try await wait("translated") { try await heading() == "The ferry returns to the old harbour" && tab.translator?.state == .translated }
+        try await Task.sleep(for: .milliseconds(800))
+        try shoot("translated", window)
+        tab.translator?.showsBar = false
+        try await Task.sleep(for: .milliseconds(600))
+        try shoot("translated-away", window)
+        tab.showOriginalPage()
+        try await wait("original") { try await heading() == "Le bateau revient au vieux port" }
+    }
+
     func testAPictureIsNamedAfterItsPage() {
         XCTAssertEqual(MobileController.pictureName("News: A/B \"test\""), "News  A B  test.png")
         XCTAssertEqual(MobileController.pictureName("..."), "Page.png")

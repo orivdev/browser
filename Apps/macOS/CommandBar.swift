@@ -116,6 +116,10 @@ struct OrivCommand: Identifiable {
             add(OrivCommand(id: "reader", title: "Read Page Text", keywords: ["reader", "article"],
                             icon: .symbol("doc.plaintext"), suggested: true) { controller.openReader() },
                 when: !tab.isLoading && !controller.isPreparingReader)
+            add(OrivCommand(id: "translate", title: tab.translator == nil ? "Translate Page" : "Show Original Page",
+                            subtitle: tab.translator == nil ? "Into \(PageTranslator.name(of: session.settings.translationTarget))" : nil,
+                            keywords: ["translation", "language", "foreign"],
+                            icon: .symbol("translate"), suggested: tab.foreignLanguage != nil) { controller.translatePage(tab) }, when: tab.canTranslate)
             add(OrivCommand(id: "hide-part", title: "Hide Part of Page…", subtitle: "Such as a banner, a panel or a sidebar",
                             keywords: ["remove", "block", "element", "banner", "distraction"],
                             icon: .symbol("eye.slash"), shortcut: "⌃⌘H") { controller.hidePartOfPage(tab) }, when: tab.canHideItems)

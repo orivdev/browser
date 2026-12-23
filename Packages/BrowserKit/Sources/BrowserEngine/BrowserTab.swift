@@ -58,6 +58,15 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored private var temporaryZoom: (url: URL?, zoom: Double)?
     /// Open while the person is choosing parts of this page to hide.
     public private(set) var itemPicker: PageItemPicker?
+    /// Set while this page is being translated or shown in another language.
+    public private(set) var translator: PageTranslator?
+    /// The language this page is in, when it's one the person doesn't read and Oriv can translate.
+    public private(set) var foreignLanguage: Locale.Language?
+    /// The site being read in translation. Its other pages are translated too, until the original is asked for.
+    @ObservationIgnored private var translationSite: String?
+    @ObservationIgnored private var keepsTranslationBar = true
+    @ObservationIgnored private var checkedLanguageRevision = -1
+    @ObservationIgnored var makeTranslate: PageTranslator.MakeTranslate?
     /// This view has shown a page with hidden items, so a page it returns to may need them changed.
     @ObservationIgnored private var hasHiddenItems = false
     public private(set) var findResult: Bool?
@@ -729,6 +738,50 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard let picker = itemPicker else { return }
         itemPicker = nil
         picker.detach()
+    }
+    public var canTranslate: Bool { canHideItems }
+    /// Translates this page, into the language last chosen unless another is given.
+    public func translatePage(to language: Locale.Language? = nil) {
+        guard canTranslate, let view = backingWebView else { return }
+        if let language { settings?.translationLanguage = language.minimalIdentifier }
+        startTranslating(view, restoresFirst: translator != nil, showsBar: true)
+    }
+    public func showOriginalPage() {
+        translationSite = nil
+        let last = translator
+        translator = nil
+        last?.restore()
+    }
+    private func startTranslating(_ view: WKWebView, restoresFirst: Bool, showsBar: Bool) {
+        translator?.detach()
+        translationSite = url.flatMap(URLDisplay.site)
+        translator = PageTranslator(webView: view, target: settings?.translationTarget ?? PageTranslator.preferredTarget(),
+                                    showsBar: showsBar, restoresFirst: restoresFirst, translate: makeTranslate)
+    }
+    /// The page it belonged to is gone.
+    private func leaveTranslation() {
+        if let translator { keepsTranslationBar = translator.showsBar }
+        translator?.detach()
+        translator = nil
+        foreignLanguage = nil
+    }
+    /// Goes on translating a site the person is reading that way. Otherwise finds out, once for
+    /// each page they look at, whether to offer it.
+    private func checkLanguage(of url: URL, in view: WKWebView) {
+        guard isSelected, translator == nil, checkedLanguageRevision != documentRevision else { return }
+        checkedLanguageRevision = documentRevision
+        if let translationSite, translationSite == URLDisplay.site(url) {
+            startTranslating(view, restoresFirst: false, showsBar: keepsTranslationBar)
+            translator?.onSkip = { [weak self] in self?.translator = nil }
+            return
+        }
+        translationSite = nil
+        let revision = documentRevision, target = settings?.translationTarget ?? PageTranslator.preferredTarget()
+        Task { @MainActor [weak self] in
+            let language = await PageTranslator.foreignLanguage(in: view, target: target)
+            guard let self, !self.isClosed, self.documentRevision == revision, self.backingWebView === view, self.translator == nil else { return }
+            self.foreignLanguage = language
+        }
     }
     private func prepareHiddenItems(for url: URL?, on controller: WKUserContentController) {
         HiddenItems.install(settings?.hiddenItems(for: url, isPrivate: isPrivate) ?? [], on: controller)
@@ -1402,6 +1455,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     private func releaseWebView(_ view: WKWebView) {
         stopHidingItems()
+        leaveTranslation()
+        checkedLanguageRevision = -1
         hasHiddenItems = false
         #if os(macOS)
         // The page can outlive the tab; its inspector window goes with the tab.
@@ -1553,6 +1608,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
               let view = backingWebView, !view.isLoading, let url = view.url,
               AddressResolver.isWebURL(url) else { return }
         onDocumentReady?(url)
+        checkLanguage(of: url, in: view)
     }
 
     public static let navigationStarted = Notification.Name("OrivNavigationStarted")
@@ -1639,6 +1695,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // Before the new page first draws, so it never appears at the last site's size.
         applyZoom()
         stopHidingItems()
+        leaveTranslation()
         applyHiddenItems()
         #if os(macOS)
         hoverLink(nil)
