@@ -41,14 +41,14 @@ extension BrowserController {
         }
     }
     func printPage() {
-        guard let tab = session.selectedTab, tab.url != nil, !tab.isLoading else { return }
+        guard let tab = session.frontTab, tab.url != nil, !tab.isLoading else { return }
         let operation = tab.webView.printOperation(with: NSPrintInfo.shared)
         operation.showsPrintPanel = true; operation.showsProgressPanel = true
         operation.run()
     }
 
     func exportPage(asPDF: Bool) {
-        guard !isExportingPage, let tab = session.selectedTab, tab.url != nil else { return }
+        guard !isExportingPage, let tab = session.frontTab, tab.url != nil else { return }
         let revision = tab.documentRevision, title = tab.displayTitle
         isExportingPage = true
         Task { @MainActor in

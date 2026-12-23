@@ -2,6 +2,11 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.43 — public beta (2026-12-23)
+
+- **Look at a link without leaving the page, on Mac.** Shift-click a link and its page opens in a card over the one you're on. Press Esc or click outside to close it, or ⌘O to keep it as a tab. You can also open both side by side. The right-click menu has Preview Link too.
+- **Previews leave nothing behind.** A preview isn't in your tab list or your History unless you keep it, and a preview from a private tab stays private. If you typed something in it, Oriv asks before closing it. You can turn off Shift-click in Settings → General → Tabs.
+
 ## 0.30.42 — public beta (2026-12-23)
 
 - **Pages load with less work on Mac.** The turning ring on a loading tab and the progress line in the address bar now run apart from the rest of Oriv. In our tests, that cut Oriv's own work during a page load by about 70%. They look the same as before.

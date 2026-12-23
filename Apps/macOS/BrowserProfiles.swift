@@ -44,6 +44,14 @@ import Observation
     var controlTabOrder: ControlTabOrder {
         didSet { linkDefaults?.set(controlTabOrder.rawValue, forKey: ControlTabOrder.key) }
     }
+    /// Whether Shift-clicking a link shows it over the page, for every profile on this Mac.
+    var previewsLinks: Bool {
+        didSet {
+            linkDefaults?.set(previewsLinks, forKey: Self.previewsLinksKey)
+            allControllers.forEach { $0.session.previewsLinks = previewsLinks }
+        }
+    }
+    static let previewsLinksKey = "previewLinksOnShiftClick"
     /// How long a tab may go unused before it's archived, for every profile on this Mac. Off by default.
     var autoArchive: AutoArchivePolicy {
         didSet {
@@ -68,6 +76,7 @@ import Observation
             .flatMap(ProfileSwipePreference.init(rawValue:)) ?? .system
         controlTabOrder = linkDefaults?.string(forKey: ControlTabOrder.key).flatMap(ControlTabOrder.init(rawValue:)) ?? .recent
         autoArchive = linkDefaults?.string(forKey: AutoArchivePolicy.key).flatMap(AutoArchivePolicy.init(rawValue:)) ?? .never
+        previewsLinks = linkDefaults?.object(forKey: Self.previewsLinksKey) as? Bool ?? true
         openExternalLinksPrivately = ExternalLinkRouting.opensPrivately(defaults: isTesting ? nil : .standard)
         root = rootDirectory ?? (isTesting ? nil : URL.applicationSupportDirectory.appendingPathComponent("PersonalBrowser", isDirectory: true))
         continuity = BrowserContinuity(root: root, deviceName: "Mac")
@@ -88,6 +97,7 @@ import Observation
         }
         let selected = loaded.profiles.first { $0.id == loaded.activeID } ?? .personal
         controller = BrowserController(profile: selected, rootDirectory: root, testing: isTesting, privateTabIsolation: privateTabIsolation)
+        controller.session.previewsLinks = previewsLinks
         controllers[selected.id] = controller
         if let loadError { canModify = false; notice = loadError }
         else if recovered { notice = "Your profile list was recovered from its last valid backup." }
@@ -228,6 +238,7 @@ import Observation
         guard let profile = available.first(where: { $0.id == id }) else { throw ProfileError.missing }
         if let existing = controllers[id] { return existing }
         let created = BrowserController(profile: profile, rootDirectory: root, testing: testing, privateTabIsolation: privateTabIsolation)
+        created.session.previewsLinks = previewsLinks
         let barrier = created.session.deactivateForProfileSwitch()
         registryWriter?.order(after: barrier)
         controllers[id] = created
@@ -382,7 +393,7 @@ import Observation
 
     func archive(_ id: UUID) throws {
         guard id != BrowserProfile.personalID, id != active.id, !continuity.state.isProfileDeleted(id) else { throw ProfileError.protectedProfile }
-        if let loaded = controllers[id], loaded.downloads.items.contains(where: { !$0.isFinished || $0.isPaused }) || loaded.session.tabs.contains(where: \.hasEditedFields) {
+        if let loaded = controllers[id], loaded.downloads.items.contains(where: { !$0.isFinished || $0.isPaused }) || loaded.session.livePages.contains(where: \.hasEditedFields) {
             throw BrowserProfileOperationError.unavailable("Finish or cancel this profile’s downloads and edited forms before archiving it.")
         }
         var next = registry
@@ -431,6 +442,7 @@ import Observation
     func createPrivateWindow() -> UUID {
         let id = UUID()
         let context = BrowserController(profile: nil, testing: testing, privateTabIsolation: privateTabIsolation)
+        context.session.previewsLinks = previewsLinks
         context.appearance = controller.appearance
         context.session.inheritPrivatePreferences(from: controller.session)
         privateWindows[id] = context
@@ -453,6 +465,7 @@ import Observation
         }
         if externalPrivate == nil {
             let context = BrowserController(profile: nil, testing: testing, privateTabIsolation: privateTabIsolation)
+            context.session.previewsLinks = previewsLinks
             context.appearance = controller.appearance
             context.session.inheritPrivatePreferences(from: controller.session)
             // The private-only session starts with an empty private tab. Replace it on first arrival.

@@ -122,7 +122,7 @@ struct ClearBrowsingDataView: View {
                     Task {
                         let since = hours == 0 ? Date.distantPast : Date.now.addingTimeInterval(-Double(hours) * 3600)
                         if clearHistory { session.clearHistory(since: since) }
-                        if clearPermissions { session.settings.clearRules(); session.tabs.forEach { $0.stopCapture() } }
+                        if clearPermissions { session.settings.clearRules(); session.livePages.forEach { $0.stopCapture() } }
                         if clearCache || clearSites { await session.websiteData.clear(since: since, cacheOnly: !clearSites) }
                         if clearCache || clearSites { await session.siteIcons.clear() }
                         working = false; dismiss()

@@ -188,25 +188,25 @@ struct PersonalBrowserApp: App {
     private func startPasswords() {
         PasswordAssistant.shared.install()
         PasswordAssistant.shared.appearance = { [weak self] tab in
-            self?.profiles?.allControllers.first { $0.session.tabs.contains { $0 === tab } }?.appearance
+            self?.profiles?.allControllers.first { $0.session.livePages.contains { $0 === tab } }?.appearance
                 ?? self?.profiles?.controller.appearance ?? .system
         }
         RecoveryKeyPresenter.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
         RecoveryKeyPresenter.shared.start()
         PasswordsWindowPresenter.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
         PasswordsWindowPresenter.shared.start()
-        PasswordsCodeScan.currentPage = { [weak self] in self?.profiles?.controller.session.selectedTab?.webViewIfLoaded }
+        PasswordsCodeScan.currentPage = { [weak self] in self?.profiles?.controller.session.frontTab?.webViewIfLoaded }
         PasswordsExchange.shared.present = { PasswordsWindowPresenter.shared.show() }
         // An export that launched Oriv can arrive before this point.
         if PasswordsExchange.shared.isReceiving || PasswordsExchange.shared.hasPending { PasswordsExchange.shared.present() }
         OrivPasswords.shared.launch()
-        PasswordsAgentServer.shared.frontTab = { [weak self] in self?.profiles?.controller.session.selectedTab }
+        PasswordsAgentServer.shared.frontTab = { [weak self] in self?.profiles?.controller.session.frontTab }
         PasswordsAgentServer.shared.launch()
         NotificationCenter.default.addObserver(forName: OrivPasswords.enabledDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if !OrivPasswords.shared.isEnabled { PasswordAssistant.shared.hide() }
                 for controller in self?.profiles?.allControllers ?? [] {
-                    for tab in controller.session.tabs { tab.updatePasswordForms() }
+                    for tab in controller.session.livePages { tab.updatePasswordForms() }
                 }
             }
         }
@@ -243,7 +243,7 @@ struct PersonalBrowserApp: App {
         let controllers = profiles?.allControllers ?? controller.map { [$0] } ?? []
         let downloads = controllers.contains { $0.downloads.hasActiveDownloads }
         let privateDownloads = controllers.contains { $0.downloads.items.contains { !$0.isFinished && $0.isPrivate } }
-        let edited = controllers.contains { $0.session.tabs.contains(where: \.hasEditedFields) }
+        let edited = controllers.contains { $0.session.livePages.contains(where: \.hasEditedFields) }
         guard downloads || edited else { return .terminateNow }
         let alert = NSAlert(); alert.messageText = "Quit Oriv?"
         let downloadNote = privateDownloads

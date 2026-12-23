@@ -197,6 +197,11 @@ struct AppearanceSettings: View {
                             get: { profiles.controlTabOrder }, set: { profiles.controlTabOrder = $0 }
                         ), options: ControlTabOrder.allCases, label: \.rawValue)
                     }
+                    SettingRow(detail: OrivStrings.previewLinksDetail) {
+                        Toggle(OrivStrings.previewLinks, isOn: Binding(
+                            get: { profiles.previewsLinks }, set: { profiles.previewsLinks = $0 }
+                        ))
+                    }
                     SettingRow(detail: "Closes tabs left unused for the chosen time. Pinned and private tabs, and tabs playing audio or holding unsent text, stay open. Reopen them from ⌘T or Library → Archived Tabs.") {
                         BrowsingPreferencePicker(title: "Archive unused tabs", selection: Binding(
                             get: { profiles.autoArchive }, set: { profiles.autoArchive = $0 }
