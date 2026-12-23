@@ -63,9 +63,11 @@ extension MobileController {
             else { try session.navigate(text) }
         }
     }
-    func share(_ items: [Any], sourceView: UIView? = nil) {
+    func share(_ items: [Any], sourceView: UIView? = nil, finished: (() -> Void)? = nil) {
         let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        guard let presenter = MobileWebDelegate.presenter else { return }
+        guard let presenter = MobileWebDelegate.presenter else { finished?(); return }
+        // Cancelling a chosen action returns to the sheet, which hasn't finished yet.
+        activity.completionWithItemsHandler = { action, completed, _, _ in if completed || action == nil { finished?() } }
         activity.popoverPresentationController?.sourceView = sourceView ?? presenter.view
         activity.popoverPresentationController?.sourceRect = sourceView?.bounds ?? CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
         presenter.present(activity, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -132,6 +134,34 @@ struct MobileHistoryMenu: View {
 }
 
 extension MobileController {
+    /// The whole page as one picture, handed to the share sheet, where it can be saved to Photos or Files.
+    func savePagePicture() {
+        guard !isMakingPicture, let tab = session.selectedTab, tab.url != nil else { return }
+        let revision = tab.documentRevision
+        isMakingPicture = true
+        Task { @MainActor [weak self, weak tab] in
+            guard let self, let tab else { return }
+            defer { isMakingPicture = false }
+            do {
+                let picture = try await PagePicture.of(tab.webView)
+                guard session.selectedTabID == tab.id, tab.documentRevision == revision, session.isProfileActive, sheet == nil else { return }
+                let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
+                try? FileManager.default.removeItem(at: folder)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let name = Self.pictureName(tab.displayTitle)
+                let file = folder.appending(path: name)
+                try picture.png.write(to: file, options: [.atomic, .completeFileProtection])
+                // Nothing of the page stays behind once the sheet closes.
+                share([file]) { try? FileManager.default.removeItem(at: folder) }
+            } catch { message = error.localizedDescription }
+        }
+    }
+    static func pictureName(_ title: String) -> String {
+        let safe = title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters).union(.newlines))
+            .joined(separator: " ").trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
+        return (safe.isEmpty ? "Page" : String(safe.prefix(80))) + ".png"
+    }
+
     /// View Page Source: the selected page's current markup, read on this iPhone and kept in memory.
     func showPageSource() {
         guard let tab = session.selectedTab else { return }

@@ -15,7 +15,7 @@ Oriv is developed and maintained by [Santhosh Balaji S](https://github.com/santh
 - Address/search input with selectable search engine, inline host completion and ranked local suggestions.
 - WebKit content blocking, per-site exceptions, site permissions and browsing-data controls.
 - Native website dialogs, authentication, file uploads and downloads.
-- Find, zoom, Mac reading view, print, PDF/webarchive export and system Password AutoFill support.
+- Find, zoom, Mac reading view, print, PDF/webarchive/picture export and system Password AutoFill support.
 - Native iPhone Browse, Bookmarks and Settings, with separate local profiles and page sharing.
 
 Workspace, AI/chat, dashboards, application/diet tracking, source monitoring, reminders, Calendar links, Workspace cloud sync and the Workspace Share extension have been removed from the active application and package targets. Existing saved databases, documents and credentials are retained on disk. A read-only upgrade imports active saved web links into browser bookmarks; the old database is never migrated or edited. See [upgrade behavior](docs/architecture.md#upgrade-and-data-preservation).

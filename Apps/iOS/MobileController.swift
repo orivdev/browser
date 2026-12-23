@@ -14,6 +14,7 @@ import WebKit
     var pageSource: PageSource?
     var addressFocusRequest = 0
     var message: String?
+    var isMakingPicture = false
     let tabPresentation = MobileTabPresentation()
     let tabSwipe = MobileTabSwipe()
     let gridMorph = MobileGridMorph()

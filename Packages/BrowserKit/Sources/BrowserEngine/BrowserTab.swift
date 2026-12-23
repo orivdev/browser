@@ -56,6 +56,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public private(set) var isPinned: Bool
     public private(set) var pageZoom: Double = 1
     @ObservationIgnored private var temporaryZoom: (url: URL?, zoom: Double)?
+    /// Open while the person is choosing parts of this page to hide.
+    public private(set) var itemPicker: PageItemPicker?
+    /// This view has shown a page with hidden items, so a page it returns to may need them changed.
+    @ObservationIgnored private var hasHiddenItems = false
     public private(set) var findResult: Bool?
     /// How many matches the last search found and which one is current (from 0), on Mac.
     /// Nil when unknown: WebKit's public find, used on iPhone, reports neither.
@@ -171,7 +175,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored private var configuration: WKWebViewConfiguration?
     var websiteDataStore: WKWebsiteDataStore? { configuration?.websiteDataStore }
     @ObservationIgnored private let adBlocker: AdBlocker?
-    @ObservationIgnored private let settings: BrowserSettings?
+    @ObservationIgnored let settings: BrowserSettings?
     public internal(set) var cookieBannerResult: String?
 
     func allowsCookieRejection(on url: URL?) -> Bool {
@@ -385,6 +389,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // A popup can execute in its initial about:blank document before a
         // navigation callback. Install the opener session's prepared protection now.
         adBlocker?.applyPrepared(to: configuration.userContentController, url: url, isPrivate: isPrivate)
+        prepareHiddenItems(for: url, on: configuration.userContentController)
         let view = createWebView(configuration)
         hasRenderedContent = false
         if let size = savedViewSize { view.frame = CGRect(origin:.zero,size:size); savedViewSize = nil }
@@ -708,6 +713,36 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         skipHistoryOnActivation = true
         if reload { activate() }
     }
+    public var canHideItems: Bool { url.map(AddressResolver.isWebURL) == true && errorMessage == nil && httpWarningURL == nil }
+    /// Lets the person choose parts of this page to hide.
+    public func startHidingItems() {
+        guard itemPicker == nil, canHideItems, let view = backingWebView else { return }
+        itemPicker = PageItemPicker(tab: self, webView: view)
+    }
+    /// Starts with what is at a point already chosen, for the page's own menu.
+    public func hideItem(at point: CGPoint) {
+        startHidingItems()
+        guard let itemPicker else { return }
+        Task { @MainActor in await itemPicker.choose(at: point) }
+    }
+    public func stopHidingItems() {
+        guard let picker = itemPicker else { return }
+        itemPicker = nil
+        picker.detach()
+    }
+    private func prepareHiddenItems(for url: URL?, on controller: WKUserContentController) {
+        HiddenItems.install(settings?.hiddenItems(for: url, isPrivate: isPrivate) ?? [], on: controller)
+    }
+    /// Hides this site's hidden items on the page that is open, or brings back those no longer hidden.
+    func applyHiddenItems() {
+        guard let view = backingWebView, let settings else { return }
+        let items = settings.hiddenItems(for: view.url, isPrivate: isPrivate)
+        guard !items.isEmpty || hasHiddenItems else { return }
+        hasHiddenItems = true
+        prepareHiddenItems(for: view.url, on: view.configuration.userContentController)
+        Task { @MainActor in await HiddenItems.apply(items, to: view) }
+    }
+
     public func zoomIn() { setZoom(pageZoom + 0.1) }
     public func zoomOut() { setZoom(pageZoom - 0.1) }
     public func resetZoom() { setZoom(1) }
@@ -1366,6 +1401,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
 
     private func releaseWebView(_ view: WKWebView) {
+        stopHidingItems()
+        hasHiddenItems = false
         #if os(macOS)
         // The page can outlive the tab; its inspector window goes with the tab.
         WebInspector.close(in: view)
@@ -1446,6 +1483,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         isCapturingCamera = view.cameraCaptureState != .none
         isCapturingMicrophone = view.microphoneCaptureState != .none
         if record != previous { onChange?() }
+        // An app-like site moved to another of its pages without loading one.
+        if hasHiddenItems, previous.url?.path != url?.path { applyHiddenItems() }
         if previous.url?.host == url?.host, TitleCount.isCountChange(from: previous.title, to: title) { countedHost = url?.host }
         if previous.title != title || previous.url != url { observeHistory(from: view) }
     }
@@ -1599,6 +1638,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         refresh(from: webView)
         // Before the new page first draws, so it never appears at the last site's size.
         applyZoom()
+        stopHidingItems()
+        applyHiddenItems()
         #if os(macOS)
         hoverLink(nil)
         #endif
@@ -1655,6 +1696,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard backingWebView === webView else { return }
         adBlocker?.applyPrepared(to: webView.configuration.userContentController,
                                 url: webView.url, isPrivate: isPrivate)
+        prepareHiddenItems(for: webView.url, on: webView.configuration.userContentController)
     }
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard !isClosed, backingWebView === webView else { return }
@@ -1833,6 +1875,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             let policy: WKNavigationActionPolicy = navigationAction.shouldPerformDownload ? .download : .allow
             if policy == .download, mainFrame { requestedNavigation = nil }
             let isMainFrame = navigationAction.targetFrame?.isMainFrame == true
+            if navigationAction.targetFrame?.isMainFrame == true, policy == .allow {
+                prepareHiddenItems(for: url, on: webView.configuration.userContentController)
+            }
             guard navigationAction.targetFrame?.isMainFrame == true, let adBlocker else {
                 if isMainFrame && policy == .allow { recordAllowedMainFrameNavigation(navigationAction.request) }
                 decisionHandler(policy); return

@@ -47,7 +47,7 @@ enum SettingsSearch {
         add(.general, "Browsing", [
             ("Search engine", "google duckduckgo bing address bar default suggestions"),
             ("Restore tabs when Oriv starts", "launch reopen startup session previous"),
-            ("Default page zoom", "text size bigger smaller font percent sites own zoom reset"),
+            ("Default page zoom", "text size bigger smaller font percent sites own zoom reset hidden parts show"),
         ])
         if available.profiles {
             add(.general, "Tabs", [

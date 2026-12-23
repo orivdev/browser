@@ -10,6 +10,7 @@ import WebKit
     weak var session: BrowserSession?
     private var destination: URL?
     private var revision = 0
+    private var hidePoint = CGPoint.zero
     private weak var contentController: WKUserContentController?
     private static let script = """
         document.addEventListener('contextmenu', event => {
@@ -51,9 +52,14 @@ import WebKit
             if inPreview, selector == #selector(previewLink) || selector == #selector(openSplit) { continue }
             let item = NSMenuItem(title: title, action: selector, keyEquivalent: ""); item.target = self; menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: view.convert(view.window!.mouseLocationOutsideOfEventStream, from: nil), in: view)
+        let place = view.convert(view.window!.mouseLocationOutsideOfEventStream, from: nil)
+        hidePoint = place
+        menu.addItem(.separator())
+        let hide = NSMenuItem(title: "Hide This Part…", action: #selector(hidePart), keyEquivalent: ""); hide.target = self; menu.addItem(hide)
+        menu.popUp(positioning: nil, at: place, in: view)
     }
     private var current: URL? { tab?.documentRevision == revision && session?.isRunning(tab) == true && session?.isInFront(tab) == true ? destination : nil }
+    @objc private func hidePart() { if current != nil { tab?.hideItem(at: hidePoint) } }
     @objc private func openLink() { if let url = current { tab?.navigate(to: url) } }
     @objc private func previewLink() { if let url = current, let tab { session?.openPreview(url, from: tab) } }
     /// The tab new tabs open beside: the page's own, or the one its preview was opened from.
