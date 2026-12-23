@@ -188,7 +188,9 @@ import XCTest
         XCTAssertFalse(picture.isCutShort)
         let source = try XCTUnwrap(CGImageSourceCreateWithData(picture.png as CFData, nil))
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        XCTAssertEqual(image.width, 1200)
+        // A Mac that always shows scroll bars leaves the page less than the window's 600 points.
+        let width = try await tab.webView.callAsyncJavaScript("return document.documentElement.clientWidth", arguments: [:], in: nil, contentWorld: .page) as? Int
+        XCTAssertEqual(image.width, try XCTUnwrap(width) * 2)
         XCTAssertEqual(image.height, 6000)
         let bitmap = NSBitmapImageRep(cgImage: image)
         let top = try XCTUnwrap(bitmap.colorAt(x: 600, y: 100)), bottom = try XCTUnwrap(bitmap.colorAt(x: 600, y: 5900))
