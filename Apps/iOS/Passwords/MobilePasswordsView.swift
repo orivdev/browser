@@ -23,6 +23,8 @@ struct MobilePasswordsView: View {
     @State private var editor: EditorRequest?
     @State private var importing = false
     @State private var addingCodes = false
+    @State private var receiving = false
+    @State private var sharing: VaultEntry?
     @State private var exporting = false
     @State private var exportError: String?
     @State private var pendingDelete: VaultEntry?
@@ -44,9 +46,7 @@ struct MobilePasswordsView: View {
     }
 
     private var isOpen: Bool { passwords.isReady && passwords.isWindowUnlocked }
-    private var entries: [VaultEntry] {
-        passwords.vault.entries.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
-    }
+    private var entries: [VaultEntry] { passwords.sortedEntries }
     private var trimmedSearch: String { search.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
@@ -84,6 +84,14 @@ struct MobilePasswordsView: View {
             NavigationStack { MobilePasswordsAddCodes(passwords: passwords, open: open, close: { addingCodes = false }) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
+        .sheet(isPresented: $receiving) {
+            NavigationStack { MobileSharedLoginView(passwords: passwords, close: { receiving = false }) }
+                .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
+        }
+        .sheet(item: $sharing) { entry in
+            NavigationStack { MobileShareLoginView(entry: entry, passwords: passwords) }
+                .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
+        }
         .confirmationDialog(pendingDelete.map(Self.deleteTitle) ?? "",
                             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible, presenting: pendingDelete) { item in
@@ -102,7 +110,7 @@ struct MobilePasswordsView: View {
             }
         }
         .onChange(of: isOpen) { _, open in
-            if !open { editor = nil; importing = false; addingCodes = false; undo = nil }
+            if !open { editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; undo = nil }
         }
         .sensoryFeedback(.success, trigger: feedback.success)
         .sensoryFeedback(.warning, trigger: feedback.warning)
@@ -130,6 +138,8 @@ struct MobilePasswordsView: View {
 
     private var moreMenu: some View {
         Menu {
+            PasswordsSortPicker(passwords: passwords)
+            Divider()
             Button("Export to Another App…", systemImage: "square.and.arrow.up") { exportToAnotherApp() }
                 .disabled(passwords.vault.entries.isEmpty || exporting)
                 .accessibilityIdentifier("passwordsExportButton")
@@ -154,6 +164,8 @@ struct MobilePasswordsView: View {
             Button("New Secure Note", systemImage: "note.text") { editor = EditorRequest(draft: PasswordDraft(kind: .note)) }
             Button("Verification Codes…", systemImage: "qrcode.viewfinder") { addingCodes = true }
                 .accessibilityIdentifier("passwordsAddCodes")
+            Button(PasswordsSharingText.receive, systemImage: "person.2") { receiving = true }
+                .accessibilityIdentifier("passwordsReceiveLogin")
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down") { importing = true }
         } label: { Label("Add", systemImage: "plus") }
@@ -219,7 +231,7 @@ struct MobilePasswordsView: View {
                 BrowserEmptyState(trimmedSearch.isEmpty ? "No passwords. Recover items from Recently Deleted or add a new one."
                                   : "No results for “\(trimmedSearch)”.")
                     .listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden)
-            } else if trimmedSearch.isEmpty, shown.count >= Self.sectionThreshold {
+            } else if trimmedSearch.isEmpty, passwords.sort == .title, shown.count >= Self.sectionThreshold {
                 ForEach(Self.sections(shown), id: \.letter) { section in
                     Section(section.letter) {
                         ForEach(section.entries) { entry in row(entry) }
@@ -338,6 +350,9 @@ struct MobilePasswordsView: View {
         }
         if entry.kind == .login, entry.hasPassword {
             Button("Copy Password", systemImage: "doc.on.doc") { copyPassword(entry) }
+        }
+        if entry.kind == .login {
+            Button(PasswordsSharingText.menu, systemImage: "qrcode") { sharing = entry }
         }
         Divider()
         Button("Edit", systemImage: "pencil") { Task { await startEdit(entry) } }
