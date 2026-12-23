@@ -228,6 +228,7 @@ public final class BrowserSession {
         adBlocker.onChange = { [weak self] in self?.livePages.forEach { $0.refreshContentBlocking() } }
         settings.onRulesChanged = { [weak self] in self?.livePages.forEach { $0.applySiteSettings() } }
         settings.onZoomChanged = { [weak self] in self?.livePages.forEach { $0.applyZoom() } }
+        settings.onHiddenItemsChanged = { [weak self] in self?.livePages.forEach { $0.applyHiddenItems() } }
         siteIcons.document = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: false) }
         siteIcons.paintedDocument = { [weak self] url, isPrivate in self?.iconPage(for: url, isPrivate: isPrivate, whileLoading: true) }
         updateTabSelection()
@@ -262,6 +263,8 @@ public final class BrowserSession {
         let partner = split(containing: selectedTabID)?.partner(of: selectedTabID)
         tabs.forEach { $0.setSelected($0.id == selectedTabID || $0.id == partner) }
         linkPreview?.tab.setSelected(visiblePreview != nil)
+        // Hiding parts of a page belongs to the page in front.
+        for page in tabs + [linkPreview?.tab].compactMap(\.self) where page !== frontTab { page.stopHidingItems() }
     }
 
     public func activateSelectedTab() {
@@ -1243,6 +1246,7 @@ public final class BrowserSession {
         didForgetClosedTabs?()
         eraseEarlierTabs { try $0.removeTabs(where: site.contains) }
         settings.forgetZooms(of: site)
+        settings.forgetHiddenItems(of: site)
         onContinuitySnapshotChange?()
         previewVisits.removeAll { site.contains($0.entry.url) }
         if let preview = linkPreview?.tab, !preview.isPrivate, preview.url.map(site.contains) == true { closePreview() }

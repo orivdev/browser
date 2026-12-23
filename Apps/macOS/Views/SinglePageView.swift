@@ -32,7 +32,9 @@ struct SinglePageView<Find: View>: View {
         .overlay { LinkAddressView(tab: tab, mode: mode, increasedContrast: increasedContrast) }
         .overlay(alignment: .topTrailing) {
             VStack(alignment: .trailing, spacing: .zero) {
-                findBar
+                if let picker = tab.itemPicker {
+                    PageItemPickerBar(tab: tab, picker: picker, mode: mode).padding(OrivSpacing.small)
+                } else { findBar }
                 if let prompt = OrivPasswords.shared.prompt(for: tab.id) {
                     PasswordSavePromptView(prompt: prompt, passwords: .shared).padding(OrivSpacing.small)
                 }

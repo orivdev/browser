@@ -104,7 +104,7 @@ struct MobileBrowserView: View {
             AnyHashable(profiles.externalPrivate?.profileID),
             AnyHashable(profiles.profiles.map(\.id)),AnyHashable(profiles.profiles.map(\.name)),
             AnyHashable(profiles.profiles.map { $0.displayIcon.rawValue }),
-            AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip)]
+            AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip),AnyHashable(tab?.itemPicker != nil)]
     }
     var body: some View {
         GeometryReader { geometry in
@@ -345,6 +345,10 @@ struct MobileBrowserView: View {
 
     @ViewBuilder private var barContent: some View {
         if editingAddress { addressEditor }
+        else if let tab, let picker = tab.itemPicker {
+            PageItemPickerBar(tab: tab, picker: picker)
+                .environment(\.colorScheme, controller.appearance.colorScheme ?? pageSystemScheme)
+        }
         else if showsPasswordStrip {
             MobilePasswordStrip(assistant: passwordAssistant)
                 .environment(\.colorScheme, controller.appearance.colorScheme ?? pageSystemScheme)
@@ -790,6 +794,7 @@ struct MobileBrowserView: View {
             OrivBanner(notice, tone: .warning,
                        dismiss: controller.session.canPersist ? { controller.session.dismissNotice() } : nil)
         }
+        if controller.isMakingPicture { OrivBanner("Making a picture of the whole page…", symbol: "camera.viewfinder") }
         if controller.session.canUndoBookmarkRemoval {
             OrivBanner(message: "Bookmark removed", dismiss: { controller.session.dismissBookmarkUndo() }) {
                 Button("Undo") { controller.session.undoBookmarkRemoval() }
@@ -963,7 +968,10 @@ struct MobileBrowserView: View {
                         Button("Zoom Out", systemImage: "minus.magnifyingglass") { tab.zoomOut() }
                         Button("Actual Size") { tab.resetZoom() }
                     }
+                    Button("Hide Part of Page", systemImage: "eye.slash") { tab.startHidingItems() }.disabled(!tab.canHideItems)
                     Button("Images on This Page", systemImage: "photo") { controller.showPageImages() }
+                    Button("Save Page as Picture", systemImage: "camera.viewfinder") { controller.savePagePicture() }
+                        .disabled(tab.isLoading || controller.isMakingPicture)
                     Button(tab.prefersDesktopSite ? "Request Mobile Website" : "Request Desktop Website",
                            systemImage: tab.prefersDesktopSite ? "iphone" : "desktopcomputer") {
                         tab.setPrefersDesktopSite(!tab.prefersDesktopSite)

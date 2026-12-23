@@ -160,6 +160,7 @@ struct PrivacyShieldControls: View {
         if privacy.isEnabled(.cookieBanners, for: tab.url, isPrivate: tab.isPrivate) {
             LabeledContent("Cookie banners", value: tab.cookieBannerResult ?? privacy.cookieBannerMode.rawValue)
         }
+        HiddenItemsRow(session: session, tab: tab)
         if tab.isPrivate { Label("Exceptions last only for this private session.", systemImage: "eyeglasses").font(.caption) }
         #if os(macOS)
         let disableTitle = "Site broken? Turn protections off for this site"

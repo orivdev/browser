@@ -1391,7 +1391,12 @@ struct BrowserWindow: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if focused && ui.showFind && session.visiblePreview == nil {
+            if let picker = tab.itemPicker {
+                PageItemPickerBar(tab: tab, picker: picker, mode: tab.isPrivate ? .private : v3Mode)
+                    .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
+                    .padding(.horizontal, OrivSpacing.medium)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+            } else if focused && ui.showFind && session.visiblePreview == nil {
                 findBar
                     .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
                     .padding(.horizontal, OrivSpacing.medium)
@@ -1399,6 +1404,7 @@ struct BrowserWindow: View {
             }
         }
         .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: ui.showFind)
+        .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: tab.itemPicker == nil)
     }
 
     /// Two panes in the page card. Widths change in one update, never interpolated, so each

@@ -55,9 +55,23 @@ import WebKit
         }
     }
 
+    /// Adds "Hide This Part…" to the page's own menu, before Inspect Element.
+    var hidePart: ((CGPoint) -> Void)?
+    private var hidePoint = CGPoint.zero
+    private func offerHiding(in menu: NSMenu, at point: CGPoint) {
+        guard hidePart != nil else { return }
+        hidePoint = point
+        let item = NSMenuItem(title: "Hide This Part…", action: #selector(hideThisPart), keyEquivalent: "")
+        item.target = self
+        let inspect = menu.items.firstIndex { $0.identifier?.rawValue == "WKMenuItemIdentifierInspectElement" }
+        menu.insertItem(item, at: inspect ?? menu.numberOfItems)
+        if menu.index(of: item) > 0, inspect == nil { menu.insertItem(.separator(), at: menu.index(of: item)) }
+    }
+    @objc private func hideThisPart() { hidePart?(hidePoint) }
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
-        guard let request = pendingMenu else { return }
+        guard let request = pendingMenu else { offerHiding(in: menu, at: convert(event.locationInWindow, from: nil)); return }
         pendingMenu = nil
         guard let window, window === NSApp.keyWindow,
               ApplePasswords.webViewHasResponder(self, in: window) else {

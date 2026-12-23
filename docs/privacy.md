@@ -53,6 +53,14 @@ A site embedded in a page is named together with that page, is asked about every
 
 On iPhone, WebKit asks for each site itself.
 
+## Hidden parts of pages
+
+When you hide part of a page, Oriv saves the site's name and how to find that part again, such as the label the site's code gives it. If the part is hidden on one page only, it saves that page's address too. It doesn't save the part's text or a picture of it. This stays on your device and isn't synced. In a private tab it's kept in memory only and forgotten when private browsing ends. Showing the parts again, forgetting the site, or clearing site permissions removes it. The site isn't told that you're choosing something, but like any browser change, a site's own scripts can notice that a part isn't shown.
+
+## Saved page pictures
+
+A page picture is made on your device. On iPhone, Oriv keeps a temporary copy for the share sheet and deletes it when you finish.
+
 ## Earlier tabs
 
 The first time a profile's tabs are saved on a new day, Oriv keeps the regular tabs the day before ended with: their titles, addresses and pinned state. It keeps the newest seven days that had tabs, one owner-only file for each, in the profile's own folder on the device. They aren't synced, and private tabs are never included.

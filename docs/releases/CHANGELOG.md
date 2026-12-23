@@ -2,6 +2,12 @@
 
 Oriv's public beta starts after 0.29.0. Every version listed below was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 0.30.48 — public beta (2026-12-23)
+
+- **Hide part of a page.** Take away a banner, a sign-up panel or a sidebar you never want to see. On Mac, press ⌃⌘H or right-click the part and choose Hide This Part. On iPhone, open the page menu and choose Hide Part of Page. Make the choice larger or smaller before you hide it, and undo it if it was the wrong one.
+- **It stays hidden.** Oriv tells you whether a part will be hidden on the whole site or only on that page. If a panel had stopped the page from scrolling, it scrolls again. Bring everything back from Site Privacy. What you hide stays on your device, and private tabs forget it.
+- **Save a whole page as a picture.** Get one image from the top of the page to the bottom, including what is scrolled out of view. On Mac, use File → Save Page as Picture. On iPhone, use the page menu, then save it to Photos or Files, or share it.
+
 ## 0.30.47 — public beta (2026-12-23)
 
 - **Close duplicate tabs.** One command closes the extra tabs when a page is open more than once, and keeps the one you used last. Pinned tabs, tabs in a split, and tabs that are playing something or hold text you typed stay open. On Mac, right-click a tab, or press ⌘T and type "duplicate". On iPhone, use the tab view's menu. ⌘Z brings them back on Mac.

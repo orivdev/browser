@@ -46,8 +46,9 @@ struct BrowserCommands: Commands {
         CommandGroup(replacing: .printItem) {
             Button("Print…") { controller.printPage(front) }.keyboardShortcut("p")
                 .disabled(front?.url == nil || front?.isLoading == true)
-            Button("Export as PDF…") { controller.exportPage(front, asPDF: true) }.disabled(front?.url == nil || controller.isExportingPage)
-            Button("Save Web Archive…") { controller.exportPage(front, asPDF: false) }.keyboardShortcut("s")
+            Button("Export as PDF…") { controller.exportPage(front, as: .pdf) }.disabled(front?.url == nil || controller.isExportingPage)
+            Button("Save Page as Picture…") { controller.exportPage(front, as: .picture) }.disabled(front?.url == nil || controller.isExportingPage)
+            Button("Save Web Archive…") { controller.exportPage(front, as: .webArchive) }.keyboardShortcut("s")
                 .disabled(front?.url == nil || controller.isExportingPage)
         }
         CommandMenu("Navigate") {
@@ -119,6 +120,8 @@ struct BrowserCommands: Commands {
             Button("Search Tabs…") { controller.searchTabs() }.keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Read Page Text") { controller.openReader() }
                 .disabled(front?.url == nil || front?.isLoading == true || controller.isPreparingReader || small != nil)
+            Button("Hide Part of Page…") { controller.hidePartOfPage(front) }.keyboardShortcut("h", modifiers: [.command, .control])
+                .disabled(front?.canHideItems != true)
             Divider()
             SplitViewMenuItems(controller: controller)
             Divider()

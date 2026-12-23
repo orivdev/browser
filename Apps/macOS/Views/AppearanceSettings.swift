@@ -195,6 +195,14 @@ struct AppearanceSettings: View {
                             .accessibilityIdentifier("resetSiteZoomsButton")
                     }
                 }
+                if settings.hiddenItemSiteCount > 0 {
+                    LabeledContent("Sites with hidden parts: \(settings.hiddenItemSiteCount)") {
+                        Button("Show All") { settings.clearHiddenItems() }
+                            .orivButton(.secondary)
+                            .accessibilityLabel("Show hidden parts on all sites")
+                            .accessibilityIdentifier("showAllHiddenItemsButton")
+                    }
+                }
             }
             if let profiles {
                 SettingsGroup("Tabs", scope: "All profiles on this Mac") {

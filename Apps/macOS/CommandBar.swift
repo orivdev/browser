@@ -116,6 +116,16 @@ struct OrivCommand: Identifiable {
             add(OrivCommand(id: "reader", title: "Read Page Text", keywords: ["reader", "article"],
                             icon: .symbol("doc.plaintext"), suggested: true) { controller.openReader() },
                 when: !tab.isLoading && !controller.isPreparingReader)
+            add(OrivCommand(id: "hide-part", title: "Hide Part of Page…", subtitle: "Such as a banner, a panel or a sidebar",
+                            keywords: ["remove", "block", "element", "banner", "distraction"],
+                            icon: .symbol("eye.slash"), shortcut: "⌃⌘H") { controller.hidePartOfPage(tab) }, when: tab.canHideItems)
+            let hiddenItems = session.settings.hiddenItems(for: tab.url, isPrivate: tab.isPrivate).count
+            add(OrivCommand(id: "show-hidden", title: "Show Hidden Parts of This Site", subtitle: "\(hiddenItems) hidden",
+                            keywords: ["restore", "bring back", "unhide"], icon: .symbol("eye")) {
+                session.settings.showHiddenItems(for: tab.url, isPrivate: tab.isPrivate)
+            }, when: hiddenItems > 0)
+            add(OrivCommand(id: "page-picture", title: "Save Page as Picture…", keywords: ["screenshot", "image", "png", "capture", "full page"],
+                            icon: .symbol("photo")) { controller.exportPage(tab, as: .picture) }, when: !controller.isExportingPage)
             add(OrivCommand(id: "bookmark", title: session.isBookmarked(tab.url) ? "Remove Bookmark" : "Bookmark This Page",
                             keywords: ["save", "favorite"],
                             icon: .symbol(session.isBookmarked(tab.url) ? "bookmark.slash" : "bookmark"), shortcut: "⌘D") {

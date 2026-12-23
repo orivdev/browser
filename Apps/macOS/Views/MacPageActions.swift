@@ -27,6 +27,8 @@ struct MacPageActions: View {
                 }
                 Button("Find on Page", systemImage: "magnifyingglass") { findOnPage() }
                     .disabled(tab?.url == nil)
+                Button("Save Page as Picture…", systemImage: "photo") { controller.exportPage(tab, as: .picture) }
+                    .disabled(tab?.url == nil || controller.isExportingPage)
             }
             Section {
                 // Plain rows: a palette hides the reset label in macOS menus.
@@ -47,6 +49,7 @@ struct MacPageActions: View {
             Section {
                 if let profiles { SendPageMenu(continuity: profiles.continuity, session: session, profile: controller.profile) }
                 Button("Read Page Text", systemImage: "doc.text") { controller.openReader() }.disabled(tab?.url == nil)
+                Button("Hide Part of Page…", systemImage: "eye.slash") { controller.hidePartOfPage(tab) }.disabled(tab?.canHideItems != true)
                 Button(OrivStrings.sitePrivacy, systemImage: "shield.lefthalf.filled") { showSitePrivacy() }
                 if let site = session.forgettableSite(for: tab) {
                     Button("Forget This Site…", systemImage: "trash", role: .destructive) { requestSiteForget(site) }

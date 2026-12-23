@@ -47,6 +47,11 @@ public final class BrowserSettings {
     @ObservationIgnored public var onRulesChanged: (() -> Void)?
     /// A site's zoom or the default changed, so every open page needs its zoom checked.
     @ObservationIgnored var onZoomChanged: (() -> Void)?
+    /// Parts of pages the person hid, by site. Like zoom, they stay on this device.
+    private var siteHiddenItems: [String: SiteHiddenItems] = [:]
+    private var privateHiddenItems: [String: SiteHiddenItems] = [:]
+    static let hiddenSiteLimit = 300
+    @ObservationIgnored var onHiddenItemsChanged: (() -> Void)?
 
     public init(defaults: UserDefaults? = .standard, privateTabIsolation: PrivateTabIsolation? = nil,
                 developerTools: DeveloperTools? = nil) {
@@ -62,6 +67,9 @@ public final class BrowserSettings {
         if let data = defaults?.data(forKey: Self.siteZoomsKey), let saved = try? JSONDecoder().decode([String: SiteZoom].self, from: data) {
             siteZooms = saved.filter { SiteZoom.range.contains($0.value.zoom) }
         }
+        if let data = defaults?.data(forKey: Self.hiddenItemsKey) {
+            siteHiddenItems = (try? JSONDecoder().decode([String: SiteHiddenItems].self, from: data)) ?? [:]
+        }
     }
     /// Restore every tab at launch: the user's choice, or a relaunch to install an update.
     public var restoresAllTabs: Bool { restoreTabs || UpdateRelaunch.isRecent(defaults == nil ? nil : .standard) }
@@ -76,30 +84,33 @@ public final class BrowserSettings {
         onRulesChanged?()
     }
     public func removeRule(_ origin: String) { rules[origin] = nil; persist(); onRulesChanged?() }
-    /// Clears every saved choice about a site: its permissions and its zoom.
+    /// Clears every saved choice about a site: its permissions, its zoom and what is hidden on it.
     public func clearRules() {
         rules = [:]; privateRules = [:]; persist(); onRulesChanged?()
         clearZooms()
+        clearHiddenItems()
     }
     public func applyRegularRules(_ incoming: [String: SiteRule]) {
         guard incoming.count <= 1_000, incoming.keys.allSatisfy({ key in URL(string: key).flatMap(SiteOrigin.init)?.id == key }) else { return }
         guard rules != incoming else { return }
         rules = incoming; persist(); onRulesChanged?()
     }
-    public func endPrivateSession() { privateRules = [:]; privateZooms = [:]; privacy.endPrivateSession() }
+    public func endPrivateSession() { privateRules = [:]; privateZooms = [:]; privateHiddenItems = [:]; privacy.endPrivateSession() }
 
     private static let siteZoomsKey = "browser.siteZooms"
-    private static func zoomKey(_ url: URL?) -> String? {
+    private static let hiddenItemsKey = "browser.hiddenItems"
+    /// The site a page belongs to. Nil for addresses that can't keep settings of their own.
+    private static func siteKey(_ url: URL?) -> String? {
         url.flatMap { AddressResolver.isWebURL($0) ? URLDisplay.site($0)?.lowercased() : nil }
     }
     /// The zoom a page at this address opens with. Nil for addresses that can't have their own.
     func zoom(for url: URL?, isPrivate: Bool) -> Double? {
-        Self.zoomKey(url).map { (isPrivate ? privateZooms : siteZooms)[$0]?.zoom ?? defaultZoom }
+        Self.siteKey(url).map { (isPrivate ? privateZooms : siteZooms)[$0]?.zoom ?? defaultZoom }
     }
     /// Keeps a site's zoom, or forgets it when it matches the default. Returns false for an
     /// address that can't have its own.
     @discardableResult func setZoom(_ zoom: Double, for url: URL?, isPrivate: Bool) -> Bool {
-        guard let key = Self.zoomKey(url) else { return false }
+        guard let key = Self.siteKey(url) else { return false }
         var zooms = isPrivate ? privateZooms : siteZooms
         zooms[key] = zoom == defaultZoom ? nil : SiteZoom(zoom: zoom)
         if zooms.count > Self.siteZoomLimit, let oldest = zooms.min(by: { $0.value.changed < $1.value.changed })?.key { zooms[oldest] = nil }
@@ -120,6 +131,47 @@ public final class BrowserSettings {
         guard let defaults else { return }
         if siteZooms.isEmpty { defaults.removeObject(forKey: Self.siteZoomsKey) }
         else if let data = try? JSONEncoder().encode(siteZooms) { defaults.set(data, forKey: Self.siteZoomsKey) }
+    }
+
+    // MARK: Hidden items
+
+    /// What is hidden on the site a page belongs to.
+    public func hiddenItems(for url: URL?, isPrivate: Bool) -> [HiddenItem] {
+        Self.siteKey(url).flatMap { (isPrivate ? privateHiddenItems : siteHiddenItems)[$0]?.items } ?? []
+    }
+    public var hiddenItemSiteCount: Int { siteHiddenItems.count }
+    func hide(_ item: HiddenItem, for url: URL?, isPrivate: Bool) {
+        var items = hiddenItems(for: url, isPrivate: isPrivate).filter { $0.selector != item.selector || $0.path != item.path }
+        items.append(item)
+        setHiddenItems(Array(items.suffix(SiteHiddenItems.limit)), for: url, isPrivate: isPrivate)
+    }
+    func unhide(_ item: HiddenItem, for url: URL?, isPrivate: Bool) {
+        setHiddenItems(hiddenItems(for: url, isPrivate: isPrivate).filter { $0 != item }, for: url, isPrivate: isPrivate)
+    }
+    /// Brings back everything hidden on a site.
+    public func showHiddenItems(for url: URL?, isPrivate: Bool) { setHiddenItems([], for: url, isPrivate: isPrivate) }
+    /// Brings back everything hidden on every site.
+    public func clearHiddenItems() {
+        guard !siteHiddenItems.isEmpty || !privateHiddenItems.isEmpty else { return }
+        siteHiddenItems = [:]; privateHiddenItems = [:]; persistHiddenItems(); onHiddenItemsChanged?()
+    }
+    func forgetHiddenItems(of site: BrowserSite) {
+        let kept = siteHiddenItems.filter { entry in URL(string: "https://\(entry.key)").map { !site.contains($0) } ?? true }
+        guard kept.count != siteHiddenItems.count else { return }
+        siteHiddenItems = kept; persistHiddenItems(); onHiddenItemsChanged?()
+    }
+    private func setHiddenItems(_ items: [HiddenItem], for url: URL?, isPrivate: Bool) {
+        guard let key = Self.siteKey(url) else { return }
+        var sites = isPrivate ? privateHiddenItems : siteHiddenItems
+        sites[key] = items.isEmpty ? nil : SiteHiddenItems(items: items)
+        if sites.count > Self.hiddenSiteLimit, let oldest = sites.min(by: { $0.value.changed < $1.value.changed })?.key { sites[oldest] = nil }
+        if isPrivate { privateHiddenItems = sites } else { siteHiddenItems = sites; persistHiddenItems() }
+        onHiddenItemsChanged?()
+    }
+    private func persistHiddenItems() {
+        guard let defaults else { return }
+        if siteHiddenItems.isEmpty { defaults.removeObject(forKey: Self.hiddenItemsKey) }
+        else if let data = try? JSONEncoder().encode(siteHiddenItems) { defaults.set(data, forKey: Self.hiddenItemsKey) }
     }
     private func persist() { if let data = try? JSONEncoder().encode(rules) { defaults?.set(data, forKey: "browser.siteRules") } }
 }
