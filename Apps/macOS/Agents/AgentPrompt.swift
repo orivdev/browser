@@ -43,11 +43,10 @@ import BrowserEngine
         label.setAccessibilityElement(false)
         let row = NSStackView(views: [label, duration])
         row.spacing = OrivSpacing.small
-        row.distribution = .fill
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        duration.setContentHuggingPriority(.init(1), for: .horizontal)
         // oriv:raw-metric The width of a system alert's text and buttons.
-        row.frame = NSRect(x: 0, y: 0, width: 228, height: duration.frame.height)
+        let width: CGFloat = 228
+        duration.widthAnchor.constraint(equalToConstant: width - label.fittingSize.width - row.spacing).isActive = true
+        row.frame = NSRect(x: 0, y: 0, width: width, height: duration.frame.height)
         alert.accessoryView = row
         // The question can appear while the person is typing, so no key answers yes.
         alert.addButton(withTitle: "Allow").keyEquivalent = ""

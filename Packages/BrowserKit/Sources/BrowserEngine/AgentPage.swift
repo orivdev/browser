@@ -377,6 +377,17 @@ public struct AgentPage: Sendable, Equatable {
             } else missing = true;
         }
         const rects = [];
+        // Turned around or mirrored, which leaves its size the same.
+        const isTurned = element => {
+            for (let at = element; at; at = at.parentElement ?? at.getRootNode().host) {
+                const style = getComputedStyle(at);
+                if (style.rotate !== 'none' || style.scale !== 'none') return true;
+                if (style.transform === 'none') continue;
+                const to = new DOMMatrix(style.transform);
+                if (to.a !== 1 || to.b !== 0 || to.c !== 0 || to.d !== 1) return true;
+            }
+            return false;
+        };
         const look = (root, x, y) => {
             const walker = (root.ownerDocument ?? root).createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
             for (let element = walker.currentNode; element; element = walker.nextNode()) {
@@ -388,8 +399,8 @@ public struct AgentPage: Sendable, Equatable {
                 if (!box.width || !box.height) continue;
                 const inner = frame ? sameOrigin(element) : null;
                 // A frame drawn at another size or angle is covered whole, since places in it can't be added up.
-                const isPlain = Math.abs(box.width - element.offsetWidth) < 1 && Math.abs(box.height - element.offsetHeight) < 1;
-                if (inner && isPlain) {
+                const isPlain = inner && !isTurned(element) && Math.abs(box.width - element.offsetWidth) < 1 && Math.abs(box.height - element.offsetHeight) < 1;
+                if (isPlain) {
                     const style = getComputedStyle(element);
                     look(inner, x + box.left + element.clientLeft + parseFloat(style.paddingLeft), y + box.top + element.clientTop + parseFloat(style.paddingTop));
                 } else rects.push([x + box.left, y + box.top, box.width, box.height]);

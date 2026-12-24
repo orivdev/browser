@@ -125,15 +125,21 @@ import Observation
                 guard isConnected, isEnabled, !Task.isCancelled else { return }
                 guard let duration else {
                     asking.declined()
+                    grants.removeAll { $0.connection == connection && $0.site == request.site && $0.tab == tabID && $0.session === session }
+                    tidy()
                     note(.declined, request.agent, connection, request.site.name)
                     return
                 }
                 asking.allowed()
-                guard let session, tabID == nil || tab != nil else { return }
+                guard let session else { return }
+                // It may have been closed or moved on while the question was up.
+                if tabID != nil { guard let tab, session.tabs.contains(where: { $0 === tab }), request.site.covers(tab.url) else { return } }
                 grants.removeAll { $0.connection == connection && $0.site == request.site && $0.tab == tabID && $0.session === session }
                 grants.append(Grant(connection: connection, agent: request.agent, site: request.site, tab: tabID,
                                     expiresAt: .now + min(max(duration, 1), Self.longest), session: session))
                 note(.allowed, request.agent, connection, request.site.name)
+                // Marked at once, even when the agent stopped waiting for the answer.
+                if let tab { share(tab, on: request.site, with: request.agent, connection: connection, session: session) }
                 scheduleExpiry()
             })
         }
@@ -275,12 +281,13 @@ import Observation
         case "list_pages":
             let mine = held.filter { $0.connection == connection && $0.session === session }
             guard !mine.isEmpty else { return .init(text: "No tabs yet. Use open_page.") }
+            // Asks each page itself: a tab's own title can still be the last site's.
+            var places: [Int: AgentPage] = [:]
+            for item in mine { places[item.number] = await item.tab?.placeForAgent() }
+            // Checked only now, since a permission can end while a slow page is asked.
             var lines: [String] = []
-            for item in mine {
-                // Asks the page itself: a tab's own title can still be the last site's.
-                let place = await item.tab?.placeForAgent()
-                guard isHeld(item) else { continue }
-                if let place, place.isOn({ allows($0, item) }) { lines.append("Tab \(item.number) (\(item.opened ? "yours" : "the person's")): \(Self.place(place))") }
+            for item in mine where isHeld(item) {
+                if let place = places[item.number], place.isOn({ allows($0, item) }) { lines.append("Tab \(item.number) (\(item.opened ? "yours" : "the person's")): \(Self.place(place))") }
                 else { lines.append("Tab \(item.number): on a website you may not read") }
             }
             return lines.isEmpty ? .init(text: "No tabs yet. Use open_page.") : .init(text: Self.marked(lines.joined(separator: "\n")))
@@ -452,19 +459,23 @@ import Observation
         }
         let request = Request(agent: agent, site: site, tabTitle: tab.displayTitle, profile: profileName())
         if let refusal = await permission(request, connection: connection, session: session, tab: tab) { return refusal }
+        guard let shared = held.first(where: { $0.tab === tab && $0.connection == connection && !$0.opened }) else {
+            return .error("The tab was closed or went to another website.")
+        }
+        return await read(shared)
+    }
+
+    /// Marks a tab the person let an agent read.
+    private func share(_ tab: BrowserTab, on site: AgentSite, with agent: String, connection: Int, session: BrowserSession) {
         if let known = held.first(where: { $0.tab === tab }) {
-            guard known.connection == connection else { return .error("Another agent is reading that tab.") }
-            guard known.opened else { return await read(known) }
+            guard known.connection == connection, known.opened else { return }
             // The person took a tab the agent opened somewhere else and now shares it, so it's one of theirs.
             _ = release(known)
         }
-        guard session.tabs.contains(where: { $0 === tab }) else { return .error("The tab was closed.") }
-        // It may have moved on while the question was up.
-        guard site.covers(tab.url) else { left(tab.id, connection: connection); return .error("The tab has moved to another website.") }
         tab.setAgent(.init(name: agent, opened: false), allows: { site.covers($0) }) { [weak self, weak tab] in
             if let tab { self?.left(tab.id, connection: connection) }
         }
-        return await read(hold(tab, opened: false, connection: connection, session: session))
+        _ = hold(tab, opened: false, connection: connection, session: session)
     }
 
     // MARK: Reading

@@ -1266,12 +1266,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// In a tab the agent opened, unless the person is using it, nothing may download, open another
     /// app or bring a new tab forward.
     var refusesForAgent: Bool { agent?.opened == true && (agentLeads || !isSelected) }
-    /// Whether a link was followed or a form sent by a person, however they press it, and not by a script.
+    /// Whether a person's press led to this, also one through VoiceOver, which sends no click. False for a
+    /// page's own scripts and timers.
     private static func isByPerson(_ action: WKNavigationAction) -> Bool {
         let key = "_isUserInitiated"
-        return (action.navigationType == .linkActivated || action.navigationType == .formSubmitted)
-            && action.responds(to: NSSelectorFromString(key)) && action.value(forKey: key) as? Bool == true
+        return action.responds(to: NSSelectorFromString(key)) && action.value(forKey: key) as? Bool == true
     }
+
+    public func notePerson(_ action: WKNavigationAction) { if agentLeads, isSelected, Self.isByPerson(action) { personActed() } }
 
     /// Reads the page, giving each control a number this tab hasn't used before.
     public func readForAgent() async -> AgentPage? {
@@ -2046,7 +2048,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         let mainFrame = navigationAction.targetFrame?.isMainFrame == true
         #if os(macOS)
-        if agentLeads, isSelected, Self.isByPerson(navigationAction) { personActed() }
+        notePerson(navigationAction)
         if agent != nil, agentLeads, mainFrame, agentAllows?(url) != true {
             agentStop = .otherSite(url)
             requestedNavigation = nil

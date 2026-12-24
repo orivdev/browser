@@ -283,6 +283,43 @@ import XCTest
         XCTAssertFalse(page.isError, page.text)
     }
 
+    func testALateAnswerCountsOnce() async throws {
+        let setup = try make(), tab = try XCTUnwrap(setup.controller.session.selectedTab)
+        tab.navigate(to: try XCTUnwrap(URL(string: fixture + "/quality")))
+        try await eventually("page loads", timeout: 15) { !tab.isLoading && tab.title == "Browser quality fixture" }
+        setup.pages.patience = 0.2
+        setup.person.isThinking = true
+        let waiting = await call(setup, "ask_to_read_front_tab")
+        XCTAssertTrue(waiting.isError); XCTAssertNil(tab.agent)
+        setup.person.isThinking = false
+        try await eventually("a late yes marks the tab at once") { tab.agent?.opened == false }
+        XCTAssertNotNil(setup.pages.status(of: tab)?.site)
+        let page = await call(setup, "ask_to_read_front_tab")
+        XCTAssertFalse(page.isError, page.text); XCTAssertEqual(setup.person.requests.count, 1, "nobody is asked twice")
+
+        // Leaving takes the late yes away too, and a no after it is a no.
+        tab.navigate(to: try XCTUnwrap(URL(string: elsewhere + "/quality")))
+        try await eventually("leaving ends it", timeout: 15) { tab.agent == nil }
+        tab.navigate(to: try XCTUnwrap(URL(string: fixture + "/quality")))
+        try await eventually("back again", timeout: 15) { !tab.isLoading && tab.url?.host == "127.0.0.1" }
+        setup.pages.patience = 5
+        setup.person.answer = nil
+        let refused = await call(setup, "ask_to_read_front_tab")
+        XCTAssertTrue(refused.isError, refused.text); XCTAssertNil(tab.agent); XCTAssertTrue(setup.pages.grants.isEmpty)
+    }
+
+    func testAListStopsWithThePermission() async throws {
+        let setup = try make()
+        for _ in 0..<2 { let page = await call(setup, "open_page", ["url": fixture + "/quality"]); XCTAssertFalse(page.isError, page.text) }
+        let busy = try XCTUnwrap(setup.controller.session.tabs.last { $0.agent != nil })
+        busy.webView.evaluateJavaScript("const until = Date.now() + 1500; while (Date.now() < until) {} 0", completionHandler: nil)
+        let list = Task { await self.call(setup, "list_pages") }
+        try await Task.sleep(for: .milliseconds(300))
+        setup.server.stopAgent(1)
+        let text = await list.value.text
+        XCTAssertFalse(text.contains("quality"), text)
+    }
+
     func testToolsAndPicturesOverTheConnection() async throws {
         let setup = try make()
         func reply(_ line: String) async throws -> [String: Any] {

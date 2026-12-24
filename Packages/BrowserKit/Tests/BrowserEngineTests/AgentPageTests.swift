@@ -219,7 +219,7 @@ private final class AgentSiteServer: @unchecked Sendable {
         func isCovered(_ color: NSColor) -> Bool { abs(color.redComponent - color.blueComponent) < 0.05 && color.redComponent < 0.6 }
         func isRed(_ color: NSColor) -> Bool { color.redComponent > 0.8 && color.blueComponent < 0.3 }
         let field = "<body style='margin:0'><input value=x style='display:block;width:200px;height:50px;border:0;padding:0;background:rgb(255,0,0);color:rgb(255,0,0)'>"
-        for style in ["padding:60px 0 0 80px", "transform:scale(1.5);transform-origin:0 0", "zoom:2", "border:10px solid white;padding:30px"] {
+        for style in ["padding:60px 0 0 80px", "transform:scale(1.5);transform-origin:0 0", "zoom:2", "border:10px solid white;padding:30px", "transform:rotate(180deg)", "scale:-1 1"] {
             let view = try await load("<iframe style='display:block;border:0;width:300px;height:150px;\(style)' srcdoc=\"\(field)\"></iframe>")
             try await wait("the frame loads") { try await view.evaluateJavaScript("!!document.querySelector('iframe').contentDocument?.querySelector('input')") as? Bool == true }
             let data = try await AgentPage.picture(view, near: nil) { _ in true }.data
@@ -256,6 +256,20 @@ private final class AgentSiteServer: @unchecked Sendable {
         try await wait("a script's click is stopped") { if case .otherSite = tab.agentStop { return true }; return false }
         XCTAssertFalse(server.requests.contains { $0.hasPrefix("localhost") }, "\(server.requests)")
         XCTAssertTrue(tab.agentLeads)
+
+        tab.agentNavigate(to: server.url("/script-away"))
+        try await wait("so is a script's address") { if case .otherSite = tab.agentStop { return true }; return false }
+        XCTAssertFalse(server.requests.contains { $0.hasPrefix("localhost") }, "\(server.requests)")
+        tab.agentNavigate(to: server.url("/away"))
+        try await wait("and a redirect") { if case .otherSite = tab.agentStop { return true }; return false }
+        XCTAssertFalse(server.requests.contains { $0.hasPrefix("localhost") }, "\(server.requests)")
+
+        // A press through VoiceOver sends no click, only WebKit's word that a person did it.
+        tab.agentNavigate(to: server.url("/links"))
+        try await wait("a page to press on") { !tab.isLoading && tab.title == "Page /links" }
+        _ = try await tab.webView.evaluateJavaScript("location.href = 'http://localhost:\(server.port)/pressed'; 0")
+        try await wait("a press goes where it leads") { !tab.isLoading && tab.title == "Page /pressed" }
+        XCTAssertFalse(tab.agentLeads)
 
         tab.agentNavigate(to: server.url("/frame-file"))
         try await wait("the page around the file loads") { !tab.isLoading && tab.title == "Page /frame-file" && server.requests.contains("127.0.0.1/file") }
