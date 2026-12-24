@@ -222,7 +222,7 @@ private struct ExtensionAnchor: NSViewRepresentable {
     }
     /// Its pages go with it when an extension is removed or its profile closes.
     static func isKey(_ item: ListedExtension, of session: BrowserSession?) -> Bool {
-        open[item.id].map { $0.session === session && $0.window.isKeyWindow } == true
+        open[item.id].map { $0.session === session && $0.isInFront($0.window) } == true
     }
     static func close(_ id: String) { open[id]?.window.close() }
     static func closeAll(of session: BrowserSession) {
@@ -231,6 +231,8 @@ private struct ExtensionAnchor: NSViewRepresentable {
         }
     }
     private weak var session: BrowserSession?
+    /// Test windows are never in front.
+    var isInFront: (NSWindow) -> Bool = { $0.isKeyWindow }
 
     private init(_ item: ListedExtension, _ configuration: WKWebViewConfiguration, _ session: BrowserSession) {
         self.item = item
@@ -251,12 +253,17 @@ private struct ExtensionAnchor: NSViewRepresentable {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.targetFrame?.isMainFrame != false, let url = action.request.url, AddressResolver.isWebURL(url) else { return .allow }
-        session?.addTab(url: url)
+        openTab(url)
         return .cancel
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, AddressResolver.isWebURL(url) { session?.addTab(url: url) }
+        if let url = action.request.url, AddressResolver.isWebURL(url) { openTab(url) }
         return nil
+    }
+    /// Only from the window in front: a page left open behind the browser can't bring up tabs.
+    private func openTab(_ url: URL) {
+        guard let session, session.isProfileActive, isInFront(window) else { return }
+        session.addTab(url: url)
     }
     func webViewDidClose(_ webView: WKWebView) { window.close() }
     func windowWillClose(_ notification: Notification) {

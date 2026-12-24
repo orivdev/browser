@@ -437,6 +437,10 @@ struct SettingsForm<Content: View>: View {
                             guard let target else { return }
                             withAnimation(reduceMotion ? nil : OrivMotion.standard) { reader.scrollTo(target.group, anchor: .center) }
                         }
+                        // Another pane resizes the window as it opens, which can leave that scroll short.
+                        .onScrollGeometryChange(for: [CGSize].self) { [$0.containerSize, $0.contentSize] } action: { _, _ in
+                            if let target { reader.scrollTo(target.group, anchor: .center) }
+                        }
                 }
             }
         }

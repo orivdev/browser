@@ -93,12 +93,18 @@ import XCTest
         extensions.openOptions(item)
         let options = try XCTUnwrap(ExtensionPageWindow.open[item.id])
         XCTAssertEqual(options.window.title, "Dark Reader")
+        options.isInFront = { _ in true }
         let page = try XCTUnwrap(options.window.contentView as? WKWebView)
         try await eventually("the options load") { page.title == "Options" && !page.isLoading }
         let tabs = controller.session.tabs.count
         _ = try await page.evaluateJavaScript("document.querySelector('a').click(); 1")
         try await eventually("the link opens in a tab") { controller.session.tabs.count == tabs + 1 }
         XCTAssertEqual(controller.session.selectedTab?.url?.host(), "example.test"); XCTAssertEqual(page.title, "Options")
+        // Left open behind the browser, it can't bring up tabs.
+        options.isInFront = { _ in false }
+        _ = try await page.evaluateJavaScript("location.href = 'https://example.test/later'; 1")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(controller.session.tabs.count, tabs + 1); XCTAssertEqual(page.title, "Options")
 
         controller.session.addTab(url: nil, isPrivate: true)
         try await eventually("a private tab has no button") { self.marker("browserExtensionsGeometry", in: main) == nil }

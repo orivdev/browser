@@ -538,10 +538,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         reloadsWhenReady = true
         reloadIfReady()
     }
+    /// Tried once, when the page has loaded. Later, a reload would interrupt.
     private func reloadIfReady() {
-        guard reloadsWhenReady, let view = backingWebView, canRebuild(view, isSelected: false, isPinned: false) else { return }
+        guard reloadsWhenReady, let view = backingWebView, !isLoading, !view.isLoading, !isRestoringWebView else { return }
         reloadsWhenReady = false
-        view.reload()
+        if canRebuild(view, isSelected: false, isPinned: false) { view.reload() }
     }
 
     /// When the person reloads a page whose view can't have the profile's extensions, builds a new
@@ -739,6 +740,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     public func stop() { requestedNavigation = nil; backingWebView?.stopLoading(); isLoading = false; finishScrollRestoration(); endRefreshing() }
     public func reloadFromOrigin() {
+        #if os(macOS)
+        if failedAddress == nil, renewInsteadOfReloading() { return }
+        #endif
         if let failedAddress, backingWebView?.url != nil {
             loadAddress(failedAddress, typed: false, cachePolicy: .reloadIgnoringLocalCacheData)
         } else if backingWebView?.reloadFromOrigin() != nil {
@@ -1727,6 +1731,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard !isClosed, backingWebView === webView else { return }
         committedDocumentRevision = documentRevision
+        #if os(macOS)
+        // The page that arrives now has the extensions already.
+        reloadsWhenReady = false
+        #endif
         // A cross-site navigation can move the tab to another web content process.
         WebContentProcesses.shared.tabDidChange()
         #if os(macOS)

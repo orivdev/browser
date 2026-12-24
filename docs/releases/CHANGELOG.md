@@ -9,6 +9,7 @@ Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every versio
 - **Kept to one profile.** An extension runs only in the profile you add it to, and never in private tabs. Removing it also deletes what it saved there. Reload a page that's already open to see the change.
 - **Only the version Oriv tested.** Oriv downloads an extension from its maker's releases and uses it only if it's exactly the file that was tested. Newer versions come with Oriv's own updates, and one that can see more asks you first.
 - **One button in the toolbar.** Open an extension from there. With more than one, it's a menu.
+- **Fixed:** a Settings search result could stay hidden below the window, and deleting a profile right after using it could show an error.
 
 ## 1.2 (2026-12-24)
 

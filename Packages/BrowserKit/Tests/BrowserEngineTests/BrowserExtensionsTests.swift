@@ -49,14 +49,19 @@ private func zip(_ files: [(String, Data, deflate: Bool)]) -> Data {
 /// Serves one page on this Mac, since extensions run only on web addresses.
 private final class LocalPage: @unchecked Sendable {
     private let listener: NWListener
+    private let lock = NSLock()
+    private var count = 0
+    /// How many times the page itself was asked for.
+    var requests: Int { lock.withLock { count } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/")! }
     init() throws {
         listener = try NWListener(using: .tcp, on: .any)
         let ready = DispatchSemaphore(value: 0)
         listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
-        listener.newConnectionHandler = { connection in
+        listener.newConnectionHandler = { [weak self] connection in
             connection.start(queue: .global())
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, _, _ in
+                if data?.starts(with: Data("GET / ".utf8)) == true { self?.lock.withLock { self?.count += 1 } }
                 let body = "<!doctype html><title>Harbour</title><p style='height:3000px'>The ferry returns."
                 let reply = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
@@ -333,6 +338,65 @@ private final class LocalPage: @unchecked Sendable {
             try await eventually("agreed") { extensions.states["marker"] == .on }
             XCTAssertEqual(ExtensionStore.record("marker", in: directory)?.version, "1.1")
         }
+    }
+
+    func testTryingAgainIsntAgreeingToMore() async throws {
+        let directory = try folder(), old = package(), more = package(version: "1.1", permissions: ",\"cookies\""), listed = item(more, version: "1.1")
+        _ = try ExtensionStore.install(old, item(old), into: directory)
+        let session = self.session(directory, [listed]); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions)
+        extensions.settleTime = .zero
+        try await eventually("offline") { extensions.states["marker"]?.isFailed == true }
+        extensions.fetch = { _ in more }
+        extensions.add(listed)
+        try await eventually("it asks") { extensions.states["marker"] == .review }
+        extensions.add(listed)
+        try await eventually("agreed") { extensions.states["marker"] == .on }
+    }
+
+    func testAPageThatMovesOnBeforeTheExtensionStartsLoadsOnce() async throws {
+        let server = try LocalPage(), other = try LocalPage(); defer { server.stop(); other.stop() }
+        let session = BrowserSession(dataStore: .default()); addTeardownBlock { @MainActor in session.shutdown() }
+        let tab = try XCTUnwrap(session.selectedTab)
+        tab.navigate(to: server.url)
+        try await eventually("the page opens") { await mark(tab) == "" }
+        tab.recordFieldEdit()
+        tab.reloadIfEarly()
+        tab.recordFieldEdit(false)
+        session.selectTab(tab.id); tab.setProfileActive(true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(server.requests, 1, "It isn't loaded again later")
+        tab.reloadIfEarly()
+        try await eventually("it's loaded again once") { server.requests == 2 && !tab.isLoading }
+        tab.navigate(to: other.url)
+        try await eventually("the next page opens") { tab.url == other.url && !tab.isLoading }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(other.requests, 1); XCTAssertEqual(server.requests, 2)
+    }
+
+    func testAProfileCanBeDeletedRightAfterUsingOne() async throws {
+        let server = try LocalPage(); defer { server.stop() }
+        let profile = UUID(), data = package(), listed = item(data), directory = try folder()
+        try await {
+            let session = BrowserSession(dataStore: WKWebsiteDataStore(forIdentifier: profile))
+            let extensions = BrowserExtensions(directory: directory, storageID: profile, dataStore: session.regularWebsiteDataStore, catalog: [listed], fetch: { _ in data })
+            session.use(extensions)
+            extensions.settleTime = .zero
+            extensions.add(listed)
+            try await eventually("it's on") { extensions.states["marker"] == .on }
+            let tab = try XCTUnwrap(session.selectedTab)
+            tab.navigate(to: server.url)
+            try await eventually("the page has it") { await mark(tab) == "1.0" }
+            var options: WKWebView?
+            extensions.openPage = { _, url, configuration in options = WKWebView(frame: .zero, configuration: configuration); options?.load(URLRequest(url: url)) }
+            extensions.openOptions(listed)
+            try await eventually("its options load") { options?.isLoading == false && options?.url != nil }
+            _ = try await options?.evaluateJavaScript("localStorage.setItem('a', 'b'); 1")
+            session.shutdown()
+        }()
+        try await SessionFactory.removeNamedWebsiteDataStore(profile)
+        let stores = await WKWebsiteDataStore.allDataStoreIdentifiers; XCTAssertFalse(stores.contains(profile))
+        await BrowserExtensions.removeData(storageID: profile)
     }
 
     func testAnOldVersionNeverRunsWhenTheNewOneCantBeDownloaded() async throws {

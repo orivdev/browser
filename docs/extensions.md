@@ -13,7 +13,7 @@ Oriv runs a fixed list of web extensions with WebKit's `WKWebExtension`. There i
 
 1. Take the maker's own release file, never a "latest" address, and read its manifest and what it contacts.
 2. Try it inside Oriv: its button, its options, what it's for, and that pages go back to normal after it's removed.
-3. Update the version, download, size, SHA-256 and `access`. The older version stops at once and the new one is downloaded at the next launch. If `access` changed, or the manifest declares more, it stays off until the person agrees again. So don't reword `access` without a reason.
+3. Update the version, download, size, SHA-256 and `access`. The older version stops at once and the new one is downloaded at the next launch. If `access` changed, or the manifest declares more, it stays off until the person agrees again. If the manifest declares more, `access` must say what's new, since that's what the person reads. Otherwise, don't reword it without a reason.
 
 ## WebKit behavior to know
 

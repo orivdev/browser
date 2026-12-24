@@ -29,6 +29,8 @@ import WebKit
     @ObservationIgnored private var contexts: [String: WKWebExtensionContext] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var tabs: [UUID: ExtensionTab] = [:]
+    /// Still starting since launch. Pages that arrived first are loaded again once, after the last.
+    @ObservationIgnored private var starting: Set<String> = []
     @ObservationIgnored fileprivate lazy var window = ExtensionWindow(host: self)
     /// When the person last used each extension. An extension opens pages, tabs and links only then,
     /// so it can't interrupt with a welcome page or a question.
@@ -72,7 +74,11 @@ import WebKit
             if record.version == item.version, record.access == item.access {
                 startController()
                 states[item.id] = .on
-                tasks[item.id] = Task { [weak self] in await self?.start(item) }
+                starting.insert(item.id)
+                tasks[item.id] = Task { [weak self] in
+                    await self?.start(item)
+                    self?.started(item)
+                }
             } else if record.access == item.access {
                 startController()
                 states[item.id] = .adding
@@ -96,9 +102,12 @@ import WebKit
 
     public func add(_ item: ListedExtension) {
         guard catalog.contains(item), states[item.id].map({ $0.isFailed || $0 == .review }) != false else { return }
+        // Trying again isn't agreeing to more than before.
+        let agreed = states[item.id]?.isFailed == true ? ExtensionStore.record(item.id, in: directory) : nil
+        guard agreed == nil || agreed?.access == item.access else { states[item.id] = .review; return }
         states[item.id] = .adding
         startController()
-        tasks[item.id] = Task { [weak self] in await self?.download(item, agreed: nil) }
+        tasks[item.id] = Task { [weak self] in await self?.download(item, agreed: agreed) }
     }
 
     /// Takes the extension and everything it saved out of this profile.
@@ -132,11 +141,18 @@ import WebKit
         try? ExtensionStore.remove(id, from: directory)
     }
 
+    private func started(_ item: ListedExtension) {
+        guard starting.remove(item.id) != nil, starting.isEmpty else { return }
+        let running = active.filter { contexts[$0.id] != nil }
+        session?.reloadEarlyPages { url in running.contains { $0.reaches(url) } }
+    }
+
     /// Starts one that was added before, after checking its files again.
     private func start(_ item: ListedExtension) async {
         let directory = directory
         guard let folder = try? await Task.detached(priority: .userInitiated, operation: { try ExtensionStore.open(item, in: directory) }).value else {
-            // Changed or damaged on this Mac, so it's downloaded again.
+            // Changed or damaged on this Mac, so it's downloaded again. That can take a while, too late to reload pages.
+            started(item)
             if let record = ExtensionStore.record(item.id, in: directory), !Task.isCancelled { await replace(item, agreed: record) }
             return
         }
@@ -185,7 +201,6 @@ import WebKit
             states[item.id] = .on
             actionRevision += 1
             if isNew { added.insert(item.id); session?.sleepBackgroundPages { item.reaches($0) } }
-            else { session?.reloadEarlyPages { item.reaches($0) } }
         } catch {
             guard !Task.isCancelled else { return }
             states[item.id] = .failed("\(item.name) couldn’t start.")

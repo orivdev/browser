@@ -36,7 +36,7 @@ public struct ListedExtension: Identifiable, Equatable, Sendable {
     public static let all: [ListedExtension] = [
         .init(id: "dark-reader", name: "Dark Reader", maker: "Dark Reader Ltd",
               summary: "Gives bright websites a dark look you can adjust.",
-              access: "Reads and changes every page you open outside private tabs, including what you type. It gets styles and pictures from those sites again, and news from darkreader.org.",
+              access: "Reads and changes every page you open outside private tabs, including what you type. It gets styles and pictures from those sites again, news from darkreader.org, and fixes for sites from GitHub if you turn that on.",
               reach: .everySite, version: "4.9.138", homepage: URL(string: "https://darkreader.org/")!,
               download: URL(string: "https://github.com/darkreader/darkreader/releases/download/v4.9.138/darkreader-chrome-mv3.zip")!,
               size: 858_868, sha256: "78670b6509aa75776e21d85d9587cb8e9c77450df98dc17d46f05e4c2ed1ab19"),
@@ -94,6 +94,7 @@ enum ExtensionStore {
         }
         var asks = Set<String>()
         for key in ["permissions", "host_permissions"] { asks.formUnion(fields[key] as? [String] ?? []) }
+        asks.formUnion((fields["externally_connectable"] as? [String: Any])?["matches"] as? [String] ?? [])
         for script in fields["content_scripts"] as? [[String: Any]] ?? [] { asks.formUnion(script["matches"] as? [String] ?? []) }
         return (files, Record(version: item.version, access: item.access, asks: asks))
     }
