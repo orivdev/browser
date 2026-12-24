@@ -51,6 +51,10 @@ struct MacPageActions: View {
                 Button("Read Page Text", systemImage: "doc.text") { controller.openReader() }.disabled(tab?.url == nil)
                 Button(tab?.translator == nil ? "Translate Page" : "Show Original Page", systemImage: "translate") { controller.translatePage(tab) }
                     .disabled(tab?.canTranslate != true)
+                if PageSummary.isOffered {
+                    Button(tab?.summary == nil ? "Summarize Page" : "Close Summary", systemImage: "text.line.3.summary") { controller.summarizePage(tab) }
+                        .disabled(tab?.canSummarize != true)
+                }
                 Button("Hide Part of Page…", systemImage: "eye.slash") { controller.hidePartOfPage(tab) }.disabled(tab?.canHideItems != true)
                 Button(OrivStrings.sitePrivacy, systemImage: "shield.lefthalf.filled") { showSitePrivacy() }
                 if let site = session.forgettableSite(for: tab) {

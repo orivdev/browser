@@ -57,6 +57,12 @@ extension BrowserController {
         if tab.translator == nil { tab.translatePage() } else { tab.showOriginalPage() }
     }
 
+    /// Summarizes the page, or puts the summary away.
+    func summarizePage(_ page: BrowserTab? = nil) {
+        guard let tab = page ?? session.frontTab else { return }
+        if tab.summary == nil { tab.summarizePage() } else { tab.closeSummary() }
+    }
+
     enum PageExport {
         case pdf, webArchive, picture
         var title: String { switch self { case .pdf: "Export page as PDF"; case .webArchive: "Save web archive"; case .picture: "Save page as picture" } }

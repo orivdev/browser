@@ -105,7 +105,8 @@ struct MobileBrowserView: View {
             AnyHashable(profiles.profiles.map(\.id)),AnyHashable(profiles.profiles.map(\.name)),
             AnyHashable(profiles.profiles.map { $0.displayIcon.rawValue }),
             AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip),AnyHashable(tab?.itemPicker != nil),
-            AnyHashable(tab?.foreignLanguage),AnyHashable(tab?.translator?.showsBar),AnyHashable(String(describing:tab?.translator?.state))]
+            AnyHashable(tab?.foreignLanguage),AnyHashable(tab?.translator?.showsBar),AnyHashable(String(describing:tab?.translator?.state)),
+            AnyHashable(tab?.summary.map(ObjectIdentifier.init)),AnyHashable(String(describing:tab?.summary?.state)),AnyHashable(tab?.summary?.progress.read),AnyHashable(tab?.summary?.points.count)]
     }
     var body: some View {
         GeometryReader { geometry in
@@ -360,6 +361,7 @@ struct MobileBrowserView: View {
     private var bottomChrome: some View {
         VStack(spacing: OrivSpacing.small) {
             if let tab, let translator = tab.translator, translator.showsBar { PageTranslationBar(tab: tab, translator: translator) }
+            if let tab, let summary = tab.summary { PageSummaryCard(tab: tab, summary: summary) }
             if showsExternalPrivateBar {
                 ExternalPrivateBar(sourceName: nil, profiles: profiles.profiles.filter { $0.archivedAt == nil },
                     selection: Binding(get: { profiles.externalMoveProfileID }, set: { profiles.externalMoveProfileID = $0 }),
@@ -982,6 +984,11 @@ struct MobileBrowserView: View {
                     Button(tab.translator == nil ? "Translate Page" : "Show Original Page", systemImage: "translate") {
                         if tab.translator == nil { tab.translatePage() } else { tab.showOriginalPage() }
                     }.disabled(!tab.canTranslate)
+                    if PageSummary.isOffered {
+                        Button(tab.summary == nil ? "Summarize Page" : "Close Summary", systemImage: "text.line.3.summary") {
+                            if tab.summary == nil { tab.summarizePage() } else { tab.closeSummary() }
+                        }.disabled(!tab.canSummarize)
+                    }
                     Button("Hide Part of Page", systemImage: "eye.slash") { tab.startHidingItems() }.disabled(!tab.canHideItems)
                     Button("Images on This Page", systemImage: "photo") { controller.showPageImages() }
                     Button("Save Page as Picture", systemImage: "camera.viewfinder") { controller.savePagePicture() }

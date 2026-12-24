@@ -1410,6 +1410,7 @@ struct BrowserWindow: View {
             }
         }
         .overlay(alignment: .topTrailing) {
+            VStack(alignment: .trailing, spacing: .zero) {
             if let picker = tab.itemPicker {
                 PageItemPickerBar(tab: tab, picker: picker, mode: tab.isPrivate ? .private : v3Mode)
                     .padding(.top, (hasPageTopBars ? 0 : topInset) + OrivSpacing.small)
@@ -1426,10 +1427,20 @@ struct BrowserWindow: View {
                     .padding(.horizontal, OrivSpacing.medium)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
             }
+            if let summary = tab.summary {
+                // Under whichever bar is open.
+                let isFirst = tab.itemPicker == nil && !(focused && ui.showFind && session.visiblePreview == nil) && tab.translator?.showsBar != true
+                PageSummaryCard(tab: tab, summary: summary, mode: tab.isPrivate ? .private : v3Mode)
+                    .padding(.top, (isFirst && !hasPageTopBars ? topInset : 0) + OrivSpacing.small)
+                    .padding(.horizontal, OrivSpacing.medium)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+            }
+            }
         }
         .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: ui.showFind)
         .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: tab.itemPicker == nil)
         .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: tab.translator?.showsBar)
+        .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: tab.summary == nil)
     }
 
     /// Two panes in the page card. Widths change in one update, never interpolated, so each

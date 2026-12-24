@@ -22,6 +22,10 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
         cloud_allowed = transport or timing_probe or vault_cloud
         if re.search(r'^(?:@preconcurrency )?import (ProductivityKit|AssistantKit|EventKit)\b', text, re.M) or (not cloud_allowed and re.search(r'^(?:@preconcurrency )?import CloudKit\b', text, re.M)):
             failures.append(f'{path.relative_to(root)} imports a retired service')
+        # Page summaries use Apple's model on the device, in one place, with no tools and no cloud model.
+        if (re.search(r'^(?:@preconcurrency )?import FoundationModels\b', text, re.M) and relative_path != 'Packages/BrowserKit/Sources/BrowserEngine/PageSummary.swift'
+                or re.search(r'PrivateCloudCompute|LanguageModelSession\([^)]*tools:', text)):
+            failures.append(f'{path.relative_to(root)} uses a language model outside on-device page summaries')
         # Profile preferences go through SessionFactory's named defaults, never the app domain.
         for key in re.findall(r'@AppStorage\s*\(\s*([^,)]+)', text):
             if key.strip() != 'SidebarGlassOpacity.preferenceKey':
@@ -98,4 +102,4 @@ for platform in ('macOS', 'iOS'):
         failures.append(f'{path.relative_to(root)} has unexpected URL registrations: {schemes}')
 if failures:
     raise SystemExit('\n'.join(failures))
-print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; an opt-in k-anonymity password leak check; Sparkle updates only in the Developer ID beta; only the Oriv Passwords AutoFill extension; no AI/EventKit clients or retired entitlements.')
+print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; an opt-in k-anonymity password leak check; Sparkle updates only in the Developer ID beta; only the Oriv Passwords AutoFill extension; page summaries only by the on-device Apple model, without tools; no cloud AI or EventKit clients or retired entitlements.')

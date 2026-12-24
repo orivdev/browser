@@ -67,6 +67,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored private var keepsTranslationBar = true
     @ObservationIgnored private var checkedLanguageRevision = -1
     @ObservationIgnored var makeTranslate: PageTranslator.MakeTranslate?
+    /// Open while the person is reading a summary of this page.
+    public private(set) var summary: PageSummary?
+    @ObservationIgnored var summaryModel = SummaryModel.apple
     /// This view has shown a page with hidden items, so a page it returns to may need them changed.
     @ObservationIgnored private var hasHiddenItems = false
     public private(set) var findResult: Bool?
@@ -785,6 +788,17 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             self.foreignLanguage = language
         }
     }
+    public var canSummarize: Bool { canHideItems && !isLoading }
+    /// Starts a summary of this page. It's made on this device, only when asked for, and never saved.
+    public func summarizePage() {
+        guard summary == nil, canSummarize, let view = backingWebView else { return }
+        summary = PageSummary(webView: view, title: displayTitle, target: settings?.translationTarget ?? PageTranslator.preferredTarget(), model: summaryModel)
+    }
+    public func closeSummary() {
+        guard let last = summary else { return }
+        summary = nil
+        last.cancel()
+    }
     private func prepareHiddenItems(for url: URL?, on controller: WKUserContentController) {
         HiddenItems.install(settings?.hiddenItems(for: url, isPrivate: isPrivate) ?? [], on: controller)
     }
@@ -1458,6 +1472,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     private func releaseWebView(_ view: WKWebView) {
         stopHidingItems()
         leaveTranslation()
+        closeSummary()
         checkedLanguageRevision = -1
         hasHiddenItems = false
         #if os(macOS)
@@ -1541,7 +1556,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         isCapturingMicrophone = view.microphoneCaptureState != .none
         if record != previous { onChange?() }
         // An app-like site moved to another of its pages without loading one.
-        if hasHiddenItems, previous.url?.path != url?.path { applyHiddenItems() }
+        if previous.url?.path != url?.path {
+            if hasHiddenItems { applyHiddenItems() }
+            closeSummary()
+        }
         if previous.url?.host == url?.host, TitleCount.isCountChange(from: previous.title, to: title) { countedHost = url?.host }
         if previous.title != title || previous.url != url { observeHistory(from: view) }
     }
@@ -1698,6 +1716,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         applyZoom()
         stopHidingItems()
         leaveTranslation()
+        closeSummary()
         applyHiddenItems()
         #if os(macOS)
         hoverLink(nil)

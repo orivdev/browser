@@ -29,7 +29,7 @@ fi
 key="$keys/AuthKey_$ORIV_ASC_KEY_ID.p8"
 [[ -f "$key" ]] || { echo "No API key file for that key ID." >&2; exit 1; }
 
-version=$(awk '/MARKETING_VERSION:/ {print $2; exit}' project.yml)
+version=$(awk '/MARKETING_VERSION:/ {gsub(/\047/, "", $2); print $2; exit}' project.yml)
 build=$(awk -F"'" '/CURRENT_PROJECT_VERSION:/ {print $2; exit}' project.yml)
 out="build/release-iphone/$version-$build"
 [[ ! -e "$out" ]] || { echo "$out already exists. Remove it, or bump CURRENT_PROJECT_VERSION." >&2; exit 1; }

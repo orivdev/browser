@@ -120,6 +120,10 @@ struct OrivCommand: Identifiable {
                             subtitle: tab.translator == nil ? "Into \(PageTranslator.name(of: session.settings.translationTarget))" : nil,
                             keywords: ["translation", "language", "foreign"],
                             icon: .symbol("translate"), suggested: tab.foreignLanguage != nil) { controller.translatePage(tab) }, when: tab.canTranslate)
+            add(OrivCommand(id: "summarize", title: tab.summary == nil ? "Summarize Page" : "Close Summary",
+                            subtitle: tab.summary == nil ? "On this Mac, with Apple Intelligence" : nil,
+                            keywords: ["summary", "summarise", "tldr", "key points", "short"],
+                            icon: .symbol("text.line.3.summary")) { controller.summarizePage(tab) }, when: tab.canSummarize && PageSummary.isOffered)
             add(OrivCommand(id: "hide-part", title: "Hide Part of Page…", subtitle: "Such as a banner, a panel or a sidebar",
                             keywords: ["remove", "block", "element", "banner", "distraction"],
                             icon: .symbol("eye.slash"), shortcut: "⌃⌘H") { controller.hidePartOfPage(tab) }, when: tab.canHideItems)
