@@ -9,6 +9,7 @@ Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every versio
 - **Know its limits.** Apple Intelligence reads only parts of a long page and says so under the answer. It can miss exceptions or repeat a false claim from a page, so check important details.
 - **Compare pages.** Add up to five tabs from the same profile, or remove the current page to ask without it. Private tabs stay private.
 - **Pick up where you left off.** Each tab keeps its conversation until you clear it, close the tab or quit Oriv. Oriv never saves it to disk.
+- **Fixed: removing an extension, on Mac,** could in rare cases stop another one you had just added from saving its first settings.
 
 ## 1.6 (2026-12-24)
 
