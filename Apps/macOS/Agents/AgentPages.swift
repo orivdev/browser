@@ -25,7 +25,8 @@ import Observation
     }
     /// What an agent asks the person for.
     struct Request: Equatable {
-        let agent: String
+        let identity: AgentIdentity
+        var agent: String { identity.name }
         let site: AgentSite
         /// The tab's title, when the agent wants to read the tab in front.
         var tabTitle: String?
@@ -286,7 +287,7 @@ import Observation
     }()
     static let toolNames = Set(tools.compactMap { $0["name"] as? String })
 
-    func command(_ command: PageCommand, agent: String, holder: Int) async -> AgentServer.Outcome {
+    func command(_ command: PageCommand, identity: AgentIdentity, holder: Int) async -> AgentServer.Outcome {
         var arguments = command.arguments
         if command.tab == nil, !command.newTab, let session = currentSession() {
             tidy()
@@ -295,10 +296,11 @@ import Observation
                 arguments["tab"] = recent.number
             }
         }
-        return await call(command.tool, arguments: arguments, agent: agent, holder: holder)
+        return await call(command.tool, arguments: arguments, identity: identity, holder: holder)
     }
 
-    func call(_ name: String, arguments: [String: Any], agent: String, holder: Int) async -> AgentServer.Outcome {
+    func call(_ name: String, arguments: [String: Any], identity: AgentIdentity, holder: Int) async -> AgentServer.Outcome {
+        let agent = identity.name
         guard isEnabled else { return .error("Turn on page reading in Oriv under Settings > AI Agents.", .unavailable) }
         guard let session = currentSession(), !session.isExternalPrivate else { return .error("Ask the person to open Oriv.") }
         tidy()
@@ -323,9 +325,9 @@ import Observation
                 guard let found = self.held(arguments["tab"], holder, session), found.opened else { return .error("That isn't one of your own tabs.", .denied) }
                 item = found
             }
-            return await open(url, in: item, agent: agent, holder: holder, session: session)
+            return await open(url, in: item, identity: identity, holder: holder, session: session)
         case "ask_to_read_front_tab":
-            return await askForFrontTab(agent: agent, holder: holder, session: session)
+            return await askForFrontTab(identity: identity, holder: holder, session: session)
         default: break
         }
 
@@ -336,7 +338,7 @@ import Observation
             guard let found = await tab.agentLink(number), URL(string: found.origin).map({ allows($0, item) }) == true else { return away(item) }
             guard let url = found.url, AgentSite(url) != nil else { return .error("There's no link with that number any more. Read the page again.") }
             // A page the person has used stays; the link opens beside it.
-            return await open(url, in: item.opened && tab.agentLeads && !tab.hasEditedFields ? item : nil, agent: agent, holder: holder, session: session)
+            return await open(url, in: item.opened && tab.agentLeads && !tab.hasEditedFields ? item : nil, identity: identity, holder: holder, session: session)
         case "read_page":
             let part = Self.integer(arguments["part"]) ?? 1
             if part > 1 {
@@ -416,10 +418,11 @@ import Observation
         return item
     }
 
-    private func open(_ url: URL, in existing: Held?, agent: String, holder: Int, session: BrowserSession) async -> AgentServer.Outcome {
+    private func open(_ url: URL, in existing: Held?, identity: AgentIdentity, holder: Int, session: BrowserSession) async -> AgentServer.Outcome {
+        let agent = identity.name
         guard let site = AgentSite(url) else { return .error("Oriv opens only http and https addresses.") }
         if !allows(url, holder: holder, session: session, tab: nil) {
-            let request = Request(agent: agent, site: site, profile: profileName())
+            let request = Request(identity: identity, site: site, profile: profileName())
             if let refusal = await permission(request, holder: holder, session: session, tab: nil) { return refusal }
             guard allows(url, holder: holder, session: session, tab: nil) else { return .error("You may not read this website any more.", .denied) }
         }
@@ -477,7 +480,7 @@ import Observation
         return await read(item, settling: true)
     }
 
-    private func askForFrontTab(agent: String, holder: Int, session: BrowserSession) async -> AgentServer.Outcome {
+    private func askForFrontTab(identity: AgentIdentity, holder: Int, session: BrowserSession) async -> AgentServer.Outcome {
         guard let tab = session.selectedTab, !tab.isPrivate, let url = tab.url, let site = AgentSite(url) else {
             return .error("There's no page in front that you can read.")
         }
@@ -488,7 +491,7 @@ import Observation
                 return await read(known)
             }
         }
-        let request = Request(agent: agent, site: site, tabTitle: tab.displayTitle, profile: profileName())
+        let request = Request(identity: identity, site: site, tabTitle: tab.displayTitle, profile: profileName())
         if let refusal = await permission(request, holder: holder, session: session, tab: tab) { return refusal }
         guard let shared = held.first(where: { $0.tab === tab && $0.holder == holder && !$0.opened }) else {
             return .error("The tab was closed or went to another website.")

@@ -323,6 +323,7 @@ targets:
     sources:
     - Tests/BrowserMacTests
     - Apps/Command/Support
+    - Apps/Command/Caller.swift
     - Tests/BrowserCompatibilityTests
     - Tests/Support
     # The AutoFill extension's model and screens, tested here because extensions can't host tests.

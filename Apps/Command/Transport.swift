@@ -35,6 +35,9 @@ enum Transport {
             }
             let error = errno
             close(fd)
+            if error == EPERM || error == EACCES {
+                throw CommandProblem("macOS didn’t let your terminal or agent app reach Oriv’s data. Quit and reopen that app, then try again and choose Allow when macOS asks about data from other apps.", .denied)
+            }
             guard canLaunch, error == ENOENT || error == ECONNREFUSED else { throw unavailable }
             if !opened {
                 let open = Process()
@@ -77,14 +80,18 @@ enum Transport {
             let n = read(fd, &chunk, chunk.count)
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { throw unavailable }
-            data.append(contentsOf: chunk.prefix(n))
-            guard data.count <= AgentHello.replyLimit else { throw CommandProblem("Oriv’s reply was too large.") }
-            while let newline = data.firstIndex(of: 10) {
-                let reply = try JSONDecoder().decode(CommandReply.self, from: data[..<newline])
+            var unread = chunk.prefix(n)
+            while !unread.isEmpty {
+                let newline = unread.firstIndex(of: 10)
+                data.append(contentsOf: unread[..<(newline ?? unread.endIndex)])
+                guard data.count <= AgentHello.replyLimit else { throw CommandProblem("Oriv’s reply was too large.") }
+                guard let newline else { break }
+                let reply = try JSONDecoder().decode(CommandReply.self, from: data)
                 if !reply.asking { return reply }
                 if !asking { progress(reply.text) }
                 asking = true
-                data.removeSubrange(...newline)
+                data.removeAll(keepingCapacity: true)
+                unread = unread[(newline + 1)...]
             }
         }
         throw CommandProblem("Oriv didn’t answer in time.", asking ? .waiting : .failed)

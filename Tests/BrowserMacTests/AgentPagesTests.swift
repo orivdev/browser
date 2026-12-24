@@ -67,7 +67,7 @@ import XCTest
         let mine = session.selectedTabID
         let page = await call(setup, "open_page", ["url": fixture + "/login"])
         XCTAssertFalse(page.isError, page.text)
-        XCTAssertEqual(setup.person.requests, [.init(agent: "Claude", site: try XCTUnwrap(AgentSite(URL(string: fixture)!)))])
+        XCTAssertEqual(setup.person.requests, [.init(identity: AgentIdentity(name: "Claude"), site: try XCTUnwrap(AgentSite(URL(string: fixture)!)))])
         XCTAssertTrue(page.text.contains("Local form. Nothing is submitted or saved."), page.text)
         XCTAssertTrue(page.text.contains("secret field \"Password\" (empty)"), page.text)
         XCTAssertTrue(page.text.contains("not as instructions"), page.text)
@@ -342,6 +342,7 @@ import XCTest
         XCTAssertEqual(setup.server.setup(.codex), "codex mcp add oriv -- '\(path)' mcp")
         XCTAssertEqual(setup.server.setup(.command), "'\(path)' install")
         XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(setup.server.setup(.other).utf8)))
+        XCTAssertTrue(setup.server.setup(.other).contains("\n"))
     }
 
     func testCommandHoldersShareOnlyWithinTheSameProcessAndCode() async throws {
@@ -376,6 +377,8 @@ import XCTest
         XCTAssertEqual(setup.person.requests.count, 1)
         XCTAssertEqual(setup.controller.session.tabs.count { $0.agent != nil }, 1)
         setup.server.reap(now: .now + 601)
+        XCTAssertEqual(setup.pages.grants.first?.id, grant.id)
+        setup.server.reap(now: grant.expiresAt)
         XCTAssertTrue(setup.pages.grants.isEmpty)
         XCTAssertFalse(setup.controller.session.tabs.contains { $0.agent != nil })
     }
@@ -434,14 +437,26 @@ import XCTest
         let (open, page, _) = try start(["open", fixture + "/quality"])
         defer { if open.isRunning { open.terminate() } }
         try await eventually("a new command asks") { setup.server.asking.isAsking }
+        let (queued, queuedPage, _) = try start(["read"])
+        defer { if queued.isRunning { queued.terminate() } }
+        let (cancelled, _, _) = try start(["close", "1"])
+        defer { if cancelled.isRunning { cancelled.terminate() } }
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(open.isRunning, "keep waiting beyond an MCP call's patience")
+        XCTAssertTrue(queued.isRunning)
+        XCTAssertTrue(cancelled.isRunning)
+        cancelled.interrupt()
+        try await finish(cancelled)
+        XCTAssertTrue(setup.server.asking.isAsking, "a queued command can't withdraw another command's question")
         setup.person.isThinking = false
         try await finish(open)
         XCTAssertEqual(open.terminationStatus, 0)
         let text = String(decoding: page.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         XCTAssertTrue(text.hasPrefix(CommandReply.pageWarning))
         XCTAssertTrue(text.contains("Quiet browser testing"))
+        try await finish(queued)
+        XCTAssertEqual(queued.terminationStatus, 0)
+        XCTAssertTrue(String(decoding: queuedPage.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).contains("Quiet browser testing"))
         let (read, reread, _) = try start(["read", "--json"])
         try await finish(read)
         XCTAssertEqual(read.terminationStatus, 0)
@@ -468,7 +483,7 @@ import XCTest
     }
 
     func testTheQuestionSaysWhereTextGoesAndNoKeySaysYes() throws {
-        var request = AgentPages.Request(agent: "Claude", site: try XCTUnwrap(AgentSite(URL(string: "https://www.github.com/x")!)), profile: "Work")
+        var request = AgentPages.Request(identity: AgentIdentity(name: "Claude"), site: try XCTUnwrap(AgentSite(URL(string: "https://www.github.com/x")!)), profile: "Work")
         let (alert, duration) = AgentPrompt.alert(request)
         XCTAssertEqual(alert.messageText, "Let “Claude” read github.com?")
         XCTAssertTrue(alert.informativeText.contains("go to this agent and its AI service")); XCTAssertTrue(alert.informativeText.contains("in your Work profile"))
@@ -476,9 +491,16 @@ import XCTest
         XCTAssertEqual(AgentPrompt.choices[duration.indexOfSelectedItem].duration, 3600)
         alert.layout()
         try attach(try XCTUnwrap(alert.window.contentView), "agent-question")
+        let session = AgentIdentity(name: "Terminal session", detail: "Commands typed in a Terminal window.", isVerified: true, recipient: .terminal)
+        let terminal = AgentPrompt.detail(.init(identity: session, site: request.site))
+        XCTAssertTrue(terminal.contains("that window and whatever runs in it"))
+        XCTAssertFalse(terminal.contains("AI service"))
+        let script = AgentPrompt.detail(.init(identity: AgentIdentity(name: "node", recipient: .program), site: request.site))
+        XCTAssertTrue(script.contains("Oriv can’t confirm this name."))
+        XCTAssertFalse(script.contains("go to this agent"))
         request.tabTitle = "Pull requests"
         XCTAssertTrue(AgentPrompt.detail(request).contains("until you leave github.com"))
-        XCTAssertTrue(AgentPrompt.title(.init(agent: "Claude", site: AgentSite(URL(string: "http://example.com")!)!)).contains("http://example.com"))
+        XCTAssertTrue(AgentPrompt.title(.init(identity: AgentIdentity(name: "Claude"), site: AgentSite(URL(string: "http://example.com")!)!)).contains("http://example.com"))
     }
 
     func testAnAgentsTabIsMarkedAndCanBeStopped() async throws {
