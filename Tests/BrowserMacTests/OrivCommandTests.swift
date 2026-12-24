@@ -20,6 +20,9 @@ import XCTest
                      ["mcp", "--json"], ["skill", "delete"], ["fill_login"], ["status", "1"], ["read", "--part"], ["tabs", "--to", "dir"]] {
             XCTAssertThrowsError(try Options(args)) { XCTAssertEqual(($0 as? CommandProblem)?.code, .usage) }
         }
+        XCTAssertThrowsError(try Options(["read", "--part"])) {
+            XCTAssertEqual(($0 as? CommandProblem)?.message, "Give a value after --part.\nUsage: oriv read [N] [--part P]")
+        }
         XCTAssertEqual([CommandExit.ok, .usage, .unavailable, .denied, .failed, .waiting].map(\.rawValue), [0, 1, 2, 3, 4, 5])
     }
 
@@ -34,12 +37,12 @@ import XCTest
         XCTAssertNotEqual(process, other)
         XCTAssertTrue(other.hasExited)
         let caller = AgentCaller(process: process, name: "Example")
-        XCTAssertTrue(AgentServer.label(caller).contains("unverified"))
+        XCTAssertFalse(AgentServer.identity(caller).isVerified)
         var signed = caller
         signed.identifier = "example.reader"
         signed.validSignature = true
         signed.signer = "Example"
-        XCTAssertEqual(AgentServer.label(signed), "example.reader, signed by Example")
+        XCTAssertEqual(AgentServer.identity(signed), AgentIdentity(name: "Example", detail: "Signed by Example.", isVerified: true, recipient: .program))
         let line = String(decoding: try AgentHello(caller: caller, command: nil).line().dropLast(), as: UTF8.self)
         var raw = AgentSocket.Handshake()
         XCTAssertThrowsError(try raw.receive(line, verified: false))
@@ -93,5 +96,133 @@ import XCTest
             XCTAssertEqual(try Data(contentsOf: file), original)
             try Data(CommandFiles.skill.utf8).write(to: file)
         }
+    }
+
+    func testProcessEndsWhenAChildExits() throws {
+        let child = Process(), input = Pipe()
+        child.executableURL = URL(fileURLWithPath: "/bin/cat")
+        child.standardInput = input
+        child.standardOutput = FileHandle.nullDevice
+        try child.run()
+        defer { if child.isRunning { child.terminate() } }
+        let pid = child.processIdentifier
+        let caller = try XCTUnwrap(AgentCaller.Process.lookup(pid)).process
+        XCTAssertFalse(caller.hasExited)
+        try input.fileHandleForWriting.close()
+        child.waitUntilExit()
+        XCTAssertTrue(caller.hasExited)
+        XCTAssertNil(AgentCaller.Process.lookup(pid))
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testTerminalAndAgentProcessTrees() throws {
+        typealias Node = AgentCaller.Ancestor
+        func node(_ pid: pid_t, _ parent: pid_t, _ name: String, apple: Bool = false, app: Bool = false) -> Node {
+            let caller = AgentCaller(process: .init(pid: pid, start: UInt64(pid)), name: name,
+                                     identifier: apple ? "com.apple." + name : nil, validSignature: apple, signer: apple ? "Apple" : nil)
+            return Node(parent: parent, program: caller, app: app, apple: apple)
+        }
+        func select(_ tree: [pid_t: Node], _ parent: pid_t, session: pid_t) throws -> AgentCaller {
+            try XCTUnwrap(AgentCaller.select(parent: parent, session: session) { tree[$0] })
+        }
+        var tree: [pid_t: Node] = [2: node(2, 1, "Terminal", app: true), 3: Node(parent: 2), 4: node(4, 3, "zsh", apple: true),
+                    5: node(5, 4, "bash", apple: true), 6: Node(parent: 2), 7: node(7, 6, "zsh", apple: true)]
+        let first = try select(tree, 4, session: 3)
+        XCTAssertEqual(first.process.pid, 4)
+        XCTAssertEqual(first.terminal, "Terminal")
+        XCTAssertTrue(first.isSession)
+        XCTAssertEqual(try select(tree, 5, session: 3), first)
+        XCTAssertNotEqual(try select(tree, 7, session: 6), first)
+        let session = AgentServer.identity(first)
+        XCTAssertEqual(session.name, "Terminal session")
+        XCTAssertEqual(session.detail, "Commands typed in a Terminal window.")
+
+        tree[2] = node(2, 1, "iTermServer")
+        let iterm = try select(tree, 4, session: 3)
+        XCTAssertTrue(iterm.isSession)
+        XCTAssertEqual(iterm.terminal, "iTermServer")
+        tree[2] = node(2, 1, "Terminal", app: true)
+        tree[3] = node(3, 2, "Code Helper", app: true)
+        let code = try select(tree, 4, session: 4)
+        XCTAssertTrue(code.isSession)
+        XCTAssertEqual(code.terminal, "Code Helper")
+        tree[3] = node(3, 1, "tmux")
+        let tmux = try select(tree, 4, session: 4)
+        XCTAssertTrue(tmux.isSession)
+        XCTAssertEqual(tmux.terminal, "tmux")
+
+        tree[3] = Node(parent: 2)
+        tree[8] = node(8, 4, "codex")
+        tree[9] = node(9, 8, "zsh", apple: true)
+        tree[10] = node(10, 8, "zsh", apple: true)
+        let codex = try select(tree, 9, session: 9)
+        XCTAssertEqual(codex.process.pid, 8)
+        XCTAssertFalse(codex.isSession)
+        XCTAssertEqual(codex.terminal, "Terminal")
+        XCTAssertEqual(try select(tree, 10, session: 10), codex)
+        tree[8] = node(8, 4, "claude")
+        XCTAssertEqual(try select(tree, 9, session: 4).name, "claude")
+        tree[9] = node(9, 8, "zsh")
+        let fake = try select(tree, 9, session: 9)
+        XCTAssertEqual(fake.process.pid, 9)
+        XCTAssertFalse(fake.isSession)
+        XCTAssertFalse(AgentServer.identity(fake).isVerified)
+    }
+
+    func testConfirmedAndClaimedNames() throws {
+        let process = AgentCaller.Process(pid: 2, start: 42)
+        var program = AgentCaller(process: process, name: "claude", identifier: "com.anthropic.claude-code",
+                                  validSignature: true, signer: "Anthropic PBC", terminal: "Terminal")
+        let claude = AgentServer.identity(program, claimed: "Impostor", mcp: true)
+        XCTAssertEqual(claude.name, "Claude Code")
+        XCTAssertEqual(claude.detail, "Signed by Anthropic PBC, running in Terminal.")
+        XCTAssertEqual(claude.signInName, "Claude Code")
+        program.identifier = "codex"
+        program.signer = "OpenAI OpCo, LLC"
+        XCTAssertEqual(AgentServer.identity(program).name, "Codex")
+        program.signer = "Example"
+        XCTAssertEqual(AgentServer.identity(program).name, "claude")
+        let node = AgentCaller(process: process, name: "node", validSignature: true)
+        let script = AgentServer.identity(node, claimed: "Example Reader", mcp: true)
+        XCTAssertEqual(script.name, "Example Reader")
+        XCTAssertFalse(script.isVerified)
+        XCTAssertEqual(script.detail, "Oriv can’t confirm this name. It was started by node.")
+        XCTAssertEqual(script.signInName, "Example Reader (not confirmed)")
+        XCTAssertEqual(AgentServer.identity(node).name, "node")
+        XCTAssertEqual(AgentServer.identity(nil, claimed: "Reader", mcp: true).signInName, "Reader (not confirmed)")
+    }
+
+    func testInstallUpdatesOnlyAnOrivLinkAndAnUneditedSkill() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        let link = home.appendingPathComponent("oriv")
+        let helper = home.appendingPathComponent("Oriv.app/Contents/Helpers/oriv")
+        func install(_ source: URL) throws {
+            _ = try CommandFiles.install(helper: source, home: home, to: home.path, path: home.path)
+        }
+        for path in ["/Volumes/Oriv/Oriv.app/Contents/Helpers/oriv", "/tmp/AppTranslocation/Oriv.app/Contents/Helpers/oriv"] {
+            XCTAssertThrowsError(try install(URL(fileURLWithPath: path))) {
+                XCTAssertEqual(($0 as? CommandProblem)?.message, "Move Oriv to Applications first.")
+            }
+        }
+        try fm.createSymbolicLink(at: link, withDestinationURL: home.appendingPathComponent("Oriv-Old.app/Contents/Helpers/oriv"))
+        try install(helper)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link.path), helper.path)
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(at: link, withDestinationURL: home.appendingPathComponent("Else.app/Contents/Helpers/oriv"))
+        XCTAssertThrowsError(try install(helper))
+
+        try CommandFiles.installSkill(home: home)
+        let skill = home.appendingPathComponent(".agents/skills/oriv/SKILL.md")
+        let old = CommandFiles.markedSkill("An older guide.\n")
+        try Data(old.utf8).write(to: skill)
+        try CommandFiles.installSkill(home: home)
+        XCTAssertEqual(try String(contentsOf: skill, encoding: .utf8), CommandFiles.skill)
+        let edited = "My changes\n" + old
+        try Data(edited.utf8).write(to: skill)
+        XCTAssertThrowsError(try CommandFiles.installSkill(home: home))
+        XCTAssertEqual(try String(contentsOf: skill, encoding: .utf8), edited)
     }
 }

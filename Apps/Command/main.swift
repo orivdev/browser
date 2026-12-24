@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 func writeLine(_ text: String, to destination: FileHandle = .standardError) throws {
-    try destination.write(contentsOf: Data((text + "\n").utf8))
+    try destination.write(contentsOf: Data((text.hasSuffix("\n") ? text : text + "\n").utf8))
 }
 
 func perform(_ options: Options) throws -> CommandReply {
@@ -45,12 +45,10 @@ signal(SIGPIPE, SIG_IGN)
 signal(SIGINT, SIG_DFL)
 let arguments = Array(CommandLine.arguments.dropFirst())
 var json = arguments.prefix(while: { $0 != "--" }).contains("--json")
-var skill = false
 let result: CommandReply
 do {
     let options = try Options(arguments)
     json = options.json
-    skill = options.name == "skill" && options.argument == nil
     result = try perform(options)
 } catch let problem as CommandProblem {
     result = CommandReply(code: problem.code, text: problem.message)
@@ -67,7 +65,7 @@ do {
             if !note.isEmpty { try writeLine(terminalText(note)) }
             try writeLine(terminalText(String(result.text[page.lowerBound...])), to: .standardOutput)
         } else {
-            try writeLine(terminalText(result.text), to: skill && result.code == .ok ? .standardOutput : .standardError)
+            try writeLine(terminalText(result.text), to: result.code == .ok ? .standardOutput : .standardError)
         }
     }
 } catch { exit(CommandExit.failed.rawValue) }
