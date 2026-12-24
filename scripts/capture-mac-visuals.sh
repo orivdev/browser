@@ -4,6 +4,7 @@
 # BROWSER_TESTING state; never touches installed apps or their data.
 #
 # usage: scripts/capture-mac-visuals.sh [--glass] [--key] [output-directory]
+#   ORIV_BATCH_VISUALS=assistant captures the assistant and its Settings pane.
 #   --glass    capture loaded-page fixtures. Background mode writes labelled page
 #              snapshots and opaque layout fallbacks, skipping compositor/glass.
 #              Approved foreground mode uses only this app's validated window IDs.
@@ -155,8 +156,11 @@ expected = {
     "mac-12-external-private", "mac-13-external-moved-to-personal",
     "mac-06-loaded-https", "mac-07-loaded-http", "mac-08-suggestions-keyboard", "mac-09-suggestions-similar",
     *["mac-10-library-" + pane for pane in ("bookmarks", "history", "devices")],
-    *["mac-11-settings-" + pane for pane in ("general", "profiles", "continuity", "appearance", "privacy", "passwords", "about")],
+    *["mac-11-settings-" + pane for pane in ("general", "profiles", "continuity", "appearance", "privacy", "passwords", "extensions", "assistant", "agents", "about")],
 }
+if os.environ.get("ORIV_BATCH_VISUALS") == "assistant":
+    expected = {f"assistant-{mode}-{scene}" for mode in ("light", "dark")
+                for scene in ("empty", "answering", "long", "failure", "narrow", "settings")}
 if os.environ.get("ORIV_BATCH_VISUALS") == "1":
     expected = {"mac-batch-" + part + "-" + mode for part in ("sidebar", "suggestions") for mode in ("light", "dark")}
 if sys.argv[4] == "1": expected = {"mac-glass-" + mode for mode in ("light", "light-scrolled", "dark", "dark-scrolled", "theme", "theme-scrolled", "focused", "focused-dark", "focused-completion", "focused-completion-dark", "menu", "private", "reduced", "insecure", "start-light", "start-dark", "start-private", "start-focused", "start-narrow-772", "start-narrow-600", "start-short")}
@@ -284,7 +288,7 @@ if os.environ.get("ORIV_GLASS_SCENE") == "settings-v3":
     expected = {f"mac-glass-settings-v3-{appearance}-{variant}-{pane}"
                 for appearance in ("light", "dark", "black")
                 for variant in ("standard", "reduced", "increased")
-                for pane in ("general", "profiles", "continuity", "appearance", "privacy", "passwords", "about")}
+                for pane in ("general", "profiles", "continuity", "appearance", "privacy", "passwords", "extensions", "assistant", "agents", "about")}
     if m.get("backgroundUI", {}).get("enabled", False):
         evidence = {scene["name"] for scene in m.get("evidence", [])}
         missing = {name + "-opaque-fallback" for name in expected} - evidence
@@ -304,7 +308,7 @@ if os.environ.get("ORIV_GLASS_SCENE") == "settings-search":
         if missing: problems.append(f"missing Settings search evidence: {sorted(missing)}")
 if os.environ.get("ORIV_GLASS_SCENE") == "settings-audit":
     surfaces = (
-        "general", "profiles", "continuity", "appearance", "privacy", "passwords", "about",
+        "general", "profiles", "continuity", "appearance", "privacy", "passwords", "extensions", "assistant", "agents", "about",
         "website-data", "clear-browsing-data", "profiles-manager", "delete-profile",
         "acknowledgements", "site-privacy-popover", "password-help-popover", "library-bookmarks",
         "library-history", "library-downloads", "library-devices", "reader", "load-error",

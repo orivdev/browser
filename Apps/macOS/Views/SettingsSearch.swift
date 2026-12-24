@@ -120,6 +120,10 @@ enum SettingsSearch {
         add(.passwords, "Apple Passwords", [("Manage Apple Passwords", "icloud keychain vault")])
         add(.passwords, "Set up on your Mac", [("Set up AutoFill on your Mac", "icloud keychain system settings touch id")])
         add(.extensions, "Extensions", ListedExtension.all.map { ($0.name, "add-on addon plugin extension \($0.summary)") })
+        add(.assistant, "Assistant", [("Ask about this page", "enable ai questions conversation"),
+                                      ("Default model", "on device local apple intelligence")])
+        add(.assistant, "Anthropic", [("Anthropic API key", "claude billing")])
+        add(.assistant, "OpenAI", [("OpenAI API key", "chatgpt gpt billing")])
         add(.agents, "AI agents", [("Let AI agents read pages you approve", "mcp claude codex assistant automation connect")]
             + (available.agents ? [("Let AI agents sign in for you", "mcp claude codex assistant automation passwords")] : []))
         add(.about, AppIdentity.name, [("Version", "build number webkit macos about release")])
@@ -166,6 +170,7 @@ enum SettingsSearch {
 
 /// Which pane Settings shows, what's typed in its search field and the group a result opened.
 @MainActor @Observable final class SettingsNavigation {
+    static let main = SettingsNavigation()
     /// A group to scroll to and point out. Each opening is new, so the same result works twice.
     struct Target: Equatable {
         let group: String

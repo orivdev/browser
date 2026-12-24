@@ -1282,6 +1282,18 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         if let page { nextAgentNumber = max(nextAgentNumber, page.nextNumber) }
         return page
     }
+    /// Send only. Never wakes a discarded tab or grants an agent access.
+    public func readForAssistant() async -> AgentPage? {
+        guard !isPrivate, isProfileActive, !isLoading, let view = webViewIfLoaded,
+              let url, let origin = SiteOrigin(url), view.url == url else { return nil }
+        let revision = documentRevision
+        guard let page = await AgentPage.read(view, firstNumber: 1, forAssistant: true),
+              webViewIfLoaded === view, !isLoading, isProfileActive, revision == documentRevision,
+              view.url == url, self.url == url, page.url == url,
+              page.isOn({ SiteOrigin($0) == origin }) else { return nil }
+        return page
+    }
+
     public func agentLink(_ number: Int) async -> (origin: String, url: URL?)? {
         guard agent != nil, let view = webViewIfLoaded else { return nil }
         return await AgentPage.link(number, in: view)

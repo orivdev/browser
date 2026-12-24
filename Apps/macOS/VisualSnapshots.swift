@@ -66,7 +66,8 @@ import WebKit
                 manifest.limitations.append("All windows stay off every display. Sidebar/glass fallback fixtures use the app's opaque Reduce Transparency variant; they cannot verify Liquid Glass.")
             }
         }
-        if environment["ORIV_BATCH_VISUALS"] == "1" { await renderBatchScenes(into: directory, activate: activate) }
+        if environment["ORIV_BATCH_VISUALS"] == "assistant" { await renderAssistant(into: directory) }
+        else if environment["ORIV_BATCH_VISUALS"] == "1" { await renderBatchScenes(into: directory, activate: activate) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-live" { await renderLiveSidebar(into: directory, activate: activate) }
         else if let sites = environment["ORIV_LIVE_SITES"], !sites.isEmpty { await renderLiveSites(sites, into: directory, activate: activate) }
         else if environment["ORIV_GLASS_SCENE"] == "p3-github" { await renderGitHubFavicon(into: directory, activate: activate) }
@@ -225,6 +226,105 @@ import WebKit
                     isPrivate: false, choose: { _ in }, submit: {})
                     .frame(width: 720).padding(20).frame(width: 760, height: 380, alignment: .top)
                     .environment(\.siteIcons, session.siteIcons)
+            }
+        }
+    }
+
+    private struct PictureAnswer: AssistantAnswering, AssistantKeeping {
+        let scene: String
+        func hasKey(for service: AssistantService) -> Bool { false }
+        func save(_ key: String, for service: AssistantService) throws { throw AssistantProblem.notAvailable }
+        func removeKey(for service: AssistantService) throws { throw AssistantProblem.notAvailable }
+
+        func answer(_ conversation: [AssistantMessage], model: AssistantModel) -> AsyncThrowingStream<AssistantEvent, any Error> {
+            AsyncThrowingStream { stream in
+                if scene == "failure" { stream.finish(throwing: AssistantProblem.offline); return }
+                stream.yield(.text("""
+                ## A day by the water
+                Start at **North Pier** before breakfast. The path follows the old railway, so it’s mostly level.
+                - Walk south to the salt marsh.
+                - Take the ferry back across the bay.
+                """))
+                if scene == "answering" { return }
+                stream.yield(.text("""
+
+
+                | Stop | Distance | Time |
+                | --- | --- | --- |
+                | North Pier | 1.5 km | 20 min |
+                | Salt marsh | 3 km | 45 min |
+                | Old quay | 2 km | 30 min |
+
+                ## What to bring
+                Pack water, a windbreaker and a pair of binoculars. The marsh is a good spot to look for herons.
+                > The last ferry leaves at four.
+                At low tide you can also walk along the beach. Give yourself an extra hour for the return trip.
+                """))
+                stream.finish()
+            }
+        }
+    }
+
+    private static func renderAssistant(into directory: URL) async {
+        let local = AssistantModel(service: .onDevice, id: "local", name: "On this Mac")
+        let profiles = BrowserProfiles(testing: true)
+        defer { profiles.shutdown() }
+        let controller = profiles.controller
+        guard let tab = controller.session.selectedTab else { manifest.failures.append("Missing tab"); return }
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", .dark)] {
+            controller.appearance = appearance
+            tab.webView.loadHTMLString("""
+                <!doctype html><title>The coastal path</title>
+                <style>:root{color-scheme:\(name)} body{font:19px/1.6 Georgia;padding:75px 10%}h1{font-weight:normal;font-size:40px;line-height:1.1}
+                small{font:600 11px system-ui;letter-spacing:2px}hr{opacity:.25;margin:28px 0}</style>
+                <small>FIELD NOTES &nbsp; / &nbsp; WALKS</small><h1>The coastal path</h1>
+                <p>Start at North Pier before breakfast. Follow the old railway south to the salt marsh and look for herons in the shallows.</p>
+                <hr><small>THE RETURN TRIP</small><p>Catch the ferry back across the bay from the old quay. The last ferry leaves at four.</p>
+                """, baseURL: URL(string: "https://example.test/walks"))
+            for _ in 0..<200 {
+                if tab.title == "The coastal path", !tab.isLoading, tab.hasRenderedContent { break }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            guard tab.title == "The coastal path", !tab.isLoading else {
+                manifest.failures.append("The fixture page didn’t finish loading.")
+                return
+            }
+            for scene in ["empty", "answering", "long", "failure", "narrow", "settings"] {
+                let fixture = PictureAnswer(scene: scene)
+                let services = AssistantServices(answering: fixture, keeping: fixture,
+                    models: [local], defaultModel: local, onDeviceAvailable: true)
+                controller.assistantPreferences = AssistantPreferences(services: services)
+                controller.assistantPreferences.enabled = true
+                controller.assistantOpen = true
+                controller.compactSidebar = scene == "narrow"
+                let file = "assistant-\(name)-\(scene)"
+                if scene == "settings" {
+                    await capture(file, directory, CGSize(width: 800, height: 760), key: false, settle: 350,
+                                  toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
+                        AppearanceSettings(appearance: .constant(appearance), controller: controller,
+                                           profiles: profiles, initialPane: .assistant)
+                            .environment(\.snapshotUnscrolled, true)
+                            .environment(\.chromeReduceTransparencyOverride, true)
+                    }
+                    continue
+                }
+                let conversation = AssistantConversation(tab: tab, session: controller.session, preferences: controller.assistantPreferences)
+                controller.conversations[tab.id] = conversation
+                if scene != "empty" {
+                    conversation.draft = "How should I plan the walk?"
+                    conversation.send()
+                }
+                let size = scene == "narrow" ? CGSize(width: 780, height: 560) : CGSize(width: 1320, height: 790)
+                await capture(file, directory, size, key: false, settle: 500, compositeWeb: tab.webView, appearance: appearance) {
+                    BrowserWindow(controller: controller, profiles: profiles)
+                        .frame(width: size.width, height: size.height).environment(\.chromeReduceTransparencyOverride, true)
+                }
+                let state = conversation.state
+                if scene == "failure" ? state != .failed("You’re offline. Check your connection.") :
+                    state != (scene == "answering" ? .answering : scene == "empty" ? .empty : .done) {
+                    manifest.failures.append("\(file) unexpected state: \(state)")
+                }
+                conversation.stop()
             }
         }
     }
@@ -2689,6 +2789,10 @@ import WebKit
         frame.needsDisplay = true
         hosting.view.needsDisplay = true
         window.display()
+        if name.hasPrefix("assistant-"), name.hasSuffix("-settings") {
+            window.contentView?.display()
+            window.contentView?.layer?.displayIfNeeded()
+        }
         let capturedKeyWindow = window.isKeyWindow
         frame.cacheDisplay(in: frame.bounds, to: bitmap)
         var note: String?
@@ -2838,7 +2942,7 @@ import WebKit
                     clip.addClip()
                 }
             }
-            for popover in matching(content, in: ["browserAddressSuggestionsGeometry"]) {
+            for popover in matching(content, in: ["browserAddressSuggestionsGeometry", "assistantGeometry"]) {
                 let excluded = frameRect(popover)
                 if excluded.intersects(rect) {
                     let radius = OrivMacV3.Radius.sidebar

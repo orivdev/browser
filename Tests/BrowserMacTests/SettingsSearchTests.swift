@@ -69,7 +69,7 @@ import XCTest
         window.contentViewController = host
         BackgroundUIMode.show(window, key: false)
         defer { window.close() }
-        try await eventually("Settings toolbar") { window.toolbar?.items.count == 9 }
+        try await eventually("Settings toolbar") { window.toolbar?.items.count == 10 }
         let toolbar = try XCTUnwrap(window.toolbar)
 
         func found(in view: NSView) -> NSView? {

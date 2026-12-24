@@ -104,6 +104,10 @@ struct OrivCommand: Identifiable {
         })
 
         // The page
+        add(OrivCommand(id: "ask-page", title: controller.assistantVisible ? "Close Assistant" : "Ask about This Page",
+                        keywords: ["assistant", "ask", "question", "ai"], icon: .symbol("sidebar.right"), shortcut: "⌃⌘A") {
+            controller.toggleAssistant(openSettings: context.openSettings)
+        }, when: controller.canAsk && !controller.commandBarIsPrivate)
         if let tab, hasPage {
             add(OrivCommand(id: "reload", title: "Reload Page", keywords: ["refresh"],
                             icon: .symbol("arrow.clockwise"), shortcut: "⌘R") { tab.reload() })

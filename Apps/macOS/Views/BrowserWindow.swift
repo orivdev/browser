@@ -55,9 +55,17 @@ struct BrowserWindow: View {
     /// The split on screen and the tab beside the selected one, while both panes fit the window.
     private var displayedSplit: (split: TabSplit, partner: BrowserTab)? {
         guard let split = session.visibleSplit, let partner = session.splitPartner else { return nil }
-        let pageWidth = windowWidth - controller.sidebar.reservation - cardInset
+        let pageWidth = pageCardWidth
         guard OrivMacV3.SplitView.fraction(split.fraction, width: pageWidth) != nil else { return nil }
         return (split, partner)
+    }
+    private var assistantLayout: AssistantLayout? {
+        guard controller.assistantVisible else { return nil }
+        return AssistantLayout(available: windowWidth - controller.sidebar.reservation - cardInset,
+                               requested: controller.assistantPreferences.width, split: session.visibleSplit != nil)
+    }
+    private var pageCardWidth: CGFloat {
+        windowWidth - controller.sidebar.reservation - cardInset - (assistantLayout?.reservation ?? 0)
     }
     private var startPageMode: OrivMacV3.AppearanceMode { isPrivateTab ? .private : v3Mode }
     private var effectiveAddressMode: OrivMacV3.AppearanceMode { (isStartPage && isPrivateTab) ? .private : v3Mode }
@@ -93,7 +101,7 @@ struct BrowserWindow: View {
     private var pageRail: Bool { controller.sidebar.reservesRail }
     /// Stays for a moment after the last download finishes, to show it was saved.
     private var showsToolbarDownloads: Bool { controller.downloads.indicator != .idle }
-    private var showsExpandedToolbarActions: Bool { pageRail || windowWidth - controller.sidebar.reservation - cardInset >= 728 }
+    private var showsExpandedToolbarActions: Bool { (pageRail && assistantLayout == nil) || pageCardWidth >= 728 }
     private var canFillPassword: Bool {
         controller.canAutoFillPassword && !addressFocused && !findFocused && !sidebarContainsKeyboardFocus
     }
@@ -124,7 +132,7 @@ struct BrowserWindow: View {
             && !ui.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private var addressWidth: CGFloat {
-        let cardWidth = max(0, windowWidth - controller.sidebar.reservation - cardInset)
+        let cardWidth = max(0, pageCardWidth)
         let reserved = 2 * (OrivMacV3.ToolbarLayout.paddingHorizontal + toolbarSideWidth + OrivSpacing.small)
         let ideal = addressFocused ? OrivMacV3.ToolbarLayout.addressFocusWidth : OrivMacV3.ToolbarLayout.addressRestWidth
         return min(ideal, max(OrivMacV3.ToolbarLayout.addressMinWidth, cardWidth - reserved))
@@ -472,11 +480,34 @@ struct BrowserWindow: View {
             .browserGeometryMarker("browserPageCardGeometry")
             .orivV3Shadow(webpageFullscreen || (isStartPage && !usesEmbeddedPrivateStartCard) ? .none : OrivMacV3.Card.elevation(v3Mode))
             .padding(.leading, controller.sidebar.reservation)
-            .padding(.trailing, cardInset)
+            .padding(.trailing, cardInset + (assistantLayout?.reservation ?? 0))
             .padding(.vertical, cardInset)
             // The page receives one final viewport update, never interpolated widths.
             .transaction(value: controller.sidebar.reservation) { $0.animation = nil; $0.disablesAnimations = true }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let layout = assistantLayout, let tab, let conversation = controller.conversation(for: tab) {
+                HStack(spacing: .zero) {
+                    SidebarResizeGrip(width: layout.width, direction: layoutDirection == .leftToRight ? .rightToLeft : .leftToRight,
+                                      label: "Assistant width", resetWidth: AssistantLayout.preferred) { width, dragging in
+                        let preferences = controller.assistantPreferences
+                        preferences.width = min(layout.maximum, max(AssistantLayout.range.lowerBound, width))
+                        if !dragging { preferences.rememberWidth() }
+                    }
+                    .frame(width: MacBrowserLayout.sidebarResizeGripWidth)
+                    AssistantPanel(controller: controller, conversation: conversation)
+                        .id(conversation.id)
+                        .frame(width: layout.width)
+                        .browserGeometryMarker("assistantGeometry")
+                        .background(theme.surface)
+                        .clipShape(cardShape)
+                        .overlay { cardShape.strokeBorder(OrivMacV3.Card.rim(v3Mode, increasedContrast: increasedContrast),
+                                                         lineWidth: increasedContrast ? OrivOutline.enhanced : OrivOutline.hairline) }
+                        .orivV3Shadow(OrivMacV3.Card.elevation(v3Mode))
+                }
+                .padding([.trailing, .vertical], cardInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                .transition(.opacity)
+            }
             HStack(spacing: .zero) {
                 sidebarPanel.typeBoundary()
                 if !railHeader {
@@ -1578,7 +1609,7 @@ struct BrowserWindow: View {
     /// Whether the page is wide enough for two panes.
     private var splitFits: Bool {
         OrivMacV3.SplitView.fraction(TabSplit.defaultFraction,
-                                     width: windowWidth - controller.sidebar.reservation - cardInset) != nil
+                                     width: pageCardWidth) != nil
     }
 
     /// What dropping a sidebar tab on one half would do, or nil when it would change nothing.
