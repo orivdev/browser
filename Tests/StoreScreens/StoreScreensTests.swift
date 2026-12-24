@@ -1,10 +1,12 @@
 import XCTest
 
 /// Photographs Oriv's screens for the App Store page, as the simulator shows them.
-/// Run through `scripts/capture-store-screens.sh`.
+/// Run through `scripts/capture-store-screens.sh`. `TEST_RUNNER_ORIV_STORE_SCENES="tabs privacy tabs-dark"`
+/// photographs only those.
 @MainActor final class StoreScreensTests: XCTestCase {
     func testStoreScreens() throws {
-        for (index, scene) in ["page", "tabs", "privacy", "passwords", "start", "dark", "private"].enumerated() {
+        let chosen = ProcessInfo.processInfo.environment["ORIV_STORE_SCENES"]?.split(separator: " ").map(String.init)
+        for (index, scene) in (chosen ?? ["page", "tabs", "privacy", "passwords", "start", "dark", "private"]).enumerated() {
             let ready = XCTDarwinNotificationExpectation(notificationName: "dev.oriv.store.ready")
             let app = XCUIApplication()
             app.launchArguments = ["--oriv-glass-fixture", "store-\(scene)"]

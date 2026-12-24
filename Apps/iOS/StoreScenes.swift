@@ -6,6 +6,7 @@ import UIKit
 
 /// Oriv's own screens with made-up sites and logins, for the App Store screenshots.
 /// `scripts/capture-store-screens.sh` opens each with `--oriv-glass-fixture store-<scene>`.
+/// A scene ending in `-dark` is the same screen in the dark appearance.
 @MainActor enum StoreScenes {
     private static var scene: String? {
         guard let mode = ChromeVisualFixture.mode, mode.hasPrefix("store-") else { return nil }
@@ -19,10 +20,11 @@ import UIKit
     }
 
     static func show(in profiles: MobileProfiles) async {
-        guard let scene else { return }
+        guard let requested = scene else { return }
+        let scene = requested.hasSuffix("-dark") ? String(requested.dropLast(5)) : requested
         let controller = profiles.current, session = controller.session
         let dark = ["dark", "private"].contains(scene)
-        controller.appearance = dark ? .dark : .light
+        controller.appearance = dark || scene != requested ? .dark : .light
         try? await Task.sleep(for: .milliseconds(500))
         // Pages wait for the blocking lists, and one kept waiting would ask the network instead.
         try? await session.adBlocker.prepare()
