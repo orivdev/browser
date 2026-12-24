@@ -13,7 +13,7 @@ import BrowserEngine
     static func detail(_ request: AgentPages.Request) -> String {
         let place = request.profile.map { " in your \($0) profile" } ?? ""
         let what = if let tab = request.tabTitle {
-            "“\(tab.count > 80 ? tab.prefix(80) + "…" : tab)” on \(address(request.site))\(place), including anything you’re signed in to there, until you leave the site."
+            "“\(title(tab))” on \(address(request.site))\(place), including anything you’re signed in to there, until you leave the site."
         } else {
             "It opens pages on \(address(request.site)) in its own tab\(place) and reads them, including anything you’re signed in to there."
         }
@@ -24,6 +24,11 @@ import BrowserEngine
 
             “\(request.agent)” is the name the program gave itself. Allow it only if you just asked an agent to do this.
             """
+    }
+    /// The page chose its title, so it can't close the quotes around it.
+    private static func title(_ tab: String) -> String {
+        let plain = tab.components(separatedBy: CharacterSet.newlines.union(.controlCharacters).union(CharacterSet(charactersIn: "“”\""))).joined(separator: " ")
+        return plain.count > 80 ? plain.prefix(80) + "…" : plain
     }
     private static func address(_ site: AgentSite) -> String { (site.isSecure ? "" : "http://") + site.name }
 
@@ -47,6 +52,9 @@ import BrowserEngine
     static func ask(_ request: AgentPages.Request, in window: NSWindow?) async -> TimeInterval? {
         guard let window, window.attachedSheet == nil, !Task.isCancelled else { return nil }
         let (alert, duration) = alert(request)
+        // A click meant for the page underneath can't land on Allow as the question slides in.
+        alert.buttons[0].isEnabled = false
+        Task { try? await Task.sleep(for: .milliseconds(800)); alert.buttons[0].isEnabled = true }
         if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         let response = await withTaskCancellationHandler {
             await withCheckedContinuation { done in alert.beginSheetModal(for: window) { done.resume(returning: $0) } }

@@ -97,8 +97,8 @@ public struct AgentPage: Sendable, Equatable {
 
     public enum PictureProblem: Error, Equatable { case notThere, changed, failed }
 
-    /// A picture of what's on screen in the page, as a JPEG. Password, card and one-time-code fields and
-    /// parts of the page from other sites are covered. `allowed` decides by the document's own origin,
+    /// A picture of what's on screen in the page, as a JPEG. Covered are fields with something in them,
+    /// password, card and one-time-code fields, and parts of the page from other sites. `allowed` decides by the document's own origin,
     /// checked before and after, so a page that moves on in between isn't pictured.
     @MainActor static func picture(_ view: WKWebView, near number: Int?, allowed: (URL) -> Bool) async throws(PictureProblem) -> (data: Data, size: CGSize) {
         struct Covers { let id: String, origin: String, size: CGSize, rects: [CGRect] }
@@ -147,7 +147,8 @@ public struct AgentPage: Sendable, Equatable {
     const agent = globalThis.orivAgent ??= {id: crypto.randomUUID?.() ?? String(Math.random()), next: 0, numbers: new WeakMap(), items: new Map()};
     const secretWords = /pass.?(word|code|phrase|wd)|\bpwd|card.?(num|no\b)|\bcc.?(num|exp|csc|cvc)|\bcvv|\bcvc|\bcsc\b|security.?code|one.?time|\botp|\btotp|\bpin\b|verification.?code|auth.?code|\b2fa|\bmfa|\bssn\b|\biban\b/i;
     const clean = (text, limit) => {
-        const line = (text ?? '').replace(/[\s\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g, ' ').trim();
+        // Twenty times what's kept leaves room for the spaces a page is laid out with.
+        const line = (text ?? '').slice(0, limit * 20).replace(/[\s\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g, ' ').trim();
         return line.length > limit ? line.slice(0, limit) + '…' : line;
     };
     // Only Oriv writes ⟦ and ⟧ in what an agent reads, so a page's own words can't pass for a control.
@@ -281,12 +282,15 @@ public struct AgentPage: Sendable, Equatable {
             if (partial) return;
             if (++visited > 80000 || total > limit || (visited & 255) === 0 && performance.now() - started > 1500) { partial = true; return; }
             if (node.nodeType === 3) {
-                if (!node.data) return;
+                // One piece of text can be as long as a whole book.
+                const room = Math.max(0, limit - total - text.length), data = plain(node.data.length > room ? node.data.slice(0, room) : node.data);
+                if (!data) { partial ||= node.data.length > room; return; }
                 const style = getComputedStyle(parent);
                 if (!showsText(style)) return;
-                if (/^(pre|break-spaces)/.test(style.whiteSpace) && node.data.includes('\n')) {
-                    plain(node.data).split('\n').forEach((line, i) => { if (i) flush(); text += line; });
-                } else text += plain(node.data);
+                if (/^(pre|break-spaces)/.test(style.whiteSpace) && data.includes('\n')) {
+                    data.split('\n').forEach((line, i) => { if (i) flush(); text += line; });
+                } else text += data;
+                if (node.data.length > room) partial = true;
                 return;
             }
             if (node.nodeType !== 1) return;
@@ -361,7 +365,8 @@ public struct AgentPage: Sendable, Equatable {
             for (let element = walker.currentNode; element; element = walker.nextNode()) {
                 if (element.shadowRoot) look(element.shadowRoot, x, y);
                 const frame = /^(iframe|frame|object|embed)$/.test(element.localName);
-                if (!frame && !isSecret(element)) continue;
+                const typed = /^(input|textarea)$/.test(element.localName) && element.value && !/^(checkbox|radio|submit|button|reset|image|range|color|file)$/.test(element.type);
+                if (!frame && !typed && !isSecret(element)) continue;
                 const box = element.getBoundingClientRect();
                 if (!box.width || !box.height) continue;
                 const inner = frame ? sameOrigin(element) : null;

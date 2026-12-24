@@ -613,11 +613,11 @@ public final class BrowserSession {
 
     public func closeTab(_ id: UUID) { removeTab(id, rememberInRecentlyClosed: true) }
 
-    /// A page an agent opened that the person hasn't looked at. It isn't saved, synced or kept once the
+    /// A page an agent opened that the person hasn't looked at or pinned. It isn't saved, synced or kept once the
     /// agent is done; its visits are in History.
     private func isUnseenAgentTab(_ tab: BrowserTab) -> Bool {
         #if os(macOS)
-        tab.agent?.opened == true && !tab.wasSelected
+        tab.agent?.opened == true && !tab.wasSelected && !tab.isPinned
         #else
         false
         #endif
@@ -630,11 +630,13 @@ public final class BrowserSession {
         tab.setAgent(agent, allows: allows)
         return tab
     }
-    /// The agent is done with a tab. One the person has looked at stays as an ordinary tab.
-    public func endAgent(in tab: BrowserTab) {
+    /// The agent is done with a tab. One the person has looked at or pinned stays as an ordinary tab.
+    /// Returns whether the tab closed.
+    @discardableResult public func endAgent(in tab: BrowserTab) -> Bool {
         let isUnseen = isUnseenAgentTab(tab)
         tab.setAgent(nil)
         if isUnseen { removeTab(tab.id, rememberInRecentlyClosed: false) }
+        return isUnseen
     }
     #endif
 

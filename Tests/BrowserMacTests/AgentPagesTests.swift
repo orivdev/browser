@@ -104,7 +104,7 @@ import XCTest
         XCTAssertEqual(tab.url?.path, "/quality", "the tab stays where it was")
         let nagging = await call(setup, "open_page", ["url": elsewhere + "/login"])
         XCTAssertTrue(nagging.isError); XCTAssertEqual(setup.person.requests.count, 2, "no new question right after a no")
-        XCTAssertEqual(setup.pages.log.map(\.kind), [.allowed, .opened, .read, .read, .searched, .pictured, .opened, .read, .declined])
+        XCTAssertEqual(setup.pages.log.map(\.kind), [.allowed, .opened, .read, .read, .searched, .searched, .pictured, .opened, .read, .declined])
     }
 
     func testFollowingLinksStaysOnTheSite() async throws {
@@ -119,6 +119,17 @@ import XCTest
         let file = await call(setup, "open_page", ["url": fixture + "/large-download", "tab": id])
         XCTAssertTrue(file.isError); XCTAssertTrue(file.text.contains("download"), file.text)
 
+        XCTAssertEqual(setup.controller.session.tabs.count { $0.agent != nil }, 1)
+        let nothing = await call(setup, "open_page", ["url": fixture + "/large-download"])
+        XCTAssertTrue(nothing.isError); XCTAssertEqual(setup.controller.session.tabs.count { $0.agent != nil }, 1, "a new tab that shows nothing goes away")
+        let first = Task { await self.call(setup, "open_page", ["url": self.fixture + "/quality", "tab": id]) }
+        try await Task.sleep(for: .milliseconds(5))
+        let second = await call(setup, "open_page", ["url": fixture + "/login", "tab": id])
+        let earlier = await first.value
+        XCTAssertTrue(earlier.text.contains("Quiet browser testing") != earlier.isError, earlier.text)
+        XCTAssertTrue(second.text.contains("Local form") != second.isError, second.text)
+        XCTAssertFalse(earlier.isError && second.isError)
+
         // The person takes the tab to another site: the agent learns nothing about it.
         let tab = try XCTUnwrap(setup.controller.session.tabs.first { $0.agent != nil })
         setup.controller.session.selectTab(tab.id)
@@ -130,6 +141,8 @@ import XCTest
             XCTAssertNil(outcome.picture, name)
         }
         XCTAssertNil(setup.pages.status(of: tab)?.site)
+        let taken = await call(setup, "open_page", ["url": fixture + "/quality", "tab": id])
+        XCTAssertTrue(taken.isError); XCTAssertEqual(tab.url?.host, "localhost", "an agent can't pull the page away from the person")
         for _ in 0..<4 { _ = await call(setup, "open_page", ["url": fixture + "/quality"]) }
         let many = await call(setup, "open_page", ["url": fixture + "/quality"])
         XCTAssertTrue(many.isError, "at most \(AgentPages.tabLimit) tabs")

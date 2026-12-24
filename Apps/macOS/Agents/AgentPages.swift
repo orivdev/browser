@@ -64,6 +64,8 @@ import Observation
     /// What agents did, newest last. Kept only until Oriv quits.
     private(set) var log: [Event] = []
     static let logLimit = 200
+    /// Tabs an agent is loading a page in, so two calls can't answer with each other's page.
+    @ObservationIgnored private var opening: Set<Int> = []
     /// Tabs being read right now.
     private(set) var reading: Set<UUID> = []
 
@@ -242,13 +244,13 @@ import Observation
             AgentServer.tool("open_page", "Opens a web address in your own tab in the background and returns the page's text. Asks the person first when it's a new website.",
                              ["url": ["type": "string", "description": "The full address, such as https://example.com/orders."],
                               "tab": ["type": "integer", "description": "One of your own tabs to use again. A new one if left out."]], required: ["url"]),
-            AgentServer.tool("follow_link", "Opens a link from the page in the same tab, in place of the page, and returns the new page's text.",
+            AgentServer.tool("follow_link", "Opens a link from the page and returns the new page's text. It replaces the page in a tab of yours; from the person's tab, it opens in a new tab of yours.",
                              ["tab": tab, "link": ["type": "integer", "description": "The link's number, as in ⟦12 link …⟧."]], required: ["tab", "link"]),
             AgentServer.tool("read_page", "Reads the page's text again as it is now. Long pages come in parts.",
                              ["tab": tab, "part": ["type": "integer", "minimum": 1, "description": "Which part, 1 if left out."]], required: ["tab"]),
             AgentServer.tool("find_on_page", "Finds text on the page and returns the lines around it.",
                              ["tab": tab, "text": ["type": "string"]], required: ["tab", "text"]),
-            AgentServer.tool("take_picture", "Takes a picture of what shows in the tab. Password, card and code fields and parts from other websites are covered.",
+            AgentServer.tool("take_picture", "Takes a picture of what shows in the tab. Fields with something in them, password, card and code fields, and parts from other websites are covered.",
                              ["tab": tab, "near": ["type": "integer", "description": "The number of a control to scroll to first."]], required: ["tab"]),
             AgentServer.tool("wait_for_page", "Waits until the page has loaded, or until some text shows on it.",
                              ["tab": tab, "text": ["type": "string"], "seconds": ["type": "integer", "minimum": 1, "maximum": 30]], required: ["tab"]),
@@ -303,9 +305,10 @@ import Observation
             return await use(item) { page in
                 note(.searched, agent, connection, siteName(of: page))
                 let matches = page.matches(text)
-                guard matches.found > 0 else { return .init(text: "\(Self.quoted(text)) isn't on the page.") }
+                let rest = page.isPartial ? " The page is longer than Oriv reads, so the end of it wasn't searched." : ""
+                guard matches.found > 0 else { return .init(text: "\(Self.quoted(text)) isn't on \(page.isPartial ? "the part of the page Oriv read" : "the page").\(rest)") }
                 let shown = matches.excerpts.joined(separator: "\n…\n")
-                return .init(text: "\(matches.found) \(matches.found == 1 ? "line" : "lines") found.\n" + Self.marked(String(shown.prefix(24_000))))
+                return .init(text: "\(matches.found) \(matches.found == 1 ? "line" : "lines") found.\(rest)\n" + Self.marked(String(shown.prefix(24_000))))
             }
         case "take_picture":
             reading.insert(tab.id)
@@ -326,6 +329,7 @@ import Observation
             }
         case "wait_for_page":
             let text = (arguments["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            if text != nil { note(.searched, agent, connection, tab.url.flatMap(AgentSite.init)?.name ?? "") }
             let end = Date.now + TimeInterval(min(max(Self.integer(arguments["seconds"]) ?? 10, 1), 30))
             repeat {
                 if !tab.isLoading || text != nil {
@@ -337,13 +341,8 @@ import Observation
             } while Date.now < end && isHeld(item)
             return .error(text == nil ? "The page is still loading." : "That text didn't show up.")
         case "close_page":
-            held.removeAll { $0.number == item.number }
-            if item.opened { session.endAgent(in: tab) }
-            else {
-                grants.removeAll { $0.tab == tab.id && $0.connection == connection }
-                session.endAgent(in: tab)
-            }
-            return .init(text: item.opened ? "Closed." : "You no longer read that tab.")
+            if !item.opened { grants.removeAll { $0.tab == tab.id && $0.connection == connection } }
+            return .init(text: release(item) ? "Closed." : "You no longer read that tab. The person keeps it.")
         default:
             return .error("Unknown tool \(name).")
         }
@@ -354,6 +353,13 @@ import Observation
         return held.first { $0.number == number && $0.connection == connection && $0.session === session && $0.tab != nil }
     }
     private func isHeld(_ item: Held) -> Bool { isEnabled && held.contains { $0.number == item.number } }
+
+    /// Gives a tab back. Returns whether it closed.
+    private func release(_ item: Held) -> Bool {
+        held.removeAll { $0.number == item.number }
+        guard let tab = item.tab, let session = item.session else { return false }
+        return session.endAgent(in: tab)
+    }
 
     private func hold(_ tab: BrowserTab, opened: Bool, connection: Int, session: BrowserSession) -> Held {
         lastNumber += 1
@@ -371,7 +377,12 @@ import Observation
         }
         let item: Held
         if let existing {
-            guard isHeld(existing) else { return .error("There's no such tab any more. Use list_pages.") }
+            guard isHeld(existing), let tab = existing.tab else { return .error("There's no such tab any more. Use list_pages.") }
+            guard !opening.contains(existing.number) else { return .error("Tab \(existing.number) is still opening another page. Wait for it, or leave out the tab.") }
+            // The person may be using it: their page and what they typed stay.
+            guard !tab.hasEditedFields, tab.url.map({ allows($0, existing) }) ?? true else {
+                return .error("The person is using tab \(existing.number). Leave out the tab to open a new one.")
+            }
             item = existing
         } else {
             guard held.count(where: { $0.connection == connection && $0.opened }) < Self.tabLimit else {
@@ -386,6 +397,13 @@ import Observation
         }
         guard let tab = item.tab else { return .error("There's no such tab any more. Use list_pages.") }
         note(.opened, agent, connection, site.name)
+        opening.insert(item.number)
+        defer { opening.remove(item.number) }
+        // A new tab that shows nothing is of no use to anyone.
+        func failed(_ text: String) -> AgentServer.Outcome {
+            if existing == nil { _ = release(item) }
+            return .error(text)
+        }
         tab.agentNavigate(to: url)
         reading.insert(tab.id)
         defer { reading.remove(tab.id) }
@@ -398,14 +416,14 @@ import Observation
         guard isHeld(item) else { return .error("You may not read this tab any more.") }
         switch tab.agentStop {
         case .otherSite(let other):
-            guard let name = AgentSite(other)?.name else { return .error("The address leads somewhere Oriv doesn't open.") }
-            return .error("Tab \(item.number): the address leads to another website, \(name), so Oriv stopped there. To ask the person about it, call open_page with an address on \(name).")
-        case .download: return .error("The address is a file to download. Agents can't download files.")
+            guard let name = AgentSite(other)?.name else { return failed("The address leads somewhere Oriv doesn't open.") }
+            return failed("The address leads to another website, \(name), so Oriv stopped there. To ask the person about it, call open_page with an address on \(name).")
+        case .download: return failed("The address is a file to download. Agents can't download files.")
         case nil: break
         }
-        if tab.httpWarningURL != nil { return .error("The website has no secure version. The person can open it in Oriv first.") }
-        if tab.errorMessage != nil { return .error("The page couldn't be loaded.") }
-        if tab.documentRevision == before { return .error("The page is taking too long. Call wait_for_page, then read_page.") }
+        if tab.httpWarningURL != nil { return failed("The website has no secure version. The person can open it in Oriv first.") }
+        if tab.errorMessage != nil { return failed("The page couldn't be loaded.") }
+        if tab.documentRevision == before { return .error("Tab \(item.number) is taking too long to load. Call wait_for_page, then read_page.") }
         return await read(item, settling: true)
     }
 

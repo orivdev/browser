@@ -195,5 +195,21 @@ import XCTest
             return String(decoding: data, as: UTF8.self)
         }.value
         XCTAssertEqual(reply, #"{"id":1,"jsonrpc":"2.0","result":{}}"#)
+
+        // An agent that asks for a lot and reads nothing holds nobody up, and gets it all once it reads.
+        let asks = 400, one = #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"# + "\n"
+        for _ in 0..<asks { XCTAssertEqual(one.utf8CString.dropLast().withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }, one.utf8.count) }
+        try await Task.sleep(for: .milliseconds(300))
+        let replies = try await Task.detached { () -> Int in
+            var count = 0, chunk = [UInt8](repeating: 0, count: 65_536)
+            while count < asks { let size = read(fd, &chunk, chunk.count); guard size > 0 else { break }; count += chunk.prefix(size).count { $0 == 0x0A } }
+            return count
+        }.value
+        XCTAssertEqual(replies, asks)
+        for _ in 0..<asks { _ = one.utf8CString.dropLast().withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } }
+        try await Task.sleep(for: .milliseconds(300))
+        let start = ContinuousClock.now
+        server.isEnabled = false
+        XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(500), "turning it off doesn't wait for an agent that isn't reading")
     }
 }

@@ -130,6 +130,15 @@ private final class AgentSiteServer: @unchecked Sendable {
         XCTAssertTrue(text.contains("(part of the page from another site, pay.other.test)"), text)
     }
 
+    func testVeryLongTextStopsAtTheLimit() async throws {
+        let view = try await load("<p>Start</p><pre id=long></pre><p>End</p>")
+        _ = try await view.evaluateJavaScript("long.textContent = 'word '.repeat(2e6); 0")
+        let page = try await read(view)
+        XCTAssertTrue(page.isPartial)
+        XCTAssertLessThan(page.lines.reduce(0) { $0 + $1.count }, 210_000)
+        XCTAssertEqual(page.lines.first, "Start")
+    }
+
     func testPartsAndMatches() async throws {
         let page = AgentPage(origin: "https://example.test", url: nil, title: "", lines: ["one", "Café two", "three", "four", "five", "cafe six"], isPartial: false, nextNumber: 1)
         let found = page.matches("CAFE")
@@ -172,6 +181,9 @@ private final class AgentSiteServer: @unchecked Sendable {
         }
         XCTAssertGreaterThan(try pixel(picture.data, 700, 150).blueComponent, 0.8, "an ordinary field shows")
         XCTAssertGreaterThan(try pixel(picture.data, 400, 500).greenComponent, 0.9)
+        _ = try await view.evaluateJavaScript("document.querySelector('[aria-label=Name]').value = 'typed'; 0")
+        let typed = try await AgentPage.picture(view, near: nil) { _ in true }
+        XCTAssertLessThan(try pixel(typed.data, 700, 150).blueComponent, 0.6, "one with something typed in it doesn't")
 
         let page = try await read(view)
         let line = try XCTUnwrap(page.lines.first { $0.contains("Far down") })
@@ -237,6 +249,10 @@ private final class AgentSiteServer: @unchecked Sendable {
         XCTAssertTrue(session.tabs.contains { $0 === tab }, "a tab the person looked at stays")
         let after = await tab.readForAgent()
         XCTAssertNil(after)
+
+        let pinned = try XCTUnwrap(session.addAgentTab(.init(name: "Claude", opened: true)) { site.covers($0) })
+        session.togglePinned(pinned.id)
+        XCTAssertFalse(session.endAgent(in: pinned)); XCTAssertTrue(session.tabs.contains { $0 === pinned }, "a tab the person pinned stays")
 
         let unseen = try XCTUnwrap(session.addAgentTab(.init(name: "Claude", opened: true)) { site.covers($0) })
         session.endAgent(in: unseen)
