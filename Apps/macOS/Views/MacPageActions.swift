@@ -5,6 +5,7 @@ import SwiftUI
 /// Command content for the native page menu.
 /// Presentation stays with BrowserWindow so a dismissed menu can open a popover.
 struct MacPageActions: View {
+    @Environment(\.openSettings) private var openSettings
     @Bindable var controller: BrowserController
     var profiles: BrowserProfiles? = nil
     var findOnPage: () -> Void
@@ -58,6 +59,11 @@ struct MacPageActions: View {
                 if PageSummary.isOffered {
                     Button(tab?.summary == nil ? "Summarize Page" : "Close Summary", systemImage: "text.line.3.summary") { controller.summarizePage(tab) }
                         .disabled(tab?.canSummarize != true)
+                }
+                if controller.canAsk {
+                    Button(controller.assistantVisible ? "Close Assistant" : "Ask about This Page", systemImage: "sidebar.right") {
+                        controller.toggleAssistant { openSettings() }
+                    }
                 }
                 Button("Hide Part of Page…", systemImage: "eye.slash") { controller.hidePartOfPage(tab) }.disabled(tab?.canHideItems != true)
                 Button(OrivStrings.sitePrivacy, systemImage: "shield.lefthalf.filled") { showSitePrivacy() }

@@ -115,6 +115,10 @@ import SwiftUI
                 part = AttributedString(raw.dropFirst().dropLast())
                 part.inlinePresentationIntent = .code
             case "*", "_":
+                // Delimiters inside identifiers or multiplication are literal.
+                if match.range.lowerBound > line.startIndex,
+                   line[line.index(before: match.range.lowerBound)].isLetterOrNumber { break }
+                if match.range.upperBound < line.endIndex, line[match.range.upperBound].isLetterOrNumber { break }
                 let strong = raw.hasPrefix("**") || raw.hasPrefix("__")
                 let n = strong ? 2 : 1
                 part = AttributedString(raw.dropFirst(n).dropLast(n))
@@ -138,6 +142,10 @@ import SwiftUI
         result.append(AttributedString(line[start...]))
         return result
     }
+}
+
+private extension Character {
+    var isLetterOrNumber: Bool { isLetter || isNumber }
 }
 
 struct AssistantAnswer: View {

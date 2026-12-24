@@ -11,14 +11,9 @@ struct AssistantSettings: View {
                     Toggle("Ask about this page", isOn: $preferences.enabled)
                         .accessibilityIdentifier("assistantEnabled")
                 }
-                SettingRow(detail: preferences.services.onDeviceAvailable
-                           ? "On this Mac is available. It needs no key and nothing leaves your Mac."
-                           : "On this Mac is unavailable. It needs no key.") {
+                SettingRow(detail: preferences.deviceDetail) {
                     BrowsingPreferencePicker(title: "Default model", selection: $preferences.model,
                                              options: preferences.services.models, label: \.name)
-                }
-                if preferences.services.disconnected {
-                    Text("The assistant isn’t connected in this build. Keys can’t be saved yet.").font(OrivType.detail)
                 }
             }
             ServiceKey(service: .anthropic, address: "https://platform.claude.com/settings/keys", preferences: preferences)
@@ -44,7 +39,7 @@ private struct ServiceKey: View {
                         Spacer()
                         Button("Remove") {
                             do { try preferences.remove(service); problem = nil }
-                            catch { problem = "Oriv couldn’t remove the key." }
+                            catch { problem = "Oriv couldn’t remove the key. Check that your keychain is unlocked." }
                         }
                         .orivButton(.secondary)
                         .accessibilityLabel("Remove \(service.title) key")
@@ -53,7 +48,7 @@ private struct ServiceKey: View {
                             .autocorrectionDisabled()
                             .onSubmit(save)
                         Button("Save", action: save).orivButton(.secondary)
-                            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || preferences.services.disconnected)
+                            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityLabel("Save \(service.title) key")
                     }
                 }
@@ -65,9 +60,9 @@ private struct ServiceKey: View {
     }
 
     private func save() {
-        guard !preferences.services.disconnected else { return }
         defer { input = "" }
         do { try preferences.save(input, for: service); problem = nil }
-        catch { problem = "Oriv couldn’t save the key." }
+        catch AssistantProblem.keyRefused { problem = "Check the key for spaces or missing characters." }
+        catch { problem = "Oriv couldn’t save the key. Check that your keychain is unlocked." }
     }
 }

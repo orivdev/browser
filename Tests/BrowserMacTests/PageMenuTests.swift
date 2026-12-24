@@ -37,6 +37,27 @@ import XCTest
             window.sendEvent(event)
         }
     }
+    func testAssistantPageMenuFollowsTheSelectedTab() throws {
+        let profiles = BrowserProfiles(testing: true)
+        defer { profiles.shutdown() }
+        let controller = profiles.controller
+        func titles() -> [String] {
+            let menu = NSHostingMenu(rootView: MacPageActions(controller: controller, profiles: profiles,
+                findOnPage: {}, showSitePrivacy: {}, fillPassword: nil, showPasswordsGuide: {}, requestSiteForget: { _ in }))
+            menu.update()
+            return menu.items.map(\.title)
+        }
+        let regular = titles()
+        let index = try XCTUnwrap(regular.firstIndex(of: "Ask about This Page"))
+        XCTAssertLessThan(try XCTUnwrap(regular.firstIndex(of: "Read Page Text")), index)
+        controller.assistantPreferences.enabled = true
+        controller.assistantOpen = true
+        XCTAssertTrue(titles().contains("Close Assistant"))
+        controller.newTab(isPrivate: true)
+        XCTAssertFalse(titles().contains("Ask about This Page"))
+        XCTAssertFalse(titles().contains("Close Assistant"))
+    }
+
     func testPageMenuGlassPaddingAndEdgesReceiveClicks() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let probe = Presentations()

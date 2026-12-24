@@ -12,6 +12,7 @@ import Observation
 
     @MainActor @Observable final class Turn: Identifiable {
         let id = UUID()
+        let answerID = UUID()
         let question: String
         let model: AssistantModel
         let attachments: [UUID]
@@ -41,13 +42,15 @@ import Observation
     private(set) var turns: [Turn] = []
     private(set) var attached: [UUID]
     private(set) var editing = false
-    var draft = ""
-    var selected: AssistantModel?
-    var model: AssistantModel? {
-        let usable = preferences.usable
-        if let selected, usable.contains(selected) { return selected }
-        return usable.contains(preferences.model) ? preferences.model : usable.first
+    var draft = "" {
+        didSet {
+            // Never move a draft or its history to a different service if availability changes.
+            if !draft.isEmpty, selected == nil { selected = preferences.defaultModel }
+        }
     }
+    var selected: AssistantModel?
+    var model: AssistantModel? { selected ?? preferences.defaultModel }
+    var modelAvailable: Bool { model.map { preferences.usable.contains($0) } ?? false }
     var state: State { turns.last?.state ?? .empty }
     static let limit = 5
 
@@ -77,6 +80,11 @@ import Observation
         attached.removeAll { $0 == id }
     }
 
+    func tabClosed(_ id: UUID) {
+        attached.removeAll { $0 == id }
+        cache.removeValue(forKey: id)
+    }
+
     func changed(_ tab: BrowserTab) -> Bool {
         guard let previous = cache[tab.id] else { return false }
         return previous.0 != Document(tab)
@@ -86,6 +94,7 @@ import Observation
         stop()
         draft = ""
         editing = false
+        selected = nil
         attached = [owner]
         turns.removeAll()
         cache.removeAll()
@@ -100,7 +109,8 @@ import Observation
     func edit() {
         guard !state.busy, let turn = turns.last else { return }
         draft = turn.question
-        attached = turn.attachments
+        let open = Set(available.map(\.id))
+        attached = turn.attachments.filter(open.contains)
         editing = true
     }
 
@@ -113,7 +123,7 @@ import Observation
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !state.busy, !text.isEmpty, let model, preferences.enabled,
+        guard !state.busy, !text.isEmpty, let model, preferences.usable.contains(model), preferences.enabled,
               session?.selectedTabID == owner, available.contains(where: { $0.id == owner }) else { return }
         if editing { turns.removeLast(); editing = false }
         draft = ""
@@ -129,7 +139,8 @@ import Observation
                 try await answer(turn, sources: sources)
             } catch {
                 guard !Task.isCancelled else { return }
-                turn.state = .failed((error as? ReadingProblem)?.message ?? Self.reason(error))
+                if error as? AssistantProblem == .declined { turn.answer = AssistantMarkdown() }
+                turn.state = .failed((error as? ReadingProblem)?.message ?? Self.reason(error, service: turn.model.service))
             }
             if !Task.isCancelled { request = nil }
         }
@@ -167,12 +178,13 @@ import Observation
                 throw ReadingProblem(message: url.pathExtension.lowercased() == "pdf" ?
                     "Oriv can’t read the text in this PDF." : "This page has no readable text.")
             }
-            pages.append(AssistantPage(id: tab.id, title: page.title.isEmpty ? tab.displayTitle : page.title,
+            pages.append(AssistantPage(title: page.title.isEmpty ? tab.displayTitle : page.title,
                                        url: url, text: text, isPartial: page.isPartial))
         }
         try Task.checkCancellation()
         let remaining = available
-        guard preferences.enabled, preferences.usable.contains(turn.model), session?.selectedTabID == owner,
+        guard preferences.usable.contains(turn.model) else { throw AssistantProblem.notAvailable }
+        guard preferences.enabled, session?.selectedTabID == owner,
               sources.allSatisfy({ tab, document in
                   remaining.contains { $0 === tab } && Document(tab) == document && !tab.isLoading
               }) else { throw ReadingProblem.moved }
@@ -180,13 +192,7 @@ import Observation
         turn.changed = sources.contains { changed($0.0) }
         for ((tab, document), page) in zip(sources, pages) { cache[tab.id] = (document, page) }
         turn.pages = pages
-        // Earlier chips are a record. Only the selected pages go into the request, once.
-        var messages: [AssistantMessage] = []
-        for past in turns.dropLast() where !past.answer.text.isEmpty {
-            messages.append(.init(role: .person, text: past.question))
-            messages.append(.init(role: .assistant, text: past.answer.text))
-        }
-        messages.append(.init(role: .person, text: turn.question, pages: pages))
+        let messages = requestMessages()
         turn.answer = AssistantMarkdown(sources: messages)
         let stream = preferences.services.answering.answer(messages, model: turn.model)
         for try await event in stream {
@@ -205,7 +211,31 @@ import Observation
         turn.state = turn.answer.text.isEmpty ? .failed("The model returned no answer.") : .done
     }
 
-    private static func reason(_ error: Error) -> String {
+    /// Keep each current snapshot on its first uninterrupted question. An unanswered
+    /// question has no place in the history, so the next included question carries it.
+    private func requestMessages() -> [AssistantMessage] {
+        guard let last = turns.last else { return [] }
+        var continuous = Set(last.pages.map(\.id))
+        var first: [UUID: UUID] = [:]
+        for turn in turns.reversed() {
+            continuous.formIntersection(turn.pages.map(\.id))
+            if continuous.isEmpty { break }
+            if turn === last || !turn.answer.text.isEmpty {
+                for id in continuous { first[id] = turn.id }
+            }
+        }
+        var messages: [AssistantMessage] = []
+        for turn in turns where turn === last || !turn.answer.text.isEmpty {
+            let pages = turn.pages.filter { first[$0.id] == turn.id }
+            messages.append(.init(id: turn.id, role: .person, text: turn.question, pages: pages))
+            if turn !== last {
+                messages.append(.init(id: turn.answerID, role: .assistant, text: turn.answer.text))
+            }
+        }
+        return messages
+    }
+
+    static func reason(_ error: Error, service: AssistantService) -> String {
         switch error as? AssistantProblem {
         case .noKey: "Add a key in Assistant settings."
         case .keyRefused: "The service didn’t accept your key. Check it in Assistant settings."
@@ -214,9 +244,19 @@ import Observation
         case .tooMuchText: "There’s too much text. Remove a page or start a new conversation."
         case .declined: "The model declined this question."
         case .modelMissing: "This model isn’t available. Choose another model."
-        case .notAvailable: "The assistant isn’t connected."
-        case .busy: "The service is busy. Try again in a moment."
+        case .notAvailable: service == .onDevice
+            ? "Apple Intelligence isn’t available for this question. Check Assistant settings or choose another model."
+            : "Oriv can’t access your key. Check that your keychain is unlocked."
+        case .busy(let delay): busyMessage(delay)
         default: "The service couldn’t finish the answer."
         }
+    }
+
+    private static func busyMessage(_ delay: TimeInterval?) -> String {
+        guard let delay, delay.isFinite, delay > 0 else { return "The service is busy. Try again in a moment." }
+        let unit: Double = delay < 60 ? 1 : delay < 3600 ? 60 : 3600
+        let name = unit == 1 ? "second" : unit == 60 ? "minute" : "hour"
+        let count = (delay / unit).rounded(.up)
+        return "The service is busy. Try again in about \(count.formatted()) \(name)\(count == 1 ? "" : "s")."
     }
 }

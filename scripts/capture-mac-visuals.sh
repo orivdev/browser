@@ -160,7 +160,7 @@ expected = {
 }
 if os.environ.get("ORIV_BATCH_VISUALS") == "assistant":
     expected = {f"assistant-{mode}-{scene}" for mode in ("light", "dark")
-                for scene in ("empty", "answering", "long", "failure", "narrow", "settings")}
+                for scene in ("menu", "empty", "answering", "long", "failure", "narrow", "settings", "unavailable")}
 if os.environ.get("ORIV_BATCH_VISUALS") == "1":
     expected = {"mac-batch-" + part + "-" + mode for part in ("sidebar", "suggestions") for mode in ("light", "dark")}
 if sys.argv[4] == "1": expected = {"mac-glass-" + mode for mode in ("light", "light-scrolled", "dark", "dark-scrolled", "theme", "theme-scrolled", "focused", "focused-dark", "focused-completion", "focused-completion-dark", "menu", "private", "reduced", "insecure", "start-light", "start-dark", "start-private", "start-focused", "start-narrow-772", "start-narrow-600", "start-short")}

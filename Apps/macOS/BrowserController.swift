@@ -82,7 +82,7 @@ final class BrowserController {
     let downloads: DownloadManager
     var assistantOpen = false
     @ObservationIgnored var conversations: [UUID: AssistantConversation] = [:]
-    @ObservationIgnored lazy var assistantPreferences: AssistantPreferences = testing ? AssistantPreferences(services: .make()) : .shared
+    @ObservationIgnored lazy var assistantPreferences: AssistantPreferences = testing ? AssistantPreferences(services: .make(testing: true)) : .shared
     let sidebar = SidebarPresentation()
     let testing: Bool
     let tabHoverCard = TabHoverCardState()
@@ -315,7 +315,10 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in
-            self?.conversations.removeValue(forKey: id)?.clear()
+            if let self, !self.conversations.isEmpty {
+                self.conversations.removeValue(forKey: id)?.clear()
+                for conversation in self.conversations.values { conversation.tabClosed(id) }
+            }
             self?.adapters.removeValue(forKey: id)
             self?.privacyMenus.removeValue(forKey: id)?.invalidate()
         }

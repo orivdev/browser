@@ -35,9 +35,7 @@ struct AssistantPanel: View {
                 composer(model)
             } else {
                 Spacer()
-                BrowserEmptyState(preferences.services.disconnected
-                    ? "The assistant isn’t connected in this build."
-                    : "Choose an available model or add a service key to ask your first question.") {
+                BrowserEmptyState(preferences.deviceDetail + " You can also add a service key in Settings.") {
                     settingsButton.orivButton(.secondary)
                 }
                 Spacer()
@@ -152,6 +150,7 @@ struct AssistantPanel: View {
                 Text(reason).fixedSize(horizontal: false, vertical: true)
                 if turn === conversation.turns.last {
                     Button("Try Again", action: conversation.retry).orivButton(.secondary)
+                        .disabled(!conversation.modelAvailable)
                 }
             default: EmptyView()
             }
@@ -187,7 +186,7 @@ struct AssistantPanel: View {
                     } else {
                         ToolbarButton(label: conversation.editing ? "Resend" : "Send", symbol: "arrow.up",
                                       active: !conversation.draft.isEmpty, action: conversation.send)
-                            .disabled(conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!conversation.modelAvailable || conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 .padding(.leading, OrivSpacing.xs)
@@ -220,6 +219,9 @@ struct AssistantPanel: View {
             .font(OrivType.caption)
             .padding(.horizontal, OrivSpacing.xs)
             .frame(minHeight: OrivTarget.macMinimum.height)
+            if !conversation.modelAvailable {
+                note(model.service == .onDevice ? preferences.deviceDetail : "Add your \(model.service.title) key or choose another model.")
+            }
         }
         .padding(OrivSpacing.medium)
     }

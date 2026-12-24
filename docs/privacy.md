@@ -65,6 +65,16 @@ Oriv translates pages with Apple's translator on your device. The page's text is
 
 When you choose Summarize Page, Oriv reads the text of the page that is open and Apple Intelligence writes the points on your device. The text isn't sent to Oriv or to anyone else. Oriv never summarizes a page until you ask. The summary isn't saved, and it goes when you close it or leave the page. This works the same way in private tabs.
 
+## Ask about this page on Mac
+
+The [assistant](assistant-panel.md) is off until you turn it on in Settings → Assistant. Opening it doesn’t read or send a page. When you send a question, click a suggestion or try again, Oriv uses the pages listed above the question. You can remove any of them. Private tabs and tabs in other profiles are never included.
+
+**Apple Intelligence** answers on this Mac. Your conversation and page text stay on the Mac. **Claude** sends your question, earlier questions and answers, and each attached page’s title, address and readable text directly to Anthropic. **GPT** sends the same information directly to OpenAI. There’s no Oriv server in between. Oriv skips form fields, but page text and addresses can still contain private information. Answers can quote a page even after you remove it. Start a new conversation before switching services if you want to keep earlier questions and answers private.
+
+Oriv keeps your API keys in this Mac’s Keychain without syncing them. Anthropic and OpenAI bill you and keep data under their own terms. [Anthropic generally requires 30 days of retention for Claude Opus 5.6](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements), with exceptions for organizations eligible for zero data retention. Oriv asks OpenAI not to store responses. That doesn’t guarantee zero retention.
+
+Oriv never saves conversations to disk. Starting a new conversation, closing the tab or quitting Oriv clears the conversation from memory. It doesn’t delete data a service has already received.
+
 ## Extensions on Mac
 
 Oriv offers a short list of extensions in Settings → Extensions. They're made by others, and none runs until you add it. An extension can read and change the pages it works on, including what you type there and passwords filled there, and it can contact its own maker or other services. Oriv shows which pages each one works on, and the services its tested version contacts, before you add it. What an extension does with that is covered by its maker's privacy policy, not this one.

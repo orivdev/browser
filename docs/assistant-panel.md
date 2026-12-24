@@ -1,8 +1,25 @@
-# Mac assistant panel
+# Ask about this page on Mac
 
-The View menu and command bar share ⌃⌘A. With the assistant off, the command opens its Settings pane. The browser creates services lazily through `AssistantServices.make()`. The disconnected implementation can neither save keys nor answer. Debug captures use `ORIV_BATCH_VISUALS=assistant scripts/capture-mac-visuals.sh build/assistant-pictures`.
+The assistant is off until you turn it on in Settings → Assistant. Press ⌃⌘A or choose **Ask about This Page** in the View menu, the page menu (…) or the command bar. If it’s off, Oriv opens Settings.
 
-- Each regular tab owns one in-memory conversation. Closing the panel stops requests. Clearing a conversation, closing its tab or shutting down the controller drops its history. Private sessions and other profiles supply no attachments.
-- Only Send, Try Again or a suggested question can start a read. Freeze up to five tabs, check their document revisions and URLs, validate WebKit’s origin, then recheck the whole set before dispatch. Reuse unchanged snapshots. Send the conversation with only the current attachments, once. Earlier chips keep the original page records.
-- The reader skips form controls and editable regions. It never wakes a discarded tab or grants agent access. Model text is inert. Only literal HTTP(S) addresses from the person or attached pages can become links. Activation opens a new tab.
-- The panel docks inside the browser frame and overlays the page when the toolbar or two minimum-width panes would no longer fit. A web page in full screen keeps the whole viewport.
+## Choose who answers
+
+Check the model and destination under the question before you send. Use that menu to change the model for this conversation. If the model becomes unavailable while you’re writing, Oriv keeps your draft and waits for you to choose another model or for the original one to return.
+
+- **Apple Intelligence** answers on your Mac. Nothing leaves it and you don’t need a key. For a long page it may use just the passages most relevant to your question. Settings tells you if Apple Intelligence is off, still downloading or unavailable on your Mac.
+- **Claude** sends your question, earlier questions and answers, and the title, address and readable text of each attached page directly to Anthropic.
+- **GPT** sends the same information directly to OpenAI. Oriv asks OpenAI not to store the response.
+
+There’s no Oriv server in between. For Claude or GPT, add your own API key in Settings → Assistant. Oriv saves it in this Mac’s Keychain without syncing it. The service bills you and keeps data under its own terms. For example, [Anthropic generally requires 30 days of retention for Claude Opus 5.6](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements). Some organizations qualify for zero data retention.
+
+## Choose what to share
+
+The current page is attached. Click × next to its title to remove it, or + to add another open tab. You can attach up to five pages from the same profile. Private tabs and windows are excluded.
+
+Type a question and press Return, or click a suggested question to send it immediately. Only sending a question or trying again starts a read. Oriv skips hidden text and form fields. A signed-in page can still contain private information, as can its address. If a tab moves to another page during the read, Oriv stops before sending.
+
+Each question shows the pages it used. Follow-ups reuse the text already read. If the page has changed, Oriv marks it **Updated** and reads it again when you send. Removing a page leaves it out of the next request. Earlier answers can still quote it. **Start a new conversation before changing services** if you don’t want to share the earlier conversation with the new service.
+
+## Stop or start over
+
+Press Esc to stop an answer, or use the pencil to edit and resend your last question. Closing the panel stops the answer and keeps the conversation in its tab. Oriv never saves conversations to disk. Choose **New Conversation**, close the tab or quit Oriv to clear it. Clearing a conversation can’t recall anything a service already received.

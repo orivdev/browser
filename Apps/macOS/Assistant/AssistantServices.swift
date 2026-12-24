@@ -5,20 +5,20 @@ import Observation
 struct AssistantServices: Sendable {
     let answering: any AssistantAnswering
     let keeping: any AssistantKeeping
-    let models: [AssistantModel]
-    let defaultModel: AssistantModel
-    let onDeviceAvailable: Bool
-    var disconnected = false
+    let availability: @MainActor @Sendable () -> PageSummary.Availability
+    let models = AssistantEngine.models
 
-    static func make() -> Self {
-        let local = AssistantModel(service: .onDevice, id: "local", name: "On this Mac")
-        return Self(answering: Disconnected(), keeping: Disconnected(), models: [
-            local, AssistantModel(service: .anthropic, id: "anthropic", name: "Claude"),
-            AssistantModel(service: .openAI, id: "openAI", name: "OpenAI")
-        ], defaultModel: local, onDeviceAvailable: false, disconnected: true)
+    @MainActor static func make(testing: Bool = false) -> Self {
+        guard !testing, !SessionFactory.isTesting else {
+            return Self(answering: TestService(), keeping: TestService(), availability: { .unsupported })
+        }
+        let keys = AssistantKeychain()
+        return Self(answering: AssistantEngine(keychain: keys), keeping: keys,
+                    availability: { AssistantEngine.onDeviceAvailability })
     }
 
-    private struct Disconnected: AssistantAnswering, AssistantKeeping {
+    // Even a test without an injected fixture must stay away from the model and Keychain.
+    struct TestService: AssistantAnswering, AssistantKeeping {
         func answer(_ conversation: [AssistantMessage], model: AssistantModel) -> AsyncThrowingStream<AssistantEvent, any Error> {
             AsyncThrowingStream { $0.finish(throwing: AssistantProblem.notAvailable) }
         }
@@ -56,14 +56,33 @@ extension AssistantService {
         self.defaults = defaults
         enabled = defaults?.bool(forKey: "assistantEnabled") == true
         width = defaults?.object(forKey: "assistantWidth") as? Double ?? AssistantLayout.preferred
-        model = services.models.first { $0.id == defaults?.string(forKey: "assistantModel") } ?? services.defaultModel
+        model = services.models.first { $0.id == defaults?.string(forKey: "assistantModel") } ?? AssistantEngine.defaultModel(for: .onDevice)
         for service in AssistantService.allCases where service != .onDevice && services.keeping.hasKey(for: service) {
             saved.insert(service)
         }
     }
 
+    // Reading through the closure keeps the system model’s observable availability live in SwiftUI.
+    var availability: PageSummary.Availability { services.availability() }
+
+    var deviceDetail: String {
+        switch availability {
+        case .ready: "Apple Intelligence answers on this Mac. It needs no key and nothing leaves your Mac."
+        case .off: "Apple Intelligence is turned off. Turn it on in System Settings to answer on this Mac without a key."
+        case .preparing: "Apple’s on-device model is still downloading. Try again in a while."
+        case .unsupported: "This Mac can’t use Apple Intelligence."
+        }
+    }
+
     var usable: [AssistantModel] {
-        services.models.filter { $0.service == .onDevice ? services.onDeviceAvailable : saved.contains($0.service) }
+        services.models.filter { $0.service == .onDevice ? availability == .ready : saved.contains($0.service) }
+    }
+
+    var defaultModel: AssistantModel? {
+        let choices = usable
+        if choices.contains(model) { return model }
+        guard let service = choices.first?.service else { return nil }
+        return AssistantEngine.defaultModel(for: service)
     }
 
     func save(_ key: String, for service: AssistantService) throws {

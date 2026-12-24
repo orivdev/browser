@@ -232,7 +232,7 @@ import WebKit
 
     private struct PictureAnswer: AssistantAnswering, AssistantKeeping {
         let scene: String
-        func hasKey(for service: AssistantService) -> Bool { false }
+        func hasKey(for service: AssistantService) -> Bool { scene == "failure" && service == .anthropic }
         func save(_ key: String, for service: AssistantService) throws { throw AssistantProblem.notAvailable }
         func removeKey(for service: AssistantService) throws { throw AssistantProblem.notAvailable }
 
@@ -265,8 +265,50 @@ import WebKit
         }
     }
 
+    private static func renderAssistantMenu(_ file: String, _ directory: URL, _ profiles: BrowserProfiles, _ appearance: BrowserAppearance) async {
+        let controller = profiles.controller
+        let actions = MacPageActions(controller: controller, profiles: profiles, findOnPage: {},
+            showSitePrivacy: {}, fillPassword: nil, showPasswordsGuide: {}, requestSiteForget: { _ in })
+        let menu = NSHostingMenu(rootView: actions)
+        menu.update()
+        // AppKit skips leading, adjacent and trailing separators during tracking.
+        var items: [NSMenuItem] = []
+        for item in menu.items where !item.isHidden {
+            if item.isSeparatorItem && items.last?.isSeparatorItem != false { continue }
+            items.append(item)
+        }
+        if items.last?.isSeparatorItem == true { items.removeLast() }
+        guard items.contains(where: { $0.title == "Ask about This Page" }) else {
+            manifest.failures.append("Missing assistant command in page menu")
+            return
+        }
+        let height = items.reduce(16) { $0 + ($1.isSeparatorItem ? 9 : 26) }
+        await capture(file, directory, CGSize(width: 300, height: height), key: false, settle: 350, appearance: appearance) {
+            VStack(spacing: 0) {
+                ForEach(items.indices, id: \.self) { index in
+                    let item = items[index]
+                    if item.isSeparatorItem {
+                        Divider().frame(height: 9)
+                    } else {
+                        HStack {
+                            if let image = item.image { Image(nsImage: image).frame(width: 20) }
+                            Text(verbatim: item.title)
+                            Spacer()
+                            if item.hasSubmenu { Image(systemName: "chevron.right") }
+                        }
+                        .frame(height: 26)
+                        .foregroundStyle(item.isEnabled ? Color.primary : Color.secondary)
+                    }
+                }
+            }
+            .font(OrivType.body).padding(.horizontal, OrivSpacing.medium)
+            .frame(width: 300, height: CGFloat(height))
+            .background(appearance.theme.surfaceRaised)
+        }
+    }
+
     private static func renderAssistant(into directory: URL) async {
-        let local = AssistantModel(service: .onDevice, id: "local", name: "On this Mac")
+        manifest.limitations.append("Page menu rows come from the hosted production menu. Native menu tracking needs a foreground window.")
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }
         let controller = profiles.controller
@@ -289,16 +331,20 @@ import WebKit
                 manifest.failures.append("The fixture page didn’t finish loading.")
                 return
             }
-            for scene in ["empty", "answering", "long", "failure", "narrow", "settings"] {
+            for scene in ["menu", "empty", "answering", "long", "failure", "narrow", "settings", "unavailable"] {
                 let fixture = PictureAnswer(scene: scene)
                 let services = AssistantServices(answering: fixture, keeping: fixture,
-                    models: [local], defaultModel: local, onDeviceAvailable: true)
+                    availability: { scene == "unavailable" || scene == "failure" ? .off : .ready })
                 controller.assistantPreferences = AssistantPreferences(services: services)
                 controller.assistantPreferences.enabled = true
-                controller.assistantOpen = true
+                controller.assistantOpen = scene != "menu"
                 controller.compactSidebar = scene == "narrow"
                 let file = "assistant-\(name)-\(scene)"
-                if scene == "settings" {
+                if scene == "menu" {
+                    await renderAssistantMenu(file, directory, profiles, appearance)
+                    continue
+                }
+                if scene == "settings" || scene == "unavailable" {
                     await capture(file, directory, CGSize(width: 800, height: 760), key: false, settle: 350,
                                   toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
                         AppearanceSettings(appearance: .constant(appearance), controller: controller,
@@ -2789,7 +2835,7 @@ import WebKit
         frame.needsDisplay = true
         hosting.view.needsDisplay = true
         window.display()
-        if name.hasPrefix("assistant-"), name.hasSuffix("-settings") {
+        if name.hasPrefix("assistant-"), toolbarStyle == .preference {
             window.contentView?.display()
             window.contentView?.layer?.displayIfNeeded()
         }

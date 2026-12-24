@@ -1,5 +1,5 @@
 import AppKit
-import BrowserEngine
+@testable import BrowserEngine
 import SwiftUI
 import Synchronization
 import WebKit
@@ -27,9 +27,7 @@ import XCTest
     }
 
     private func preferences(_ service: Service) -> AssistantPreferences {
-        let base = AssistantServices.make()
-        let preferences = AssistantPreferences(services: AssistantServices(answering: service, keeping: service, models: base.models,
-                                                                           defaultModel: base.defaultModel, onDeviceAvailable: true))
+        let preferences = AssistantPreferences(services: .init(answering: service, keeping: service, availability: { .ready }))
         preferences.enabled = true
         return preferences
     }
@@ -37,6 +35,164 @@ import XCTest
     private func load(_ tab: BrowserTab, title: String, body: String, address: String = "https://example.test/") async throws {
         tab.webView.loadHTMLString("<!doctype html><title>\(title)</title><body>\(body)", baseURL: URL(string: address))
         try await eventually("fixture loaded", scaleForWebKit: true) { !tab.isLoading && tab.title == title }
+    }
+
+    func testTestingControllerNeverUsesTheEngineOrItsKeychain() {
+        let controller = BrowserController(testing: true)
+        defer { controller.shutdown() }
+        for preferences in [controller.assistantPreferences, AssistantPreferences.shared] {
+            XCTAssertTrue(preferences.services.answering is AssistantServices.TestService)
+            XCTAssertTrue(preferences.services.keeping is AssistantServices.TestService)
+            XCTAssertEqual(preferences.availability, .unsupported)
+            XCTAssertTrue(preferences.usable.isEmpty)
+        }
+    }
+
+    @MainActor @Observable final class Device { var state = PageSummary.Availability.off }
+
+    func testAvailabilityAndServiceDefaultsFollowLiveChanges() throws {
+        let device = Device(), service = Service()
+        let preferences = AssistantPreferences(services: .init(answering: service, keeping: service, availability: { device.state }))
+        XCTAssertTrue(preferences.deviceDetail.contains("turned off"))
+        XCTAssertNil(preferences.defaultModel)
+        device.state = .preparing
+        XCTAssertTrue(preferences.deviceDetail.contains("downloading"))
+        try preferences.save("fixture", for: .openAI)
+        XCTAssertEqual(preferences.defaultModel, AssistantEngine.defaultModel(for: .openAI))
+        try preferences.save("fixture", for: .anthropic)
+        XCTAssertEqual(preferences.defaultModel, AssistantEngine.defaultModel(for: .anthropic))
+        device.state = .ready
+        XCTAssertEqual(preferences.defaultModel, AssistantEngine.defaultModel(for: .onDevice))
+        let controller = BrowserController(testing: true)
+        defer { controller.shutdown() }
+        preferences.enabled = true
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        let conversation = AssistantConversation(tab: tab, session: controller.session, preferences: preferences)
+        conversation.remove(tab.id)
+        conversation.draft = "Local question"
+        device.state = .unsupported
+        XCTAssertTrue(preferences.deviceDetail.contains("can’t use"))
+        XCTAssertFalse(preferences.usable.contains { $0.service == .onDevice })
+        XCTAssertEqual(conversation.model?.service, .onDevice)
+        XCTAssertFalse(conversation.modelAvailable)
+        conversation.send()
+        XCTAssertTrue(conversation.turns.isEmpty)
+        XCTAssertEqual(conversation.draft, "Local question")
+        device.state = .ready
+        XCTAssertTrue(conversation.modelAvailable)
+    }
+
+    func testFollowUpMessagePlacementAndProviderPrefixes() async throws {
+        enum Change: CaseIterable { case same, add, remove, replace, closed, failed, declined }
+        for change in Change.allCases {
+            let controller = BrowserController(testing: true), service = Service()
+            defer { controller.shutdown() }
+            let session = controller.session, tab = try XCTUnwrap(session.selectedTab)
+            controller.assistantPreferences = preferences(service)
+            let conversation = try XCTUnwrap(controller.conversation(for: tab))
+            try await load(tab, title: "Ferry", body: "First page")
+            let extra = session.addTab(select: false, load: false)
+            if change == .add || change == .closed {
+                try await load(extra, title: "Train", body: "Second page", address: "https://other.test/")
+            }
+            if change == .closed { conversation.attach(extra) }
+            func ask(_ question: String, count: Int) async throws -> AssistantConversation.Turn {
+                conversation.draft = question
+                conversation.send()
+                try await eventually("request \(count) for \(change)") { service.calls.count == count }
+                return try XCTUnwrap(conversation.turns.last)
+            }
+            let first = try await ask("When?", count: 1)
+            let page = try XCTUnwrap(first.pages.first)
+            let initial = AssistantMessage(id: first.id, role: .person, text: "When?", pages: first.pages)
+            XCTAssertEqual(service.calls[0], [initial])
+            if change == .declined {
+                service.last?.yield(.text("Provisional"))
+                try await eventually("provisional text") { first.answer.text == "Provisional" }
+                service.last?.finish(throwing: AssistantProblem.declined)
+            } else if change == .failed {
+                service.last?.finish(throwing: AssistantProblem.offline)
+            } else {
+                service.last?.yield(.text("Noon"))
+                service.last?.finish()
+            }
+            try await eventually("first answer") { !conversation.state.busy }
+            switch change {
+            case .add: conversation.attach(extra)
+            case .remove: conversation.remove(tab.id)
+            case .replace: try await load(tab, title: "New ferry", body: "Changed page")
+            case .closed: session.closeTab(extra.id)
+            case .failed, .declined: XCTAssertTrue(first.answer.text.isEmpty)
+            case .same: break
+            }
+            let next = try await ask("Where?", count: 2)
+            let answer = AssistantMessage(id: first.answerID, role: .assistant, text: "Noon")
+            var question = AssistantMessage(id: next.id, role: .person, text: "Where?")
+            var previous = initial
+            switch change {
+            case .same, .add:
+                if change == .add {
+                    let added = try XCTUnwrap(next.pages.last)
+                    XCTAssertEqual(added.text, "Second page")
+                    question.pages = [added]
+                }
+                try checkProviderPrefix(service.calls[0], service.calls[1])
+            case .remove, .replace:
+                previous.pages = []
+                if change == .replace {
+                    let changed = try XCTUnwrap(next.pages.first)
+                    XCTAssertNotEqual(changed.id, page.id)
+                    XCTAssertEqual(changed.text, "Changed page")
+                    question.pages = [changed]
+                }
+            case .closed:
+                XCTAssertEqual(initial.pages.count, 2)
+                previous.pages = [page]
+            case .failed, .declined:
+                question.pages = [page]
+            }
+            XCTAssertEqual(service.calls[1], change == .failed || change == .declined ? [question] : [previous, answer, question])
+            XCTAssertEqual(first.pages, initial.pages, "Changing attachments must leave the original chips intact.")
+            if change == .remove {
+                service.last?.yield(.text("Pier"))
+                service.last?.finish()
+                try await eventually("answer in the gap") { !conversation.state.busy }
+                conversation.attach(tab)
+                let third = try await ask("Again?", count: 3)
+                XCTAssertEqual(service.calls[2], [previous, answer, question,
+                    .init(id: next.answerID, role: .assistant, text: "Pier"),
+                    .init(id: third.id, role: .person, text: "Again?", pages: [page])])
+            }
+            conversation.stop()
+        }
+    }
+
+    private func checkProviderPrefix(_ initial: [AssistantMessage], _ next: [AssistantMessage]) throws {
+        for provider in [AssistantService.anthropic, .openAI] {
+            func body(_ messages: [AssistantMessage]) throws -> Data {
+                let request = try AssistantRequest.make(messages, model: AssistantEngine.defaultModel(for: provider),
+                                                        credential: AssistantCredential(key: "fixture"))
+                return try XCTUnwrap(request.httpBody)
+            }
+            let first = try body(initial)
+            let nextField = provider == .anthropic ? "model" : "instructions"
+            let end = try XCTUnwrap(first.range(of: Data("],\"\(nextField)\":".utf8))).lowerBound
+            XCTAssertTrue(try body(next).starts(with: first[..<end]))
+        }
+    }
+
+    func testServiceProblemsAndLiteralEmphasisMarkers() {
+        func reason(_ error: AssistantProblem, _ service: AssistantService) -> String {
+            AssistantConversation.reason(error, service: service)
+        }
+        XCTAssertTrue(reason(.notAvailable, .onDevice).contains("Apple Intelligence"))
+        XCTAssertTrue(reason(.notAvailable, .openAI).contains("keychain"))
+        XCTAssertTrue(reason(.busy(retryAfter: 12), .anthropic).contains("12 seconds"))
+        XCTAssertTrue(reason(.busy(retryAfter: 90), .anthropic).contains("2 minutes"))
+        XCTAssertTrue(reason(.busy(retryAfter: nil), .anthropic).contains("moment"))
+        let line = AssistantMarkdown().inline("foo_bar_baz and 2*3*4. _Yes_ and *also* **bold**.")
+        XCTAssertEqual(String(line.characters), "foo_bar_baz and 2*3*4. Yes and also bold.")
+        XCTAssertEqual(line.runs.filter { $0.inlinePresentationIntent == .emphasized }.count, 2)
     }
 
     func testWaitingThinkingAnsweringStopEditRetryAndClear() async throws {
@@ -113,10 +269,12 @@ import XCTest
             try await eventually("answer or failure") { service.calls.count == index || !conversation.state.busy }
             let sent = try XCTUnwrap(service.calls.last?.last, "\(conversation.state)")
             XCTAssertEqual(service.calls.count, index)
-            XCTAssertEqual(sent.pages, conversation.turns.last?.pages)
+            let sentPages = try XCTUnwrap(service.calls.last).flatMap(\.pages)
+            XCTAssertEqual(sentPages, conversation.turns.last?.pages)
+            if index == 2 { XCTAssertTrue(sent.pages.isEmpty) }
             XCTAssertEqual(reads, index <= 2 ? 1 : 2)
             if index <= 2 {
-                let page = try XCTUnwrap(sent.pages.first)
+                let page = try XCTUnwrap(sentPages.first)
                 XCTAssertTrue(page.text.contains("Visible text"))
                 XCTAssertFalse(page.text.contains("-value"), page.text)
                 XCTAssertNil(tab.agent)
