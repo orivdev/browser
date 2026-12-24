@@ -10,6 +10,31 @@ import SwiftUI
     var importRequested = false
     /// Bumped whenever shown passwords must be hidden again: the window lost focus or locked.
     var maskGeneration = 0
+    @ObservationIgnored weak var window: NSWindow?
+
+    private var draft: PasswordDraft?
+    private(set) var editID: UUID?
+
+    func beginEditing(_ draft: PasswordDraft) {
+        self.draft = draft
+        editID = UUID()
+    }
+
+    func endEditing() {
+        draft = nil
+        editID = nil
+    }
+
+    /// AppKit can finish a field and SwiftUI can update its bindings after dismissal.
+    /// A retired editor sees an empty form and cannot write into the next edit.
+    func binding(for id: UUID) -> Binding<PasswordDraft> {
+        Binding {
+            if self.editID == id, let draft = self.draft { return draft }
+            return PasswordDraft(kind: .login)
+        } set: { value in
+            if self.editID == id { self.draft = value }
+        }
+    }
 }
 
 /// Owns the one Passwords window. The window shows nothing until Touch ID, and locks again when
@@ -77,6 +102,7 @@ import SwiftUI
     }
 
     func lock() {
+        state.endEditing()
         passwords.lockWindow()
         state.maskGeneration += 1
     }
@@ -103,6 +129,7 @@ import SwiftUI
         window.center()
         window.setFrameAutosaveName("OrivPasswordsWindow")
         self.window = window
+        state.window = window
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let handled = MainActor.assumeIsolated { self?.handleKey(event) == true }
             return handled ? nil : event
@@ -163,7 +190,6 @@ struct PasswordsWindowView: View {
     let state: PasswordsWindowState
     @State private var selection: UUID?
     @State private var search = ""
-    @State private var draft: PasswordDraft?
     @State private var showImport = false
     @State private var importStep = PasswordsImportSheet.Step.choose
     @State private var importError: String?
@@ -218,7 +244,7 @@ struct PasswordsWindowView: View {
     var body: some View {
         Group {
             if isOpen {
-                if entries.isEmpty, deletedEntries.isEmpty, draft == nil { emptyVault } else { panes }
+                if entries.isEmpty, deletedEntries.isEmpty, state.editID == nil { emptyVault } else { panes }
             } else {
                 PasswordsGate(passwords: passwords)
             }
@@ -243,26 +269,26 @@ struct PasswordsWindowView: View {
                                             deletedCount: deletedEntries.count, removeForGood: removeForGood,
                                             emptyAll: { if passwords.emptyRecentlyDeleted() { selection = nil } }))
         .onChange(of: isOpen, initial: true) { _, open in
-            if open { takeRequests() } else { draft = nil; showImport = false; codes = nil; undo = nil; sharing = nil }
+            if open { takeRequests() } else { state.endEditing(); showImport = false; codes = nil; undo = nil; sharing = nil }
         }
         .onChange(of: state.importRequested) { _, _ in takeRequests() }
         .onChange(of: PasswordsExchange.shared.hasPending) { _, _ in takeRequests() }
         .onChange(of: PasswordsCodeSetup.shared.pending != nil) { _, _ in takeRequests() }
         // A setup link that arrived during an edit waits for it to finish.
-        .onChange(of: draft == nil) { _, finished in if finished { takeRequests() } }
+        .onChange(of: state.editID == nil) { _, finished in if finished { takeRequests() } }
         .onChange(of: state.newItemRequest) { _, _ in takeRequests() }
-        .onChange(of: state.searchFocusRequest) { _, _ in if isOpen, draft == nil { searchFocused = true } }
+        .onChange(of: state.searchFocusRequest) { _, _ in if isOpen, state.editID == nil { searchFocused = true } }
         .onChange(of: scoped.map(\.id)) { _, ids in if let id = selection, !ids.contains(id) { selection = nil } }
         .onChange(of: scope) { _, _ in selection = nil; search = ""; undo = nil }
     }
 
     private func takeRequests() {
         guard isOpen else { return }
-        if state.importRequested { state.importRequested = false; draft = nil; showImport = true }
+        if state.importRequested { state.importRequested = false; state.endEditing(); showImport = true }
         if PasswordsExchange.shared.hasPending, !showImport {
             // Another app sent its passwords with Credential Exchange: review them like a file.
             let (file, error) = PasswordsExchange.shared.take()
-            draft = nil
+            state.endEditing()
             if let file, let plan = try? passwords.importPlan(for: file) {
                 importStep = .review(plan, source: .app(file.sourceName))
                 importError = nil
@@ -272,7 +298,7 @@ struct PasswordsWindowView: View {
             }
             showImport = true
         }
-        if !showImport, draft == nil, let collector = PasswordsCodeSetup.shared.take() {
+        if !showImport, state.editID == nil, let collector = PasswordsCodeSetup.shared.take() {
             codes = CodesRequest(collector: collector, step: PasswordsAddCodesSheet.step(for: collector, passwords: passwords))
         }
         if let kind = state.newItemRequest { state.newItemRequest = nil; startNew(kind) }
@@ -289,10 +315,10 @@ struct PasswordsWindowView: View {
     }
 
     private func startNew(_ kind: VaultItem.Kind) {
-        guard draft == nil else { return }
+        guard state.editID == nil else { return }
         // A new item has no code yet and isn't deleted, so it wouldn't show in those lists.
         if scope == .deleted || scope == .codes { scope = .all }
-        draft = PasswordDraft(kind: kind)
+        state.beginEditing(PasswordDraft(kind: kind))
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -302,12 +328,12 @@ struct PasswordsWindowView: View {
                 Button("New Secure Note", systemImage: "note.text") { startNew(.note) }
                 Button("Verification Codes…", systemImage: "qrcode.viewfinder") { codes = CodesRequest() }
                 Divider()
-                Button("Import…", systemImage: "square.and.arrow.down") { draft = nil; showImport = true }
+                Button("Import…", systemImage: "square.and.arrow.down") { state.endEditing(); showImport = true }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             } label: { Label("Add", systemImage: "plus") }
             .tint(theme.text)
             .help("Add a password or note")
-            .disabled(draft != nil)
+            .disabled(state.editID != nil)
             .accessibilityLabel("Add password or note")
             .accessibilityIdentifier("passwordsAddMenu")
         }
@@ -315,11 +341,11 @@ struct PasswordsWindowView: View {
             Button("Export to Another App…", systemImage: "square.and.arrow.up") { exportToAnotherApp() }
                 .tint(theme.text)
                 .help("Send all your passwords and notes to another password manager")
-                .disabled(entries.isEmpty || exporting || draft != nil)
+                .disabled(entries.isEmpty || exporting || state.editID != nil)
                 .accessibilityIdentifier("passwordsExportButton")
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            if draft == nil, scope != .deleted, let selected {
+            if state.editID == nil, scope != .deleted, let selected {
                 if selected.kind == .login {
                     Button("Share", systemImage: "qrcode") { sharing = selected }
                         .help("Share this login with someone nearby")
@@ -329,6 +355,7 @@ struct PasswordsWindowView: View {
                 Button("Edit") { Task { await edit(selected) } }
                     .help("Edit this item")
                     .accessibilityIdentifier("passwordsEditButton")
+                    .browserGeometryMarker("passwordsEditButton")
             }
             Button("Lock", systemImage: "lock") { PasswordsWindowPresenter.shared.lock() }
                 .help("Lock Oriv Passwords")
@@ -349,8 +376,8 @@ struct PasswordsWindowView: View {
             guard let link = await passwords.oneTimeCodeLink(entry) else { return }
             code = link
         }
-        guard passwords.isWindowUnlocked else { return }
-        draft = PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "", oneTimeCode: code)
+        guard isOpen, state.editID == nil else { return }
+        state.beginEditing(PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "", oneTimeCode: code))
     }
 
     // MARK: Panes
@@ -445,7 +472,7 @@ struct PasswordsWindowView: View {
 
     /// Categories above the list, while nothing is searched.
     @ViewBuilder private var scopeRows: some View {
-        if scope == .all, search.isBlank, draft == nil {
+        if scope == .all, search.isBlank, state.editID == nil {
             let deleted = deletedEntries.count
             ForEach([PasswordsScope.codes, .security] + (deleted > 0 ? [.deleted] : []), id: \.self) { row in
                 Button { scope = row } label: {
@@ -538,7 +565,7 @@ struct PasswordsWindowView: View {
                     proxy.scrollTo(next)
                 }
             }
-            .disabled(draft != nil)
+            .disabled(state.editID != nil)
         }
     }
 
@@ -589,11 +616,12 @@ struct PasswordsWindowView: View {
     @State private var pendingDelete: VaultEntry?
 
     @ViewBuilder private var detail: some View {
-        if let draft = Binding($draft) {
-            PasswordEditor(draft: draft, passwords: passwords, cancel: { self.draft = nil }, saved: { id in
-                self.draft = nil
+        if let id = state.editID {
+            PasswordEditor(draft: state.binding(for: id), passwords: passwords, cancel: state.endEditing, saved: { id in
+                state.endEditing()
                 if let id { selection = id; search = "" }
-            }, delete: { entry in pendingDelete = entry })
+            }, delete: { entry in pendingDelete = entry }, window: state.window)
+            .id(id)
         } else if let selected, scope == .deleted {
             PasswordsDeletedDetail(entry: selected, everywhere: PasswordsSecurityText.everywhere(passwords), recover: { recover(selected) }, deleteNow: { pendingRemoval = selected })
                 .id(selected.id)
@@ -650,7 +678,7 @@ struct PasswordsWindowView: View {
     }
 
     private func deleted(_ entry: VaultEntry) {
-        draft = nil
+        state.endEditing()
         let index = shown.firstIndex { $0.id == entry.id }
         undo = entry
         let remaining = shown.filter { $0.id != entry.id }
