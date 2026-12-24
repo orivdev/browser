@@ -9,6 +9,7 @@ Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every versio
 - **See who is asking.** Oriv now checks which program wants to read a page and who signed it, such as Claude Code, signed by Anthropic. If it can't confirm the name, it says so.
 - **Reading only.** The command can't click, type, download or see private tabs and passwords.
 - **Agents connect in a new way.** Copy the new line from Settings → AI Agents to have Oriv recognize your agent. The old way still works, but is shown as not confirmed.
+- **Fixed: saving in Oriv Passwords could crash Oriv, on Mac.** Saving, canceling or locking while you were still in a field could close Oriv. What you typed last is now saved with the rest.
 
 ## 1.5 (2026-12-24)
 
