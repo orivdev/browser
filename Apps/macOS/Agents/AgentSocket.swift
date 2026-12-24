@@ -4,12 +4,12 @@ import Foundation
 /// A Unix domain socket in Oriv's own container that local AI agents connect to. Only
 /// processes of the same macOS user get in, the socket file is readable by that user alone,
 /// and each connection speaks newline-delimited JSON, the framing MCP uses over stdio.
-final class PasswordsAgentSocket: @unchecked Sendable {
-    /// Longest message accepted; MCP requests here are tiny.
+final class AgentSocket: @unchecked Sendable {
+    /// Longest message accepted; the requests here are tiny.
     static let messageLimit = 64 * 1024
 
     let path: String
-    private let queue = DispatchQueue(label: "dev.oriv.passwords.agents")
+    private let queue = DispatchQueue(label: "dev.oriv.agents")
     private var listener: DispatchSourceRead?
     private var connections: [Int: Connection] = [:]
     /// Connections are numbered, never reused, because the system reuses file descriptors.
@@ -136,7 +136,7 @@ final class PasswordsAgentSocket: @unchecked Sendable {
                     self?.queue.async { self?.send(reply) }
                 }, id)
             }
-            if buffer.count > PasswordsAgentSocket.messageLimit { close() }
+            if buffer.count > AgentSocket.messageLimit { close() }
         }
 
         private func send(_ text: String) {

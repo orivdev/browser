@@ -106,6 +106,7 @@ struct TabHoverCard: View {
     static func status(_ tab: BrowserTab, selected: Bool, now: Date = .now) -> [String] {
         var status: [String] = []
         if tab.isPrivate { status.append("Private") }
+        if let agent = tab.agent { status.append(SidebarTabs.agentLabel(agent)) }
         if tab.mediaSuspended { status.append("Media paused") }
         else if tab.isAudioMuted { status.append("Muted") }
         else if tab.showsAudio { status.append("Playing audio") }

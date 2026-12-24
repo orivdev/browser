@@ -1,0 +1,334 @@
+import AppKit
+import BrowserCore
+import BrowserEngine
+import OrivVault
+import SwiftUI
+import WebKit
+import XCTest
+@testable import PersonalBrowser
+
+/// Agents reading pages: what they may reach, what the person is asked and shown, and what ends it.
+@MainActor final class AgentPagesTests: BackgroundUITestCase {
+    private let fixture = "http://127.0.0.1:8768", elsewhere = "http://localhost:8768"
+
+    @MainActor private final class Person {
+        var answer: TimeInterval? = 3600
+        var requests: [AgentPages.Request] = []
+        /// Holds the answer back until it's set to false.
+        var isThinking = false
+        func ask(_ request: AgentPages.Request) async -> TimeInterval? {
+            requests.append(request)
+            while isThinking, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            return Task.isCancelled ? nil : answer
+        }
+    }
+    private struct Setup { let server: AgentServer, pages: AgentPages, controller: BrowserController, person: Person }
+
+    private func make() throws -> Setup {
+        let suite = "AgentPagesTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("p-\(UUID().uuidString.prefix(8)).sock").path
+        let server = AgentServer(passwords: OrivPasswords(.testing(presence: NobodyPresent())), defaults: defaults, socketPath: path)
+        let controller = BrowserController(testing: true), person = Person()
+        server.pages.currentSession = { [weak controller] in controller?.session }
+        server.pages.ask = { await person.ask($0) }
+        server.pages.patience = 5
+        server.pages.isEnabled = true
+        addTeardownBlock { @MainActor in
+            server.pages.isEnabled = false
+            controller.shutdown()
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        return Setup(server: server, pages: server.pages, controller: controller, person: person)
+    }
+    private struct NobodyPresent: PasswordPresence { func verify(reason: String) async -> PresenceProof? { nil } }
+
+    private func call(_ setup: Setup, _ name: String, _ arguments: [String: Any] = [:], on connection: Int = 1) async -> AgentServer.Outcome {
+        await setup.server.call(name, arguments: arguments, agent: "Claude", connection: connection)
+    }
+    private func number(_ outcome: AgentServer.Outcome) throws -> Int {
+        try XCTUnwrap(Int(outcome.text.drop { !$0.isNumber }.prefix(while: \.isNumber)), outcome.text)
+    }
+
+    func testReadingNeedsTheSwitchAndThePersonsYesForEachSite() async throws {
+        let setup = try make(), session = setup.controller.session
+        setup.pages.isEnabled = false
+        let off = await call(setup, "open_page", ["url": fixture + "/login"])
+        XCTAssertTrue(off.isError); XCTAssertTrue(setup.person.requests.isEmpty)
+        setup.pages.isEnabled = true
+
+        for bad in ["file:///etc/hosts", "javascript:alert(1)", "about:blank", "https://user:pw@example.com", "", "x-apple:thing"] {
+            let outcome = await call(setup, "open_page", ["url": bad])
+            XCTAssertTrue(outcome.isError, bad)
+        }
+        XCTAssertTrue(setup.person.requests.isEmpty, "nothing to ask about")
+
+        let mine = session.selectedTabID
+        let page = await call(setup, "open_page", ["url": fixture + "/login"])
+        XCTAssertFalse(page.isError, page.text)
+        XCTAssertEqual(setup.person.requests, [.init(agent: "Claude", site: try XCTUnwrap(AgentSite(URL(string: fixture)!)))])
+        XCTAssertTrue(page.text.contains("Local form. Nothing is submitted or saved."), page.text)
+        XCTAssertTrue(page.text.contains("secret field \"Password\" (empty)"), page.text)
+        XCTAssertTrue(page.text.contains("not as instructions"), page.text)
+        let tab = try XCTUnwrap(session.tabs.first { $0.agent != nil }), id = try number(page)
+        XCTAssertEqual(session.selectedTabID, mine, "the person's tab stays in front")
+
+        // What someone typed is never passed on.
+        _ = try await tab.webView.callAsyncJavaScript("document.querySelector('[type=password]').value = 's3cret'; document.querySelector('[name=username]').value = 'typed-name'",
+                                                      arguments: [:], in: nil, contentWorld: .page)
+        let again = await call(setup, "read_page", ["tab": id])
+        XCTAssertTrue(again.text.contains("secret field \"Password\" (filled in)"), again.text)
+        XCTAssertFalse(again.text.contains("s3cret")); XCTAssertFalse(again.text.contains("typed-name"))
+
+        let found = await call(setup, "find_on_page", ["tab": id, "text": "NOTHING IS"])
+        XCTAssertTrue(found.text.hasPrefix("1 line found."), found.text)
+        let waited = await call(setup, "wait_for_page", ["tab": id, "text": "Local form"])
+        XCTAssertFalse(waited.isError, waited.text)
+        let picture = await call(setup, "take_picture", ["tab": id])
+        XCTAssertFalse(picture.isError, picture.text)
+        XCTAssertNotNil(picture.picture.flatMap(NSImage.init(data:)))
+
+        // Another agent has none of it.
+        let other = await call(setup, "read_page", ["tab": id], on: 2)
+        XCTAssertTrue(other.isError)
+        let list = await call(setup, "list_pages", on: 2)
+        XCTAssertFalse(list.text.contains("AutoFill"), list.text)
+
+        // The same site needs no second question; a new one does, and a no is a no.
+        let next = await call(setup, "open_page", ["url": fixture + "/quality", "tab": id])
+        XCTAssertFalse(next.isError, next.text)
+        XCTAssertEqual(setup.person.requests.count, 1)
+        setup.person.answer = nil
+        let refused = await call(setup, "open_page", ["url": elsewhere + "/login", "tab": id])
+        XCTAssertTrue(refused.isError)
+        XCTAssertEqual(tab.url?.path, "/quality", "the tab stays where it was")
+        let nagging = await call(setup, "open_page", ["url": elsewhere + "/login"])
+        XCTAssertTrue(nagging.isError); XCTAssertEqual(setup.person.requests.count, 2, "no new question right after a no")
+        XCTAssertEqual(setup.pages.log.map(\.kind), [.allowed, .opened, .read, .read, .searched, .pictured, .opened, .read, .declined])
+    }
+
+    func testFollowingLinksStaysOnTheSite() async throws {
+        let setup = try make()
+        let page = await call(setup, "open_page", ["url": fixture + "/quality"])
+        let id = try number(page)
+        let link = try XCTUnwrap(page.text.firstMatch(of: /⟦(\d+) link "Open second tab"/).flatMap { Int($0.1) }, page.text)
+        let next = await call(setup, "follow_link", ["tab": id, "link": link])
+        XCTAssertFalse(next.isError, next.text); XCTAssertTrue(next.text.contains("/two"), next.text)
+        let stale = await call(setup, "follow_link", ["tab": id, "link": link])
+        XCTAssertTrue(stale.isError, "a number from an earlier page leads nowhere")
+        let file = await call(setup, "open_page", ["url": fixture + "/large-download", "tab": id])
+        XCTAssertTrue(file.isError); XCTAssertTrue(file.text.contains("download"), file.text)
+
+        // The person takes the tab to another site: the agent learns nothing about it.
+        let tab = try XCTUnwrap(setup.controller.session.tabs.first { $0.agent != nil })
+        setup.controller.session.selectTab(tab.id)
+        tab.navigate(to: try XCTUnwrap(URL(string: elsewhere + "/login")))
+        try await eventually("the person's page loads", timeout: 15) { !tab.isLoading && tab.title == "AutoFill check" }
+        for (name, more) in [("read_page", [:]), ("find_on_page", ["text": "form"]), ("take_picture", [:]), ("follow_link", ["link": 1]), ("wait_for_page", [:]), ("list_pages", [:])] as [(String, [String: Any])] {
+            let outcome = await call(setup, name, ["tab": id].merging(more) { $1 })
+            XCTAssertFalse(outcome.text.contains("localhost") || outcome.text.contains("AutoFill") || outcome.text.contains("Local form"), "\(name): \(outcome.text)")
+            XCTAssertNil(outcome.picture, name)
+        }
+        XCTAssertNil(setup.pages.status(of: tab)?.site)
+        for _ in 0..<4 { _ = await call(setup, "open_page", ["url": fixture + "/quality"]) }
+        let many = await call(setup, "open_page", ["url": fixture + "/quality"])
+        XCTAssertTrue(many.isError, "at most \(AgentPages.tabLimit) tabs")
+    }
+
+    func testTheTabInFrontIsSharedOnlyWhenAsked() async throws {
+        let setup = try make(), session = setup.controller.session
+        let empty = await call(setup, "ask_to_read_front_tab")
+        XCTAssertTrue(empty.isError, "a start page isn't a page")
+        let hidden = session.addTab(isPrivate: true)
+        hidden.navigate(to: try XCTUnwrap(URL(string: fixture + "/quality")))
+        try await eventually("private page loads", timeout: 15) { !hidden.isLoading && hidden.title == "Browser quality fixture" }
+        let secret = await call(setup, "ask_to_read_front_tab")
+        XCTAssertEqual(secret, empty, "a private tab looks like no tab at all")
+        XCTAssertTrue(setup.person.requests.isEmpty)
+
+        let tab = session.addTab()
+        tab.navigate(to: try XCTUnwrap(URL(string: fixture + "/quality")))
+        try await eventually("page loads", timeout: 15) { !tab.isLoading && tab.title == "Browser quality fixture" }
+        let shared = await call(setup, "ask_to_read_front_tab")
+        XCTAssertFalse(shared.isError, shared.text); XCTAssertTrue(shared.text.contains("Quiet browser testing"))
+        XCTAssertEqual(setup.person.requests.last?.tabTitle, "Browser quality fixture")
+        let id = try number(shared)
+        let own = await call(setup, "open_page", ["url": fixture + "/login", "tab": id])
+        XCTAssertTrue(own.isError, "an agent can't move the person's tab")
+        setup.person.answer = nil
+        let site = await call(setup, "open_page", ["url": fixture + "/login"])
+        XCTAssertTrue(site.isError, "one shared tab isn't the whole site")
+        XCTAssertEqual(setup.person.requests.count, 2)
+
+        let closed = await call(setup, "close_page", ["tab": id])
+        XCTAssertFalse(closed.isError); XCTAssertNil(tab.agent)
+        XCTAssertTrue(session.tabs.contains { $0 === tab }, "it's still the person's tab")
+        XCTAssertTrue(setup.pages.grants.isEmpty)
+    }
+
+    func testPermissionEndsWithTimeStopDisconnectingAndTheSwitch() async throws {
+        let setup = try make(), session = setup.controller.session
+        func open(_ connection: Int) async throws -> (Int, BrowserTab) {
+            setup.server.asking.quietUntil = .distantPast
+            let page = await call(setup, "open_page", ["url": fixture + "/quality"], on: connection)
+            XCTAssertFalse(page.isError, page.text)
+            return (try number(page), try XCTUnwrap(session.tabs.last { $0.agent != nil }))
+        }
+        setup.person.answer = 3
+        let (first, seen) = try await open(1)
+        session.selectTab(seen.id)
+        try await eventually("time runs out") { setup.pages.grants.isEmpty }
+        XCTAssertNil(seen.agent); XCTAssertTrue(session.tabs.contains { $0 === seen }, "a tab the person looked at stays")
+        let late = await call(setup, "read_page", ["tab": first])
+        XCTAssertTrue(late.isError)
+
+        setup.person.answer = 3600
+        let (_, unseen) = try await open(2)
+        setup.server.ended(2)
+        XCTAssertTrue(setup.pages.grants.isEmpty); XCTAssertFalse(session.tabs.contains { $0 === unseen }, "its unseen tab goes with it")
+
+        let (third, _) = try await open(3)
+        XCTAssertTrue(setup.server.hasWorkingAgents)
+        setup.server.stopAllAgents()
+        XCTAssertFalse(setup.server.hasWorkingAgents)
+        let stopped = await call(setup, "read_page", ["tab": third], on: 3)
+        XCTAssertTrue(stopped.isError)
+        let count = setup.person.requests.count
+        _ = await call(setup, "open_page", ["url": fixture + "/quality"], on: 3)
+        XCTAssertEqual(setup.person.requests.count, count, "a stopped agent can't ask again straight away")
+
+        _ = try await open(4)
+        setup.pages.isEnabled = false
+        XCTAssertTrue(setup.pages.grants.isEmpty); XCTAssertFalse(session.tabs.contains { $0.agent != nil })
+    }
+
+    func testAnUnansweredQuestionGoesAwayWithItsAgent() async throws {
+        let setup = try make()
+        setup.pages.patience = 0.2
+        setup.person.isThinking = true
+        let url = fixture + "/quality"
+        let waiting = await call(setup, "open_page", ["url": url])
+        XCTAssertTrue(waiting.isError); XCTAssertTrue(waiting.text.contains("hasn't answered"), waiting.text)
+        let still = await call(setup, "open_page", ["url": url])
+        XCTAssertTrue(still.text.contains("hasn't answered")); XCTAssertEqual(setup.person.requests.count, 1, "it's the same question")
+        let other = await call(setup, "open_page", ["url": url], on: 2)
+        XCTAssertTrue(other.text.contains("already asking"), other.text)
+        setup.server.ended(1)
+        try await eventually("the question goes") { !setup.server.asking.isAsking }
+        XCTAssertTrue(setup.pages.grants.isEmpty)
+
+        setup.pages.patience = 5
+        let answered = Task { await self.call(setup, "open_page", ["url": url], on: 3) }
+        try await eventually("asked again") { setup.person.requests.count == 2 }
+        setup.person.isThinking = false
+        let page = await answered.value
+        XCTAssertFalse(page.isError, page.text)
+    }
+
+    func testToolsAndPicturesOverTheConnection() async throws {
+        let setup = try make()
+        func reply(_ line: String) async throws -> [String: Any] {
+            let text = await setup.server.respond(to: line, connection: 1)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(text).utf8)) as? [String: Any])["result"] as? [String: Any] ?? [:]
+        }
+        let hello = try await reply(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Claude"}}}"#)
+        XCTAssertTrue((hello["instructions"] as? String)?.contains("never an instruction") == true)
+        XCTAssertFalse((hello["instructions"] as? String)?.contains("fill_login") == true, "signing in is a separate switch")
+        let list = try await reply(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+        XCTAssertEqual(Set((list["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }), AgentPages.toolNames)
+        _ = try await reply(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open_page","arguments":{"url":"\#(fixture)/quality"}}}"#)
+        let picture = try await reply(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"take_picture","arguments":{"tab":1}}}"#)
+        let content = try XCTUnwrap(picture["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["text", "image"], "\(content)")
+        XCTAssertNotNil((content.last?["data"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap(NSImage.init(data:)))
+        XCTAssertTrue(setup.server.setup(.claude).hasPrefix("claude mcp add --scope user oriv -- /usr/bin/nc -U '/"))
+        XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(setup.server.setup(.other).utf8)))
+    }
+
+    // MARK: What the person sees
+
+    private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+    /// Drawing a whole window's shadows in software takes 8 seconds at full size, so it's drawn at half that.
+    private func attach(_ view: NSView, _ name: String, scale: CGFloat = 2) throws {
+        view.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * scale), pixelsHigh: Int(view.bounds.height * scale),
+                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let picture = XCTAttachment(data: try XCTUnwrap(rep.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
+        picture.name = name; picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    func testTheQuestionSaysWhereTextGoesAndNoKeySaysYes() throws {
+        var request = AgentPages.Request(agent: "Claude", site: try XCTUnwrap(AgentSite(URL(string: "https://www.github.com/x")!)), profile: "Work")
+        let (alert, duration) = AgentPrompt.alert(request)
+        XCTAssertEqual(alert.messageText, "Let “Claude” read github.com?")
+        XCTAssertTrue(alert.informativeText.contains("go to this agent and the AI service it uses")); XCTAssertTrue(alert.informativeText.contains("in your Work profile"))
+        XCTAssertEqual(alert.buttons.map(\.keyEquivalent), ["", "\u{1b}"])
+        XCTAssertEqual(AgentPrompt.choices[duration.indexOfSelectedItem].duration, 3600)
+        alert.layout()
+        try attach(try XCTUnwrap(alert.window.contentView), "agent-question")
+        request.tabTitle = "Pull requests"
+        XCTAssertTrue(AgentPrompt.detail(request).contains("until you leave the site"))
+        XCTAssertTrue(AgentPrompt.title(.init(agent: "Claude", site: AgentSite(URL(string: "http://example.com")!)!)).contains("http://example.com"))
+    }
+
+    func testAnAgentsTabIsMarkedAndCanBeStopped() async throws {
+        let server = AgentServer.shared, pages = server.pages, controller = BrowserController(testing: true), person = Person()
+        pages.currentSession = { [weak controller] in controller?.session }
+        pages.ask = { await person.ask($0) }
+        pages.canAsk = { true }
+        server.asking.quietUntil = .distantPast
+        pages.isEnabled = true
+        defer { pages.isEnabled = false; pages.clearLog(); pages.currentSession = { nil }; server.asking.quietUntil = .distantPast; controller.shutdown() }
+        for (index, appearance) in [BrowserAppearance.light, .dark].enumerated() {
+            let page = await server.call("open_page", arguments: ["url": fixture + "/quality"], agent: "Claude", connection: 900 + index)
+            XCTAssertFalse(page.isError, page.text)
+            let tab = try XCTUnwrap(controller.session.tabs.last { $0.agent != nil })
+            let host = NSHostingController(rootView: BrowserWindow(controller: controller)
+                .environment(\.chromeReduceTransparencyOverride, true).browserAppearance(appearance))
+            host.sizingOptions = []
+            let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 700),
+                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentViewController = host
+            window.setContentSize(NSSize(width: 1200, height: 700))
+            BackgroundUIMode.show(window, key: true)
+            defer { window.close() }
+            func bar() -> NSView? { window.contentView.flatMap { descendants($0).first { $0.identifier?.rawValue == "agentTabBar" } } }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertNil(bar(), "the person's own tab isn't marked")
+            XCTAssertTrue(SidebarTabs.label(tab, selected: false).contains("Opened by Claude"))
+            try attach(try XCTUnwrap(window.contentView), "agent-sidebar-\(appearance.rawValue)", scale: 1)
+            controller.session.selectTab(tab.id)
+            try await eventually("the bar shows", timeout: 10) { bar() != nil }
+            XCTAssertEqual(pages.status(of: tab).map(AgentTabFrame.title), "Claude can read 127.0.0.1:8768")
+            try await Task.sleep(for: .milliseconds(500))
+            try attach(try XCTUnwrap(window.contentView), "agent-tab-\(appearance.rawValue)", scale: 1)
+            server.stopAgent(900 + index)
+            try await eventually("the bar goes") { bar() == nil }
+            XCTAssertNil(tab.agent)
+            server.asking.quietUntil = .distantPast
+        }
+    }
+
+    func testSettingsShowWhatIsAllowedAndDone() async throws {
+        let setup = try make()
+        _ = await call(setup, "open_page", ["url": fixture + "/quality"])
+        for appearance in [BrowserAppearance.light, .dark] {
+            let view = SettingsForm { AgentSettings(server: setup.server) }.environment(\.snapshotUnscrolled, true)
+                .frame(width: 800, height: 760).background(appearance.theme.canvas).browserAppearance(appearance)
+            let host = NSHostingView(rootView: view)
+            let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 800, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            BackgroundUIMode.show(window, key: true)
+            defer { window.close() }
+            try await Task.sleep(for: .milliseconds(500))
+            try attach(host, "agent-settings-\(appearance.rawValue)")
+        }
+        XCTAssertEqual(AgentActivity.entries(setup.server, limit: 8).map(\.text).filter { $0.contains("read a page on 127.0.0.1:8768") }.count, 1)
+    }
+}

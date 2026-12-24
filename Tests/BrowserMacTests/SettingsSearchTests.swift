@@ -16,7 +16,7 @@ import XCTest
         XCTAssertTrue(titles("camera").contains("Saved permissions"))
         XCTAssertTrue(titles("incognito").contains("Isolate each private tab"))
         XCTAssertTrue(titles("privacy youtube").contains("Skip ads that still start"))
-        XCTAssertEqual(titles("mcp"), ["Let AI agents sign in for you"])
+        XCTAssertEqual(titles("mcp"), ["Let AI agents read pages you approve", "Let AI agents sign in for you"])
         // Every typed word has to match, from the start of a word.
         XCTAssertEqual(titles("zoom banana"), [])
         XCTAssertEqual(titles("oom"), [])
@@ -34,7 +34,7 @@ import XCTest
         XCTAssertEqual(Set(entries.map(\.id)).count, entries.count)
         let bare = SettingsSearch.entries(SettingsAvailability(profiles: false, look: false, updates: false, agents: false))
         XCTAssertFalse(bare.contains { $0.pane == .profiles || $0.pane == .continuity })
-        XCTAssertFalse(bare.contains { ["Look", "Updates", "AI agents", "Tabs", "External links"].contains($0.group) })
+        XCTAssertFalse(bare.contains { ["Look", "Updates", "Tabs", "External links"].contains($0.group) })
         XCTAssertTrue(bare.contains { $0.title == "Default page zoom" })
     }
 
@@ -63,13 +63,13 @@ import XCTest
         let host = NSHostingController(rootView: AppearanceSettings(appearance: .constant(.light),
             controller: profiles.controller, profiles: profiles, navigation: navigation))
         host.sceneBridgingOptions = [.toolbars, .title]
-        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 800, height: 580),
             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = host
         BackgroundUIMode.show(window, key: false)
         defer { window.close() }
-        try await eventually("Settings toolbar") { window.toolbar?.items.count == 8 }
+        try await eventually("Settings toolbar") { window.toolbar?.items.count == 9 }
         let toolbar = try XCTUnwrap(window.toolbar)
 
         func found(in view: NSView) -> NSView? {

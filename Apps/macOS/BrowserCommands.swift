@@ -66,6 +66,8 @@ struct BrowserCommands: Commands {
             Button("Reload Page From Origin") { front?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(front?.url == nil)
             Button("Stop Loading") { front?.stop() }.keyboardShortcut(".")
+            Button("Stop AI Agents") { AgentServer.shared.stopAllAgents() }.keyboardShortcut(".", modifiers: [.command, .option])
+                .disabled(!AgentServer.shared.hasWorkingAgents)
             Button(front?.isAudioMuted == true ? "Unmute Tab" : "Mute Tab") {
                 front?.toggleAudioMute()
             }

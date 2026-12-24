@@ -503,6 +503,9 @@ public final class BrowserSession {
     /// Use WebKit's related configuration and the opener's store, including
     /// when the preference changed after the opener was created.
     public func openPopup(from opener: BrowserTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
+        #if os(macOS)
+        guard !opener.refusesForAgent else { return nil }
+        #endif
         // The new page needs a tab to come back to, so a preview that opens one becomes a tab.
         if isPreview(opener) { keepPreview() } else if isWindowPage(opener) { bringWindowPageForward?(opener) }
         guard !isShutDown, isProfileActive, tabs.contains(where: { $0 === opener }),
@@ -610,6 +613,31 @@ public final class BrowserSession {
 
     public func closeTab(_ id: UUID) { removeTab(id, rememberInRecentlyClosed: true) }
 
+    /// A page an agent opened that the person hasn't looked at. It isn't saved, synced or kept once the
+    /// agent is done; its visits are in History.
+    private func isUnseenAgentTab(_ tab: BrowserTab) -> Bool {
+        #if os(macOS)
+        tab.agent?.opened == true && !tab.wasSelected
+        #else
+        false
+        #endif
+    }
+    #if os(macOS)
+    /// Opens a tab for an agent, in the background.
+    public func addAgentTab(_ agent: BrowserTab.Agent, allows: @escaping (URL) -> Bool) -> BrowserTab? {
+        guard !isShutDown, !isExternalPrivate else { return nil }
+        let tab = addTab(select: false, load: false)
+        tab.setAgent(agent, allows: allows)
+        return tab
+    }
+    /// The agent is done with a tab. One the person has looked at stays as an ordinary tab.
+    public func endAgent(in tab: BrowserTab) {
+        let isUnseen = isUnseenAgentTab(tab)
+        tab.setAgent(nil)
+        if isUnseen { removeTab(tab.id, rememberInRecentlyClosed: false) }
+    }
+    #endif
+
     /// Whether auto-archive may close this tab: a regular, unpinned page in the background with
     /// nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
@@ -619,7 +647,10 @@ public final class BrowserSession {
 
     /// Something on the page would be lost or interrupted by closing it.
     func isBusy(_ tab: BrowserTab) -> Bool {
-        linkPreview?.opener == tab.id
+        #if os(macOS)
+        if tab.agent != nil { return true }
+        #endif
+        return linkPreview?.opener == tab.id
             || tab.hasEditedFields || tab.isPlayingAudio || tab.isCapturingCamera || tab.isCapturingMicrophone
             || tab.hasRequestedDisplayCapture || tab.hasActiveDownloads?() == true
     }
@@ -1308,12 +1339,12 @@ public final class BrowserSession {
     public func dismissNotice() { if canPersist { persistenceNotice = nil } }
 
     public func snapshot() -> BrowserSnapshot {
-        let records = tabs.filter { !$0.isPrivate }.map(\.record)
+        let kept = tabs.filter { !$0.isPrivate && !isUnseenAgentTab($0) }
+        let records = kept.map(\.record)
         let selected = records.contains { $0.id == selectedTabID } ? selectedTabID : records.first?.id
         var snapshot = BrowserSnapshot(tabs: records, selectedTabID: selected, bookmarks: bookmarks, legacyBookmarksImported: legacyBookmarksImported, appliedOpenRequests: appliedOpenRequests)
-        let regular = tabs.filter { !$0.isPrivate }
-        if !regular.isEmpty {
-            snapshot.tabLastActive = Dictionary(uniqueKeysWithValues: regular.map { ($0.id.uuidString, $0.lastActiveAt) })
+        if !kept.isEmpty {
+            snapshot.tabLastActive = Dictionary(uniqueKeysWithValues: kept.map { ($0.id.uuidString, $0.lastActiveAt) })
         }
         if !archivedTabs.isEmpty { snapshot.archivedTabs = archivedTabs }
         let saved = Set(records.map(\.id))
@@ -1608,7 +1639,12 @@ public final class BrowserSession {
             // The full window shows the download.
             else if self.isWindowPage(tab) { self.bringWindowPageForward?(tab) }
         }
-        tab.onExternalURL = { [weak self] url in self?.handleExternalURL?(url) }
+        tab.onExternalURL = { [weak self, weak tab] url in
+            #if os(macOS)
+            guard tab?.refusesForAgent != true else { return }
+            #endif
+            self?.handleExternalURL?(url)
+        }
         tab.onOpenLink = { [weak self, weak tab] url, select in
             guard let self, let tab else { return }
             if self.isWindowPage(tab) { self.openFromWindowPage?(url, tab, select, tab.isPrivate); return }

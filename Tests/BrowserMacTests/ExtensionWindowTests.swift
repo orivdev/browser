@@ -123,7 +123,7 @@ import XCTest
             let (controller, extensions) = try await controller(["dark-reader", "sponsorblock"]); defer { controller.shutdown() }
             controller.appearance = appearance
             extensions.fetch = { _ in throw URLError(.notConnectedToInternet) }
-            let settings = window(AppearanceSettings(appearance: .constant(appearance), controller: controller, profiles: profiles, initialPane: .extensions).environment(\.snapshotUnscrolled, true), NSSize(width: 740, height: 660))
+            let settings = window(AppearanceSettings(appearance: .constant(appearance), controller: controller, profiles: profiles, initialPane: .extensions).environment(\.snapshotUnscrolled, true), NSSize(width: 800, height: 660))
             settings.appearance = NSAppearance(named: appearance == .light ? .aqua : .darkAqua); defer { settings.close() }
             try await Task.sleep(for: .milliseconds(700))
             try attach(settings, "extensions-settings-\(suffix)")

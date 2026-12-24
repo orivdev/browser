@@ -98,6 +98,23 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored private var audioHold: Task<Void, Never>?
     @ObservationIgnored var audioHoldTime: Duration = .seconds(2)
     public private(set) var isAudioMuted = false
+    /// The AI agent that may read this tab now, if any.
+    public private(set) var agent: Agent?
+    public struct Agent: Equatable, Sendable {
+        public let name: String
+        /// Whether the agent opened the tab. Otherwise the person let it read one of theirs.
+        public let opened: Bool
+        public init(name: String, opened: Bool) { self.name = name; self.opened = opened }
+    }
+    /// Where the agent may go. Checked on every step of a load it started, redirects included.
+    @ObservationIgnored private var agentAllows: ((URL) -> Bool)?
+    /// The agent, not the person, chose the page being loaded or shown.
+    @ObservationIgnored private var agentLeads = false
+    /// Why the agent's last load stopped short.
+    @ObservationIgnored public private(set) var agentStop: AgentStop?
+    public enum AgentStop: Equatable, Sendable { case otherSite(URL), download }
+    /// The number the next control read in this tab gets.
+    @ObservationIgnored private var nextAgentNumber = 1
     /// The link under the pointer, for the address shown at the foot of the page.
     public private(set) var hoveredLink: HoveredLink?
     public struct HoveredLink: Equatable, Sendable {
@@ -648,6 +665,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #else
         let protectsSelection = isSelected
         #endif
+        #if os(macOS)
+        guard agent == nil else { return false }
+        #endif
         return recoveryClock() - lastSelectedTime >= minimumIdle && view.superview == nil && view.window == nil &&
             canRebuild(view, isSelected: protectsSelection, isPinned: isPinned)
     }
@@ -701,6 +721,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         hasLoaded = true
         isLoading = true
         typedURL = typed && !isPrivate ? destination : nil
+        #if os(macOS)
+        agentLeads = false; agentStop = nil
+        #endif
         let navigation = webView.load(URLRequest(url: destination, cachePolicy: cachePolicy))
         requestedNavigation = navigation.map { ($0, destination) }
         typedNavigation = typedURL == nil ? nil : navigation
@@ -1210,11 +1233,49 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         updateInactiveScheduling()
     }
 
+    // MARK: AI agents
+
+    /// Marks the tab for an agent and keeps its page running in the background, or gives it back.
+    public func setAgent(_ agent: Agent?, allows: ((URL) -> Bool)? = nil) {
+        guard !isPrivate || agent == nil else { return }
+        agentAllows = allows
+        if agent == nil { agentLeads = false; agentStop = nil }
+        if self.agent != agent { self.agent = agent }
+        updateInactiveScheduling()
+    }
+    /// Loads a page for the agent. It can lead only to sites the agent may read, and never to a file.
+    public func agentNavigate(to url: URL) {
+        guard let agent, agent.opened, agentAllows?(url) == true, !isClosed else { return }
+        // oriv:raw-metric A usual window, for a page that isn't on screen yet.
+        if webView.superview == nil, webView.frame.isEmpty { webView.frame = CGRect(x: 0, y: 0, width: 1280, height: 860) }
+        navigate(to: url)
+        agentLeads = true
+    }
+    /// In a tab the agent opened, unless the person is using it, nothing may download, open another
+    /// app or bring a new tab forward.
+    var refusesForAgent: Bool { agent?.opened == true && (agentLeads || !isSelected) }
+
+    /// Reads the page, giving each control a number this tab hasn't used before.
+    public func readForAgent() async -> AgentPage? {
+        guard agent != nil, let view = webViewIfLoaded else { return nil }
+        let page = await AgentPage.read(view, firstNumber: nextAgentNumber)
+        if let page { nextAgentNumber = max(nextAgentNumber, page.nextNumber) }
+        return page
+    }
+    public func agentLink(_ number: Int) async -> (origin: String, url: URL?)? {
+        guard agent != nil, let view = webViewIfLoaded else { return nil }
+        return await AgentPage.link(number, in: view)
+    }
+    public func pictureForAgent(near number: Int?, allowed: (URL) -> Bool) async throws(AgentPage.PictureProblem) -> (data: Data, size: CGSize) {
+        guard agent != nil, let view = webViewIfLoaded else { throw .failed }
+        return try await AgentPage.picture(view, near: number, allowed: allowed)
+    }
+
     /// WebKit handles media playback and camera/mic assertions. Keep detached
     /// pages schedulable while a download or a separate presentation is active.
     public func updateInactiveScheduling() {
         guard let view = backingWebView else { return }
-        let exempt = isPlayingAudio || !presentingFrames.isEmpty || view.fullscreenState != .notInFullscreen ||
+        let exempt = agent != nil || isPlayingAudio || !presentingFrames.isEmpty || view.fullscreenState != .notInFullscreen ||
             hasRequestedDisplayCapture || (hasActiveDownloads?() ?? didStartDownload)
         let policy: WKPreferences.InactiveSchedulingPolicy = exempt ? .throttle : .suspend
         let preferences = view.configuration.preferences
@@ -1951,6 +2012,17 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard !isClosed else { decisionHandler(.cancel); return }
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         let mainFrame = navigationAction.targetFrame?.isMainFrame == true
+        #if os(macOS)
+        if agent != nil, agentLeads, mainFrame {
+            if isSelected, navigationAction.navigationType != .other { agentLeads = false }
+            else if agentAllows?(url) != true {
+                agentStop = .otherSite(url)
+                requestedNavigation = nil
+                decisionHandler(.cancel)
+                return
+            }
+        }
+        #endif
         let kind: PrivacyNavigationKind = navigationAction.navigationType == .backForward ? .backForward : navigationAction.navigationType == .reload ? .reload : .newNavigation
         if !allowsJavaScript { preferences.allowsContentJavaScript = false }
         if prefersDesktopSite { preferences.preferredContentMode = .desktop }
@@ -2010,6 +2082,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
         if ["http", "https", "about", "blob", "data"].contains(scheme) {
             let policy: WKNavigationActionPolicy = navigationAction.shouldPerformDownload ? .download : .allow
+            #if os(macOS)
+            if policy == .download, refusesForAgent { decisionHandler(.cancel); return }
+            #endif
             if policy == .download, mainFrame { requestedNavigation = nil }
             let isMainFrame = navigationAction.targetFrame?.isMainFrame == true
             if navigationAction.targetFrame?.isMainFrame == true, policy == .allow {
@@ -2062,6 +2137,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             if downloads { requestedNavigation = nil }
             historyResponseAllowed = (http?.statusCode ?? 200) < 400 && !downloads
         }
+        #if os(macOS)
+        if downloads, refusesForAgent { agentStop = .download; decisionHandler(.cancel); return }
+        #endif
         decisionHandler(downloads ? .download : .allow)
     }
     public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {

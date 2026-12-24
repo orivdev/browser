@@ -1411,6 +1411,11 @@ struct BrowserWindow: View {
                     .padding(.top, hasPageTopBars ? 0 : topInset)
             }
         }
+        .overlay {
+            if tab.agent != nil, !webpageFullscreen {
+                AgentTabFrame(tab: tab, server: .shared, mode: v3Mode, increasedContrast: increasedContrast)
+            }
+        }
         // The find bar floats over the page, so opening and closing it never
         // resizes the web view or moves the page under the reader.
         .overlay {

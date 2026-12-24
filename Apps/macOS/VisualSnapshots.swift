@@ -269,7 +269,7 @@ import WebKit
             for variant in ["standard", "reduced", "increased"] {
                 for pane in SettingsPane.allCases {
                     await capture("mac-glass-settings-v3-\(name)-\(variant)-\(pane.rawValue)", directory,
-                                  CGSize(width: 740, height: pane.windowHeight), key: false, settle: 200,
+                                  CGSize(width: 800, height: pane.windowHeight), key: false, settle: 200,
                                   toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
                         AppearanceSettings(appearance: .constant(appearance), controller: profiles.controller,
                                            profiles: profiles, initialPane: pane)
@@ -333,7 +333,7 @@ import WebKit
                 RecoveryKeyView(recoveryKey: RecoveryKey.generate().displayString) {}
             }
             profiles.controller.appearance = appearance
-            await capture("mac-passwords-\(name)-settings", directory, CGSize(width: 740, height: 1320), key: false,
+            await capture("mac-passwords-\(name)-settings", directory, CGSize(width: 800, height: 1320), key: false,
                           settle: 400, toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
                 AppearanceSettings(appearance: .constant(appearance), controller: profiles.controller, profiles: profiles, initialPane: .passwords)
                     .environment(\.snapshotUnscrolled, true)
@@ -449,7 +449,7 @@ import WebKit
                 if opens, let entry = SettingsSearch.matches(query, in: SettingsSearch.entries(SettingsAvailability())).first {
                     navigation.open(entry)
                 }
-                await capture("mac-glass-settings-search-\(name)-\(state)", directory, CGSize(width: 740, height: 620),
+                await capture("mac-glass-settings-search-\(name)-\(state)", directory, CGSize(width: 800, height: 620),
                               key: false, settle: 500, toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
                     AppearanceSettings(appearance: .constant(appearance), controller: profiles.controller,
                                        profiles: profiles, navigation: navigation)

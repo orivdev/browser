@@ -75,6 +75,22 @@ Oriv offers a short list of extensions in Settings → Extensions. They're made 
 - **No interruptions.** An extension can open pages, or ask to open another app, only while you're using it.
 - **What it saves.** An extension's settings stay in that profile on your Mac. Removing the extension, or deleting the profile, deletes them. macOS keeps a small note of the extension's name and version. Forgetting a site doesn't change an extension's settings. Clearing website data can remove files its own pages saved.
 
+## AI agents on Mac
+
+An AI agent you run on this Mac, such as Claude Code or Codex, can connect to Oriv and read web pages. It's off until you turn on **Settings → AI Agents → Let AI agents read pages you approve**. Oriv has no AI service or account of its own for this.
+
+- **Where page text goes.** Text and pictures of the pages an agent reads go to that agent, and from there to the AI service it uses. Oriv can't control what happens to them after that. Pages open with your sign-ins, so an agent reading a site sees what you'd see there.
+- **You approve each site.** Oriv asks for every new site, names the agent and lets you choose 15 minutes, 1 hour or 4 hours. The name is what the program calls itself, so allow it only when you just asked an agent to do something. If you say no, no agent can ask again for a minute, and longer after each further no.
+- **One site means one site.** `github.com` covers `www.github.com`, but not `gist.github.com`, another port, or plain HTTP when you approved HTTPS. If a page sends the agent's tab to another site, Oriv stops before asking that site for anything.
+- **Its own tab.** An agent opens pages in tabs of its own, marked with an eye. It can also ask to read the tab you're on. That covers only that tab, until you leave the site.
+- **Reading only.** An agent can't click, type, run scripts, download, or change Oriv's settings. Opening an address can still have an effect on some sites, such as marking a message as read.
+- **What it never gets.** Private tabs, cookies, saved passwords, and what's typed in a page's form fields. Pictures cover password, card and code fields it recognizes, and parts of a page from other sites. A code or number written in the page's own text, as in an email, is text like any other.
+- **Hidden text is skipped** where Oriv can tell, since pages can hide instructions meant for an agent. What a page says is marked as the page's words. An agent can still be misled by a page, so be careful which sites you approve.
+- **Stopping.** Choose **Stop** on the tab or in Settings, or press **⌥⌘.** for every agent. Permission also ends when its time is up, when the agent disconnects, when you turn agents off and when Oriv quits. Tabs you never looked at close with it; others stay as ordinary tabs.
+- **What's kept.** Pages an agent opened are in History like any other. The list of what agents did is kept only until Oriv quits.
+
+Letting an agent sign in for you is a separate switch and a separate permission. See [Oriv Passwords](oriv-passwords.md#agent-access-stage-4). How reading works is in [AI agents](ai-agents.md).
+
 ## Scanning QR codes
 
 When you scan a QR code to add a verification code, the camera is used only while the scanner is open, and nothing is recorded. Pictures you choose are read on your device, and Oriv doesn't keep a copy. The code is saved only after you review it, encrypted with your other passwords.

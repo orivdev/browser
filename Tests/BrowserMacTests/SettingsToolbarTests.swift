@@ -11,12 +11,12 @@ import XCTest
             let host = NSHostingController(rootView: AppearanceSettings(appearance: .constant(appearance),
                 controller: profiles.controller, profiles: profiles, initialPane: .appearance))
             host.sceneBridgingOptions = [.toolbars, .title]
-            let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
+            let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 800, height: 580),
                 styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: appearance == .light ? .aqua : .darkAqua)
             window.contentViewController = host
-            window.setContentSize(NSSize(width: 740, height: 580))
+            window.setContentSize(NSSize(width: 800, height: 580))
             BackgroundUIMode.show(window, key: false)
             defer { window.close() }
 
@@ -26,10 +26,10 @@ import XCTest
             }
             try await eventually("native Settings toolbar and Appearance header") {
                 host.view.layoutSubtreeIfNeeded()
-                return window.toolbar?.visibleItems?.count == 8 && marker(in: host.view) != nil
+                return window.toolbar?.visibleItems?.count == 9 && marker(in: host.view) != nil
             }
             let toolbar = try XCTUnwrap(window.toolbar)
-            XCTAssertEqual(toolbar.items.map(\.label), ["General", "Profiles", "Sync", "Appearance", "Privacy", "Passwords", "Extensions", "About"])
+            XCTAssertEqual(toolbar.items.map(\.label), ["General", "Profiles", "Sync", "Appearance", "Privacy", "Passwords", "Extensions", "AI Agents", "About"])
             XCTAssertTrue(toolbar.items.allSatisfy { $0.image?.isTemplate == true && $0.view == nil })
             XCTAssertEqual(toolbar.displayMode, .iconAndLabel)
             XCTAssertEqual(toolbar.selectedItemIdentifier, SettingsPane.appearance.identifier)
@@ -66,14 +66,14 @@ import XCTest
         let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
         let host = NSHostingController(rootView: ProfileSettings(profiles: profiles))
         host.sceneBridgingOptions = [.toolbars, .title]
-        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 740, height: 500),
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = host
         BackgroundUIMode.show(window, key: false)
         defer { window.close() }
 
-        try await eventually("Settings toolbar installed") { window.toolbar?.items.count == 8 }
+        try await eventually("Settings toolbar installed") { window.toolbar?.items.count == 9 }
         let toolbar = try XCTUnwrap(window.toolbar)
         let profilesItem = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier == SettingsPane.profiles.identifier })
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(profilesItem.action), to: profilesItem.target, from: profilesItem))
