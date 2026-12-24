@@ -215,3 +215,273 @@ private final class TestClock: @unchecked Sendable {
         XCTAssertNil(pasteboard.data(forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")))
     }
 }
+
+extension PasswordsWindowTests {
+    private func openEditor(_ kind: VaultItem.Kind) async throws -> PasswordsWindowPresenter {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let presenter = PasswordsWindowPresenter(passwords: passwords)
+        presenter.state.newItemRequest = kind
+        presenter.show()
+        let window = try XCTUnwrap(presenter.window)
+        window.setContentSize(NSSize(width: 1000, height: 1250))
+        addTeardownBlock { @MainActor in presenter.window?.close() }
+        XCTAssertTrue(BackgroundUIMode.isOutsideAllScreens(window.frame))
+        try await eventually("editor opens") { window.field(.title) != nil }
+        return presenter
+    }
+
+    func testDismissedFieldCannotReadOrReplaceTheNextPassword() throws {
+        let state = PasswordsWindowState()
+        state.beginEditing(PasswordDraft(kind: .login))
+        let field = state.binding(for: try XCTUnwrap(state.editID)).password
+        field.wrappedValue = "first"
+        XCTAssertEqual(field.wrappedValue, "first")
+        state.endEditing()
+        XCTAssertEqual(field.wrappedValue, "")
+        state.beginEditing(PasswordDraft(kind: .login))
+        let next = state.binding(for: try XCTUnwrap(state.editID)).password
+        next.wrappedValue = "second"
+        field.wrappedValue = "late"
+        XCTAssertEqual(field.wrappedValue, "")
+        XCTAssertEqual(next.wrappedValue, "second")
+    }
+
+    func testSaveFirstLoginInWindow() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("Example", in: .title)
+        try window.type("reader", in: .username)
+        try window.type("sample", in: .password)
+        try window.type("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", in: .code)
+        try window.type("example.com", in: .website(0))
+        try await window.press("passwordsAddWebsiteButton")
+        try await eventually("second website") { window.field(.website(1)) != nil }
+        try window.type("login.example.com", in: .website(1))
+        try window.save()
+        try await eventually("editor closes") { window.field(.title) == nil }
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        let login = try XCTUnwrap(passwords.vault.entries.first)
+        XCTAssertEqual(login.title, "Example")
+        XCTAssertEqual(login.username, "reader")
+        XCTAssertTrue(login.hasOneTimeCode)
+        XCTAssertEqual(login.sites, ["https://example.com", "https://login.example.com"])
+        let revealed = await passwords.reveal(login)
+        XCTAssertEqual(revealed, "sample")
+    }
+
+    func testSaveNoteWithTextEditorActiveAndSaveTwice() async throws {
+        let presenter = try await openEditor(.note)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("Home", in: .title)
+        let notes = try XCTUnwrap(window.views(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSTextView }
+            .first { $0.isEditable && !$0.isFieldEditor })
+        XCTAssertTrue(window.makeFirstResponder(notes))
+        notes.insertText("First line\nSecond line", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(window.firstResponder === notes)
+        try window.save(twice: true)
+        try await eventually("note saved") { window.field(.title) == nil }
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        let note = try XCTUnwrap(passwords.vault.entries.first)
+        XCTAssertEqual(note.kind, .note)
+        XCTAssertEqual(passwords.details(note.id)?.notes, "First line\nSecond line")
+    }
+
+    func testSaveWithEachLoginFieldActive() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("Example", in: .title)
+        try await window.press("togglePassword")
+        try await eventually("password hidden") { window.field(.password) is NSSecureTextField }
+        try window.type("first", in: .password)
+        try window.save()
+        try await eventually("first entry selected") { window.marker("passwordsEditButton") != nil }
+        let id = try XCTUnwrap(passwords.vault.entries.first?.id)
+
+        let edits: [(EditorField, String)] = [
+            (.password, "second"), (.username, "reader"),
+            (.code, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"), (.title, "Work")
+        ]
+        for (field, text) in edits {
+            try await window.press("passwordsEditButton")
+            try await eventually("editing selected entry") { window.field(field) != nil }
+            if field == .password {
+                try await window.press("togglePassword")
+                try await eventually("password shown") {
+                    window.field(field) != nil && !(window.field(field) is NSSecureTextField)
+                }
+            }
+            let editor = try window.type(text, in: field)
+            if field == .title {
+                editor.setMarkedText("日", selectedRange: NSRange(location: 1, length: 0),
+                                     replacementRange: NSRange(location: text.utf16.count, length: 0))
+                XCTAssertTrue(editor.hasMarkedText())
+            }
+            try window.save()
+            try await eventually("edit finished") { window.field(field) == nil }
+        }
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        let entry = try XCTUnwrap(passwords.vault.entry(id))
+        XCTAssertEqual(entry.title, "Work日")
+        XCTAssertEqual(entry.username, "reader")
+        XCTAssertTrue(entry.hasOneTimeCode)
+        let password = await passwords.reveal(entry)
+        XCTAssertEqual(password, "second")
+    }
+
+    func testDiscardAndLockWhileEditing() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("discard", in: .password)
+        try window.cancel()
+        try await window.confirm("Discard Changes")
+        try await eventually("discarded") { window.attachedSheet == nil && window.field(.title) == nil }
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+        presenter.state.newItemRequest = .login
+        try await eventually("editing before lock") { window.field(.password) != nil }
+        try window.type("secret", in: .password)
+        let field = presenter.state.binding(for: try XCTUnwrap(presenter.state.editID)).password
+        XCTAssertEqual(field.wrappedValue, "secret")
+        presenter.lock()
+        XCTAssertTrue(field.wrappedValue.isEmpty)
+        window.layoutEditor()
+        try await eventually("locked") { window.field(.password) == nil }
+        _ = await passwords.unlockWindow()
+        presenter.state.newItemRequest = .login
+        try await eventually("fresh edit") { window.field(.password) != nil }
+        XCTAssertEqual(window.field(.password)?.stringValue, "")
+        try window.cancel()
+        try await eventually("clean edit needs no confirmation") { window.field(.title) == nil }
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+    }
+
+    func testDeleteWhileEditing() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("delete", in: .password)
+        try window.save()
+        try await window.press("passwordsEditButton")
+        try await eventually("editing login") { window.field(.username) != nil }
+        try window.type("change", in: .username)
+        try window.shortcut(String(KeyEquivalent.delete.character), code: 51, modifiers: .command)
+        try await window.confirm("Delete")
+        try await eventually("deleted") { passwords.vault.recentlyDeleted.count == 1 && window.field(.title) == nil }
+    }
+
+    func testSetupLinkWaitsForSaveAndImportClosesEditor() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let setup = PasswordsCodeSetup.shared
+        let present = setup.present
+        setup.present = {}
+        defer { setup.present = present; _ = setup.take() }
+        try window.type("Example", in: .title)
+        let link = try XCTUnwrap(URL(string: "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"))
+        XCTAssertTrue(setup.receive(link))
+        window.layoutEditor()
+        XCTAssertNotNil(setup.pending)
+        XCTAssertNil(window.attachedSheet)
+        try window.save()
+        try await eventually("setup link taken") { setup.pending == nil && window.attachedSheet != nil }
+        try window.cancel()
+        try await eventually("review dismissed") { window.attachedSheet == nil }
+        presenter.state.newItemRequest = .login
+        try await eventually("new edit") { window.field(.password) != nil }
+        try window.type("unsaved", in: .password)
+        presenter.state.importRequested = true
+        window.layoutEditor()
+        try await eventually("import replaces edit") { window.field(.title) == nil && window.attachedSheet != nil }
+        XCTAssertEqual(presenter.passwords.vault.entries.count, 1)
+        try window.cancel()
+    }
+}
+
+private enum EditorField: Equatable {
+    case title, username, password, code, website(Int)
+}
+
+@MainActor private extension NSWindow {
+    func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
+
+    func field(_ id: EditorField) -> NSTextField? {
+        guard let contentView else { return nil }
+        let fields = views(contentView).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+        switch id {
+        case .title: return fields.first { ["GitHub", "Wi-Fi at home"].contains($0.placeholderString ?? "") }
+        case .username: return fields.first { $0.placeholderString == "Email or user name" }
+        case .password: return fields.first { $0.placeholderString == "Password" }
+        case .code: return fields.first { $0.placeholderString == PasswordsCodeText.fieldPrompt }
+        case .website(let index):
+            let sites = fields.filter { $0.placeholderString == "example.com" }
+                .sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
+            return sites.dropFirst(index).first
+        }
+    }
+
+    @discardableResult
+    func type(_ value: String, in id: EditorField) throws -> NSTextView {
+        let control = try XCTUnwrap(field(id), String(describing: id))
+        XCTAssertTrue(makeFirstResponder(control))
+        let editor = try XCTUnwrap(control.currentEditor() as? NSTextView)
+        XCTAssertTrue(firstResponder === editor)
+        editor.insertText(value, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        return editor
+    }
+
+    func marker(_ name: String) -> NSView? {
+        let roots = [contentView].compactMap { $0 } + (toolbar?.items.compactMap(\.view) ?? [])
+        return roots.flatMap(views).first { $0.identifier?.rawValue == name && !$0.bounds.isEmpty }
+    }
+
+    func layoutEditor() {
+        contentView?.layoutSubtreeIfNeeded()
+        displayIfNeeded()
+    }
+
+    func save(twice: Bool = false) throws { try shortcut("\r", code: 36, modifiers: .command, twice: twice) }
+    func cancel() throws { try (attachedSheet ?? self).shortcut("\u{1b}", code: 53, modifiers: []) }
+
+    func shortcut(_ key: String, code: UInt16, modifiers: NSEvent.ModifierFlags, twice: Bool = false) throws {
+        layoutEditor()
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
+            characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+        XCTAssertTrue(performKeyEquivalent(with: event))
+        if twice { _ = performKeyEquivalent(with: event) }
+        layoutEditor()
+    }
+
+    func confirm(_ name: String) async throws {
+        func button() -> NSButton? {
+            attachedSheet?.contentView.flatMap { views($0).compactMap { $0 as? NSButton }.first { $0.title == name } }
+        }
+        try await eventually(name) { button() != nil }
+        try XCTUnwrap(button()).performClick(nil)
+        layoutEditor()
+    }
+
+    func press(_ name: String) async throws {
+        layoutEditor()
+        try await eventually(name) { self.marker(name) != nil }
+        let marker = try XCTUnwrap(marker(name))
+        let point = marker.convert(NSPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: nil)
+        let root = try XCTUnwrap(contentView?.superview)
+        if let button = views(root).compactMap({ $0 as? NSButton }).first(where: {
+            !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: nil).contains(point)
+        }) {
+            button.performClick(nil)
+        } else {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+            }
+        }
+        layoutEditor()
+    }
+}
