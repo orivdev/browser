@@ -130,11 +130,19 @@ import WebKit
     /// WebKit keeps a note of each identifier it has seen, even after its data is deleted, and would
     /// not tell an extension that's added again that it's new. So each addition has its own.
     private static func identifier(_ id: String, _ addition: UUID? = nil) -> String { "dev.oriv.extension.\(id)." + (addition?.uuidString ?? "") }
+
+    /// Asking WebKit for local or sync sizes opens every extension's database and can break
+    /// another extension's first write. Session records give us the identifiers even for
+    /// unloaded extensions. We still delete all data types for the matching records.
+    static func recordsForRemoval(in controller: WKWebExtensionController) async -> [WKWebExtension.DataRecord] {
+        await controller.dataRecords(ofTypes: [.session])
+    }
+
     /// Deletes files and saved data, whether or not the extension ever started.
     private func erase(_ id: String) async {
         let controller = controller ?? makeController()
         let types = WKWebExtensionController.allExtensionDataTypes
-        let records = await controller.dataRecords(ofTypes: types).filter { $0.uniqueIdentifier.hasPrefix(Self.identifier(id)) }
+        let records = await Self.recordsForRemoval(in: controller).filter { $0.uniqueIdentifier.hasPrefix(Self.identifier(id)) }
         if !records.isEmpty {
             await withCheckedContinuation { done in controller.removeData(ofTypes: types, from: records) { done.resume() } }
         }
@@ -246,7 +254,7 @@ import WebKit
     /// Deletes what every extension saved for a profile that is being deleted.
     public static func removeData(storageID: UUID) async {
         let controller = WKWebExtensionController(configuration: .init(identifier: storageID))
-        let types = WKWebExtensionController.allExtensionDataTypes, records = await controller.dataRecords(ofTypes: types)
+        let types = WKWebExtensionController.allExtensionDataTypes, records = await recordsForRemoval(in: controller)
         guard !records.isEmpty else { return }
         await withCheckedContinuation { done in controller.removeData(ofTypes: types, from: records) { done.resume() } }
     }
