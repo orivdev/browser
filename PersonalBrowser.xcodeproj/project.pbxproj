@@ -10,7 +10,6 @@
 		0172EA9E8EA489A2FC64625D /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F568D4E5D1699E0EB357C8EF /* CredentialProviderViewController.swift */; };
 		02238772A9357FED1AA1A054 /* AutoFillModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11D486CF974A5E0C2EDADA64 /* AutoFillModelTests.swift */; };
 		0357009812885FF0B19657D3 /* ReaderTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 533C5DAE7CFB6D359A25545D /* ReaderTextTests.swift */; };
-		03EB1A370B19CD5F2E15ABE5 /* PasswordsAgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547E4F077CFC7E82E2AECA77 /* PasswordsAgentSettings.swift */; };
 		04D9F3AE275219F75015AA66 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9E11DD6CE1B842D99BAD0FDE /* Assets.xcassets */; };
 		07216EACB663590159E7131D /* BrowserProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B49CA585737E61C6728DA8B /* BrowserProfiles.swift */; };
 		0721EC2F0DC60DD0B039D34F /* OrivPasswords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178A8035FD34E3C36AA150DF /* OrivPasswords.swift */; };
@@ -23,22 +22,26 @@
 		0A37FFFEE25715E98153B664 /* StoreScreensTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949AB55049983538BA8BC7E4 /* StoreScreensTests.swift */; };
 		0A938247801F4EC59166F6F6 /* PageItemPickerWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4697AAD7BC4F89C7DDBA86D3 /* PageItemPickerWindowTests.swift */; };
 		0ABA717991FCC133A3347345 /* PasswordsWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E5686C685219AB9E4D7C42 /* PasswordsWindowTests.swift */; };
+		0B4F6AE372C6AC26E232A871 /* AgentTabFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FEF6E8D40B58D4EAAB1A71 /* AgentTabFrame.swift */; };
 		0B5F27F565E4F42DDD5926FB /* MobileWebContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E6215CF329063B5A50942ED /* MobileWebContext.swift */; };
 		0BA975888386AE944E5B94BB /* HistoryDays.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0CECE5438FB10097FA6A6D /* HistoryDays.swift */; };
 		0BC84427E1AFD483D2B0417A /* TabFocusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CE084F286B324DF403B7105 /* TabFocusTests.swift */; };
 		0BF4C5582692881CF11C61CC /* SyncTimingProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A8868EF770C5958E66724C /* SyncTimingProbe.swift */; };
 		0D36355D9CBF608658BA7C00 /* SidebarLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79876038B4B89F29A5BC7D90 /* SidebarLayoutTests.swift */; };
 		0D3942647167CE789B70406E /* BrowserKeyRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 621822E29CF66CE2F8D9A84B /* BrowserKeyRouter.swift */; };
+		0DF56662A0A4595851F9D956 /* AgentPagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38442A07ADDD932049D47C73 /* AgentPagesTests.swift */; };
 		0E33E9FFCEB3B6B927139240 /* SiteIconEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 101CF2E483212346CD1771CE /* SiteIconEnvironment.swift */; };
 		0E75252E311FD499EA36C3A7 /* WebPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120F9B0C7EEA13735FE3C076 /* WebPlatformTests.swift */; };
 		0E9F629759C09AE4FD6E0C67 /* PrivacyControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AD8CF1CCF6E199AC31D49CE /* PrivacyControls.swift */; };
 		106A42F99B3A5EF44311ECB5 /* PasswordsGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CCB6084F43851D0C48939A /* PasswordsGuide.swift */; };
 		10C007A2BF43AE19562B9990 /* ChromeVisualFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1DF54583C3541540EA2CB50 /* ChromeVisualFixture.swift */; };
+		123B26783CE23DA9D2827E44 /* AgentServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07DCDE36BEDAE2966D88D72 /* AgentServerTests.swift */; };
 		145168FFBFC007CE6C2F1703 /* PasswordsAutoFillIdentities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C31A1D8AD953DC9B1D9CD0C /* PasswordsAutoFillIdentities.swift */; };
 		14B78792EE371D7EA7F2A817 /* MobilePolishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C88212218C8DF5C46D5961E8 /* MobilePolishTests.swift */; };
 		1592E95BA5E55C042A62A18D /* AddressCompletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23399B326AF6FF974F7EC1D /* AddressCompletionTests.swift */; };
 		15E4DDB53B798E60E98EE773 /* PasswordsPending.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D476B16C2FB41599390E281 /* PasswordsPending.swift */; };
 		19638443E9547E8A6855725C /* ProfileSwipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D2BDF5CE0285B4D638070AE /* ProfileSwipe.swift */; };
+		19AD3A752BE567C6C8ECCF68 /* AgentSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 475064A3091F37C7A40DA9BE /* AgentSocket.swift */; };
 		1A1284882842173770E60D15 /* TabSwitcherPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F49A11623B3A37C3654A0CFD /* TabSwitcherPanel.swift */; };
 		1A2937BE93A886FAA4343F72 /* TabSwitchCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 942AC4469EC07F35658A8613 /* TabSwitchCover.swift */; };
 		1A371400F6E039D44A0998C4 /* SplitViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D0A00E2BCCF43002A7E39CC /* SplitViewTests.swift */; };
@@ -56,6 +59,7 @@
 		2297557A0DFD8145C97717A8 /* SidebarGlassTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100961E091A57276804EB9BD /* SidebarGlassTests.swift */; };
 		236D70B0AAF3A48DE9B686D2 /* BrowserChromeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324BE85EA541CBE4D23483CA /* BrowserChromeTests.swift */; };
 		247DDE82ABC067884DC79F41 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 65AC8784832B938C51CD3FBB /* AppIcon.icon */; };
+		24CE685367D6C95FFEDA1619 /* AgentServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D88D300ABA0E46FC7F8C156A /* AgentServer.swift */; };
 		2567C2D3B5EBC7E837344A5A /* SmallWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6044B38BE8A768AB084AA80C /* SmallWindowView.swift */; };
 		25B070B35FD099FDD67B2CE6 /* PageRowContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26B9FF7F9135A6F74F29C71 /* PageRowContent.swift */; };
 		25DC0974429A816C11378482 /* BrowserQualityIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D48A78D9C7717BE1CA013CD /* BrowserQualityIntegrationTests.swift */; };
@@ -98,7 +102,6 @@
 		4228C13C24BEE49A3EF808F3 /* BrowserCore in Frameworks */ = {isa = PBXBuildFile; productRef = 8ECAA03ADB28A327CB2F74E9 /* BrowserCore */; };
 		425A3670CF6A4073AE00AA2B /* SyncTimingProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A8868EF770C5958E66724C /* SyncTimingProbe.swift */; };
 		436EAB527D193491441E83EC /* ExtensionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6331BEB2015D3873B5627565 /* ExtensionViews.swift */; };
-		449701791A148F1E70031652 /* PasswordsAgentServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0373DEAACA4BF0C41BB8C4D3 /* PasswordsAgentServerTests.swift */; };
 		454BCAADC59DF23AD04BA114 /* ProfileSwipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34A17ECF405FD673D38F3E96 /* ProfileSwipeTests.swift */; };
 		460C1F9F8F3BD994E2A0DC48 /* ProfileLookEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE4D96C1BC588A460CF48415 /* ProfileLookEditor.swift */; };
 		4700FE6FD164DC08E63A0DAA /* SettingsSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2305252D13B43633CC71224 /* SettingsSearchTests.swift */; };
@@ -129,6 +132,7 @@
 		5CA25ECB0921EADB463BE82F /* AddressSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E026A69C0120E590ED0CF34 /* AddressSuggestions.swift */; };
 		5D1D1A35D79E8F7CE40BA4FD /* PageSummaryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 652F265BE87240FBEAE66BD2 /* PageSummaryCard.swift */; };
 		5D4944C9ECB5C8CEC7503F04 /* ChromeFocusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6515FFF4B069A565D4CDDC41 /* ChromeFocusTests.swift */; };
+		5F5895E3D2A1E401B0833415 /* AgentAsking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F32EBE2E342FFD5CF1F74F5 /* AgentAsking.swift */; };
 		5FB4885B125ABB758E81E074 /* LinkPreviewPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 349ECF3B851CE52988BDEBBA /* LinkPreviewPanel.swift */; };
 		5FD66689700AD31DBDC98F5C /* ProfileIconImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01DA20F49828FD3A247F1C2 /* ProfileIconImage.swift */; };
 		6090EC33E34C2B95526A11D1 /* BrowserWindowChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0218A1721FCFBC9650332B /* BrowserWindowChrome.swift */; };
@@ -231,11 +235,13 @@
 		A5D7D6F875D41BCBD21FBC6E /* OrivStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81E2E2FD52F9E555DBE1321 /* OrivStrings.swift */; };
 		A70453E4355AFCAA2F9224F1 /* AccessibilityAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 243D91BF404183996A8BF8A0 /* AccessibilityAuditTests.swift */; };
 		A764945307E621BC3D50225A /* CommandBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CA9EE26853BEFF7C89E48AF /* CommandBar.swift */; };
+		A7886CADD2DC850C8B1A7443 /* AgentPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDCEEB2ADF43B23B83F18B92 /* AgentPages.swift */; };
 		A8055B0E4CF44476B6E2D8DC /* Badge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A88745EFC975C33988BCB1E /* Badge.swift */; };
 		A8B479C228144A8A5086CC67 /* PasswordsScopes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4BA6DA5A5AA0BC94675D687 /* PasswordsScopes.swift */; };
 		A8D97AA35DFA4EE0CC2EEC6A /* PasswordLeakService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FBEEEB9422F8004A2CF3561 /* PasswordLeakService.swift */; };
 		A913D45ED1F3FA36DAA9099F /* PageItemPickerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 032FEF350EF540F488960F70 /* PageItemPickerBar.swift */; };
 		AB90B584BAAC991A9DE7D697 /* MobileGridMorph.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5D06EBE2249EBB7DA386317 /* MobileGridMorph.swift */; };
+		ABA91CB9CDE1920A92F8DC4B /* AgentPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C112854E6E1AA470025FD19 /* AgentPrompt.swift */; };
 		AC8BF2F30504BEB3A55BDC44 /* Eventually.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33574558F88C2351D8CE0A3A /* Eventually.swift */; };
 		ACC65EFCB409D4650BEBE6C9 /* OrivVault in Frameworks */ = {isa = PBXBuildFile; productRef = 18F2A2F72835E8CF8D0DA0CF /* OrivVault */; };
 		AD25AEB50C64AED04EE24738 /* AutoFillModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA1465EF9D595E3EC4503043 /* AutoFillModel.swift */; };
@@ -301,6 +307,7 @@
 		D8B4D71C85CB067597514035 /* MobileLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72A2C451E364D87CAA2586F /* MobileLibraryView.swift */; };
 		D8BC7652E2AAA6C2D4A35693 /* AdBlockingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2F6AD096CF2CFE90715D25 /* AdBlockingTests.swift */; };
 		D9A1E69E7EA26FE9C6210D7D /* Tile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90AC34E3A5C46619F07AFC10 /* Tile.swift */; };
+		DA82E11C709D9D9D83649E30 /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF63C19862AAFBCCBADDDDD /* AgentSettings.swift */; };
 		DB298AE5B26A55068129F3D4 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 1223BD0F0931A63E1B41A134 /* Sparkle */; };
 		DC7811A29870DA4F5816E2F6 /* MobileGridCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14B66DDC7D399D9BADCBDA1 /* MobileGridCardTests.swift */; };
 		DCB5A4654297F413476F880E /* PasswordsCodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0647F8777EDB991F18DFB0A /* PasswordsCodes.swift */; };
@@ -317,7 +324,6 @@
 		E509A300DDB94F1F8429846A /* FindInPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF70EE2395A72C50B06BCA3F /* FindInPageTests.swift */; };
 		E73FB73E889B2A11BAFE0A5A /* BrowserShortcutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286D4B2C4819DD7F153AE8D9 /* BrowserShortcutTests.swift */; };
 		E7617729048671BC722C04E3 /* OrivButtonStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 964480D72B2F65884062A245 /* OrivButtonStyles.swift */; };
-		E7DEDB63B0B34F9ADEF13E32 /* PasswordsAgentSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C796060E7E98493A7FDD52D /* PasswordsAgentSocket.swift */; };
 		E97582BDCAC52F0AC1AF7E87 /* PasswordsSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BA2918CE48F5FF2E1FD6031 /* PasswordsSharing.swift */; };
 		EA6897A111AEAA8A8FDA283B /* DesignSystemGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C04EB078F5F2FC08091590 /* DesignSystemGallery.swift */; };
 		EB75BE5BA43385BE46BD7F40 /* PageRowContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26B9FF7F9135A6F74F29C71 /* PageRowContent.swift */; };
@@ -341,7 +347,6 @@
 		FA5346ECB8A28BCC21C28CC0 /* NativeSidebarTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36877C393B3085F23A50E040 /* NativeSidebarTabs.swift */; };
 		FB47CA6D9A562EAA217B08D1 /* PasswordsPasskeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7292C8E61A364D416C8D497E /* PasswordsPasskeys.swift */; };
 		FBDCC3D489C4FBA323F02B73 /* SettingsSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C55E9BC23CA80BE06C5B5B77 /* SettingsSearch.swift */; };
-		FC52FDDDCBB954DD45A338F4 /* PasswordsAgentServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1BDBFEF4D353B4E5FCDA206 /* PasswordsAgentServer.swift */; };
 		FCBF268D5429128E8A572C70 /* SmallWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31EF084195207F6EDAE81A7 /* SmallWindows.swift */; };
 		FCF760999DE5767561FB3975 /* WebPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120F9B0C7EEA13735FE3C076 /* WebPlatformTests.swift */; };
 		FDB129D8DAA7B4FFDAF78FA7 /* Eventually.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33574558F88C2351D8CE0A3A /* Eventually.swift */; };
@@ -429,7 +434,6 @@
 		000E9B2AAF8FF5E3C3FE081A /* PageSourceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageSourceView.swift; sourceTree = "<group>"; };
 		02C1057E5FBE7D99E6998E48 /* MacPageActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPageActions.swift; sourceTree = "<group>"; };
 		032FEF350EF540F488960F70 /* PageItemPickerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageItemPickerBar.swift; sourceTree = "<group>"; };
-		0373DEAACA4BF0C41BB8C4D3 /* PasswordsAgentServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsAgentServerTests.swift; sourceTree = "<group>"; };
 		038A7701D61C33837A2FDED6 /* MobilePasswordDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordDetail.swift; sourceTree = "<group>"; };
 		042D301C9B932584788A342C /* MacWebUIDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWebUIDelegate.swift; sourceTree = "<group>"; };
 		054C37B100BD983B79E2FE3A /* TabSwitcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSwitcherTests.swift; sourceTree = "<group>"; };
@@ -489,6 +493,7 @@
 		3724E0FB2115CE38A1205D0B /* AppearanceSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceSettings.swift; sourceTree = "<group>"; };
 		373F05E592CD835382ED1718 /* MobilePasswordsCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordsCaptureTests.swift; sourceTree = "<group>"; };
 		377823E87EDA7E4C62893718 /* GridSwipeCloseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridSwipeCloseTests.swift; sourceTree = "<group>"; };
+		38442A07ADDD932049D47C73 /* AgentPagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPagesTests.swift; sourceTree = "<group>"; };
 		3A77FD8BE7856CD73B115E46 /* MacPrivacyLinkMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPrivacyLinkMenu.swift; sourceTree = "<group>"; };
 		3CB2C3C4D83C040B67FE50EC /* PasswordsSecurity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsSecurity.swift; sourceTree = "<group>"; };
 		3E026A69C0120E590ED0CF34 /* AddressSuggestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressSuggestions.swift; sourceTree = "<group>"; };
@@ -497,6 +502,7 @@
 		43F412019A8CEE96B0AE3690 /* EarlierTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EarlierTabs.swift; sourceTree = "<group>"; };
 		442FDE219EF9488DDE1FCC4B /* ApplePasswords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplePasswords.swift; sourceTree = "<group>"; };
 		4697AAD7BC4F89C7DDBA86D3 /* PageItemPickerWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageItemPickerWindowTests.swift; sourceTree = "<group>"; };
+		475064A3091F37C7A40DA9BE /* AgentSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSocket.swift; sourceTree = "<group>"; };
 		47E06AC56E9358312E89F019 /* PasswordSuggestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordSuggestions.swift; sourceTree = "<group>"; };
 		49034B6881539C2265F47BA9 /* MobileTabGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileTabGrid.swift; sourceTree = "<group>"; };
 		4AD8CF1CCF6E199AC31D49CE /* PrivacyControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyControls.swift; sourceTree = "<group>"; };
@@ -510,7 +516,6 @@
 		510FEC9B1B9E6E53BD6B1D0D /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		533C5DAE7CFB6D359A25545D /* ReaderTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTextTests.swift; sourceTree = "<group>"; };
 		538D994A99314F5E3E690954 /* OrivStoreScreensTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OrivStoreScreensTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		547E4F077CFC7E82E2AECA77 /* PasswordsAgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsAgentSettings.swift; sourceTree = "<group>"; };
 		54EC913433B46977A52ACF48 /* SettingsToolbarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsToolbarTests.swift; sourceTree = "<group>"; };
 		5568CCC743E158DF47BAA58D /* LinkPreviewWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkPreviewWindowTests.swift; sourceTree = "<group>"; };
 		5581E2718AE5AEAAE2890F73 /* PasswordsExchangeDeliveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsExchangeDeliveryTests.swift; sourceTree = "<group>"; };
@@ -521,7 +526,6 @@
 		57E04441C5C69848F2B0058D /* Continuity.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Continuity.entitlements; sourceTree = "<group>"; };
 		5A014499B5E20448BDE4E38A /* AutoFillMacCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoFillMacCaptureTests.swift; sourceTree = "<group>"; };
 		5A88745EFC975C33988BCB1E /* Badge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Badge.swift; sourceTree = "<group>"; };
-		5C796060E7E98493A7FDD52D /* PasswordsAgentSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsAgentSocket.swift; sourceTree = "<group>"; };
 		5CA9EE26853BEFF7C89E48AF /* CommandBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandBar.swift; sourceTree = "<group>"; };
 		5D476B16C2FB41599390E281 /* PasswordsPending.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsPending.swift; sourceTree = "<group>"; };
 		5DE378E0D33F3FF1E1368B7E /* SettingRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingRow.swift; sourceTree = "<group>"; };
@@ -557,12 +561,14 @@
 		7A854F8611004D5A3D68C3F0 /* MobilePasswordsCodeSetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordsCodeSetupTests.swift; sourceTree = "<group>"; };
 		7AFE12970D67C8B0E9C23608 /* DataNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataNavigationTests.swift; sourceTree = "<group>"; };
 		7EB0739BFB550C84DA6585EA /* PageTranslationBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageTranslationBar.swift; sourceTree = "<group>"; };
+		7F32EBE2E342FFD5CF1F74F5 /* AgentAsking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAsking.swift; sourceTree = "<group>"; };
 		80FE58BD2C07D09BCCF7E554 /* BrowserExperienceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserExperienceTests.swift; sourceTree = "<group>"; };
 		81074F461F478C39BC0C21AD /* OrivAutoFillMobile.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = OrivAutoFillMobile.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		81D3D6DD2CC3B34533791479 /* MobileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBrowserView.swift; sourceTree = "<group>"; };
 		82EE5DA004A3D0326E5D63AE /* Continuity.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Continuity.entitlements; sourceTree = "<group>"; };
 		8397FA3C0661857919FA445F /* MobileRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileRootView.swift; sourceTree = "<group>"; };
 		84F2B225251577DB823655E5 /* AutoFillCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoFillCaptureTests.swift; sourceTree = "<group>"; };
+		8C112854E6E1AA470025FD19 /* AgentPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPrompt.swift; sourceTree = "<group>"; };
 		8CE084F286B324DF403B7105 /* TabFocusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabFocusTests.swift; sourceTree = "<group>"; };
 		8D0A00E2BCCF43002A7E39CC /* SplitViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitViewTests.swift; sourceTree = "<group>"; };
 		8D2BDF5CE0285B4D638070AE /* ProfileSwipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSwipe.swift; sourceTree = "<group>"; };
@@ -586,7 +592,6 @@
 		9E11DD6CE1B842D99BAD0FDE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A043C09360F911EF3FC15CE4 /* MobilePasswordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordsTests.swift; sourceTree = "<group>"; };
 		A061281D9BF193D07197472E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		A1BDBFEF4D353B4E5FCDA206 /* PasswordsAgentServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsAgentServer.swift; sourceTree = "<group>"; };
 		A1C12F4D60141AD2EBD2A81C /* PasswordsShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsShared.swift; sourceTree = "<group>"; };
 		A3E5686C685219AB9E4D7C42 /* PasswordsWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsWindowTests.swift; sourceTree = "<group>"; };
 		A404C4D24EAF65DA26A5007E /* MobileAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAppearanceTests.swift; sourceTree = "<group>"; };
@@ -604,11 +609,13 @@
 		B8BFC226032A1CACE0E202CB /* OrivAccessibilityMobileTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OrivAccessibilityMobileTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B8CB38F0C6BC9AAD788ED260 /* MobilePasswordViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordViews.swift; sourceTree = "<group>"; };
 		B8CFE6FF32D984B0CA1FADB8 /* LinkRulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkRulesView.swift; sourceTree = "<group>"; };
+		B8FEF6E8D40B58D4EAAB1A71 /* AgentTabFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentTabFrame.swift; sourceTree = "<group>"; };
 		B979350373A52A83E655DAAD /* AppUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdater.swift; sourceTree = "<group>"; };
 		BB2FC727EAE093233F05CCF0 /* MobilePasswordsLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordsLifecycle.swift; sourceTree = "<group>"; };
 		BE81FDA47E0BFA00BF78E881 /* FindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindBar.swift; sourceTree = "<group>"; };
 		BF55C942D2FD9E5A4585AEA7 /* ProfileViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileViews.swift; sourceTree = "<group>"; };
 		C01487988A72673134598152 /* ContinuityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinuityViews.swift; sourceTree = "<group>"; };
+		C07DCDE36BEDAE2966D88D72 /* AgentServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentServerTests.swift; sourceTree = "<group>"; };
 		C1DF54583C3541540EA2CB50 /* ChromeVisualFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeVisualFixture.swift; sourceTree = "<group>"; };
 		C2305252D13B43633CC71224 /* SettingsSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSearchTests.swift; sourceTree = "<group>"; };
 		C31EF084195207F6EDAE81A7 /* SmallWindows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmallWindows.swift; sourceTree = "<group>"; };
@@ -630,6 +637,7 @@
 		D4C78856EC2DB2D0C977AA88 /* MobileWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWebView.swift; sourceTree = "<group>"; };
 		D60D3EDB2365895E51A5454C /* DownloadStatusIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadStatusIcon.swift; sourceTree = "<group>"; };
 		D6FC8E78605CFA0E475F7C64 /* PasswordsCodeScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsCodeScanTests.swift; sourceTree = "<group>"; };
+		D88D300ABA0E46FC7F8C156A /* AgentServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentServer.swift; sourceTree = "<group>"; };
 		D98A7C806EAEC1B2C9BD6ADD /* PasswordsEverydayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsEverydayTests.swift; sourceTree = "<group>"; };
 		D9960C965689361157D228F5 /* BrowserPerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserPerformanceTests.swift; sourceTree = "<group>"; };
 		DA1465EF9D595E3EC4503043 /* AutoFillModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoFillModel.swift; sourceTree = "<group>"; };
@@ -637,6 +645,7 @@
 		DA9FDFBBE85CC04AE90F6EE5 /* PasswordsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsWindow.swift; sourceTree = "<group>"; };
 		DC0CECE5438FB10097FA6A6D /* HistoryDays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryDays.swift; sourceTree = "<group>"; };
 		DC2F6AD096CF2CFE90715D25 /* AdBlockingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdBlockingTests.swift; sourceTree = "<group>"; };
+		DDCEEB2ADF43B23B83F18B92 /* AgentPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPages.swift; sourceTree = "<group>"; };
 		DFEF9AF3E72B1E76EE48C943 /* MobilePasswordsSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePasswordsSharing.swift; sourceTree = "<group>"; };
 		E01DA20F49828FD3A247F1C2 /* ProfileIconImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileIconImage.swift; sourceTree = "<group>"; };
 		E01FF110AA6766FF085D68F0 /* LoadingLayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadingLayerTests.swift; sourceTree = "<group>"; };
@@ -684,6 +693,7 @@
 		FC3144A9E8E4182209400E53 /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
 		FC7A7BD6C8E078FD4DE7F5E5 /* PrivacyIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyIntegrationTests.swift; sourceTree = "<group>"; };
 		FCEFF83991CB9950F29C0FA9 /* MobileSuggestionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSuggestionTests.swift; sourceTree = "<group>"; };
+		FCF63C19862AAFBCCBADDDDD /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
 		FE4D96C1BC588A460CF48415 /* ProfileLookEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileLookEditor.swift; sourceTree = "<group>"; };
 		FF70EE2395A72C50B06BCA3F /* FindInPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindInPageTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -851,11 +861,27 @@
 			);
 			sourceTree = "<group>";
 		};
+		66E54AF80E73450D68FC71B7 /* Agents */ = {
+			isa = PBXGroup;
+			children = (
+				7F32EBE2E342FFD5CF1F74F5 /* AgentAsking.swift */,
+				DDCEEB2ADF43B23B83F18B92 /* AgentPages.swift */,
+				8C112854E6E1AA470025FD19 /* AgentPrompt.swift */,
+				D88D300ABA0E46FC7F8C156A /* AgentServer.swift */,
+				FCF63C19862AAFBCCBADDDDD /* AgentSettings.swift */,
+				475064A3091F37C7A40DA9BE /* AgentSocket.swift */,
+				B8FEF6E8D40B58D4EAAB1A71 /* AgentTabFrame.swift */,
+			);
+			path = Agents;
+			sourceTree = "<group>";
+		};
 		6A3DCCFD77C3887EDEC031BA /* BrowserMacTests */ = {
 			isa = PBXGroup;
 			children = (
 				DC2F6AD096CF2CFE90715D25 /* AdBlockingTests.swift */,
 				F23399B326AF6FF974F7EC1D /* AddressCompletionTests.swift */,
+				38442A07ADDD932049D47C73 /* AgentPagesTests.swift */,
+				C07DCDE36BEDAE2966D88D72 /* AgentServerTests.swift */,
 				A61D4D19FF13F770CB8786B9 /* ApplePasswordsTests.swift */,
 				5A014499B5E20448BDE4E38A /* AutoFillMacCaptureTests.swift */,
 				E2461D0FB9AC46A341C1F946 /* BackgroundUIModeTests.swift */,
@@ -882,7 +908,6 @@
 				F9E7EC1B3558DECEA607C952 /* PagePrintingTests.swift */,
 				E49A6CBAC82EFC2CDBA72F03 /* PageSummaryWindowTests.swift */,
 				134791D2720FF3F43AF392D2 /* PageTranslationWindowTests.swift */,
-				0373DEAACA4BF0C41BB8C4D3 /* PasswordsAgentServerTests.swift */,
 				D6FC8E78605CFA0E475F7C64 /* PasswordsCodeScanTests.swift */,
 				90C3551FEBDD749B5F52062F /* PasswordsCodeSetupTests.swift */,
 				D98A7C806EAEC1B2C9BD6ADD /* PasswordsEverydayTests.swift */,
@@ -951,6 +976,7 @@
 				F9AFB6EF14814F1D2688BFB9 /* SpeedometerBenchmark.swift */,
 				EFF251251D7DC12031C46FDF /* TabSwitcher.swift */,
 				EF7ED141C3ADBFB83171F90D /* VisualSnapshots.swift */,
+				66E54AF80E73450D68FC71B7 /* Agents */,
 				C91CC31815480CDD9B5CFE4C /* Passwords */,
 				720CAF7F9D74C6854F0A3925 /* Resources */,
 				E55A46009DA4F5DFA6B92F12 /* Views */,
@@ -1067,9 +1093,6 @@
 			children = (
 				20AADB807980445D4B56F667 /* OrivPasswordsViews.swift */,
 				8E5EC5DDE91436BF58DC7149 /* PasswordsAddCodes.swift */,
-				A1BDBFEF4D353B4E5FCDA206 /* PasswordsAgentServer.swift */,
-				547E4F077CFC7E82E2AECA77 /* PasswordsAgentSettings.swift */,
-				5C796060E7E98493A7FDD52D /* PasswordsAgentSocket.swift */,
 				195516EEE7D7EB3245F101EA /* PasswordsDetail.swift */,
 				E4FD39DB7DEF14C0A1CF9D30 /* PasswordsImport.swift */,
 				CFF0242CB198DA12FBE92402 /* PasswordsMenuBar.swift */,
@@ -1563,6 +1586,13 @@
 				EC03A499CE0EB70149CC5523 /* AdBlockingPopover.swift in Sources */,
 				3410252DA5443D78D83DEDA3 /* AddressField.swift in Sources */,
 				63D70CBC56FDC2043A759BE7 /* AddressSuggestions.swift in Sources */,
+				5F5895E3D2A1E401B0833415 /* AgentAsking.swift in Sources */,
+				A7886CADD2DC850C8B1A7443 /* AgentPages.swift in Sources */,
+				ABA91CB9CDE1920A92F8DC4B /* AgentPrompt.swift in Sources */,
+				24CE685367D6C95FFEDA1619 /* AgentServer.swift in Sources */,
+				DA82E11C709D9D9D83649E30 /* AgentSettings.swift in Sources */,
+				19AD3A752BE567C6C8ECCF68 /* AgentSocket.swift in Sources */,
+				0B4F6AE372C6AC26E232A871 /* AgentTabFrame.swift in Sources */,
 				DEFE4F8479AF2F7E872BA811 /* AppIdentity.swift in Sources */,
 				A121CF287430FADF3D5691EB /* AppUpdater.swift in Sources */,
 				399E641FE1A05FA21AE9981B /* AppearanceSettings.swift in Sources */,
@@ -1627,9 +1657,6 @@
 				36856D0F603CA94D967BB01D /* PasswordLeakService.swift in Sources */,
 				A071DBFD2EB75C1D5E63A5B8 /* PasswordSuggestions.swift in Sources */,
 				8EF7519EB97098A6B88F05A3 /* PasswordsAddCodes.swift in Sources */,
-				FC52FDDDCBB954DD45A338F4 /* PasswordsAgentServer.swift in Sources */,
-				03EB1A370B19CD5F2E15ABE5 /* PasswordsAgentSettings.swift in Sources */,
-				E7DEDB63B0B34F9ADEF13E32 /* PasswordsAgentSocket.swift in Sources */,
 				145168FFBFC007CE6C2F1703 /* PasswordsAutoFillIdentities.swift in Sources */,
 				B34000916A33C745AFA264BD /* PasswordsCodeScan.swift in Sources */,
 				D40FBC6840C83E04C1E6BE70 /* PasswordsCodeSetup.swift in Sources */,
@@ -1845,6 +1872,8 @@
 			files = (
 				D8BC7652E2AAA6C2D4A35693 /* AdBlockingTests.swift in Sources */,
 				1592E95BA5E55C042A62A18D /* AddressCompletionTests.swift in Sources */,
+				0DF56662A0A4595851F9D956 /* AgentPagesTests.swift in Sources */,
+				123B26783CE23DA9D2827E44 /* AgentServerTests.swift in Sources */,
 				8C0E85DD1753E9E36060A3C0 /* ApplePasswordsTests.swift in Sources */,
 				8C52C6D44EF3ED606D267938 /* AutoFillMacCaptureTests.swift in Sources */,
 				3DA8870C6CC5F498195479F5 /* AutoFillModel.swift in Sources */,
@@ -1880,7 +1909,6 @@
 				F733DA7B13AB4D9E38351548 /* PagePrintingTests.swift in Sources */,
 				07D2E5C3C4BC8BDDEEEF4019 /* PageSummaryWindowTests.swift in Sources */,
 				F458937FD819D35658AC42C7 /* PageTranslationWindowTests.swift in Sources */,
-				449701791A148F1E70031652 /* PasswordsAgentServerTests.swift in Sources */,
 				B56DC9FE8AFE649BA9BDFDE2 /* PasswordsCodeScanTests.swift in Sources */,
 				07742E042AE162A85569A22B /* PasswordsCodeSetupTests.swift in Sources */,
 				6B83B3D4745C3B07DD84FB36 /* PasswordsEverydayTests.swift in Sources */,
@@ -1957,7 +1985,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-macOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1965,7 +1993,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.qa.autofill;
 				PRODUCT_NAME = OrivAutoFill;
 				SDKROOT = macosx;
@@ -1978,7 +2006,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "Apps/AutoFill/AutoFill-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-macOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1986,7 +2014,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = "$(TeamIdentifierPrefix)dev.oriv.passwords";
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.mac.autofill;
@@ -2003,7 +2031,7 @@
 				CODE_SIGN_ENTITLEMENTS = Apps/iOS/ContinuityRelease.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/iOS/Resources/Info.plist;
@@ -2012,7 +2040,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = group.com.santhoshbalaji.oriv.passwords;
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios;
@@ -2030,7 +2058,7 @@
 				CODE_SIGN_ENTITLEMENTS = Apps/iOS/Mobile.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/iOS/Resources/Info.plist;
@@ -2039,7 +2067,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev;
 				PRODUCT_MODULE_NAME = OrivMobile;
 				PRODUCT_NAME = "Oriv-Mobile-Dev";
@@ -2053,7 +2081,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "Apps/AutoFill/AutoFill-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-macOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -2061,7 +2089,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = "$(TeamIdentifierPrefix)dev.oriv.passwords";
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.mac.dev.autofill;
@@ -2075,7 +2103,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-macOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -2083,7 +2111,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.mac.autofill;
 				PRODUCT_NAME = OrivAutoFill;
 				SDKROOT = macosx;
@@ -2383,7 +2411,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/macOS/PersonalBrowser.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/macOS/Resources/Info.plist;
@@ -2399,7 +2427,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.qa;
 				PRODUCT_MODULE_NAME = PersonalBrowser;
 				PRODUCT_NAME = "$(ORIV_APP_NAME)";
@@ -2447,7 +2475,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/macOS/ContinuityRelease.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/macOS/Resources/Info.plist;
@@ -2463,7 +2491,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = "$(TeamIdentifierPrefix)dev.oriv.passwords";
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.mac;
@@ -2480,7 +2508,7 @@
 				CODE_SIGN_ENTITLEMENTS = Apps/iOS/Mobile.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/iOS/Resources/Info.plist;
@@ -2489,7 +2517,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev;
 				PRODUCT_MODULE_NAME = OrivMobile;
 				PRODUCT_NAME = "Oriv-Mobile-Dev";
@@ -2502,7 +2530,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-macOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -2510,7 +2538,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.mac.autofill;
 				PRODUCT_NAME = OrivAutoFill;
 				SDKROOT = macosx;
@@ -2592,14 +2620,14 @@
 				CODE_SIGN_ENTITLEMENTS = "Apps/AutoFill/AutoFill-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-iOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = group.com.santhoshbalaji.oriv.passwords;
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.autofill;
@@ -2684,14 +2712,14 @@
 				CODE_SIGN_ENTITLEMENTS = "Apps/AutoFill/AutoFill-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-iOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = group.com.santhoshbalaji.oriv.passwords;
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev.autofill;
@@ -2843,14 +2871,14 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-iOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev.autofill;
 				PRODUCT_NAME = OrivAutoFill;
 				SDKROOT = iphoneos;
@@ -2899,7 +2927,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/macOS/PersonalBrowser.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/macOS/Resources/Info.plist;
@@ -2915,7 +2943,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.mac;
 				PRODUCT_MODULE_NAME = PersonalBrowser;
 				PRODUCT_NAME = "$(ORIV_APP_NAME)";
@@ -2945,14 +2973,14 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-iOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev.autofill;
 				PRODUCT_NAME = OrivAutoFill;
 				SDKROOT = iphoneos;
@@ -2968,7 +2996,7 @@
 				CODE_SIGN_ENTITLEMENTS = Apps/iOS/Continuity.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/iOS/Resources/Info.plist;
@@ -2977,7 +3005,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = group.com.santhoshbalaji.oriv.passwords;
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev;
@@ -2995,7 +3023,7 @@
 				CODE_SIGN_ENTITLEMENTS = Apps/iOS/BrowserDevelopment.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/iOS/Resources/Info.plist;
@@ -3004,7 +3032,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev;
 				PRODUCT_MODULE_NAME = OrivMobile;
 				PRODUCT_NAME = "Oriv-Mobile-Dev";
@@ -3095,7 +3123,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/macOS/Continuity.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/macOS/Resources/Info.plist;
@@ -3111,7 +3139,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				ORIV_PASSWORDS_GROUP = "$(TeamIdentifierPrefix)dev.oriv.passwords";
 				ORIV_PASSWORDS_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)dev.oriv.passwords";
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.mac.dev;
@@ -3126,14 +3154,14 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				INFOPLIST_FILE = "Apps/AutoFill/Info-iOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santhoshbalaji.oriv.ios.dev.autofill;
 				PRODUCT_NAME = OrivAutoFill;
 				SDKROOT = iphoneos;
@@ -3182,7 +3210,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/macOS/PersonalBrowser.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Apps/macOS/Resources/Info.plist;
@@ -3198,7 +3226,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = local.personalbrowser.mac;
 				PRODUCT_MODULE_NAME = PersonalBrowser;
 				PRODUCT_NAME = "$(ORIV_APP_NAME)";

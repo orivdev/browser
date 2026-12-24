@@ -464,6 +464,9 @@ struct BrowserWindow: View {
                         lineWidth: contrast == .increased ? OrivOutline.enhanced : OrivOutline.hairline
                     )
                     .allowsHitTesting(false)
+                    if let tab, tab.agent != nil, displayedSplit == nil {
+                        AgentTabEdge(tab: tab, server: .shared, radius: cardRadius, increasedContrast: increasedContrast)
+                    }
                 }
             }
             .browserGeometryMarker("browserPageCardGeometry")
@@ -1409,6 +1412,14 @@ struct BrowserWindow: View {
             if let error = tab.errorMessage {
                 PageErrorState(message: error, host: tab.url?.host, retry: tab.reload)
                     .padding(.top, hasPageTopBars ? 0 : topInset)
+            }
+        }
+        .overlay {
+            if tab.agent != nil, !webpageFullscreen {
+                if inSplit {
+                    AgentTabEdge(tab: tab, server: .shared, radius: OrivMacV3.Radius.pageCard, increasedContrast: increasedContrast)
+                }
+                AgentTabFrame(tab: tab, server: .shared, mode: v3Mode)
             }
         }
         // The find bar floats over the page, so opening and closing it never

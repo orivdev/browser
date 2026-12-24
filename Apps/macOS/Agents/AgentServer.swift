@@ -4,42 +4,40 @@ import Foundation
 import Observation
 import OrivVault
 
-/// Lets AI agents on this Mac sign in for the person, through a small MCP server. Agents never
-/// get a password or code: they ask Oriv to fill the login field focused in the front tab, and
-/// only on a site the person allowed with Touch ID for a while. Off until the person turns it on.
-@MainActor @Observable final class PasswordsAgentServer {
-    static let shared = PasswordsAgentServer(passwords: .shared)
+/// A small MCP server for AI agents on this Mac. It offers two separate things, each off until the
+/// person turns it on: reading pages on sites they approve (`AgentPages`), and signing in. For signing
+/// in, agents never get a password or code: they ask Oriv to fill the login field focused in the front
+/// tab, and only on a site the person allowed with Touch ID for a while.
+@MainActor @Observable final class AgentServer {
+    static let shared = AgentServer(passwords: .shared)
     static let enabledKey = "OrivPasswordsAgentAccess"
 
     @ObservationIgnored let passwords: OrivPasswords
+    let pages: AgentPages
     /// The tab agents work in: the front browser window's selected tab. Set by the app.
     @ObservationIgnored var frontTab: () -> BrowserTab? = { nil }
-    @ObservationIgnored private var socket: PasswordsAgentSocket?
+    @ObservationIgnored private var socket: AgentSocket?
     /// The name each connected agent gave, by connection.
     @ObservationIgnored private var agents: [Int: String] = [:]
     /// What the person allowed each connection. Any program can take another agent's name, so a
     /// permission belongs to the connection it was given to and ends with it.
     @ObservationIgnored private var grants: [Int: Set<UUID>] = [:]
     @ObservationIgnored private let defaults: UserDefaults
-    /// One Touch ID request at a time, and a pause after the person says no, so an agent can't
-    /// keep putting prompts in front of them.
-    @ObservationIgnored private var asking = false
-    /// The connection being asked about, or nil once it has closed.
-    @ObservationIgnored private var askingFor: Int?
-    @ObservationIgnored private var declines = 0
-    @ObservationIgnored var quietUntil = Date.distantPast
-    /// The pause after the first decline, doubling with each one after it up to 10 minutes. It
-    /// applies to every agent, since any process can give itself a new name.
-    @ObservationIgnored var declinedPause: TimeInterval = 60
+    @ObservationIgnored let asking = AgentAsking()
     private(set) var failure: String?
 
+    /// Whether agents may ask to sign in.
     var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
             defaults.set(isEnabled, forKey: Self.enabledKey)
-            if isEnabled { start() } else { stop(); passwords.revokeAllAgentGrants() }
+            if !isEnabled { grants = [:]; asking.leftAll(); passwords.revokeAllAgentGrants() }
+            update()
         }
     }
+    /// The connection is open while agents may do anything at all.
+    private var isOpen: Bool { isEnabled || pages.isEnabled }
+    private func update() { if isOpen { start() } else { stop() } }
 
     /// The socket agents connect to. Inside Oriv's own container, so only this Mac's user reaches it.
     let socketPath: String
@@ -50,27 +48,50 @@ import OrivVault
         self.defaults = defaults
         self.socketPath = socketPath
         isEnabled = defaults.bool(forKey: Self.enabledKey)
+        pages = AgentPages(defaults: defaults, asking: asking)
+        pages.enabledChanged = { [weak self] in self?.update() }
     }
 
-    func launch() { if isEnabled { start() } }
+    func launch() { update() }
 
-    /// What an agent's MCP settings need: `nc` speaks to the socket over stdin and stdout.
-    var configuration: String {
-        """
-        {
-          "mcpServers": {
-            "oriv-passwords": {
-              "command": "/usr/bin/nc",
-              "args": ["-U", "\(socketPath)"]
+    /// Ways to connect an agent. `nc` speaks to the socket over stdin and stdout.
+    enum Setup: CaseIterable {
+        case claude, codex, other
+        var title: String {
+            switch self {
+            case .claude: "Claude Code"
+            case .codex: "Codex"
+            case .other: "Other agents"
             }
-          }
         }
-        """
+        var steps: String {
+            switch self {
+            case .claude, .codex: "Copy the command, paste it into Terminal once, then start \(title) again."
+            case .other: "Copy the settings into the agent’s MCP configuration, then start it again."
+            }
+        }
+    }
+    func setup(_ kind: Setup) -> String {
+        let path = "'" + socketPath.replacing("'", with: "'\\''") + "'"
+        return switch kind {
+        case .claude: "claude mcp add --scope user oriv -- /usr/bin/nc -U \(path)"
+        case .codex: "codex mcp add oriv -- /usr/bin/nc -U \(path)"
+        case .other: """
+            {
+              "mcpServers": {
+                "oriv": {
+                  "command": "/usr/bin/nc",
+                  "args": ["-U", "\(socketPath)"]
+                }
+              }
+            }
+            """
+        }
     }
 
     private func start() {
         guard socket == nil else { return }
-        let socket = PasswordsAgentSocket(path: socketPath, handle: { [weak self] line, reply, connection in
+        let socket = AgentSocket(path: socketPath, handle: { [weak self] line, reply, connection in
             Task { @MainActor in reply(await self?.respond(to: line, connection: connection)) }
         }, closed: { [weak self] connection in
             Task { @MainActor in self?.ended(connection) }
@@ -89,15 +110,39 @@ import OrivVault
         socket = nil
         agents = [:]
         grants = [:]
-        askingFor = nil
+        asking.leftAll()
+        pages.endAll()
     }
 
     /// The agent disconnected: what it was allowed ends now.
     func ended(_ connection: Int) {
         agents[connection] = nil
-        if askingFor == connection { askingFor = nil }
+        asking.left(connection)
+        pages.ended(connection)
+        endSignIn(connection)
+    }
+    private func endSignIn(_ connection: Int) {
         for id in grants.removeValue(forKey: connection) ?? [] { passwords.revokeAgentGrant(id) }
     }
+
+    /// The person stops one agent, or all of them. Everything it was allowed ends, a question it
+    /// asked goes away, and it can't ask again straight away.
+    func stopAgent(_ connection: Int) {
+        endSignIn(connection)
+        asking.left(connection)
+        pages.stop(connection)
+    }
+    func stopAllAgents() {
+        grants = [:]
+        passwords.revokeAllAgentGrants()
+        pages.stopAll()
+    }
+    /// The person ends one permission to sign in.
+    func stopSigningIn(_ grant: VaultAgentGrant) {
+        passwords.revokeAgentGrant(grant.id)
+        asking.declined()
+    }
+    var hasWorkingAgents: Bool { !pages.grants.isEmpty || !passwords.agentGrants.isEmpty }
 
     // MARK: MCP
 
@@ -118,24 +163,26 @@ import OrivVault
         case "initialize":
             // The name is fixed for the connection, so an agent can't take another name midway.
             if agents[connection] == nil {
-                agents[connection] = Self.agentName((params["clientInfo"] as? [String: Any])?["name"] as? String)
+                agents[connection] = Self.agentName(params["clientInfo"] as? [String: Any])
             }
             result = [
                 "protocolVersion": params["protocolVersion"] as? String ?? Self.protocolVersion,
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": "oriv-passwords", "title": "Oriv Passwords",
+                "serverInfo": ["name": "oriv", "title": "Oriv",
                                "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"],
-                "instructions": Self.instructions,
+                "instructions": instructions,
             ] as [String: Any]
         case "ping":
             result = [String: Any]()
         case "tools/list":
-            result = ["tools": Self.tools]
+            result = ["tools": tools]
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let arguments = params["arguments"] as? [String: Any] ?? [:]
-            let outcome = await call(name, arguments: arguments, agent: agents[connection] ?? Self.agentName(nil), connection: connection)
-            result = ["content": [["type": "text", "text": outcome.text]], "isError": outcome.isError] as [String: Any]
+            let outcome = await call(name, arguments: arguments, agent: agents[connection] ?? "An AI agent", connection: connection)
+            var content: [[String: Any]] = [["type": "text", "text": outcome.text]]
+            if let picture = outcome.picture { content.append(["type": "image", "data": picture.base64EncodedString(), "mimeType": "image/jpeg"]) }
+            result = ["content": content, "isError": outcome.isError] as [String: Any]
         default:
             return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
         }
@@ -145,6 +192,11 @@ import OrivVault
     /// The name an agent gave when it connected.
     func agent(on connection: Int) -> String? { agents[connection] }
 
+    /// Newer agents give a name to show people, such as "Claude Code", beside the one for programs.
+    static func agentName(_ client: [String: Any]?) -> String {
+        let title = (client?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return agentName(title ?? client?["name"] as? String)
+    }
     static func agentName(_ name: String?) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " .-_"))
         let cleaned = String(String.UnicodeScalarView((name ?? "").unicodeScalars.filter(allowed.contains)))
@@ -157,6 +209,11 @@ import OrivVault
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
             .flatMap { String(data: $0, encoding: .utf8) }
     }
+
+    private var instructions: String {
+        ((pages.isEnabled ? [AgentPages.instructions] : []) + (isEnabled ? [Self.instructions] : [])).joined(separator: "\n\n")
+    }
+    private var tools: [[String: Any]] { (pages.isEnabled ? AgentPages.tools : []) + (isEnabled ? Self.tools : []) }
 
     static let instructions = """
     Oriv Passwords signs in for you without showing you any password or code. Click the user name \
@@ -178,7 +235,7 @@ import OrivVault
              ["id": ["type": "string", "description": "The login's id from list_logins."]], required: ["id"]),
     ]
 
-    private static func tool(_ name: String, _ description: String, _ properties: [String: Any],
+    static func tool(_ name: String, _ description: String, _ properties: [String: Any],
                              required: [String] = []) -> [String: Any] {
         var schema: [String: Any] = ["type": "object", "properties": properties, "additionalProperties": false]
         if !required.isEmpty { schema["required"] = required }
@@ -190,6 +247,8 @@ import OrivVault
     struct Outcome: Equatable {
         let text: String
         var isError = false
+        /// A picture of the page, as a JPEG.
+        var picture: Data?
         static func error(_ text: String) -> Outcome { Outcome(text: text, isError: true) }
     }
 
@@ -202,6 +261,9 @@ import OrivVault
     }
 
     func call(_ name: String, arguments: [String: Any], agent: String, connection: Int) async -> Outcome {
+        if AgentPages.toolNames.contains(name) {
+            return await pages.call(name, arguments: arguments, agent: agent, connection: connection)
+        }
         guard isEnabled else { return .error("Agent access is off in Oriv's settings.") }
         guard passwords.isEnabled, passwords.isReady else {
             return .error("Oriv Passwords is off or still locked. Ask the person to open Oriv.")
@@ -224,28 +286,20 @@ import OrivVault
             return Outcome(text: "\(host): \(field); \(access).")
         case "request_sign_in_access":
             let minutes = min(max((arguments["minutes"] as? NSNumber)?.intValue ?? 60, 5), 480)
-            guard !asking else { return .error("Oriv is already asking the person. Wait for their answer.") }
-            guard Date.now >= quietUntil else {
-                return .error("The person said no recently. Try again after \(quietUntil.formatted(date: .omitted, time: .shortened)).")
-            }
-            asking = true
-            askingFor = connection
+            if let refusal = asking.begin(connection) { return .error(refusal) }
             let granted = await passwords.grantAgent(agent, page: target.site, for: TimeInterval(minutes * 60))
-            asking = false
-            let isConnected = askingFor == connection
-            askingFor = nil
+            let isConnected = asking.end()
             // Agent access may have been turned off, or the agent gone, while Touch ID was showing.
             if let granted, !isConnected {
                 passwords.revokeAgentGrant(granted.id)
-                return .error("The connection closed.")
+                return .error("The question ended before the person answered.")
             }
             guard let grant = granted, isEnabled, passwords.isReady else {
                 if let granted { passwords.revokeAgentGrant(granted.id) }
-                declines += 1
-                quietUntil = .now + min(declinedPause * pow(2, Double(declines - 1)), 600)
+                asking.declined()
                 return .error("The person didn't allow it.")
             }
-            declines = 0
+            asking.allowed()
             grants[connection, default: []].insert(grant.id)
             return Outcome(text: "Allowed on \(host) until \(grant.expiresAt.formatted(date: .omitted, time: .shortened)).")
         case "list_logins":

@@ -14,6 +14,7 @@
 | Keep the preview as a tab | ⌘O |
 | Close the preview | Escape or ⌘W |
 | Reload | ⌘R |
+| Stop every AI agent | ⌥⌘. |
 | Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
 | Open Location | ⌘L |
 | AutoFill Password… (focused login field) | ⌥⇧⌘P |

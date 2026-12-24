@@ -4,12 +4,14 @@ import Foundation
 /// A Unix domain socket in Oriv's own container that local AI agents connect to. Only
 /// processes of the same macOS user get in, the socket file is readable by that user alone,
 /// and each connection speaks newline-delimited JSON, the framing MCP uses over stdio.
-final class PasswordsAgentSocket: @unchecked Sendable {
-    /// Longest message accepted; MCP requests here are tiny.
+final class AgentSocket: @unchecked Sendable {
+    /// Longest message accepted; the requests here are tiny.
     static let messageLimit = 64 * 1024
+    /// Most that waits for an agent to read it. One that falls further behind is disconnected.
+    static let waitingLimit = 16 * 1024 * 1024
 
     let path: String
-    private let queue = DispatchQueue(label: "dev.oriv.passwords.agents")
+    private let queue = DispatchQueue(label: "dev.oriv.agents")
     private var listener: DispatchSourceRead?
     private var connections: [Int: Connection] = [:]
     /// Connections are numbered, never reused, because the system reuses file descriptors.
@@ -79,11 +81,8 @@ final class PasswordsAgentSocket: @unchecked Sendable {
         guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { Darwin.close(client); return }
         var noSigPipe: Int32 = 1
         setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        // Accepted sockets inherit the listener's non-blocking mode. Replies are written whole,
-        // waiting for the agent to read, but never longer than a few seconds.
-        _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
-        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        // Nothing waits for a slow agent: what it hasn't read yet is kept and sent as it reads.
+        _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
         lastConnection += 1
         let id = lastConnection
         let connection = Connection(id: id, fd: client, queue: queue, handle: handle) { [weak self] in
@@ -102,6 +101,8 @@ final class PasswordsAgentSocket: @unchecked Sendable {
         private let ended: () -> Void
         private var source: DispatchSourceRead?
         private var buffer = Data()
+        private var waiting = Data()
+        private var writer: DispatchSourceWrite?
         private var isOpen = true
 
         init(id: Int, fd: Int32, queue: DispatchQueue, handle: @escaping @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void,
@@ -136,24 +137,45 @@ final class PasswordsAgentSocket: @unchecked Sendable {
                     self?.queue.async { self?.send(reply) }
                 }, id)
             }
-            if buffer.count > PasswordsAgentSocket.messageLimit { close() }
+            if buffer.count > AgentSocket.messageLimit { close() }
         }
 
         private func send(_ text: String) {
             guard isOpen else { return }
-            let data = Array((text + "\n").utf8)
-            var sent = 0
-            while sent < data.count {
-                let result = data[sent...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            waiting.append(Data((text + "\n").utf8))
+            guard waiting.count <= AgentSocket.waitingLimit else { close(); return }
+            if writer == nil { flush() }
+        }
+
+        private func flush() {
+            while isOpen, !waiting.isEmpty {
+                let result = waiting.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
                 if result < 0, errno == EINTR { continue }
+                if result < 0, errno == EAGAIN {
+                    guard writer == nil else { return }
+                    // Its own descriptor, since each source closes one when it's done.
+                    let copy = dup(fd)
+                    guard copy >= 0 else { close(); return }
+                    let writer = DispatchSource.makeWriteSource(fileDescriptor: copy, queue: queue)
+                    writer.setEventHandler { [weak self] in self?.flush() }
+                    writer.setCancelHandler { Darwin.close(copy) }
+                    writer.resume()
+                    self.writer = writer
+                    return
+                }
                 if result <= 0 { close(); return }
-                sent += result
+                waiting.removeFirst(result)
             }
+            writer?.cancel()
+            writer = nil
         }
 
         func close() {
             guard isOpen else { return }
             isOpen = false
+            waiting = Data()
+            writer?.cancel()
+            writer = nil
             source?.cancel()
             source = nil
             ended()

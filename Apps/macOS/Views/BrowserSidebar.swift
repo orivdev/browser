@@ -97,11 +97,12 @@ struct SidebarSearchScope: View {
     static func label(_ tab: BrowserTab, selected: Bool, split: SidebarSplitRole? = nil) -> String {
         ([tab.displayTitle, tab.hostname] + (selected ? ["Selected"] : []) + (split.map { [$0.spoken] } ?? []) +
          (tab.isPinned ? ["Pinned"] : []) + (tab.isPrivate ? ["Private"] : []) +
-         (tab.unreadCount.map { ["\($0.count) unread"] } ?? []) +
+         (tab.unreadCount.map { ["\($0.count) unread"] } ?? []) + (tab.agent.map { [Self.agentLabel($0)] } ?? []) +
          (tab.isLoading ? ["Loading"] : []) + (tab.isAudioMuted ? ["Muted"] : []) +
          (tab.mediaSuspended ? ["Media paused"] : (tab.showsAudio && !tab.isAudioMuted ? ["Playing audio"] : [])))
             .joined(separator: ", ")
     }
+    static func agentLabel(_ agent: BrowserTab.Agent) -> String { agent.opened ? "Opened by \(agent.name)" : "\(agent.name) can read this tab" }
     static func canDrop(_ item: SidebarTabTransfer, on target: SidebarDropTarget, controller: BrowserController) -> Bool {
         guard controller.session.isProfileActive, item.owner == controller.sidebarDragID,
               let source = controller.session.tabs.first(where: { $0.id == item.id }) else { return false }
@@ -971,6 +972,9 @@ struct SidebarTabArtwork: View {
         return tab.showsAudio ? "speaker.wave.2.fill" : nil
     }
 
+    /// The mark on a tab an AI agent can read.
+    private var agentSymbol: String? { tab?.agent == nil ? nil : "eye.fill" }
+
     private var unread: String? {
         #if DEBUG
         if let count = captureState.unread[id] { return count }
@@ -990,7 +994,7 @@ struct SidebarTabArtwork: View {
             if rail {
                 favicon(mode: mode, style: style, selectedInk: selectedInk).frame(width: MacBrowserLayout.railItemWidth, height: MacBrowserLayout.railItemHeight)
                     .overlay(alignment: .bottomTrailing) {
-                        if let mediaSymbol { badge(mediaSymbol) }
+                        if let symbol = mediaSymbol ?? agentSymbol { badge(symbol) }
                     }
                     .overlay(alignment: .topTrailing) {
                         if let unread { unreadBadge(unread, mode: mode, corner: true) }
@@ -1006,7 +1010,7 @@ struct SidebarTabArtwork: View {
                 favicon(mode: mode, style: style, selectedInk: selectedInk)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomTrailing) {
-                        if let mediaSymbol { badge(mediaSymbol).padding(.bottom, OrivSpacing.xs) }
+                        if let symbol = mediaSymbol ?? agentSymbol { badge(symbol).padding(.bottom, OrivSpacing.xs) }
                     }
                     .overlay(alignment: .topTrailing) {
                         if let unread { unreadBadge(unread, mode: mode, corner: true).padding(.top, OrivSpacing.xs) }
@@ -1029,6 +1033,13 @@ struct SidebarTabArtwork: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if !showsClose, let unread { unreadBadge(unread, mode: mode) }
+                if let agentSymbol {
+                    Image(systemName: agentSymbol)
+                        .font(OrivType.caption)
+                        .foregroundStyle(selectedInk ?? OrivMacV3.Sidebar.audioInk(mode))
+                        .frame(width: OrivMacV3.SidebarLayout.accessoryVisual, height: OrivMacV3.SidebarLayout.accessoryVisual)
+                        .accessibilityHidden(true)
+                }
                 if mediaSymbol == nil && !showsClose, let split {
                     Image(systemName: split.symbol)
                         .font(OrivMacV3.SplitView.sidebarSymbolFont)

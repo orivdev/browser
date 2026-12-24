@@ -14,9 +14,15 @@ enum MacSettingsLayout {
 }
 
 enum SettingsPane: String, CaseIterable, Hashable {
-    case general, profiles, continuity, appearance, privacy, passwords, extensions, about
+    case general, profiles, continuity, appearance, privacy, passwords, extensions, agents, about
 
-    var title: String { self == .continuity ? OrivStrings.sync : rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .continuity: OrivStrings.sync
+        case .agents: "AI Agents"
+        default: rawValue.capitalized
+        }
+    }
     // oriv:raw-metric Preferred Settings viewport heights, including the native toolbar and search field.
     var windowHeight: CGFloat {
         switch self {
@@ -27,6 +33,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .privacy: 940
         case .passwords: 760
         case .extensions: 660
+        case .agents: 760
         case .about: AppIdentity.isDevelopment ? 580 : 600
         }
     }
@@ -41,6 +48,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .privacy: "shield.lefthalf.filled"
         case .passwords: "key"
         case .extensions: "puzzlepiece.extension"
+        case .agents: "eye"
         case .about: "info.circle"
         }
     }
@@ -115,8 +123,8 @@ struct AppearanceSettings: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 navigation.finish(target)
             }
-            // oriv:raw-metric Fixed width for eight native toolbar items; the height follows the pane.
-            .frame(width: 740)
+            // oriv:raw-metric Fixed width for nine native toolbar items; the height follows the pane.
+            .frame(width: 800)
             .frame(minHeight: 300, idealHeight: selectedPane.windowHeight, maxHeight: .infinity)
             .background { windowBackdrop.ignoresSafeArea() }
             .background {
@@ -155,6 +163,7 @@ struct AppearanceSettings: View {
         case .privacy: privacyPanel
         case .passwords: PasswordsGuide()
         case .extensions: ExtensionSettings(extensions: controller.session.extensions, scope: profileScope)
+        case .agents: SettingsForm { AgentSettings(server: .shared) }
         case .about: aboutPanel
         }
     }

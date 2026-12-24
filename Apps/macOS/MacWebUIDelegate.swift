@@ -184,6 +184,7 @@ import WebKit
         // Window creation can reach the UI delegate before navigation policy.
         guard navigationAction.targetFrame == nil, navigationAction.request.url?.scheme?.lowercased() != "data",
               let session, session.isRunning(tab), let tab else { return nil }
+        tab.notePerson(navigationAction)
         // WebKit loads the original request, preserving POST bodies and opener semantics.
         return session.openPopup(from: tab, url: navigationAction.request.url, configuration: configuration)
     }

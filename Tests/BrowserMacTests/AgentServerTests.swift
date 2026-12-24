@@ -16,10 +16,10 @@ import XCTest
     }
 }
 
-@MainActor final class PasswordsAgentServerTests: BackgroundUITestCase {
+@MainActor final class AgentServerTests: BackgroundUITestCase {
     private let fixture = "http://127.0.0.1:8768"
 
-    private func makeServer(presence: ApprovingPresence = ApprovingPresence(), socketPath: String? = nil) async throws -> PasswordsAgentServer {
+    private func makeServer(presence: ApprovingPresence = ApprovingPresence(), socketPath: String? = nil) async throws -> AgentServer {
         addTeardownBlock { @MainActor in
             PasswordForms.isEnabled = false
             PasswordForms.handler = nil
@@ -27,11 +27,11 @@ import XCTest
         let passwords = OrivPasswords(.testing(presence: presence))
         passwords.isEnabled = true
         try await eventually("vault opens") { passwords.isReady }
-        let suite = "PasswordsAgentServerTests-\(UUID().uuidString)"
+        let suite = "AgentServerTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         let path = socketPath ?? FileManager.default.temporaryDirectory.appendingPathComponent("a-\(UUID().uuidString.prefix(8)).sock").path
-        return PasswordsAgentServer(passwords: passwords, defaults: defaults, socketPath: path)
+        return AgentServer(passwords: passwords, defaults: defaults, socketPath: path)
     }
 
     private func json(_ reply: String?) throws -> [String: Any] {
@@ -41,10 +41,12 @@ import XCTest
 
     func testMCPHandshakeListsToolsAndRemembersTheAgentsName() async throws {
         let server = try await makeServer()
+        server.isEnabled = true
+        defer { server.isEnabled = false }
         let hello = try json(await server.respond(to: #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Claude\n<b>","version":"1"}}}"#, connection: 7))
         let result = try XCTUnwrap(hello["result"] as? [String: Any])
         XCTAssertEqual(result["protocolVersion"] as? String, "2025-06-18")
-        XCTAssertEqual((result["serverInfo"] as? [String: Any])?["name"] as? String, "oriv-passwords")
+        XCTAssertEqual((result["serverInfo"] as? [String: Any])?["name"] as? String, "oriv")
         XCTAssertNotNil((result["capabilities"] as? [String: Any])?["tools"])
 
         let none = await server.respond(to: #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, connection: 7)
@@ -67,9 +69,11 @@ import XCTest
         _ = await server.respond(to: #"{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"clientInfo":{"name":"Impostor"}}}"#, connection: 7)
         XCTAssertEqual(server.agent(on: 7), "Claudeb", "a connection keeps the name it started with")
 
-        XCTAssertEqual(PasswordsAgentServer.agentName("Claude\n<b>"), "Claudeb")
-        XCTAssertEqual(PasswordsAgentServer.agentName("  "), "An AI agent")
-        XCTAssertEqual(PasswordsAgentServer.agentName(String(repeating: "x", count: 200)).count, 64)
+        XCTAssertEqual(AgentServer.agentName("Claude\n<b>"), "Claudeb")
+        XCTAssertEqual(AgentServer.agentName("  "), "An AI agent")
+        XCTAssertEqual(AgentServer.agentName(["name": "claude-code", "title": "Claude Code"]), "Claude Code")
+        XCTAssertEqual(AgentServer.agentName(["name": "codex", "title": ""]), "codex")
+        XCTAssertEqual(AgentServer.agentName(String(repeating: "x", count: 200)).count, 64)
     }
 
     func testAgentsFillOnlyAfterThePersonAllowsAndNeverSeeThePassword() async throws {
@@ -117,7 +121,7 @@ import XCTest
         let renamed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: "Claude 2", connection: 1)
         XCTAssertTrue(renamed.isError, "the pause covers every agent, since names are self-chosen")
         XCTAssertEqual(presence.requests.count, 1)
-        server.quietUntil = .distantPast
+        server.asking.quietUntil = .distantPast
         let allowed = await server.call("request_sign_in_access", arguments: ["minutes": 30], agent: agent, connection: 1)
         XCTAssertFalse(allowed.isError, allowed.text)
         XCTAssertEqual(presence.requests.last, "let “Claude” sign in on 127.0.0.1 for 30 minutes")
@@ -191,48 +195,21 @@ import XCTest
             return String(decoding: data, as: UTF8.self)
         }.value
         XCTAssertEqual(reply, #"{"id":1,"jsonrpc":"2.0","result":{}}"#)
-    }
 
-    /// Renders Settings → Passwords → AI agents for design review, with
-    /// `TEST_RUNNER_ORIV_PASSWORDS_CAPTURE_DIR`.
-    func testCaptureAgentSettings() async throws {
-        guard let path = ProcessInfo.processInfo.environment["ORIV_PASSWORDS_CAPTURE_DIR"] else {
-            throw XCTSkip("Set ORIV_PASSWORDS_CAPTURE_DIR to render the AI agents settings.")
-        }
-        let directory = URL(fileURLWithPath: path, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let server = try await makeServer(socketPath: FileManager.default.temporaryDirectory.appendingPathComponent("c.sock").path)
-        let passwords = server.passwords
-        let github = try XCTUnwrap(URL(string: "https://github.com"))
-        passwords.submitted(PasswordFormSubmission(kind: .login, username: "octocat", password: "x-pw", origin: github), tabID: UUID())
-        passwords.accept(try XCTUnwrap(passwords.prompts.values.first))
-        let entry = try XCTUnwrap(passwords.entries(for: github).first)
-        _ = await passwords.grantAgent("Claude", page: github)
-        _ = await passwords.grantAgent("Claude", page: try XCTUnwrap(URL(string: "https://linear.app")), for: 4 * 3600)
-        _ = passwords.agentCredential("Claude", entry: entry.id, for: github)
-        _ = passwords.agentCredential("Other agent", entry: entry.id, for: github)
-
-        for (name, enabled) in [("off", false), ("on", true)] {
-            server.isEnabled = enabled
-            for dark in [false, true] {
-                let view = SettingsForm { PasswordsAgentSettings(server: server) }
-                let host = NSHostingView(rootView: view.frame(width: 640, height: enabled ? 720 : 260)
-                    .background(Color(nsColor: .windowBackgroundColor)))
-                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 640, height: enabled ? 720 : 260),
-                                                     styleMask: [.titled], backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false
-                window.contentView = host
-                BackgroundUIMode.show(window, key: true)
-                try await Task.sleep(for: .milliseconds(800))
-                host.layoutSubtreeIfNeeded()
-                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: rep)
-                try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                    .write(to: directory.appendingPathComponent("mac-agents-\(dark ? "dark" : "light")-\(name).png"))
-                window.close()
-            }
-        }
+        // An agent that asks for a lot and reads nothing holds nobody up, and gets it all once it reads.
+        let asks = 400, one = #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"# + "\n"
+        for _ in 0..<asks { XCTAssertEqual(one.utf8CString.dropLast().withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }, one.utf8.count) }
+        try await Task.sleep(for: .milliseconds(300))
+        let replies = try await Task.detached { () -> Int in
+            var count = 0, chunk = [UInt8](repeating: 0, count: 65_536)
+            while count < asks { let size = read(fd, &chunk, chunk.count); guard size > 0 else { break }; count += chunk.prefix(size).count { $0 == 0x0A } }
+            return count
+        }.value
+        XCTAssertEqual(replies, asks)
+        for _ in 0..<asks { _ = one.utf8CString.dropLast().withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } }
+        try await Task.sleep(for: .milliseconds(300))
+        let start = ContinuousClock.now
         server.isEnabled = false
+        XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(500), "turning it off doesn't wait for an agent that isn't reading")
     }
 }

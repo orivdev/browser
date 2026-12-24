@@ -206,8 +206,7 @@ struct PersonalBrowserApp: App {
         PasswordsMenuBar.shared.currentPage = { [weak self] in self?.profiles?.controller.session.frontTab?.url }
         PasswordsMenuBar.shared.update()
         OrivPasswords.shared.launch()
-        PasswordsAgentServer.shared.frontTab = { [weak self] in self?.profiles?.controller.session.frontTab }
-        PasswordsAgentServer.shared.launch()
+        startAgents()
         NotificationCenter.default.addObserver(forName: OrivPasswords.enabledDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if !OrivPasswords.shared.isEnabled { PasswordAssistant.shared.hide() }
@@ -217,6 +216,19 @@ struct PersonalBrowserApp: App {
                 }
             }
         }
+    }
+    private func startAgents() {
+        let server = AgentServer.shared, pages = server.pages
+        server.frontTab = { [weak self] in self?.profiles?.controller.session.frontTab }
+        pages.currentSession = { [weak self] in self?.profiles?.controller.session }
+        pages.profileName = { [weak self] in
+            guard let profiles = self?.profiles, profiles.available.count > 1 else { return nil }
+            return profiles.active.name
+        }
+        let window = { NSApp.windows.first { $0.identifier?.rawValue == "browser" && $0.isVisible } }
+        pages.canAsk = { window().map { $0.attachedSheet == nil } ?? false }
+        pages.ask = { await AgentPrompt.ask($0, in: window()) }
+        server.launch()
     }
     /// Apple Passwords' "Export Data to Another App" launches or wakes Oriv with this activity.
     /// SwiftUI only hands activities to a window that's already open, so a cold launch or a

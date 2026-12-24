@@ -27,9 +27,12 @@ import WebKit
     private weak var openedMenu: NSMenu?
     /// Split view moves the toolbar to this page before the page handles a click in it.
     var willReceiveClick: (() -> Void)?
-    override func mouseDown(with event: NSEvent) { willReceiveClick?(); super.mouseDown(with: event) }
-    override func rightMouseDown(with event: NSEvent) { willReceiveClick?(); super.rightMouseDown(with: event) }
-    override func otherMouseDown(with event: NSEvent) { willReceiveClick?(); super.otherMouseDown(with: event) }
+    /// Called before the page gets a click or a key press, which only a person makes.
+    var personActed: (() -> Void)?
+    override func mouseDown(with event: NSEvent) { willReceiveClick?(); personActed?(); super.mouseDown(with: event) }
+    override func rightMouseDown(with event: NSEvent) { willReceiveClick?(); personActed?(); super.rightMouseDown(with: event) }
+    override func otherMouseDown(with event: NSEvent) { willReceiveClick?(); personActed?(); super.otherMouseDown(with: event) }
+    override func keyDown(with event: NSEvent) { personActed?(); super.keyDown(with: event) }
     /// While the command bar is open, a page that focuses itself, such as a chat page focusing its
     /// prompt as it loads, must not take the keyboard from the bar.
     var refusesKeyboardFocus: (() -> Bool)?
