@@ -18,6 +18,12 @@ import Observation
         let attachments: [UUID]
         var pages: [AssistantPage] = []
         var changed = false
+        var readExcerpts = false
+        var readingNote: String? {
+            guard readExcerpts, model.service == .onDevice, !pages.isEmpty else { return nil }
+            return pages.count == 1 ? "Apple Intelligence read parts of this page. Check important details."
+                : "Apple Intelligence read parts of these pages. Check important details."
+        }
         var answer = AssistantMarkdown()
         var state = State.waiting
         init(question: String, model: AssistantModel, attachments: [UUID]) {
@@ -199,6 +205,7 @@ import Observation
             try Task.checkCancellation()
             switch event {
             case .thinking: if turn.answer.text.isEmpty { turn.state = .thinking }
+            case .readExcerpts: turn.readExcerpts = true
             case .text(let delta):
                 turn.answer.append(delta)
                 if turn.state != .answering, !turn.answer.text.isEmpty { turn.state = .answering }

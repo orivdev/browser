@@ -73,6 +73,7 @@ actor AssistantOutput {
         switch event {
         case .thinking:
             if !thinking && !started { stream.yield(.thinking); thinking = true }
+        case .readExcerpts: stream.yield(event)
         case .text(let text):
             guard !text.isEmpty else { return }
             if !started { stream.yield(event); started = true }

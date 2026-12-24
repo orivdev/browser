@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 
 enum DevicePassages {
-    static func source(_ page: AssistantPage, question: String, budget: Int) throws -> String {
+    static func source(_ page: AssistantPage, question: String, budget: Int) throws -> (text: String, partial: Bool) {
         try Task.checkCancellation()
         var address = page.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         address?.user = nil
@@ -12,7 +12,7 @@ enum DevicePassages {
         let body = "\(page.title)\n\(address?.string ?? "")\n\(text)"
             .replacingOccurrences(of: "⟦", with: "[", options: .literal)
             .replacingOccurrences(of: "⟧", with: "]", options: .literal)
-        return "\(partial ? "Excerpt only" : "Reading"):\n⟦\(body)⟧"
+        return ("\(partial ? "Excerpt only" : "Reading"):\n⟦\(body)⟧", partial)
     }
 
     static func overview(_ question: String) -> Bool {
@@ -52,7 +52,22 @@ enum DevicePassages {
                 let score = terms.intersection(SummaryText.words(in: line).union(SummaryText.numbers(in: line))).count
                 if score > 0 { scores.append((i, score)) }
             }
-            order = scores.sorted { $0.1 > $1.1 }.map(\.0)
+            if !scores.isEmpty {
+                // The lead often identifies the subject. Keep room for a match even on a single-paragraph page.
+                let lead = text.split(maxSplits: 1, whereSeparator: \.isNewline).first?.utf8.count ?? 0
+                var used = 0
+                for i in lines.indices {
+                    if used >= lead || used + lines[i].utf8.count > budget / 2 { break }
+                    order.append(i)
+                    used += lines[i].utf8.count + 1
+                }
+                // A correction or an exception may be in the sentence immediately before or after a match.
+                for (index, _) in scores.sorted(by: { $0.1 > $1.1 }) {
+                    order.append(index)
+                    if index > 0 { order.append(index - 1) }
+                    if index + 1 < lines.count { order.append(index + 1) }
+                }
+            }
         }
         if order.isEmpty {
             // Preserve the lead and conclusion even when the per-page share is small.

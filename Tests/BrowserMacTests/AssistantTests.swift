@@ -238,6 +238,56 @@ import XCTest
         XCTAssertFalse(controller.stopAssistant())
     }
 
+    func testExcerptNoteBelongsToTheLocalAnswer() async throws {
+        let controller = BrowserController(testing: true), service = Service()
+        defer { controller.shutdown() }
+        controller.assistantPreferences = preferences(service)
+        let session = controller.session, tab = try XCTUnwrap(session.selectedTab)
+        try await load(tab, title: "The coastal path", body: "The last ferry leaves the old quay at four.")
+        let conversation = AssistantConversation(tab: tab, session: session, preferences: controller.assistantPreferences)
+        conversation.draft = "When should I catch the ferry back?"
+        conversation.send()
+        try await eventually("request") { service.calls.count == 1 }
+        let turn = try XCTUnwrap(conversation.turns.first)
+        XCTAssertNil(turn.readingNote)
+        service.last?.yield(.readExcerpts)
+        service.last?.yield(.text("The last ferry leaves the old quay at **4 pm**."))
+        service.last?.finish()
+        try await eventually("answer") { conversation.state == .done }
+        XCTAssertEqual(turn.readingNote, "Apple Intelligence read parts of this page. Check important details.")
+        if ProcessInfo.processInfo.environment["ORIV_CAPTURE_ASSISTANT"] == "1" {
+            for appearance in [BrowserAppearance.light, .dark] {
+                let panel = AssistantPanel(controller: controller, conversation: conversation)
+                    .frame(width: 390, height: 520).background(appearance.theme.surface).browserAppearance(appearance)
+                let host = NSHostingController(rootView: panel)
+                let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 390, height: 520),
+                                                     styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentViewController = host
+                window.appearance = NSAppearance(named: appearance == .light ? .aqua : .darkAqua)
+                BackgroundUIMode.show(window, key: false)
+                defer { window.close() }
+                try await Task.sleep(for: .milliseconds(300))
+                host.view.layoutSubtreeIfNeeded()
+                let bitmap = try XCTUnwrap(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
+                host.view.cacheDisplay(in: host.view.bounds, to: bitmap)
+                let shot = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
+                shot.name = appearance == .light ? "excerpt-light" : "excerpt-dark"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+        let page = try XCTUnwrap(turn.pages.first)
+        turn.pages.append(page)
+        XCTAssertEqual(turn.readingNote, "Apple Intelligence read parts of these pages. Check important details.")
+        for provider in [AssistantService.anthropic, .openAI] {
+            let cloud = AssistantConversation.Turn(question: "Question", model: AssistantEngine.defaultModel(for: provider), attachments: [])
+            cloud.pages = [page]
+            cloud.readExcerpts = true
+            XCTAssertNil(cloud.readingNote)
+        }
+    }
+
     func testSendOnlyRedactionReuseChangeAndRemoval() async throws {
         let controller = BrowserController(testing: true), service = Service()
         defer { controller.shutdown() }

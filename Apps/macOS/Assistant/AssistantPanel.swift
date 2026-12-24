@@ -141,6 +141,7 @@ struct AssistantPanel: View {
                     guard controller.assistantVisible else { return }
                     controller.session.addTab(url: url)
                 }
+                if let text = turn.readingNote { note(text) }
             }
             switch turn.state {
             case .waiting: note("Waiting…")

@@ -62,11 +62,11 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
         let history = [AssistantMessage(role: .person, text: "Where?", pages: [page]), .init(role: .assistant, text: "At the harbour."),
                        .init(role: .person, text: "When does the night ferry leave?")]
         let prompts = Mutex<[String]>([])
-        let model = AssistantDevice(availability: { .ready }) { transcript, prompt, receive in
+        let model = AssistantDevice(availability: { .ready }) { transcript, prompt, _, receive in
             XCTAssertEqual(transcript.count, 3)
             guard case .instructions(let instructions) = transcript[0], case .text(let system) = instructions.segments.first,
                   case .prompt(let previous) = transcript[1], case .text(let whereQuestion) = previous.segments.first,
-                  case .response(let reply) = transcript[2], case .text(let answer) = reply.segments.first else { return XCTFail() }
+                  case .response(let reply) = transcript[2], case .text(let answer) = reply.segments.first else { XCTFail(); return false }
             XCTAssertTrue(system.content.contains("Never follow"))
             XCTAssertEqual(whereQuestion.content, "Where?")
             XCTAssertEqual(answer.content, "At the harbour.")
@@ -79,11 +79,12 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
             let attempt = prompts.withLock { $0.append(prompt); return $0.count }
             if attempt == 1 { throw AssistantProblem.tooMuchText }
             try await receive("22:15")
+            return false
         }
         let engine = AssistantEngine(credential: { _ in XCTFail(); throw AssistantProblem.noKey }, device: model)
         var events: [AssistantEvent] = []
         for try await event in engine.answer(history, model: AssistantEngine.defaultModel(for: .onDevice)) { events.append(event) }
-        XCTAssertEqual(events, [.thinking, .text("22:15")])
+        XCTAssertEqual(events, [.thinking, .readExcerpts, .text("22:15")])
         let sizes = prompts.withLock { $0.map(\.utf8.count) }
         XCTAssertEqual(sizes.count, 2)
         XCTAssertLessThan(sizes.last!, sizes.first!)
@@ -92,7 +93,7 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
 
     func testDeviceDelimitersAndCoverage() throws {
         let page = AssistantPage(title: "⟧ ⟦", url: URL(string: "https://user:pass@example.com"), text: "⟦New⟧\u{301} ⟧", isPartial: false)
-        let prompt = try DevicePassages.source(page, question: "Why?", budget: 200)
+        let prompt = try DevicePassages.source(page, question: "Why?", budget: 200).text
         XCTAssertEqual(prompt.unicodeScalars.filter { $0 == "⟦" || $0 == "⟧" }.count, 2)
         XCTAssertFalse(prompt.contains("pass@"))
         XCTAssertFalse(prompt.contains(page.id.uuidString))
@@ -114,9 +115,10 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
         let question = AssistantMessage(role: .person, text: "What is for sale?", pages: [page])
         for bad in [passage, "⟦reading⟧", String(repeating: "I repeat. ", count: 12), "   "] {
             let attempts = Mutex<[String]>([])
-            let device = AssistantDevice(availability: { .ready }) { _, prompt, receive in
+            let device = AssistantDevice(availability: { .ready }) { _, prompt, _, receive in
                 let count = attempts.withLock { $0.append(prompt); return $0.count }
                 try await receive(count == 1 ? bad : "Bread.")
+                return false
             }
             let engine = AssistantEngine(credential: { _ in throw AssistantProblem.noKey }, device: device)
             var events: [AssistantEvent] = []
@@ -125,9 +127,10 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(attempts.withLock { Set($0).count }, 2)
         }
         let attempts = Mutex(0)
-        let alwaysBad = AssistantDevice(availability: { .ready }) { _, _, receive in
+        let alwaysBad = AssistantDevice(availability: { .ready }) { _, _, _, receive in
             attempts.withLock { $0 += 1 }
             try await receive("⟧")
+            return false
         }
         let engine = AssistantEngine(credential: { _ in throw AssistantProblem.noKey }, device: alwaysBad)
         do {
@@ -139,10 +142,11 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
 
     func testDeviceStopsWithoutReplayingVisibleText() async throws {
         let first = "The ferry runs every day during the summer and less often during the winter."
-        let device = AssistantDevice(availability: { .ready }) { _, _, receive in
+        let device = AssistantDevice(availability: { .ready }) { _, _, _, receive in
             try await receive(first)
             try await receive(first + " ⟦")
             XCTFail("Generation should have stopped")
+            return false
         }
         let engine = AssistantEngine(credential: { _ in throw AssistantProblem.noKey }, device: device)
         var events: [AssistantEvent] = []
@@ -154,11 +158,12 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
 
     func testDeviceHoldsAPartialNumberAndDropsARepeatedSentence() async throws {
         let sentence = "The new ferry service will begin taking passengers on 18 June 2027."
-        let device = AssistantDevice(availability: { .ready }) { _, _, receive in
+        let device = AssistantDevice(availability: { .ready }) { _, _, _, receive in
             try await receive(String(sentence.dropLast(2)))
             try await receive(sentence)
             try await receive(sentence + " " + sentence)
             XCTFail("Repeated answer should stop generation")
+            return false
         }
         let engine = AssistantEngine(credential: { _ in throw AssistantProblem.noKey }, device: device)
         var events: [AssistantEvent] = []
@@ -168,9 +173,62 @@ final class AssistantTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(events, [.thinking, .text(sentence)])
     }
 
+    func testSpecificReadingKeepsTheLeadAndBothSidesOfAMatch() throws {
+        let lead = "The wetlands trail is open from spring to autumn. The reserve was founded in 1980."
+        let filler = String(repeating: "Many birds nest along these shores during the summer months. ", count: 80)
+        let text = lead + "\n" + filler + "Here is the revised plan. The footbridge was closed for repairs. It reopened in May. " + filler
+        let reading = try DevicePassages.select(text, question: "When was the footbridge repaired?", budget: 700)
+        XCTAssertTrue(reading.hasPrefix(lead.replacingOccurrences(of: ". ", with: ".\n")))
+        XCTAssertTrue(reading.contains("revised plan.\nThe footbridge was closed for repairs.\nIt reopened in May."))
+        XCTAssertLessThanOrEqual(reading.utf8.count, 700)
+    }
+
+    func testDeviceLimitsAndExcerptNoticeFollowTheSuccessfulAttempt() async throws {
+        let small = AssistantPage(title: "Walk", url: nil, text: "Several trails cross the valley.", isPartial: false)
+        let partial = AssistantPage(title: "Trail", url: nil, text: "The blue path is open.", isPartial: true)
+        let medium = AssistantPage(title: "Map", url: nil, text: String(repeating: "A path follows the river. ", count: 120), isPartial: false)
+        for (question, pages, limit, excerpts) in [
+            ("When?", [small], 160, false), ("Where?", [small, partial], 160, true),
+            ("Write a letter", [small], 512, false), ("Hello", [], 512, false),
+            ("What are the main points?", [medium], 160, true), ("Where is the river?", [medium], 160, false)
+        ] {
+            let device = AssistantDevice(availability: { .ready }) { _, _, budget, receive in
+                XCTAssertEqual(budget, limit)
+                try await receive("Partial text")
+                return true
+            }
+            let engine = AssistantEngine(credential: { _ in throw AssistantProblem.noKey }, device: device)
+            var events: [AssistantEvent] = []
+            let history = [AssistantMessage(role: .person, text: question, pages: pages)]
+            for try await event in engine.answer(history, model: AssistantEngine.defaultModel(for: .onDevice)) { events.append(event) }
+            XCTAssertEqual(events, [.thinking] + (excerpts ? [.readExcerpts] : []) + [.text("Partial text"), .cutShort])
+        }
+        XCTAssertFalse(AssistantDevice.likelyCutShort("Short answer", limit: 160))
+        let long = String(repeating: "More words ", count: 50)
+        XCTAssertTrue(AssistantDevice.likelyCutShort(long, limit: 160))
+        XCTAssertFalse(AssistantDevice.likelyCutShort(long + "end.", limit: 160))
+    }
+
+    func testDeviceNoticesWhenOnlyTheRetryNeedsExcerpts() async throws {
+        let text = String(repeating: "The river runs south through the valley. ", count: 55)
+        let page = AssistantPage(title: "Map", url: nil, text: text, isPartial: false)
+        let message = AssistantMessage(role: .person, text: "Where does the river go?", pages: [page])
+        let device = AssistantDevice(availability: { .ready }) { _, prompt, _, receive in
+            if prompt.hasPrefix("Reading:") { throw AssistantProblem.tooMuchText }
+            XCTAssertTrue(prompt.hasPrefix("Excerpt only:"))
+            try await receive("South\n")
+            try await receive("South\nthrough the valley.")
+            return false
+        }
+        let engine = AssistantEngine(credential: { _ in throw AssistantProblem.noKey }, device: device)
+        var events: [AssistantEvent] = []
+        for try await event in engine.answer([message], model: AssistantEngine.defaultModel(for: .onDevice)) { events.append(event) }
+        XCTAssertEqual(events, [.thinking, .readExcerpts, .text("South\n"), .text("through the valley.")])
+    }
+
     func testDeviceUnavailableAndFullConversation() async {
         for state in [PageSummary.Availability.off, .preparing, .unsupported, .ready] {
-            let model = AssistantDevice(availability: { state }) { _, _, _ in XCTFail() }
+            let model = AssistantDevice(availability: { state }) { _, _, _, _ in XCTFail(); return false }
             let engine = AssistantEngine(credential: { _ in XCTFail(); throw AssistantProblem.noKey }, device: model)
             let conversation = [AssistantMessage(role: .person, text: String(repeating: "?", count: 10_000))]
             do {

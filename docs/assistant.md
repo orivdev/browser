@@ -2,7 +2,7 @@
 
 The panel supplies an ordered conversation to `AssistantEngine.answer(_:model:)`. Keep the same message and attachment values for earlier turns. The last message must be from the person. The engine has no browser access, tools, or history store. The caller owns page extraction, consent, display and clearing the conversation.
 
-The stream yields `.thinking`, incremental `.text` and, for a truncated answer, `.cutShort`. Cancel the task iterating the stream to stop the request. A thrown `AssistantProblem` means the answer failed. In particular, discard any provisional text on `.declined`. A provider can refuse after streaming has started. Never render remote images or run markup from an answer.
+The stream yields `.thinking`, incremental `.text` and, for a truncated answer, `.cutShort`. When the local model used excerpts, it emits `.readExcerpts` just before the first text of the successful attempt. The panel shows a note beneath that answer and leaves the note out of copied text and conversation history. Cancel the task iterating the stream to stop the request. A thrown `AssistantProblem` means the answer failed. In particular, discard any provisional text on `.declined`. A provider can refuse after streaming has started. Never render remote images or run markup from an answer.
 
 ## Data flow
 
@@ -20,9 +20,11 @@ The local prompt encloses each reading in double brackets and replaces those cha
 
 ## Limits and changes
 
-For Apple Intelligence, reserve space for the entire dialogue and page metadata. Share up to 2,600 bytes of reading across the attached pages. For an overview or a question with no matching passage, sample the opening, middle and end plus sections chosen with Page Summary’s splitter. For a specific question, rank sentences by shared words and numbers. Restore the selected sentences to reading order and mark excerpts. Selection can miss important details or exceptions.
+Apple Intelligence reserves space for the dialogue and metadata, then shares up to 2,600 bytes across pages for overviews or 4,200 bytes for specific questions. Overviews and questions without matching passages sample the opening, middle and end plus sections chosen with Page Summary’s splitter. For a specific match, the engine keeps the lead paragraph up to half the page’s budget, ranks sentences by shared words and numbers, and includes neighbours to preserve corrections and exceptions. It restores the selection to reading order. Either a partial page capture or a smaller selection triggers the excerpt note. The model can still miss exceptions or repeat misleading claims.
 
-The local model gets at most 160 response tokens. The panel shows a thinking state while the engine waits for a sentence. Repeated text, long copies or boundary marks stop generation. If nothing was shown, an unusable answer or a full context permits one new attempt with a tighter instruction and a smaller reading. The engine never switches to a cloud model.
+The local model gets 160 response tokens for short page answers and 512 for writing requests and questions without pages. Writing detection uses common English request words. The panel shows a thinking state while the engine waits for a sentence or line. Repeated text, long copies or boundary marks stop generation. If nothing was shown, an unusable answer or a full context permits one new attempt with a tighter instruction and a smaller reading. The engine never switches to a cloud model.
+
+Foundation Models [ends the stream normally at the limit](https://developer.apple.com/documentation/foundationmodels/generationoptions/maximumresponsetokens). On OS 27 and later, the engine checks output token usage. On 26.4 and later in the 26 series it counts the response again, subtracting the cost of an empty prompt. When counts are unavailable, it checks for a long answer that appears to end mid-sentence. These estimates can miss a cutoff or flag a natural ending.
 
 Remote requests reserve 64,000 output tokens. The local check conservatively counts one input token per UTF-8 byte plus framing, so it can reject some requests a provider would accept. No turns or cloud page text are shortened. The service’s structured errors and termination events remain authoritative. A missing terminal event fails the answer. Only a busy response before visible text permits one automatic retry. Delays above one second go back to the panel.
 

@@ -37,6 +37,8 @@ public struct AssistantMessage: Identifiable, Hashable, Sendable {
 public enum AssistantEvent: Hashable, Sendable {
     /// It is working and has nothing to show yet.
     case thinking
+    /// The on-device answer uses excerpts from one or more attached pages.
+    case readExcerpts
     /// More text to add to the end of the answer.
     case text(String)
     /// The answer stopped at the service's length limit.
