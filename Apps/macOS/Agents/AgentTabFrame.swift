@@ -59,7 +59,7 @@ struct AgentTabFrame: View {
             .accessibilityElement(children: .combine)
             ToolbarButton(label: "What \(status.agent) did", symbol: "list.bullet", identifier: "agentActivity") { showsActivity.toggle() }
                 .popover(isPresented: $showsActivity, arrowEdge: .top) { activity(status) }
-            Button("Stop") { server.stopAgent(status.connection) }
+            Button("Stop") { server.stopAgent(status.holder) }
                 .orivButton(.destructive)
                 .help("Stop \(status.agent) reading in Oriv. ⌥⌘. stops every agent")
                 .accessibilityLabel("Stop \(status.agent)")
@@ -77,7 +77,7 @@ struct AgentTabFrame: View {
     }
 
     private func activity(_ status: AgentPages.Status) -> some View {
-        AgentActivityList(entries: AgentActivity.entries(server, connection: status.connection, limit: 12))
+        AgentActivityList(entries: AgentActivity.entries(server, holder: status.holder, limit: 12))
             .padding(OrivLayout.popoverPadding)
             // oriv:raw-metric Wide enough for one action a line.
             .frame(width: 340, alignment: .leading)
@@ -93,9 +93,9 @@ struct AgentTabFrame: View {
         var isWarning = false
     }
 
-    static func entries(_ server: AgentServer, connection: Int? = nil, limit: Int) -> [Entry] {
-        let pages = server.pages.log.filter { connection == nil || $0.connection == connection }.map(entry)
-        let logins = connection == nil ? server.passwords.agentLog.map(entry) : []
+    static func entries(_ server: AgentServer, holder: Int? = nil, limit: Int) -> [Entry] {
+        let pages = server.pages.log.filter { holder == nil || $0.holder == holder }.map(entry)
+        let logins = holder == nil ? server.passwords.agentLog.map(entry) : []
         return Array((pages + logins).sorted { $0.date > $1.date }.prefix(limit))
     }
 

@@ -27,6 +27,8 @@ if [[ "$identity" == '-' ]]; then
   signing_note='This personal Release build is ad-hoc signed and is not notarized. It is intended for local use. A Developer ID certificate and Apple notarization are needed for normal public distribution.'
 else
   codesign --force --sign "$identity" --options runtime --timestamp \
+    "$stage/Oriv.app/Contents/Helpers/oriv"
+  codesign --force --sign "$identity" --options runtime --timestamp \
     --entitlements Apps/macOS/PersonalBrowser.entitlements "$stage/Oriv.app"
   signing_note='This app has been signed with the configured identity. Signing alone does not establish notarization. See the release verification report for notarization status.'
 fi

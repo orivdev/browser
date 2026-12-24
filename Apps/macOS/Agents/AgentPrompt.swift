@@ -17,10 +17,13 @@ import BrowserEngine
         } else {
             "It opens pages in its own tab\(profile), including what you’re signed in to. It can’t click or type."
         }
+        let identity = request.agent.hasSuffix(" (unverified)")
+            ? "Oriv can’t confirm the name this program gives."
+            : "The program’s identity doesn’t tell Oriv what you asked it to do."
         return """
             Page text and pictures go to this agent and its AI service. \(what)
 
-            The program calls itself “\(request.agent)”. Allow only if you just asked it to do this.
+            \(identity) Allow only if you just asked it to do this.
             """
     }
     /// The page chose its title, so it can't close the quotes around it.

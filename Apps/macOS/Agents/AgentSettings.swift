@@ -31,13 +31,14 @@ struct AgentSettings: View {
                     toggle("Let AI agents sign in for you", isOn: $server.isEnabled, id: "orivPasswordsAgentToggle",
                            isAvailable: passwords.isReady || server.isEnabled)
                 }
+                setup(.command)
                 if let failure = server.failure, server.isEnabled || pages.isEnabled {
                     Text(failure).font(OrivType.caption).foregroundStyle(theme.danger).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if server.isEnabled || pages.isEnabled {
                 SettingsGroup("Connect an agent", detail: "macOS may ask whether the agent’s app can use data from other apps. Allow it to connect.") {
-                    ForEach(AgentServer.Setup.allCases, id: \.self, content: setup)
+                    ForEach(AgentServer.Setup.allCases.filter { $0 != .command }, id: \.self, content: setup)
                 }
                 if !signIns.isEmpty || !pages.grants.isEmpty {
                     SettingsGroup("Allowed now") {

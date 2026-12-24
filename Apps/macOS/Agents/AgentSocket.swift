@@ -1,33 +1,64 @@
 import Darwin
 import Foundation
+import Synchronization
 
 /// A Unix domain socket in Oriv's own container that local AI agents connect to. Only
 /// processes of the same macOS user get in, the socket file is readable by that user alone,
 /// and each connection speaks newline-delimited JSON, the framing MCP uses over stdio.
 final class AgentSocket: @unchecked Sendable {
     /// Longest message accepted; the requests here are tiny.
-    static let messageLimit = 64 * 1024
+    static let messageLimit = AgentHello.requestLimit
     /// Most that waits for an agent to read it. One that falls further behind is disconnected.
-    static let waitingLimit = 16 * 1024 * 1024
+    static let waitingLimit = AgentHello.replyLimit
+
+    enum Message: Sendable {
+        case mcp(String, AgentCaller?)
+        case command(PageCommand, AgentCaller)
+    }
+
+    /// The first complete frame fixes the protocol before any work is scheduled on the main actor.
+    struct Handshake {
+        private var first = true
+        private var hello: AgentHello?
+
+        mutating func receive(_ line: String, verified: @autoclosure () -> Bool) throws -> Message? {
+            defer { first = false }
+            if line.hasPrefix(AgentHello.prefix) {
+                guard first, verified() else { throw Failure.refused }
+                let data = Data(line.utf8.dropFirst(AgentHello.prefix.utf8.count))
+                let statement = try JSONDecoder().decode(AgentHello.self, from: data)
+                hello = statement
+                if let command = statement.command {
+                    guard let caller = statement.caller else { throw Failure.refused }
+                    return .command(command, caller)
+                }
+                return nil
+            }
+            guard hello?.command == nil else { throw Failure.refused }
+            return .mcp(line, hello?.caller)
+        }
+    }
+
+    typealias Reply = @Sendable (String?) -> Void
+    typealias Handler = @MainActor @Sendable (Message, @escaping Reply, Int) async -> Void
 
     let path: String
     private let queue = DispatchQueue(label: "dev.oriv.agents")
     private var listener: DispatchSourceRead?
     private var connections: [Int: Connection] = [:]
     /// Connections are numbered, never reused, because the system reuses file descriptors.
-    private var lastConnection = 0
-    private let handle: @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void
+    private static let lastConnection = Mutex(0)
+    private let handle: Handler
     private let closed: @Sendable (Int) -> Void
 
-    /// `handle` gets each line with a reply function, called once with nil for no reply.
-    init(path: String, handle: @escaping @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void,
+    init(path: String, handle: @escaping Handler,
          closed: @escaping @Sendable (Int) -> Void) {
         self.path = path
         self.handle = handle
         self.closed = closed
     }
 
-    enum Failure: Error { case pathTooLong, socket(Int32) }
+    enum Failure: Error { case refused, pathTooLong, socket(Int32) }
 
     func start() throws {
         try queue.sync {
@@ -83,8 +114,7 @@ final class AgentSocket: @unchecked Sendable {
         setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         // Nothing waits for a slow agent: what it hasn't read yet is kept and sent as it reads.
         _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
-        lastConnection += 1
-        let id = lastConnection
+        let id = Self.lastConnection.withLock { $0 += 1; return $0 }
         let connection = Connection(id: id, fd: client, queue: queue, handle: handle) { [weak self] in
             self?.connections[id] = nil
             self?.closed(id)
@@ -97,15 +127,17 @@ final class AgentSocket: @unchecked Sendable {
         let id: Int
         let fd: Int32
         private let queue: DispatchQueue
-        private let handle: @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void
+        private let handle: Handler
         private let ended: () -> Void
         private var source: DispatchSourceRead?
         private var buffer = Data()
         private var waiting = Data()
         private var writer: DispatchSourceWrite?
         private var isOpen = true
+        private var handshake = Handshake()
+        private var pending: [UUID: Task<Void, Never>] = [:]
 
-        init(id: Int, fd: Int32, queue: DispatchQueue, handle: @escaping @Sendable (String, @escaping @Sendable (String?) -> Void, Int) -> Void,
+        init(id: Int, fd: Int32, queue: DispatchQueue, handle: @escaping Handler,
              ended: @escaping () -> Void) {
             self.id = id
             self.fd = fd
@@ -130,12 +162,24 @@ final class AgentSocket: @unchecked Sendable {
             buffer.append(contentsOf: chunk.prefix(count))
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer[buffer.startIndex..<newline]
+                guard line.count <= AgentSocket.messageLimit, let text = String(data: line, encoding: .utf8) else { close(); return }
                 buffer.removeSubrange(buffer.startIndex...newline)
-                guard let text = String(data: line, encoding: .utf8), !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-                handle(text, { [weak self] reply in
-                    guard let reply else { return }
-                    self?.queue.async { self?.send(reply) }
-                }, id)
+                let message: Message
+                do {
+                    guard let frame = try handshake.receive(text, verified: AgentPeer.verified(fd)),
+                          !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                    message = frame
+                } catch { close(); return }
+                guard pending.count < 1024 else { close(); return }
+                let key = UUID()
+                pending[key] = Task { @MainActor [weak self, handle, id] in
+                    guard !Task.isCancelled else { return }
+                    await handle(message, { [weak self] reply in
+                        guard let reply else { return }
+                        self?.queue.async { [weak self] in self?.send(reply) }
+                    }, id)
+                    self?.queue.async { [weak self] in self?.pending[key] = nil }
+                }
             }
             if buffer.count > AgentSocket.messageLimit { close() }
         }
@@ -173,6 +217,8 @@ final class AgentSocket: @unchecked Sendable {
         func close() {
             guard isOpen else { return }
             isOpen = false
+            for task in pending.values { task.cancel() }
+            pending = [:]
             waiting = Data()
             writer?.cancel()
             writer = nil

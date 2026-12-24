@@ -74,6 +74,33 @@ settings:
       ORIV_APP_NAME: Oriv-Browser-Dev
       ORIV_BUILD_CHANNEL: Development
 targets:
+  OrivCommand:
+    type: tool
+    platform: macOS
+    productName: oriv
+    sources:
+    - Apps/AgentProtocol
+    - Apps/Command
+    settings:
+      base:
+        PRODUCT_NAME: oriv
+        PRODUCT_MODULE_NAME: OrivCommand
+        PRODUCT_BUNDLE_IDENTIFIER: dev.oriv.command
+        # Keep the identifier through archive/export, which overrides OTHER_CODE_SIGN_FLAGS.
+        GENERATE_INFOPLIST_FILE: true
+        CREATE_INFOPLIST_SECTION_IN_BINARY: true
+        OTHER_CODE_SIGN_FLAGS: "$(inherited) --options runtime"
+        ENABLE_HARDENED_RUNTIME: true
+        ENABLE_APP_SANDBOX: false
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: false
+        SKIP_INSTALL: true
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+        Release:
+          ONLY_ACTIVE_ARCH: false
+        ContinuityRelease:
+          ONLY_ACTIVE_ARCH: false
   PersonalBrowser:
     attributes:
       SystemCapabilities:
@@ -91,9 +118,19 @@ targets:
       type: file
       buildPhase: resources
     - path: Apps/macOS
+    - path: Apps/AgentProtocol
     - path: THIRD_PARTY_NOTICES.md
       buildPhase: resources
     dependencies:
+    - target: OrivCommand
+      link: false
+      embed: true
+      # The tool is already signed. Signing again on copy drops runtime on ad-hoc builds.
+      codeSign: false
+      removeHeaders: false
+      copy:
+        destination: wrapper
+        subpath: Contents/Helpers
     - target: OrivAutoFillMac
     - package: BrowserKit
       product: BrowserCore
@@ -285,6 +322,7 @@ targets:
     platform: macOS
     sources:
     - Tests/BrowserMacTests
+    - Apps/Command/Support
     - Tests/BrowserCompatibilityTests
     - Tests/Support
     # The AutoFill extension's model and screens, tested here because extensions can't host tests.
@@ -303,6 +341,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: true
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ORIV_COMMAND_TESTS"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/$(ORIV_APP_NAME).app/Contents/MacOS/$(ORIV_APP_NAME)"
         BUNDLE_LOADER: "$(TEST_HOST)"
   OrivMobileTests:
