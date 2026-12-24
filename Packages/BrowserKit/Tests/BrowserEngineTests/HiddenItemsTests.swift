@@ -184,7 +184,7 @@ import XCTest
     func testAPictureHoldsTheWholePage() async throws {
         let html = "<!doctype html><style>*{margin:0}div{height:1500px}</style><div style='background:#f00'></div><div style='background:#00f'></div>"
         let tab = try await open(settings: BrowserSettings(defaults: defaults), html: html)
-        let picture = try await PagePicture.of(tab.webView)
+        let picture = try await PageShot.whole(tab.webView).picture()
         XCTAssertFalse(picture.isCutShort)
         let source = try XCTUnwrap(CGImageSourceCreateWithData(picture.png as CFData, nil))
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -198,16 +198,15 @@ import XCTest
         XCTAssertGreaterThan(bottom.blueComponent, 0.9); XCTAssertLessThan(bottom.redComponent, 0.2)
     }
 
-    func testAVeryLongPageIsCutShortInsteadOfBecomingUnreadable() throws {
-        let data = NSMutableData()
-        var box = CGRect(x: 0, y: 0, width: 200, height: 14_000)
-        let context = try XCTUnwrap(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
-        for _ in 0..<3 { context.beginPDFPage(nil); context.fill(CGRect(x: 0, y: 0, width: 200, height: 14_000)); context.endPDFPage() }
-        context.closePDF()
-        let picture = try PagePicture.draw(data as Data, background: nil)
+    func testAVeryLongPictureIsCutShortInsteadOfBecomingUnreadable() async throws {
+        let html = "<!doctype html><style>*{margin:0}div{height:36000px;background:#0a0}</style><div></div>"
+        let tab = try await open(settings: BrowserSettings(defaults: defaults), html: html)
+        let shot = try await PageShot.whole(tab.webView)
+        XCTAssertFalse(shot.isCutShort, "The capture has the whole page, and so does its PDF")
+        XCTAssertEqual(shot.size.height, 36_000)
+        let picture = try shot.picture()
         XCTAssertTrue(picture.isCutShort)
         let source = try XCTUnwrap(CGImageSourceCreateWithData(picture.png as CFData, nil))
         XCTAssertEqual(CGImageSourceCreateImageAtIndex(source, 0, nil)?.height, 30_000)
-        XCTAssertThrowsError(try PagePicture.draw(Data("no".utf8), background: nil))
     }
 }

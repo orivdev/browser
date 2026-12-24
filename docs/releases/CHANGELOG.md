@@ -2,6 +2,14 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.5 (2026-12-24)
+
+- **Print and Save as PDF now have the whole page.** Sections that fade in as you scroll printed blank, pictures further down were missing, apps such as web mail stopped after the first screen, colors were left out, and soft fades could turn solid black. Oriv now goes through the page first, so all of it is there.
+- **See it before you print it, on Mac.** ⌘P opens a preview of the exact sheets that come out. Choose As on screen for the page as you see it, or For paper for the site's own print layout. Pick the paper size, orientation and margins, then print it, save it as a PDF or picture, or copy it.
+- **Capture any part of a page, on Mac.** Press ⇧⌘S and drag over an area, or choose What's Showing or Whole Page in the File menu. Animations are captured as they look at that moment, after sections that fade in have appeared.
+- **PDFs you can search.** In a PDF of the whole page you can select and search the text, and links work.
+- **On iPhone too.** Save or Print Page in the page menu makes a picture or a PDF of the whole page, or prints it.
+
 ## 1.4 (2026-12-24)
 
 - **Let your AI agent read pages, on Mac.** Connect an agent you already use, such as Claude Code or Codex, and it can open and read web pages in Oriv for you. It's off until you turn it on in Settings → AI Agents, which has the command to connect each one.

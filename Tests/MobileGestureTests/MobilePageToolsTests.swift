@@ -1,4 +1,5 @@
 import ImageIO
+import PDFKit
 import SwiftUI
 import WebKit
 import XCTest
@@ -89,7 +90,7 @@ import BrowserCore
         controller.session.settings.showHiddenItems(for: tab.url, isPrivate: false)
         try await wait("banner is back") { try await self.height(".offer-banner", in: tab) == 90 }
 
-        let picture = try await PagePicture.of(tab.webView)
+        let picture = try await PageShot.whole(tab.webView).picture()
         let source = try XCTUnwrap(CGImageSourceCreateWithData(picture.png as CFData, nil))
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
         XCTAssertEqual(Double(image.width) / 2, Double(tab.webView.bounds.width), accuracy: 2)

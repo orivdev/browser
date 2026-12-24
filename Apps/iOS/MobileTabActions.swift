@@ -134,32 +134,49 @@ struct MobileHistoryMenu: View {
 }
 
 extension MobileController {
-    /// The whole page as one picture, handed to the share sheet, where it can be saved to Photos or Files.
-    func savePagePicture() {
+    /// The whole page, for the share sheet, where it can be saved to Photos or Files, or for a printer.
+    enum PageCopy { case picture, pdf, print }
+    func copyPage(as copy: PageCopy) {
         guard !isMakingPicture, let tab = session.selectedTab, tab.url != nil else { return }
-        let revision = tab.documentRevision
+        let revision = tab.documentRevision, title = tab.displayTitle
         isMakingPicture = true
         Task { @MainActor [weak self, weak tab] in
             guard let self, let tab else { return }
             defer { isMakingPicture = false }
             do {
-                let picture = try await PagePicture.of(tab.webView)
+                let shot = try await PageShot.whole(tab.webView), paper = Self.paper
+                let data = try await Task.detached(priority: .userInitiated) {
+                    copy == .picture ? try shot.picture().png : try shot.pdf(paper: paper, margin: 28, title: title)
+                }.value
                 guard session.selectedTabID == tab.id, tab.documentRevision == revision, session.isProfileActive, sheet == nil else { return }
+                if copy == .print { printPage(data, title: title); return }
                 let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
                 try? FileManager.default.removeItem(at: folder)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let name = Self.pictureName(tab.displayTitle)
-                let file = folder.appending(path: name)
-                try picture.png.write(to: file, options: [.atomic, .completeFileProtection])
+                let file = folder.appending(path: Self.pictureName(title, ending: copy == .pdf ? "pdf" : "png"))
+                try data.write(to: file, options: [.atomic, .completeFileProtection])
                 // Nothing of the page stays behind once the sheet closes.
                 share([file]) { try? FileManager.default.removeItem(at: folder) }
             } catch { message = error.localizedDescription }
         }
     }
-    static func pictureName(_ title: String) -> String {
+    /// The sheets are already laid out, so iOS shows and prints them as they are.
+    private func printPage(_ data: Data, title: String) {
+        let printer = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.outputType = .general; info.jobName = title
+        printer.printInfo = info
+        printer.printingItem = data
+        printer.present(animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+    /// US Letter where it's the usual paper, and A4 everywhere else.
+    static var paper: CGSize {
+        ["US", "CA", "MX", "PH", "CO", "CL", "VE"].contains(Locale.current.region?.identifier) ? CGSize(width: 612, height: 792) : CGSize(width: 595, height: 842)
+    }
+    static func pictureName(_ title: String, ending: String = "png") -> String {
         let safe = title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters).union(.newlines))
             .joined(separator: " ").trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
-        return (safe.isEmpty ? "Page" : String(safe.prefix(80))) + ".png"
+        return (safe.isEmpty ? "Page" : String(safe.prefix(80))) + "." + ending
     }
 
     /// View Page Source: the selected page's current markup, read on this iPhone and kept in memory.

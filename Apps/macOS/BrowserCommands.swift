@@ -45,11 +45,18 @@ struct BrowserCommands: Commands {
         }
         CommandGroup(replacing: .printItem) {
             Button("Print…") { controller.printPage(front) }.keyboardShortcut("p")
-                .disabled(front?.url == nil || front?.isLoading == true)
-            Button("Export as PDF…") { controller.exportPage(front, as: .pdf) }.disabled(front?.url == nil || controller.isExportingPage)
-            Button("Save Page as Picture…") { controller.exportPage(front, as: .picture) }.disabled(front?.url == nil || controller.isExportingPage)
-            Button("Save Web Archive…") { controller.exportPage(front, as: .webArchive) }.keyboardShortcut("s")
+                .disabled(front?.url == nil || front?.isLoading == true || controller.isExportingPage)
+            Button("Save as PDF…") { controller.preview(front, for: .savePDF) }
+                .disabled(front?.url == nil || front?.isLoading == true || controller.isExportingPage)
+            Button("Save Web Archive…") { controller.saveWebArchive(front) }.keyboardShortcut("s")
                 .disabled(front?.url == nil || controller.isExportingPage)
+            Divider()
+            Button("Capture Area…") { controller.captureArea(front) }.keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(front?.url == nil || controller.isExportingPage)
+            Button("Capture What’s Showing…") { controller.captureVisible(front) }
+                .disabled(front?.url == nil || controller.isExportingPage)
+            Button("Capture Whole Page…") { controller.preview(front, for: .capture) }
+                .disabled(front?.url == nil || front?.isLoading == true || controller.isExportingPage)
         }
         CommandMenu("Navigate") {
             Button("Open Location…") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.focusAddress() }.keyboardShortcut("l")

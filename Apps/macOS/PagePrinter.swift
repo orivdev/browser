@@ -1,7 +1,8 @@
 import AppKit
+import BrowserEngine
 import WebKit
 
-/// Prints a page from a sheet on its window. WebKit draws each page from the main thread's normal run
+/// Prints what a page asks to print, and lays pages out for paper. WebKit draws each page from the main thread's normal run
 /// loop: `NSPrintOperation.run()` holds that up, so Save as PDF wrote blank pages without end.
 @MainActor final class PagePrinter: NSObject {
     /// The Mac's own print settings, and its panel. Tests print to a file without one.
@@ -12,10 +13,42 @@ import WebKit
 
     private init(finished: @escaping (Bool) -> Void) { self.finished = finished }
 
+    /// A site's own print layout, as a PDF. The page is made ready first, and put back after.
+    static func layOut(_ webView: WKWebView, info: NSPrintInfo, backgrounds: Bool) async throws -> Data {
+        guard let window = webView.window else { throw PageShot.Failure.unreadable }
+        let staging = try await PageStaging.prepare(webView, wrapsCode: true)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("OrivPrint-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let info = info.copy() as! NSPrintInfo
+        info.jobDisposition = .save
+        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = file
+        let preferences = webView.configuration.preferences, printed = preferences.shouldPrintBackgrounds
+        preferences.shouldPrintBackgrounds = backgrounds
+        let saved = await withCheckedContinuation { done in
+            let operation = webView.printOperation(with: info)
+            operation.showsPrintPanel = false
+            operation.showsProgressPanel = false
+            if operation.view?.frame.isEmpty == true { operation.view?.frame = webView.bounds }
+            let printer = PagePrinter { done.resume(returning: $0) }
+            layouts.insert(printer)
+            // The preview is already this window's sheet, and a window can have only one.
+            operation.runModal(for: window.attachedSheet ?? window, delegate: printer, didRun: #selector(didRun(_:success:contextInfo:)), contextInfo: nil)
+        }
+        preferences.shouldPrintBackgrounds = printed
+        await staging.finish()
+        guard saved, let data = try? Data(contentsOf: file) else { throw PageShot.Failure.unreadable }
+        return data
+    }
+    private static var layouts: Set<PagePrinter> = []
+
     /// Returns false, without calling `finished`, when the window can't show the sheet now.
     @discardableResult static func print(_ webView: WKWebView, frame: NSObject? = nil, title: String,
                                          finished: @escaping (Bool) -> Void = { _ in }) -> Bool {
         guard running == nil, let window = webView.window, window.attachedSheet == nil else { return false }
+        let info = info.copy() as! NSPrintInfo
+        let margin = PagePreview.margin
+        info.leftMargin = margin; info.rightMargin = margin; info.topMargin = margin; info.bottomMargin = margin
+        webView.configuration.preferences.shouldPrintBackgrounds = PagePreview.printsBackgrounds
         let operation = frame.flatMap { frameOperation(webView, frame: $0, info: info) } ?? webView.printOperation(with: info)
         operation.jobTitle = title
         operation.showsPrintPanel = showsPanel
@@ -39,7 +72,8 @@ import WebKit
     @objc private nonisolated func didRun(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                Self.running = nil
+                if Self.running === self { Self.running = nil }
+                Self.layouts.remove(self)
                 self.finished(success)
             }
         }

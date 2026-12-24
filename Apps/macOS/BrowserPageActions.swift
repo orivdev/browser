@@ -42,7 +42,48 @@ extension BrowserController {
     }
     func printPage(_ page: BrowserTab? = nil) {
         guard let tab = page ?? session.frontTab, tab.url != nil, !tab.isLoading else { return }
-        PagePrinter.print(tab.webView, title: tab.displayTitle)
+        preview(tab, for: .print)
+    }
+
+    /// The whole page, on paper or as a picture, in a preview it can be printed or saved from.
+    func preview(_ page: BrowserTab? = nil, for purpose: PagePreview.Purpose) {
+        guard let tab = page ?? session.frontTab, tab.url != nil, !tab.isLoading else { return }
+        let web = tab.webView
+        show(PagePreview(title: tab.displayTitle, purpose: purpose,
+                         capture: { [weak web] in
+                             guard let web else { throw PageShot.Failure.unreadable }
+                             return try await PageShot.whole(web, progress: $0)
+                         },
+                         layOut: { [weak web] in
+                             guard let web else { throw PageShot.Failure.unreadable }
+                             return try await PagePrinter.layOut(web, info: $0, backgrounds: $1)
+                         }), of: tab)
+    }
+
+    /// Only what's on screen, or an area of it the person draws.
+    func captureVisible(_ page: BrowserTab? = nil, area: CGRect? = nil) {
+        guard let tab = page ?? session.frontTab, tab.url != nil else { return }
+        let web = tab.webView
+        show(PagePreview(title: tab.displayTitle, purpose: .capture, capture: { [weak web] _ in
+            guard let web else { throw PageShot.Failure.unreadable }
+            return try await PageShot.showing(web, area: area)
+        }), of: tab)
+    }
+    func captureArea(_ page: BrowserTab? = nil) {
+        guard !isExportingPage, let tab = page ?? session.frontTab, tab.url != nil, tab.webView.window?.attachedSheet == nil else { return }
+        tab.stopHidingItems()
+        PageAreaPicker.begin(on: tab.webView) { [weak self, weak tab] area in
+            if let tab, let area { self?.captureVisible(tab, area: area) }
+        }
+    }
+
+    private func show(_ preview: PagePreview, of tab: BrowserTab) {
+        guard !isExportingPage, let window = tab.webView.window else { return }
+        tab.stopHidingItems()
+        // The profile stays while the page is being read.
+        isExportingPage = PagePreviewPresenter.show(preview, source: tab.isPrivate ? nil : tab.url, on: window, appearance: appearance) { [weak self] in
+            self?.isExportingPage = false
+        }
     }
 
     /// Lets the person choose parts of the page to hide, or stops if they already are.
@@ -63,36 +104,19 @@ extension BrowserController {
         if tab.summary == nil { tab.summarizePage() } else { tab.closeSummary() }
     }
 
-    enum PageExport {
-        case pdf, webArchive, picture
-        var title: String { switch self { case .pdf: "Export page as PDF"; case .webArchive: "Save web archive"; case .picture: "Save page as picture" } }
-        var type: UTType { switch self { case .pdf: .pdf; case .webArchive: UTType(filenameExtension: "webarchive") ?? .data; case .picture: .png } }
-        var fileExtension: String { switch self { case .pdf: "pdf"; case .webArchive: "webarchive"; case .picture: "png" } }
-    }
-
-    func exportPage(_ page: BrowserTab? = nil, as format: PageExport) {
+    func saveWebArchive(_ page: BrowserTab? = nil) {
         guard !isExportingPage, let tab = page ?? session.frontTab, tab.url != nil else { return }
         let revision = tab.documentRevision, title = tab.displayTitle
         isExportingPage = true
         Task { @MainActor in
             defer { isExportingPage = false }
             do {
-                let data: Data
-                var message: String?
-                switch format {
-                case .pdf: data = try await tab.webView.pdf(configuration: WKPDFConfiguration())
-                case .webArchive: data = try await withCheckedThrowingContinuation { continuation in tab.webView.createWebArchiveData { continuation.resume(with: $0) } }
-                case .picture:
-                    let picture = try await PagePicture.of(tab.webView)
-                    data = picture.png
-                    if picture.isCutShort { message = "This page is too long for one picture, so it holds the top part. Export as PDF keeps the whole page." }
-                }
+                let data = try await withCheckedThrowingContinuation { continuation in tab.webView.createWebArchiveData { continuation.resume(with: $0) } }
                 guard tab.documentRevision == revision else { browserError = BrowserActionError(title: "Couldn’t save page", message: "The page changed while it was being saved. Try again when it has finished loading."); return }
                 let panel = NSSavePanel()
-                panel.title = format.title
-                if let message { panel.message = message }
-                panel.allowedContentTypes = [format.type]
-                panel.nameFieldStringValue = DownloadManager.safeFilename(title) + "." + format.fileExtension
+                panel.title = "Save web archive"
+                panel.allowedContentTypes = [UTType(filenameExtension: "webarchive") ?? .data]
+                panel.nameFieldStringValue = DownloadManager.safeFilename(title) + ".webarchive"
                 guard await panel.begin() == .OK, let url = panel.url else { return }
                 let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                 try data.write(to: url, options: .atomic)

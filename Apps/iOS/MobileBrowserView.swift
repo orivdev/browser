@@ -807,7 +807,7 @@ struct MobileBrowserView: View {
             OrivBanner(notice, tone: .warning,
                        dismiss: controller.session.canPersist ? { controller.session.dismissNotice() } : nil)
         }
-        if controller.isMakingPicture { OrivBanner("Making a picture of the whole page…", symbol: "camera.viewfinder") }
+        if controller.isMakingPicture { OrivBanner("Getting the whole page…", symbol: "camera.viewfinder") }
         if controller.session.canUndoBookmarkRemoval {
             OrivBanner(message: "Bookmark removed", dismiss: { controller.session.dismissBookmarkUndo() }) {
                 Button("Undo") { controller.session.undoBookmarkRemoval() }
@@ -991,8 +991,12 @@ struct MobileBrowserView: View {
                     }
                     Button("Hide Part of Page", systemImage: "eye.slash") { tab.startHidingItems() }.disabled(!tab.canHideItems)
                     Button("Images on This Page", systemImage: "photo") { controller.showPageImages() }
-                    Button("Save Page as Picture", systemImage: "camera.viewfinder") { controller.savePagePicture() }
-                        .disabled(tab.isLoading || controller.isMakingPicture)
+                    Menu("Save or Print Page", systemImage: "camera.viewfinder") {
+                        Button("Save as Picture", systemImage: "photo") { controller.copyPage(as: .picture) }
+                        Button("Save as PDF", systemImage: "doc.richtext") { controller.copyPage(as: .pdf) }
+                        Button("Print", systemImage: "printer") { controller.copyPage(as: .print) }
+                    }
+                    .disabled(tab.isLoading || controller.isMakingPicture)
                     Button(tab.prefersDesktopSite ? "Request Mobile Website" : "Request Desktop Website",
                            systemImage: tab.prefersDesktopSite ? "iphone" : "desktopcomputer") {
                         tab.setPrefersDesktopSite(!tab.prefersDesktopSite)
