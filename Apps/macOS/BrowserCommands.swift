@@ -7,6 +7,7 @@ struct BrowserCommands: Commands {
     @FocusedValue(\.browserController) private var focusedController
     private var controller: BrowserController { focusedController ?? regularController }
     var profiles: BrowserProfiles? = nil
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
     /// The small window in front, if one is. Page commands act on its page.
@@ -127,6 +128,11 @@ struct BrowserCommands: Commands {
             Button(controller.sidebar.rail ? "Expand Sidebar" : "Collapse Sidebar") { controller.sidebarToggleRequest += 1 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
             Button("Search Tabs…") { controller.searchTabs() }.keyboardShortcut("a", modifiers: [.command, .shift])
+            Button(controller.assistantVisible ? "Close Assistant" : "Ask about This Page") {
+                controller.toggleAssistant { openSettings() }
+            }
+            .keyboardShortcut("a", modifiers: [.command, .control])
+            .disabled(!controller.canAsk || small != nil)
             Button("Read Page Text") { controller.openReader() }
                 .disabled(front?.url == nil || front?.isLoading == true || controller.isPreparingReader || small != nil)
             Button(front?.translator == nil ? "Translate Page" : "Show Original Page") { controller.translatePage(front) }

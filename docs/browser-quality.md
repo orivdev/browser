@@ -102,7 +102,7 @@ Mac starts with search, local bookmarks and recent history. iPhone has Browse, B
 - iPhone WebKit suite: **four executed, three passed, one service-worker capability skip, zero failures**. Evidence: `build/browser-only-mobile-tests.log`, `build/BrowserOnlyMobileTests.xcresult`.
 - Both Mac and iPhone Simulator application builds succeeded. Mac strict signature/required-entitlement verification passed. Removed cloud, Calendar, app-group and inbound OAuth listener entitlements are absent.
 - Interactive Mac check used the built app with ephemeral testing state: the search-first home, native loopback page navigation, Command-D bookmark creation, the independent Bookmarks library and browser-only Settings were verified. Existing installed apps were not replaced.
-- `scripts/check-browser-scope.py` prevents retired package targets, service clients, URL schemes and entitlements from re-entering the browser build. This static check is part of `scripts/check-browser.sh`; it is not a network audit.
+- `scripts/check-browser-scope.py` prevents retired package targets, service clients, URL schemes and entitlements from re-entering the browser build. It also holds the assistant to its two service addresses, a private session without redirects, and keys that stay on the device. This static check is part of `scripts/check-browser.sh`; it is not a network audit.
 
 Tests for removed products were removed with those products. The smaller suite is not evidence of a browser regression or a newly passing equivalent of those old tests. iPhone visual/physical-device acceptance is separate from its successful WebKit tests.
 

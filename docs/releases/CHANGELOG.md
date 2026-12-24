@@ -2,6 +2,15 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7 (2026-12-24)
+
+- **Ask about this page, on Mac.** Press ⌃⌘A or choose Ask about This Page in the page menu. The assistant opens beside the page. It’s off until you turn it on in Settings → Assistant.
+- **Choose who answers.** Apple Intelligence answers on your Mac. For Claude or GPT, add your own API key. Oriv shows where your question and page text will go before you send. Anthropic or OpenAI bills you directly.
+- **Know its limits.** Apple Intelligence reads only parts of a long page and says so under the answer. It can miss exceptions or repeat a false claim from a page, so check important details.
+- **Compare pages.** Add up to five tabs from the same profile, or remove the current page to ask without it. Private tabs stay private.
+- **Pick up where you left off.** Each tab keeps its conversation until you clear it, close the tab or quit Oriv. Oriv never saves it to disk.
+- **Fixed: removing an extension, on Mac,** could in rare cases stop another one you had just added from saving its first settings.
+
 ## 1.6 (2026-12-24)
 
 - **Oriv in your terminal, on Mac.** The new `oriv` command opens and reads web pages from Terminal, a script or any AI agent. Try `oriv open example.com`, `oriv find "text"` or `oriv picture`. Settings → AI Agents has the line that sets it up.

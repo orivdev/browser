@@ -98,7 +98,11 @@ private final class LocalPage: @unchecked Sendable {
              "content_scripts":[{"matches":["*://*/*"],"js":["c.js"],"run_at":"document_start"}]}
             """.utf8), deflate: true),
             ("b.js", Data("""
-            chrome.runtime.onInstalled.addListener(d => { if (d.reason === 'install') chrome.storage.local.set({reason: d.reason}); });
+            browser.runtime.onInstalled.addListener(async d => {
+              if (d.reason !== 'install') return;
+              await browser.storage.local.set({reason: d.reason});
+              await browser.action.setBadgeText({text: (await browser.storage.local.get('reason')).reason});
+            });
             chrome.runtime.onMessage.addListener(m => { if (m === 'welcome') { chrome.tabs.create({url: chrome.runtime.getURL('o.html')}); chrome.tabs.create({url: 'http://127.0.0.1:9/'}); chrome.tabs.create({url: 'obsidian://new'}); chrome.tabs.create({url: 'otpauth://totp/a'}); chrome.runtime.openOptionsPage(); chrome.tabs.update({url: 'http://127.0.0.1:9/moved'}); } });
             """.utf8), deflate: true),
             ("c.js", Data("document.documentElement.dataset.marker = '\(version)'; chrome.runtime.sendMessage('welcome');".utf8), deflate: false),
@@ -471,18 +475,32 @@ private final class LocalPage: @unchecked Sendable {
                 .contains { $0.totalSizeInBytes > 0 }
         }
         let (_, extensions, directory) = try await running(listed, data, storageID: profile)
+        // Querying sizes while WebKit creates the database can break the first write.
+        // Wait for the extension to read back its install reason before checking the profile.
+        func checkSave(_ time: Int) async throws {
+            try await eventually("it saved its install reason, time \(time)") {
+                extensions.action(for: listed)?.badgeText == "install"
+            }
+            let persisted = await saved()
+            XCTAssertTrue(persisted, "The profile has data for install \(time)")
+        }
         for time in 1...2 {
-            try await eventually("it saved something, time \(time)") { await saved() }
+            try await checkSave(time)
             await extensions.remove(listed)
             let left = await saved(); XCTAssertFalse(left); XCTAssertEqual(ExtensionStore.present(in: directory), [])
             extensions.add(listed)
             try await eventually("it's on again") { extensions.states["marker"] == .on }
         }
         // Only a first install makes it save its reason, so an extension that's added again can make a new ID.
-        try await eventually("it saved again") { await saved() }
+        try await checkSave(3)
+
+        // A removal must find unloaded extensions without measuring every extension's database.
+        extensions.shutdown()
+        let records = await BrowserExtensions.recordsForRemoval(in: extensions.makeController())
+        XCTAssertFalse(records.isEmpty)
+        XCTAssertTrue(records.allSatisfy { $0.containedDataTypes.isDisjoint(with: [.local, .synchronized]) })
 
         // One that left the list goes with what it saved, though it never starts.
-        extensions.shutdown()
         let session = self.session(directory, [], storageID: profile); addTeardownBlock { @MainActor in session.shutdown() }
         try await eventually("it's gone") { ExtensionStore.present(in: directory).isEmpty }
         let left = await saved(); XCTAssertFalse(left)

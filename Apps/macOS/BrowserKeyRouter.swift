@@ -75,6 +75,8 @@ struct BrowserKeyRouter: NSViewRepresentable {
                 session.frontTab?.reloadFromOrigin(); return true
             }
             if event.keyCode == 53, flags.isEmpty, controller?.commandBarPresented == false,
+               controller?.stopAssistant() == true { return true }
+            if event.keyCode == 53, flags.isEmpty, controller?.commandBarPresented == false,
                let preview = session.visiblePreview, escapeCloses(preview, in: window) {
                 controller?.requestClosePreview()
                 return true

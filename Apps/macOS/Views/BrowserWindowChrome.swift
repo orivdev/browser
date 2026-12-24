@@ -352,17 +352,23 @@ struct BrowserGeometryMarker: NSViewRepresentable {
 struct SidebarResizeGrip: NSViewRepresentable {
     let width: CGFloat
     let direction: LayoutDirection
+    var label = "Sidebar width"
+    var resetWidth = MacBrowserLayout.sidebarWidth
     let resize: (CGFloat, Bool) -> Void
 
     func makeNSView(context: Context) -> Grip { Grip() }
 
     func updateNSView(_ view: Grip, context: Context) {
         view.width = width
+        view.label = label
+        view.resetWidth = resetWidth
         view.sign = direction == .rightToLeft ? -1 : 1
         view.resize = resize
     }
 
     final class Grip: NSView {
+        var label = "Sidebar width"
+        var resetWidth = MacBrowserLayout.sidebarWidth
         var width = MacBrowserLayout.sidebarWidth
         var sign: CGFloat = 1
         var resize: ((CGFloat, Bool) -> Void)?
@@ -374,7 +380,7 @@ struct SidebarResizeGrip: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             if event.clickCount == 2 {
-                resize?(MacBrowserLayout.sidebarWidth, false)
+                resize?(resetWidth, false)
             } else {
                 start = (event.locationInWindow.x, width)
             }
@@ -393,7 +399,7 @@ struct SidebarResizeGrip: NSViewRepresentable {
 
         override func isAccessibilityElement() -> Bool { true }
         override func accessibilityRole() -> NSAccessibility.Role? { .slider }
-        override func accessibilityLabel() -> String? { "Sidebar width" }
+        override func accessibilityLabel() -> String? { label }
         override func accessibilityValue() -> Any? { Int(width) }
         override func accessibilityPerformIncrement() -> Bool { adjust(OrivSpacing.large) }
         override func accessibilityPerformDecrement() -> Bool { adjust(-OrivSpacing.large) }

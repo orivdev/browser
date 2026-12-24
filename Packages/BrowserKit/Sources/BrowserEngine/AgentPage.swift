@@ -46,8 +46,9 @@ public struct AgentPage: Sendable, Equatable {
 
     @MainActor static let world = WKContentWorld.world(name: "OrivAgent")
 
-    @MainActor static func read(_ view: WKWebView, firstNumber: Int) async -> AgentPage? {
-        guard let found = try? await view.callAsyncJavaScript(script + "return read(firstNumber);", arguments: ["firstNumber": firstNumber],
+    @MainActor static func read(_ view: WKWebView, firstNumber: Int, forAssistant: Bool = false) async -> AgentPage? {
+        guard let found = try? await view.callAsyncJavaScript(script + "return read(firstNumber, forAssistant);",
+                                                              arguments: ["firstNumber": firstNumber, "forAssistant": forAssistant],
                                                               in: nil, contentWorld: world) as? [String: Any],
               let origin = found["origin"] as? String, let next = found["next"] as? Int else { return nil }
         return AgentPage(origin: origin, url: (found["url"] as? String).flatMap(URL.init(string:)), title: found["title"] as? String ?? "",
@@ -198,7 +199,7 @@ public struct AgentPage: Sendable, Equatable {
         } catch { return null; }
     };
 
-    function read(firstNumber) {
+    function read(firstNumber, forAssistant) {
         agent.next = Math.max(agent.next, firstNumber);
         const started = performance.now(), limit = 200000;
         let lines = [], text = '', total = 0, visited = 0, partial = false, prefix = '';
@@ -214,7 +215,7 @@ public struct AgentPage: Sendable, Equatable {
             agent.items.set(known, new WeakRef(element));
             return known;
         };
-        const mark = (element, words) => { text += ` ⟦${number(element)} ${words}⟧ `; };
+        const mark = (element, words) => { if (forAssistant) { text += ` ${words} `; return; } text += ` ⟦${number(element)} ${words}⟧ `; };
         // Whether an element shows nothing at all, so neither does anything inside it.
         const isGone = (element, style) => {
             if (style.display === 'none' || style.contentVisibility === 'hidden' || Number(style.opacity) < 0.05) return true;
@@ -275,7 +276,7 @@ public struct AgentPage: Sendable, Equatable {
             if (!isLink && tag !== 'button' && tag !== 'summary' && !/^(button|link|tab|menuitem|menuitemcheckbox|menuitemradio|checkbox|radio|switch|option|combobox)$/.test(role)) return false;
             // A clickable card with its own links and buttons is read through to them.
             if (!isLink && !/^(button|summary)$/.test(tag) && element.querySelector('a[href],button,input,select,textarea')) return false;
-            const words = wordsIn(element, isLink ? 300 : 120) || labelOf(element) || clean(element.querySelector('img[alt]')?.alt, 120);
+            const words = wordsIn(element, isLink ? 300 : 120) || (forAssistant ? '' : labelOf(element)) || clean(element.querySelector('img[alt]')?.alt, 120);
             if (style.visibility !== 'visible' && !words) return true;
             if (isLink) {
                 const to = destination(element);
@@ -313,6 +314,8 @@ public struct AgentPage: Sendable, Equatable {
             if (node.nodeType !== 1) return;
             const tag = node.localName;
             if (/^(script|style|noscript|template|head|meta|link|svg|canvas|object|embed|video|audio|map|datalist|option)$/.test(tag)) return;
+            // A conversation needs neither field state nor text from editable regions.
+            if (forAssistant && (isField(node) || node.isContentEditable || /^(textbox|searchbox|combobox|spinbutton)$/.test(node.getAttribute('role')))) return;
             if (tag === 'br') { flush(); return; }
             const style = getComputedStyle(node);
             if (isGone(node, style)) return;

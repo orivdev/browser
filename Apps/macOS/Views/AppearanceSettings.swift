@@ -14,7 +14,7 @@ enum MacSettingsLayout {
 }
 
 enum SettingsPane: String, CaseIterable, Hashable {
-    case general, profiles, continuity, appearance, privacy, passwords, extensions, agents, about
+    case general, profiles, continuity, appearance, privacy, passwords, extensions, assistant, agents, about
 
     var title: String {
         switch self {
@@ -33,7 +33,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .privacy: 940
         case .passwords: 760
         case .extensions: 660
-        case .agents: 760
+        case .assistant, .agents: 760
         case .about: AppIdentity.isDevelopment ? 580 : 600
         }
     }
@@ -48,6 +48,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .privacy: "shield.lefthalf.filled"
         case .passwords: "key"
         case .extensions: "puzzlepiece.extension"
+        case .assistant: "sidebar.right"
         case .agents: "eye"
         case .about: "info.circle"
         }
@@ -60,7 +61,7 @@ struct ProfileSettings: View {
     var body: some View {
         let controller = profiles.controller
         AppearanceSettings(appearance: Binding(get: { controller.appearance }, set: { controller.appearance = $0 }),
-                           controller: controller, profiles: profiles)
+                           controller: controller, profiles: profiles, navigation: .main)
     }
 }
 
@@ -123,7 +124,7 @@ struct AppearanceSettings: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 navigation.finish(target)
             }
-            // oriv:raw-metric Fixed width for nine native toolbar items; the height follows the pane.
+            // oriv:raw-metric Fixed width for ten native toolbar items; the height follows the pane.
             .frame(width: 800)
             .frame(minHeight: 300, idealHeight: selectedPane.windowHeight, maxHeight: .infinity)
             .background { windowBackdrop.ignoresSafeArea() }
@@ -163,6 +164,7 @@ struct AppearanceSettings: View {
         case .privacy: privacyPanel
         case .passwords: PasswordsGuide()
         case .extensions: ExtensionSettings(extensions: controller.session.extensions, scope: profileScope)
+        case .assistant: SettingsForm { AssistantSettings(preferences: controller.assistantPreferences) }
         case .agents: SettingsForm { AgentSettings(server: .shared) }
         case .about: aboutPanel
         }
@@ -589,7 +591,7 @@ private struct SettingsGroupSurface: ViewModifier {
 }
 
 /// A native pop-up exposes both its label and AppKit's standard AX press action.
-private struct BrowsingPreferencePicker<Value: Equatable>: View {
+struct BrowsingPreferencePicker<Value: Equatable>: View {
     let title: String
     @Binding var selection: Value
     let options: [Value]

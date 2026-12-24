@@ -26,10 +26,10 @@ import XCTest
             }
             try await eventually("native Settings toolbar and Appearance header") {
                 host.view.layoutSubtreeIfNeeded()
-                return window.toolbar?.visibleItems?.count == 9 && marker(in: host.view) != nil
+                return window.toolbar?.visibleItems?.count == 10 && marker(in: host.view) != nil
             }
             let toolbar = try XCTUnwrap(window.toolbar)
-            XCTAssertEqual(toolbar.items.map(\.label), ["General", "Profiles", "Sync", "Appearance", "Privacy", "Passwords", "Extensions", "AI Agents", "About"])
+            XCTAssertEqual(toolbar.items.map(\.label), ["General", "Profiles", "Sync", "Appearance", "Privacy", "Passwords", "Extensions", "Assistant", "AI Agents", "About"])
             XCTAssertTrue(toolbar.items.allSatisfy { $0.image?.isTemplate == true && $0.view == nil })
             XCTAssertEqual(toolbar.displayMode, .iconAndLabel)
             XCTAssertEqual(toolbar.selectedItemIdentifier, SettingsPane.appearance.identifier)
@@ -73,7 +73,7 @@ import XCTest
         BackgroundUIMode.show(window, key: false)
         defer { window.close() }
 
-        try await eventually("Settings toolbar installed") { window.toolbar?.items.count == 9 }
+        try await eventually("Settings toolbar installed") { window.toolbar?.items.count == 10 }
         let toolbar = try XCTUnwrap(window.toolbar)
         let profilesItem = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier == SettingsPane.profiles.identifier })
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(profilesItem.action), to: profilesItem.target, from: profilesItem))

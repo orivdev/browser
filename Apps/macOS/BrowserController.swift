@@ -80,6 +80,9 @@ final class BrowserController {
 
     let session: BrowserSession
     let downloads: DownloadManager
+    var assistantOpen = false
+    @ObservationIgnored var conversations: [UUID: AssistantConversation] = [:]
+    @ObservationIgnored lazy var assistantPreferences: AssistantPreferences = testing ? AssistantPreferences(services: .make(testing: true)) : .shared
     let sidebar = SidebarPresentation()
     let testing: Bool
     let tabHoverCard = TabHoverCardState()
@@ -311,7 +314,14 @@ final class BrowserController {
                 return self?.downloads.items.contains { $0.sourceView === view && (!$0.isFinished || $0.isPaused || $0.isCancelling) } == true
             }
         }
-        session.didCloseTab = { [weak self] id in self?.adapters.removeValue(forKey: id); self?.privacyMenus.removeValue(forKey: id)?.invalidate() }
+        session.didCloseTab = { [weak self] id in
+            if let self, !self.conversations.isEmpty {
+                self.conversations.removeValue(forKey: id)?.clear()
+                for conversation in self.conversations.values { conversation.tabClosed(id) }
+            }
+            self?.adapters.removeValue(forKey: id)
+            self?.privacyMenus.removeValue(forKey: id)?.invalidate()
+        }
         session.didSelectTab = { [weak self] tab in self?.profileUI.show(addressOf: tab) }
         session.didForgetClosedTabs = { [weak self] in self?.forgetUndo() }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
@@ -355,7 +365,11 @@ final class BrowserController {
         session.flushPersistence()
     }
 
-    func shutdown() { forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); ExtensionPageWindow.closeAll(of: session); session.shutdown(); downloads.shutdown() }
+    func shutdown() {
+        closeAssistant()
+        conversations.removeAll()
+        forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); ExtensionPageWindow.closeAll(of: session); session.shutdown(); downloads.shutdown()
+    }
 
     var savedBookmarks: [Bookmark] { session.bookmarks }
     func saveCurrentPage() { session.toggleBookmark() }
