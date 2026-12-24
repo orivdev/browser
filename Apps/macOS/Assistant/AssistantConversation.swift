@@ -56,7 +56,10 @@ import Observation
     }
     var selected: AssistantModel?
     var model: AssistantModel? { selected ?? preferences.defaultModel }
-    var modelAvailable: Bool { model.map { preferences.usable.contains($0) } ?? false }
+    var modelAvailable: Bool {
+        guard let model, preferences.usable.contains(model) else { return false }
+        return !model.usesPlan || preferences.services.plan?.paused == false
+    }
     var state: State { turns.last?.state ?? .empty }
     static let limit = 5
 
@@ -129,7 +132,7 @@ import Observation
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !state.busy, !text.isEmpty, let model, preferences.usable.contains(model), preferences.enabled,
+        guard !state.busy, !text.isEmpty, let model, modelAvailable, preferences.enabled,
               session?.selectedTabID == owner, available.contains(where: { $0.id == owner }) else { return }
         if editing { turns.removeLast(); editing = false }
         draft = ""
@@ -200,7 +203,13 @@ import Observation
         turn.pages = pages
         let messages = requestMessages()
         turn.answer = AssistantMarkdown(sources: messages)
-        let stream = preferences.services.answering.answer(messages, model: turn.model)
+        let stream: AsyncThrowingStream<AssistantEvent, any Error>
+        if turn.model.usesPlan {
+            guard let plan = preferences.services.plan else { throw AssistantProblem.planExpired }
+            stream = plan.answer(messages, model: turn.model)
+        } else {
+            stream = preferences.services.answering.answer(messages, model: turn.model)
+        }
         for try await event in stream {
             try Task.checkCancellation()
             switch event {
@@ -244,6 +253,19 @@ import Observation
 
     static func reason(_ error: Error, service: AssistantService) -> String {
         switch error as? AssistantProblem {
+        case .planCancelled: "ChatGPT sign-in or request canceled."
+        case .planTimeout: "Sign-in timed out. Try again."
+        case .planPending: "Finish the other ChatGPT request first."
+        case .planIdentity: "Oriv couldn’t verify this ChatGPT account. Check the account and try again."
+        case .planRegistration: "Oriv couldn’t complete ChatGPT sign-in."
+        case .planStorage: "Oriv needs a signed build and an unlocked Keychain to use ChatGPT."
+        case .planDenied: "You didn’t give Oriv access. Try again or use an API key."
+        case .planConsent: "Allow plan use in Assistant settings or choose another model."
+        case .planExpired, .planRevoked: "Sign in again in Assistant settings."
+        case .planRetry: "The sign-in code expired. Continue with ChatGPT again."
+        case .planLimit: "ChatGPT usage limit reached. Check your plan or Oriv’s limit."
+        case .planRestricted: "ChatGPT plan use is unavailable for this account, workspace or region."
+        case .planUnsupported: "ChatGPT can’t answer with this model or request. Choose another model."
         case .noKey: "Add a key in Assistant settings."
         case .keyRefused: "The service didn’t accept your key. Check it in Assistant settings."
         case .noCredit: "Your service account has no credit left."

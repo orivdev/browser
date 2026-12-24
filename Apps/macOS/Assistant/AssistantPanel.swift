@@ -35,7 +35,7 @@ struct AssistantPanel: View {
                 composer(model)
             } else {
                 Spacer()
-                BrowserEmptyState(preferences.deviceDetail + " You can also add a service key in Settings.") {
+                BrowserEmptyState(preferences.deviceDetail + " Sign in with ChatGPT or add a key in Settings.") {
                     settingsButton.orivButton(.secondary)
                 }
                 Spacer()
@@ -43,6 +43,7 @@ struct AssistantPanel: View {
         }
         .font(OrivType.body)
         .foregroundStyle(theme.text)
+        .onAppear { if preferences.enabled { preferences.services.plan?.restore() } }
         .onDisappear { if !preferences.enabled { controller.closeAssistant() } }
         .task(id: copied) {
             guard copied != nil else { return }
@@ -69,7 +70,7 @@ struct AssistantPanel: View {
     @ViewBuilder private var transcript: some View {
         if conversation.turns.isEmpty {
             Spacer()
-            if !conversation.attached.isEmpty && conversation.draft.isEmpty {
+            if !conversation.attached.isEmpty && conversation.draft.isEmpty && conversation.modelAvailable {
                 VStack(alignment: .leading, spacing: OrivSpacing.xs) {
                     ForEach(["What are the main points?", "Explain this simply"], id: \.self) { prompt in
                         Button {
@@ -214,13 +215,24 @@ struct AssistantPanel: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .disabled(conversation.state.busy)
-                Text("· " + model.service.destination).foregroundStyle(theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !model.usesPlan {
+                    Text("· " + model.service.destination).foregroundStyle(theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .font(OrivType.caption)
             .padding(.horizontal, OrivSpacing.xs)
             .frame(minHeight: OrivTarget.macMinimum.height)
-            if !conversation.modelAvailable {
+            if model.usesPlan, let plan = preferences.services.plan {
+                note("OpenAI receives your conversation and attached page text.")
+                if plan.models.contains(model), let account = plan.current {
+                    note("Using ChatGPT plan · " + account.label)
+                    ChatGPTUsage(plan: plan)
+                } else {
+                    note(plan.pending ? "Checking ChatGPT…" : "Check ChatGPT in Assistant settings or choose another model.")
+                    settingsButton.orivButton(.secondary)
+                }
+            } else if !conversation.modelAvailable {
                 note(model.service == .onDevice ? preferences.deviceDetail : "Add your \(model.service.title) key or choose another model.")
             }
         }

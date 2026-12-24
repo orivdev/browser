@@ -4,6 +4,12 @@ import Security
 /// Only the transport needs to turn a credential into a header.
 enum AssistantCredential: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     case apiKey(String)
+    case plan(String)
+
+    var usesPlan: Bool {
+        if case .plan = self { return true }
+        return false
+    }
 
     var description: String { "<credential>" }
     var debugDescription: String { description }
@@ -18,6 +24,9 @@ enum AssistantCredential: Sendable, CustomStringConvertible, CustomDebugStringCo
 
     func apply(to request: inout URLRequest, for service: AssistantService) {
         switch self {
+        case .plan(let access):
+            guard service == .openAI, request.url?.absoluteString == "https://api.openai.com/v1/responses" else { return }
+            request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
         case .apiKey(let key):
             switch service {
             case .anthropic: request.setValue(key, forHTTPHeaderField: "x-api-key")
@@ -53,8 +62,8 @@ public struct AssistantKeychain: AssistantKeeping {
     public func save(_ key: String, for service: AssistantService) throws {
         let query = try query(for: service)
         let credential = try AssistantCredential(key: key)
-        let data: Data
-        switch credential { case .apiKey(let value): data = Data(value.utf8) }
+        guard case .apiKey(let value) = credential else { throw AssistantProblem.keyRefused }
+        let data = Data(value.utf8)
         let attributes: [String: Any] = [kSecValueData as String: data,
                                         kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         var status = run(query) { SecItemUpdate($0, attributes as CFDictionary) }

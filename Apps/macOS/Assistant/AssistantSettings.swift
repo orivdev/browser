@@ -13,9 +13,10 @@ struct AssistantSettings: View {
                 }
                 SettingRow(detail: preferences.deviceDetail) {
                     BrowsingPreferencePicker(title: "Default model", selection: $preferences.model,
-                                             options: preferences.services.models, label: \.name)
+                                             options: preferences.options, label: \.name)
                 }
             }
+            if preferences.enabled, let plan = preferences.services.plan { ChatGPTSettings(plan: plan) }
             ServiceKey(service: .anthropic, address: "https://platform.claude.com/settings/keys", preferences: preferences)
             ServiceKey(service: .openAI, address: "https://platform.openai.com/api-keys", preferences: preferences)
         }

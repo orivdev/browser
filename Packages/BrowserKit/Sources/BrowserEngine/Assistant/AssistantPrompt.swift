@@ -27,7 +27,8 @@ enum AssistantPrompt {
 }
 
 enum AssistantRequest {
-    static func make(_ conversation: [AssistantMessage], model: AssistantModel, credential: AssistantCredential) throws -> URLRequest {
+    static func make(_ conversation: [AssistantMessage], model: AssistantModel, credential: AssistantCredential, planSlug: String? = nil) throws -> URLRequest {
+        guard model.usesPlan == credential.usesPlan, model.usesPlan == (planSlug != nil) else { throw AssistantProblem.modelMissing }
         let anthropic = model.service == .anthropic
         let endpoint = anthropic ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/responses"
         var request = URLRequest(url: URL(string: endpoint)!)
@@ -73,7 +74,7 @@ enum AssistantRequest {
                 messages.append(["role": role, "content": parts.joined(separator: "\n\n")])
             }
         }
-        var body: [String: Any] = ["model": model.id, "stream": true]
+        var body: [String: Any] = ["model": planSlug ?? model.id, "stream": true]
         if anthropic {
             request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
             if model.id == "claude-opus-5-6" || model.id == "claude-sonnet-5-6" {
@@ -86,9 +87,11 @@ enum AssistantRequest {
             body["messages"] = messages
         } else {
             body["store"] = false
-            body["truncation"] = "disabled"
-            body["max_output_tokens"] = output
-            body["reasoning"] = ["effort": "low"]
+            if !model.usesPlan {
+                body["truncation"] = "disabled"
+                body["max_output_tokens"] = output
+                body["reasoning"] = ["effort": "low"]
+            }
             body["instructions"] = AssistantPrompt.instructions
             body["input"] = messages
         }

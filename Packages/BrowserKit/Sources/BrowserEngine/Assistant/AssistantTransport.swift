@@ -27,9 +27,34 @@ final class AssistantTransport: NSObject, URLSessionTaskDelegate {
     }
 }
 
-extension AssistantEngine {
-    func send(_ request: URLRequest, service: AssistantService, output: AssistantOutput) async throws {
-        guard request.url?.scheme == "https" else { throw AssistantProblem.failed(status: nil) }
+extension AssistantTransport {
+    #if os(macOS)
+    static func planData(_ request: URLRequest, protocolClass: URLProtocol.Type?) async throws -> Data {
+        let session = URLSession(configuration: configuration(protocolClass), delegate: AssistantTransport(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (bytes, reply) = try await session.bytes(for: request)
+            guard let http = reply as? HTTPURLResponse else { throw AssistantProblem.failed(status: nil) }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 2 * 1024 * 1024 else { throw AssistantProblem.failed(status: http.statusCode) }
+                data.append(byte)
+            }
+            guard http.statusCode == 200 else {
+                guard !(300..<400).contains(http.statusCode) else { throw AssistantProblem.failed(status: http.statusCode) }
+                let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                throw AssistantStream.problem(body, status: http.statusCode, retryAfter: retryAfter(http), plan: true)
+            }
+            return data
+        } catch let problem as AssistantProblem { throw problem }
+        catch { throw AssistantProblem.offline }
+    }
+    #endif
+
+    static func send(_ request: URLRequest, service: AssistantService, output: AssistantOutput,
+                     protocolClass: URLProtocol.Type?, plan: Bool = false) async throws {
+        let endpoint = service == .anthropic ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/responses"
+        guard request.url?.scheme == "https", request.url?.absoluteString == endpoint else { throw AssistantProblem.failed(status: nil) }
         var retried = false
         while true {
             try Task.checkCancellation()
@@ -48,11 +73,12 @@ extension AssistantEngine {
                             data.append(byte)
                         }
                         let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                        let problem = AssistantStream.problem(body, status: http.statusCode, retryAfter: delay)
+                        let problem = AssistantStream.problem(body, status: http.statusCode, retryAfter: delay, plan: plan)
                         if http.value(forHTTPHeaderField: "x-should-retry") == "false" { throw NoRetry(problem: problem) }
                         throw problem
                     }
                     var sse = AssistantSSE(), events = AssistantStream(service: service, retryAfter: delay)
+                    events.plan = plan
                     for try await byte in bytes {
                         guard let data = try sse.push(byte) else { continue }
                         try Task.checkCancellation()

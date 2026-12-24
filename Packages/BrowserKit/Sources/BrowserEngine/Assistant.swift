@@ -8,6 +8,8 @@ public struct AssistantModel: Identifiable, Hashable, Codable, Sendable {
     /// The service's own name for the model.
     public let id: String
     public let name: String
+    // A plan selection is pinned to a local registration, even for the same OpenAI model.
+    public var usesPlan: Bool { service == .openAI && id.hasPrefix("chatgpt:") }
     public init(service: AssistantService, id: String, name: String) { self.service = service; self.id = id; self.name = name }
 }
 
@@ -47,6 +49,8 @@ public enum AssistantEvent: Hashable, Sendable {
 
 public enum AssistantProblem: Error, Hashable, Sendable {
     case noKey, keyRefused, noCredit, offline, tooMuchText, declined, modelMissing, notAvailable
+    case planIdentity, planDenied, planConsent, planExpired, planRevoked, planLimit, planRestricted, planUnsupported
+    case planTimeout, planCancelled, planPending, planStorage, planRegistration, planRetry
     case busy(retryAfter: TimeInterval?)
     /// A short status for the person, never the service's raw reply.
     case failed(status: Int?)

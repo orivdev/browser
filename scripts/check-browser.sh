@@ -78,12 +78,12 @@ import plistlib
 import sys
 with open(sys.argv[1], 'rb') as source:
     entitlements = plistlib.load(source)
-for required in ('com.apple.security.app-sandbox', 'com.apple.security.network.client',
+for required in ('com.apple.security.app-sandbox', 'com.apple.security.network.client', 'com.apple.security.network.server',
                  'com.apple.security.files.user-selected.read-write', 'com.apple.security.print'):
     if entitlements.get(required) is not True:
         raise SystemExit(f'Missing required browser entitlement: {required}')
 for key in entitlements:
-    if 'icloud' in key or 'application-groups' in key or key in ('com.apple.security.network.server', 'com.apple.security.personal-information.calendars'):
+    if 'icloud' in key or 'application-groups' in key or key == 'com.apple.security.personal-information.calendars':
         raise SystemExit(f'Retired capability remains in built app: {key}')
 PY
 git diff --check

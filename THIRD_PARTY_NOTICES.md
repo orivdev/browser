@@ -19,3 +19,5 @@ The Oriv mark is original vector geometry inspired by the traditional kolam form
 The media fixture generates its own local test video. Its optional Apple HLS sample is fetched from Apple's public streaming example URL at test time and is not included in this repository. Third-party webpages and their media remain owned by their respective owners. Raw browsing/notification QA captures and build artifacts are excluded from Git; the published Workspace screenshots use only the project's synthetic fixture content.
 
 Product names, logos and trademarks belonging to third parties are used only to identify their services. This project is independent and is not endorsed or certified by Apple.
+
+The Mac sign-in button uses OpenAI’s [ChatGPT logo](https://developers.openai.com/assets/siwc/sign-in-buttons/chatgpt-logo-white.svg) from the [Sign in with ChatGPT guidelines](https://developers.openai.com/siwc/ui-ux-guidelines). The logo belongs to OpenAI and is outside Oriv’s MIT license.
