@@ -97,7 +97,9 @@ import XCTest
         try escape(in: window)
         try await eventually("Escape the page didn't use closes it") { session.linkPreview == nil }
         try await eventually("keys go back to the page") { window.firstResponder === page.webView }
-        XCTAssertNil(marker("linkPreviewGeometry", in: window)); XCTAssertFalse(preview.isInstantiated)
+        // It fades out, so it can still be there as the keys move.
+        try await eventually("the card goes") { self.marker("linkPreviewGeometry", in: window) == nil }
+        XCTAssertFalse(preview.isInstantiated)
         XCTAssertEqual(page.webView.value(forKey: "_ignoresMouseMoveEvents") as? Bool, false)
     }
 
@@ -150,7 +152,7 @@ import XCTest
             page.webView.window === window && preview.webView.window === window
                 && preview.webView.convert(preview.webView.bounds, to: nil).minX >= page.webView.convert(page.webView.bounds, to: nil).maxX
         }
-        XCTAssertNil(marker("linkPreviewGeometry", in: window))
+        try await eventually("the card goes") { self.marker("linkPreviewGeometry", in: window) == nil }
         for tab in [page, preview] {
             XCTAssertEqual(tab.webView.value(forKey: "_ignoresMouseMoveEvents") as? Bool, false, "Both pages follow the pointer again")
         }
