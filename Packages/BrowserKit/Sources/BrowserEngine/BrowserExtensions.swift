@@ -26,8 +26,10 @@ import WebKit
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var tabs: [UUID: ExtensionTab] = [:]
     @ObservationIgnored fileprivate lazy var window = ExtensionWindow(host: self)
-    /// When the person last used an extension. Pages it opens by itself stay closed.
+    /// When the person last used an extension, and when each one started. Welcome and what's-new
+    /// pages come right after a start, and stay closed unless it's being used.
     @ObservationIgnored private var lastUse: ContinuousClock.Instant?
+    @ObservationIgnored private var starts: [String: ContinuousClock.Instant] = [:]
 
     /// Shows an extension's pop-up from its button.
     @ObservationIgnored public var presentPopup: ((String, WKWebExtension.Action) -> Bool)?
@@ -130,6 +132,7 @@ import WebKit
             // Adding it, after reading what it can see, is the consent to what this exact version declares.
             webExtension.requestedPermissions.forEach { context.setPermissionStatus(.grantedExplicitly, for: $0) }
             webExtension.allRequestedMatchPatterns.forEach { context.setPermissionStatus(.grantedExplicitly, for: $0) }
+            starts[item.id] = .now
             try controller.load(context)
             contexts[item.id] = context
             states[item.id] = .on
@@ -204,12 +207,13 @@ import WebKit
         return item(for: context).map { presentPopup?($0.id, action) == true } ?? false
     }
 
-    /// Opens a page for an extension. Its own pages get their own window, and only while the
-    /// person is using it, so a welcome page can't interrupt.
+    /// Opens a page for an extension. Its own pages get their own window.
     fileprivate func open(_ url: URL, for context: WKWebExtensionContext, select: Bool) -> ExtensionTab? {
         guard let session, let item = item(for: context) else { return nil }
+        let now = ContinuousClock.now
+        guard lastUse.map({ now - $0 < .seconds(120) }) == true || starts[item.id].map({ now - $0 > .seconds(30) }) == true else { return nil }
         if url.scheme == context.baseURL.scheme, url.host() == context.baseURL.host() {
-            if let lastUse, ContinuousClock.now - lastUse < .seconds(120) { show(url, in: context) }
+            show(url, in: context)
             return nil
         }
         if AddressResolver.isWebURL(url) { return adapter(for: session.addTab(url: url, select: select)) }
@@ -231,6 +235,9 @@ import WebKit
         configuration.webExtensionController = isPrivate ? nil : controller
         if configuration.webExtensionController != nil { Self.keepPool(of: configuration) }
     }
+
+    /// Whether the page's view can run what this profile has added.
+    func isConnected(to view: WKWebView) -> Bool { controller == nil || view.configuration.webExtensionController === controller }
 
     fileprivate var visibleTabs: [BrowserTab] { session?.orderedTabs.filter { !$0.isPrivate } ?? [] }
 

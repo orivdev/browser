@@ -124,6 +124,7 @@ enum SettingsSearch {
         }
         add(.passwords, "Apple Passwords", [("Manage Apple Passwords", "icloud keychain vault")])
         add(.passwords, "Set up on your Mac", [("Set up AutoFill on your Mac", "icloud keychain system settings touch id")])
+        add(.extensions, "Extensions", ListedExtension.all.map { ($0.name, "add-on addon plugin extension \($0.summary)") })
         add(.about, AppIdentity.name, [("Version", "build number webkit macos about release")])
         if available.updates {
             add(.about, "Updates", [

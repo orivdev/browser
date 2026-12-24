@@ -14,7 +14,7 @@ enum MacSettingsLayout {
 }
 
 enum SettingsPane: String, CaseIterable, Hashable {
-    case general, profiles, continuity, appearance, privacy, passwords, about
+    case general, profiles, continuity, appearance, privacy, passwords, extensions, about
 
     var title: String { self == .continuity ? OrivStrings.sync : rawValue.capitalized }
     // oriv:raw-metric Preferred Settings viewport heights, including the native toolbar and search field.
@@ -26,6 +26,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .appearance: 810
         case .privacy: 940
         case .passwords: 760
+        case .extensions: 540
         case .about: AppIdentity.isDevelopment ? 580 : 600
         }
     }
@@ -39,6 +40,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .appearance: "paintpalette"
         case .privacy: "shield.lefthalf.filled"
         case .passwords: "key"
+        case .extensions: "puzzlepiece.extension"
         case .about: "info.circle"
         }
     }
@@ -113,8 +115,8 @@ struct AppearanceSettings: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 navigation.finish(target)
             }
-            // oriv:raw-metric Fixed width for seven native toolbar items; the height follows the pane.
-            .frame(width: 660)
+            // oriv:raw-metric Fixed width for eight native toolbar items; the height follows the pane.
+            .frame(width: 740)
             .frame(minHeight: 300, idealHeight: selectedPane.windowHeight, maxHeight: .infinity)
             .background { windowBackdrop.ignoresSafeArea() }
             .background {
@@ -152,6 +154,7 @@ struct AppearanceSettings: View {
         case .appearance: appearancePanel
         case .privacy: privacyPanel
         case .passwords: PasswordsGuide()
+        case .extensions: ExtensionSettings(extensions: controller.session.extensions, scope: profileScope)
         case .about: aboutPanel
         }
     }

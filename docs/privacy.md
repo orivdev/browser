@@ -65,6 +65,15 @@ Oriv translates pages with Apple's translator on your device. The page's text is
 
 When you choose Summarize Page, Oriv reads the text of the page that is open and Apple Intelligence writes the points on your device. The text isn't sent to Oriv or to anyone else. Oriv never summarizes a page until you ask. The summary isn't saved, and it goes when you close it or leave the page. This works the same way in private tabs.
 
+## Extensions on Mac
+
+Oriv offers a short list of extensions in Settings → Extensions. They're made by others, and none runs until you add it. An extension can read and change the pages it works on, including what you type there and passwords filled there, and it can contact its own maker or other services. Oriv shows which pages each one works on, and what it contacts, before you add it. What an extension does with that is covered by its maker's privacy policy, not this one.
+
+- **Per profile.** An extension runs only in the profile you add it to. It never runs in private tabs or private windows, and it isn't told about them.
+- **The tested file only.** When you add one, Oriv downloads it from its maker's releases on GitHub, with no cookies and nothing about you or your profile. Oriv uses it only if its size and SHA-256 match the file that was tested. GitHub sees your IP address, as with any download.
+- **Nothing extra later.** An extension gets what its tested version asks for. Requests for more are refused, and so are messages to other apps on your Mac.
+- **What it saves.** An extension's settings stay in that profile on your Mac. Removing the extension, or deleting the profile, deletes them. Clearing browsing data or forgetting a site doesn't.
+
 ## Scanning QR codes
 
 When you scan a QR code to add a verification code, the camera is used only while the scanner is open, and nothing is recorded. Pictures you choose are read on your device, and Oriv doesn't keep a copy. The code is saved only after you review it, encrypted with your other passwords.

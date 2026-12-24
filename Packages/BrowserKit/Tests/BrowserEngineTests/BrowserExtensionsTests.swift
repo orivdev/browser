@@ -85,7 +85,7 @@ private final class LocalPage: @unchecked Sendable {
             """.utf8), deflate: true),
             ("b.js", Data("""
             chrome.runtime.onInstalled.addListener(d => chrome.storage.local.set({reason: d.reason}));
-            chrome.runtime.onMessage.addListener(m => { if (m === 'welcome') chrome.tabs.create({url: chrome.runtime.getURL('o.html')}); });
+            chrome.runtime.onMessage.addListener(m => { if (m === 'welcome') { chrome.tabs.create({url: chrome.runtime.getURL('o.html')}); chrome.tabs.create({url: 'http://127.0.0.1:9/'}); } });
             """.utf8), deflate: true),
             ("c.js", Data("document.documentElement.dataset.marker = '\(version)'; chrome.runtime.sendMessage('welcome');".utf8), deflate: false),
             ("p.html", Data("<!doctype html><p>Pop-up".utf8), deflate: false), ("o.html", Data("<!doctype html><p>Options".utf8), deflate: false)])
@@ -158,25 +158,25 @@ private final class LocalPage: @unchecked Sendable {
         var pages: [URL] = []
         extensions.fetch = { _ in data }
         extensions.openPage = { _, url, _ in pages.append(url) }
-        let mark = { (tab: BrowserTab) async throws -> String? in try await tab.webView.evaluateJavaScript("document.documentElement.dataset.marker ?? ''") as? String }
         tab.navigate(to: server.url)
         try await eventually("the page opens") { tab.title == "Harbour" && !tab.isLoading }
-        let first = try await mark(tab); XCTAssertEqual(first, "")
+        let first = await mark(tab); XCTAssertEqual(first, "")
         let hidden = session.addTab(url: server.url, isPrivate: true, select: false)
         hidden.activate()
 
         extensions.add(listed); extensions.add(listed)
         XCTAssertEqual(extensions.states["marker"], .adding)
         try await eventually("it's on") { extensions.states["marker"] == .on }
-        try await eventually("the open page has it") { if tab.isLoading { return false }; return (try? await mark(tab)) == "1.0" }
+        try await eventually("the open page has it") { await mark(tab) == "1.0" }
         try await eventually("the private page opens") { hidden.title == "Harbour" && !hidden.isLoading }
-        let secret = try await mark(hidden); XCTAssertEqual(secret, "", "Private tabs never get it")
+        let secret = await mark(hidden); XCTAssertEqual(secret, "", "Private tabs never get it")
         XCTAssertNil(hidden.webView.configuration.webExtensionController)
 
         // It was told it's new, so it can make its own identity.
         var shown: WKWebExtension.Action?
         extensions.presentPopup = { id, action in XCTAssertEqual(id, "marker"); shown = action; return true }
-        XCTAssertTrue(pages.isEmpty, "Its welcome page waits until it's used")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(pages.isEmpty, "Its welcome page doesn't interrupt"); XCTAssertEqual(session.tabs.count, 2)
         extensions.perform(listed)
         try await eventually("its pop-up opens") { shown?.popupWebView?.isLoading == false }
         let popup = try XCTUnwrap(shown?.popupWebView)
@@ -188,7 +188,7 @@ private final class LocalPage: @unchecked Sendable {
 
         await extensions.remove(listed)
         XCTAssertNil(extensions.states["marker"]); XCTAssertNil(ExtensionStore.installed(listed, in: directory))
-        try await eventually("the page is without it") { if tab.isLoading || !tab.hasRenderedContent { return false }; return (try? await mark(tab)) == "" }
+        try await eventually("the page is without it") { await mark(tab) == "" }
         XCTAssertNil(tab.webView.configuration.webExtensionController, "Nothing is left running")
     }
 
@@ -218,10 +218,65 @@ private final class LocalPage: @unchecked Sendable {
         let tab = try XCTUnwrap(session.selectedTab)
         tab.navigate(to: server.url)
         try await eventually("the page has the new version") {
-            if tab.isLoading || !tab.hasRenderedContent { return false }
-            return (try? await tab.webView.evaluateJavaScript("document.documentElement.dataset.marker ?? ''") as? String) == "1.1"
+            await mark(tab) == "1.1"
         }
         XCTAssertEqual(ExtensionStore.installed(listed, in: directory)?.version, "1.1")
+    }
+
+    private func mark(_ tab: BrowserTab) async -> String? {
+        guard !tab.isLoading, tab.hasRenderedContent else { return nil }
+        return try? await tab.webView.evaluateJavaScript("document.documentElement.dataset.marker ?? ''") as? String
+    }
+
+    func testQuickChangesAllReachTheOpenPage() async throws {
+        let server = try LocalPage(); defer { server.stop() }
+        let data = package(), listed = item(data)
+        let session = self.session(try folder(), [listed], fetch: { _ in data }); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
+        extensions.settleTime = .zero
+        tab.navigate(to: server.url)
+        try await eventually("the page opens") { await mark(tab) == "" }
+        // Each change comes while the page is still settling from the one before.
+        for round in 1...4 {
+            extensions.add(listed)
+            try await eventually("added \(round)", timeout: 5) { (try? await tab.webView.evaluateJavaScript("document.documentElement.dataset.marker") as? String) == "1.0" }
+            await extensions.remove(listed)
+            try await eventually("removed \(round)", timeout: 5) { await mark(tab) == "" }
+        }
+    }
+
+    func testAPageWithTypedTextWaitsForAReload() async throws {
+        let server = try LocalPage(); defer { server.stop() }
+        let data = package(), listed = item(data)
+        let session = self.session(try folder(), [listed], fetch: { _ in data }); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
+        extensions.settleTime = .zero
+        tab.navigate(to: server.url)
+        try await eventually("the page opens") { await mark(tab) == "" }
+        let view = tab.webView
+        tab.recordFieldEdit()
+        extensions.add(listed)
+        try await eventually("it's on") { extensions.states["marker"] == .on }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(tab.webView === view, "Typed text isn't thrown away")
+        tab.reload()
+        try await eventually("a reload brings it") { await mark(tab) == "1.0" }
+    }
+
+    func testAPageElsewhereGetsItOnReachingItsSite() async throws {
+        let server = try LocalPage(); defer { server.stop() }
+        let data = package(), listed = item(data, reach: .sites(["127.0.0.1"]))
+        let session = self.session(try folder(), [listed], fetch: { _ in data }); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
+        extensions.settleTime = .zero
+        tab.navigate(to: URL(string: "http://localhost:\(server.url.port!)/")!)
+        try await eventually("the page opens") { await mark(tab) == "" }
+        let view = tab.webView
+        extensions.add(listed)
+        try await eventually("it's on") { extensions.states["marker"] == .on }
+        XCTAssertTrue(tab.webView === view, "Other sites aren't loaded again")
+        tab.navigate(to: server.url)
+        try await eventually("its site has it") { await mark(tab) == "1.0" }
     }
 
     func testAnUnlistedExtensionNeverLoads() throws {

@@ -141,6 +141,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// The page has drawn but may still be loading.
     @ObservationIgnored var onDocumentPainted: ((URL) -> Void)?
     @ObservationIgnored private var finishedDocumentRevision: Int?
+    @ObservationIgnored private var committedDocumentRevision: Int?
     @ObservationIgnored public var onWebViewDiscarded: (() -> Void)?
     @ObservationIgnored public var onWebViewCreated: ((WKWebView) -> Void)?
     @ObservationIgnored public var onDownload: ((WKDownload) -> Void)?
@@ -527,24 +528,48 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
 
     #if os(macOS)
+    /// Which addresses need a new view here, until one is built.
+    @ObservationIgnored private var renewal: ((URL) -> Bool)?
+    /// Whether the page arrived, even if nothing is painted yet.
+    var hasCommittedPage: Bool { backingWebView != nil && committedDocumentRevision == documentRevision }
+
     /// Builds this page again where it is, with its history and scroll position, for a change
-    /// only a new view picks up. A page with something to lose stays as it is.
-    func renew() {
-        guard let view = backingWebView, canRebuild(view, isSelected: false, isPinned: false) else { return }
+    /// only a new view picks up. A page with something to lose, or on an address the change
+    /// doesn't concern, stays until it's reloaded or leads to one that can.
+    func renew(where matches: @escaping (URL) -> Bool) {
+        guard backingWebView != nil else { return }
+        renewal = renewal.map { earlier in { earlier($0) || matches($0) } } ?? matches
+        renewIfWanted()
+    }
+    private func renewIfWanted() {
+        guard let renewal, let view = backingWebView, url.map(renewal) == true,
+              canRebuild(view, isSelected: false, isPinned: false) else { return }
         let revision = documentRevision
         Task { [weak self, weak view] in
             guard let view, await view.requestMediaPlaybackState() == .none else { return }
             let offset = try? await view.evaluateJavaScript("[scrollX,scrollY]") as? [Double]
-            guard let self, documentRevision == revision, canRebuild(view, isSelected: false, isPinned: false),
-                  let state = view.interactionState else { return }
-            savedScrollOffset = offset.flatMap { $0.count == 2 && $0.allSatisfy(\.isFinite) ? CGPoint(x: $0[0], y: $0[1]) : nil } ?? .zero
-            savedViewSize = view.bounds.size
-            savedInteractionState = state
-            releaseWebView(view)
-            hasLoaded = false
-            hasRenderedContent = false
-            if isSelected && isProfileActive { activate() }
+            guard let self, self.renewal != nil, documentRevision == revision,
+                  canRebuild(view, isSelected: false, isPinned: false) else { return }
+            rebuild(view, at: offset.flatMap { $0.count == 2 && $0.allSatisfy(\.isFinite) ? CGPoint(x: $0[0], y: $0[1]) : nil } ?? .zero)
         }
+    }
+    @discardableResult private func rebuild(_ view: WKWebView, at offset: CGPoint) -> Bool {
+        guard let state = view.interactionState else { return false }
+        savedScrollOffset = offset
+        savedViewSize = view.bounds.size
+        savedInteractionState = state
+        releaseWebView(view)
+        hasLoaded = false
+        hasRenderedContent = false
+        if isSelected && isProfileActive { activate() }
+        return true
+    }
+    /// Reloading is also the moment to build a page that had to stay as it was.
+    private func renewInsteadOfReloading() -> Bool {
+        guard let renewal, let view = backingWebView, !isClosed, let url = view.url, AddressResolver.isWebURL(url), renewal(url),
+              committedNavigationMethod == "GET", !committedNavigationHasBody else { return false }
+        dismissError()
+        return rebuild(view, at: .zero)
     }
     #endif
 
@@ -716,6 +741,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             loadAddress(failedAddress, typed: false)
             return
         }
+        #if os(macOS)
+        if renewInsteadOfReloading() { return }
+        #endif
         dismissError()
         if backingWebView?.url != nil { backingWebView?.reload() }
         else if let url { navigate(to: url) }
@@ -1505,6 +1533,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         checkedLanguageRevision = -1
         hasHiddenItems = false
         #if os(macOS)
+        renewal = nil
         // The page can outlive the tab; its inspector window goes with the tab.
         WebInspector.close(in: view)
         passwordFields.reset()
@@ -1658,6 +1687,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
               AddressResolver.isWebURL(url) else { return }
         onDocumentReady?(url)
         checkLanguage(of: url, in: view)
+        #if os(macOS)
+        renewIfWanted()
+        #endif
     }
 
     public static let navigationStarted = Notification.Name("OrivNavigationStarted")
@@ -1705,6 +1737,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard !isClosed, backingWebView === webView else { return }
+        committedDocumentRevision = documentRevision
         // A cross-site navigation can move the tab to another web content process.
         WebContentProcesses.shared.tabDidChange()
         #if os(macOS)

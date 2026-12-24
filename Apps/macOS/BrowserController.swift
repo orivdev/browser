@@ -324,6 +324,9 @@ final class BrowserController {
             guard let self, self.session.isRunning(page) else { download.cancel { _ in }; return }
             self.downloads.begin(download)
         }
+        session.extensions?.openPage = { [weak session] item, url, configuration in
+            if let session { ExtensionPageWindow.show(item, url: url, configuration: configuration, session: session) }
+        }
         session.handleExternalURL = { [weak self] url in
             guard let self, self.session.isProfileActive || !self.session.windowPages.isEmpty else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self.session.frontTab?.url) { return }
@@ -344,7 +347,7 @@ final class BrowserController {
         session.flushPersistence()
     }
 
-    func shutdown() { forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); session.shutdown(); downloads.shutdown() }
+    func shutdown() { forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); ExtensionPageWindow.closeAll(of: session); session.shutdown(); downloads.shutdown() }
 
     var savedBookmarks: [Bookmark] { session.bookmarks }
     func saveCurrentPage() { session.toggleBookmark() }

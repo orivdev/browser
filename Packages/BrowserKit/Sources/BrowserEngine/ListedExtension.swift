@@ -34,7 +34,7 @@ public struct ListedExtension: Identifiable, Equatable, Sendable {
     public static let all: [ListedExtension] = [
         .init(id: "dark-reader", name: "Dark Reader", maker: "Dark Reader Ltd",
               summary: "Gives bright websites a dark look you can adjust.",
-              access: "Reads and changes every page you open outside private tabs.",
+              access: "Reads and changes every page you open outside private tabs, including what you type. Gets its news from darkreader.org.",
               reach: .everySite, version: "4.9.138", homepage: URL(string: "https://darkreader.org/")!,
               download: URL(string: "https://github.com/darkreader/darkreader/releases/download/v4.9.138/darkreader-chrome-mv3.zip")!,
               size: 858_868, sha256: "78670b6509aa75776e21d85d9587cb8e9c77450df98dc17d46f05e4c2ed1ab19"),
@@ -46,7 +46,7 @@ public struct ListedExtension: Identifiable, Equatable, Sendable {
               size: 1_843_696, sha256: "f2f4d67467ca61161f38d65668539cbda0ada0df179459038a52fd4007a11b17"),
         .init(id: "obsidian-web-clipper", name: "Obsidian Web Clipper", maker: "Obsidian",
               summary: "Saves articles and highlights to your Obsidian notes.",
-              access: "Reads and changes every page you open outside private tabs.",
+              access: "Reads and changes every page you open outside private tabs, including what you type. It can get more about a page you save from the web.",
               reach: .everySite, version: "1.8.6", homepage: URL(string: "https://obsidian.md/clipper")!,
               download: URL(string: "https://github.com/obsidianmd/obsidian-clipper/releases/download/1.8.6/obsidian-web-clipper-1.8.6-safari.zip")!,
               size: 4_440_935, sha256: "39723a1c9f060ef14e00a9d2bf7615a12a39b1b5bb8f2ec33fd6770c80a0145a"),

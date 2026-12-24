@@ -462,12 +462,13 @@ public final class BrowserSession {
     }
 
     /// Loads regular pages again so an extension that was just added or removed applies to them.
-    /// Pages with unsaved text, media, downloads or a sent form are left as they are.
-    func renewPages(openedOnly: Bool = false, where matches: (URL) -> Bool) {
-        for tab in tabs + windowPages where !tab.isPrivate && tab.isInstantiated {
-            guard let url = tab.url, matches(url) else { continue }
-            // At launch the page has the extension already, unless it was quicker to open.
-            if openedOnly { if tab.hasRenderedContent, !tab.hasEditedFields { tab.reload() } } else { tab.renew() }
+    /// Pages with unsaved text, media, downloads or a sent form wait for a reload or their next page.
+    func renewPages(openedOnly: Bool = false, where matches: @escaping (URL) -> Bool) {
+        for tab in livePages where !tab.isPrivate && tab.isInstantiated {
+            // At launch the page has the extension already, unless it was quicker to arrive.
+            if openedOnly, !tab.hasCommittedPage { continue }
+            // A view made before the first extension never reaches one, wherever it goes next.
+            if tab.url.map(matches) == true || extensions?.isConnected(to: tab.webView) == false { tab.renew(where: matches) }
         }
     }
     #endif
