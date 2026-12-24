@@ -99,9 +99,9 @@ When you scan a QR code to add a verification code, the camera is used only whil
 
 A login you share with someone nearby is shown as a QR code on your screen and read by their camera. It isn't sent over a network or stored in a file, and Oriv hides it after a minute.
 
-## Saved page pictures
+## Printing and capturing pages
 
-A page picture is made on your device. On iPhone, Oriv keeps a temporary copy for the share sheet and deletes it when you finish.
+Pictures and PDFs of a page are made on your device, and nothing is saved until you choose where. Oriv captures only the page, never your screen or other apps. To get all of a page, Oriv scrolls through it behind a still picture, so the site can load what it normally loads as you scroll, and then puts the page back. A site’s own print layout passes through a temporary file that Oriv deletes straight away. On iPhone, Oriv keeps a temporary copy for the share sheet and deletes it when you finish.
 
 ## Earlier tabs
 

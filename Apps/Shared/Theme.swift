@@ -4025,3 +4025,15 @@ extension View {
     }
 }
 #endif
+
+#if os(macOS)
+/// Marks drawn over a web page, which can be any color, so they're the same in every appearance.
+enum OrivPageMark {
+    static let shade = NSColor.black.withAlphaComponent(0.32)
+    static let line = NSColor.white
+    static let lineEdge = NSColor.black.withAlphaComponent(0.55)
+    static let label = NSColor.black.withAlphaComponent(0.78)
+    static let labelEdge = NSColor.white.withAlphaComponent(0.18)
+    static let labelText = NSColor.white
+}
+#endif

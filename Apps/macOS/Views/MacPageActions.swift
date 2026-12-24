@@ -27,8 +27,12 @@ struct MacPageActions: View {
                 }
                 Button("Find on Page", systemImage: "magnifyingglass") { findOnPage() }
                     .disabled(tab?.url == nil)
-                Button("Save Page as Picture…", systemImage: "photo") { controller.exportPage(tab, as: .picture) }
-                    .disabled(tab?.url == nil || controller.isExportingPage)
+                Menu("Capture", systemImage: "camera.viewfinder") {
+                    Button("Area…") { controller.captureArea(tab) }
+                    Button("What’s Showing…") { controller.captureVisible(tab) }
+                    Button("Whole Page…") { controller.preview(tab, for: .capture) }.disabled(tab?.isLoading == true)
+                }
+                .disabled(tab?.url == nil || controller.isExportingPage)
             }
             Section {
                 // Plain rows: a palette hides the reset label in macOS menus.

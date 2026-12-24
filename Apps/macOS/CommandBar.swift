@@ -132,8 +132,14 @@ struct OrivCommand: Identifiable {
                             keywords: ["restore", "bring back", "unhide"], icon: .symbol("eye")) {
                 session.settings.showHiddenItems(for: tab.url, isPrivate: tab.isPrivate)
             }, when: hiddenItems > 0)
-            add(OrivCommand(id: "page-picture", title: "Save Page as Picture…", keywords: ["screenshot", "image", "png", "capture", "full page"],
-                            icon: .symbol("photo")) { controller.exportPage(tab, as: .picture) }, when: !controller.isExportingPage)
+            add(OrivCommand(id: "page-picture", title: "Capture Whole Page…", subtitle: "As a picture or PDF", keywords: ["screenshot", "image", "png", "picture", "save", "full page"],
+                            icon: .symbol("camera.viewfinder")) { controller.preview(tab, for: .capture) }, when: !tab.isLoading && !controller.isExportingPage)
+            add(OrivCommand(id: "capture-area", title: "Capture Area…", keywords: ["screenshot", "image", "png", "picture", "select", "crop"],
+                            icon: .symbol("rectangle.dashed"), shortcut: "⇧⌘S") { controller.captureArea(tab) }, when: !controller.isExportingPage)
+            add(OrivCommand(id: "capture-visible", title: "Capture What’s Showing…", keywords: ["screenshot", "image", "png", "picture", "visible"],
+                            icon: .symbol("macwindow")) { controller.captureVisible(tab) }, when: !controller.isExportingPage)
+            add(OrivCommand(id: "save-pdf", title: "Save as PDF…", keywords: ["export", "document", "download"],
+                            icon: .symbol("doc.richtext")) { controller.preview(tab, for: .savePDF) }, when: !tab.isLoading && !controller.isExportingPage)
             add(OrivCommand(id: "bookmark", title: session.isBookmarked(tab.url) ? "Remove Bookmark" : "Bookmark This Page",
                             keywords: ["save", "favorite"],
                             icon: .symbol(session.isBookmarked(tab.url) ? "bookmark.slash" : "bookmark"), shortcut: "⌘D") {

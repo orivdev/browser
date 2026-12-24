@@ -155,7 +155,7 @@ import XCTest
             <img id=late loading=lazy width=300 height=200 src="data:image/png;base64,\(data.base64EncodedString())"><p>The end</p>
             """, baseURL: URL(string: "https://example.test/long"))
         try await eventually("page loads", timeout: 15) { tab.title == "Long read" && !tab.isLoading && tab.hasRenderedContent }
-        let picture = try await PagePicture.of(tab.webView)
+        let picture = try await PageShot.whole(tab.webView).picture()
         let image = try XCTUnwrap(NSBitmapImageRep(data: picture.png))
         let height = try await tab.webView.callAsyncJavaScript("return document.documentElement.scrollHeight", arguments: [:], in: nil, contentWorld: .page) as? Double ?? 0
         XCTAssertEqual(Double(image.pixelsHigh), height * 2, accuracy: 4)
