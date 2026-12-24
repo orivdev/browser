@@ -122,6 +122,10 @@ struct BrowserCommands: Commands {
                 .disabled(front?.url == nil || front?.isLoading == true || controller.isPreparingReader || small != nil)
             Button(front?.translator == nil ? "Translate Page" : "Show Original Page") { controller.translatePage(front) }
                 .disabled(front?.canTranslate != true)
+            if PageSummary.isOffered {
+                Button(front?.summary == nil ? "Summarize Page" : "Close Summary") { controller.summarizePage(front) }
+                    .disabled(front?.canSummarize != true)
+            }
             Button("Hide Part of Page…") { controller.hidePartOfPage(front) }.keyboardShortcut("h", modifiers: [.command, .control])
                 .disabled(front?.canHideItems != true)
             Divider()

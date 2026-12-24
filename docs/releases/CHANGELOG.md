@@ -2,6 +2,14 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.2 (2026-12-24)
+
+- **Summarize a page.** Choose Summarize Page from the page menu, or press ⌘T and type "summarize" on Mac. Oriv gives you a few short points that cover the page from start to finish, and they appear as they're ready.
+- **See where each point came from.** Choose a point and the page scrolls to the passage behind it.
+- **It happens on your device.** Summaries are made by Apple Intelligence on your Mac or iPhone, in private tabs too. The page's text isn't sent anywhere, nothing is saved, and Oriv never summarizes a page until you ask.
+- **Checked before you see it.** Oriv leaves out a point if it has a number that isn't in that part of the page. A summary can still be wrong, so check anything important.
+- **What it needs.** Apple Intelligence has to be turned on, on a Mac with Apple silicon or an iPhone 15 Pro or later. Other devices don't show the command. Apple's model doesn't read every language, and Oriv says so when it can't.
+
 ## 1.1 (2026-12-24)
 
 - **Scan QR codes for verification codes.** When a website asks you to set up an authenticator app, scan its QR code with your iPhone's camera, choose a screenshot, or let Oriv read it from the open page. On Mac, choose or drop a picture, or scan the page.

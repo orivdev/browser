@@ -61,6 +61,10 @@ When you hide part of a page, Oriv saves the site's name and how to find that pa
 
 Oriv translates pages with Apple's translator on your device. The page's text isn't sent to Oriv or to anyone else. To offer a translation, Oriv works out on your device which language the page in front of you is in, and doesn't save the answer. If a language isn't on your device yet, your device downloads it from Apple after asking you. Oriv keeps only the language you last chose to translate into.
 
+## Summaries
+
+When you choose Summarize Page, Oriv reads the text of the page that is open and Apple Intelligence writes the points on your device. The text isn't sent to Oriv or to anyone else. Oriv never summarizes a page until you ask. The summary isn't saved, and it goes when you close it or leave the page. This works the same way in private tabs.
+
 ## Scanning QR codes
 
 When you scan a QR code to add a verification code, the camera is used only while the scanner is open, and nothing is recorded. Pictures you choose are read on your device, and Oriv doesn't keep a copy. The code is saved only after you review it, encrypted with your other passwords.

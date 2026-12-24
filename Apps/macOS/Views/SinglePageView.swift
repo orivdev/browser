@@ -38,6 +38,7 @@ struct SinglePageView<Find: View>: View {
                 if tab.itemPicker == nil, let translator = tab.translator, translator.showsBar {
                     PageTranslationBar(tab: tab, translator: translator, mode: mode).padding(OrivSpacing.small)
                 }
+                if let summary = tab.summary { PageSummaryCard(tab: tab, summary: summary, mode: mode).padding(OrivSpacing.small) }
                 if let prompt = OrivPasswords.shared.prompt(for: tab.id) {
                     PasswordSavePromptView(prompt: prompt, passwords: .shared).padding(OrivSpacing.small)
                 }
