@@ -220,6 +220,8 @@ extension PasswordsWindowTests {
     private func openEditor(_ kind: VaultItem.Kind) async throws -> PasswordsWindowPresenter {
         let passwords = try await makePasswords(CountingPresence(clock: clock))
         _ = await passwords.unlockWindow()
+        XCTAssertFalse(PasswordsExchange.shared.isReceiving)
+        XCTAssertFalse(PasswordsExchange.shared.hasPending)
         let presenter = PasswordsWindowPresenter(passwords: passwords)
         presenter.state.newItemRequest = kind
         presenter.show()
@@ -228,6 +230,7 @@ extension PasswordsWindowTests {
         addTeardownBlock { @MainActor in presenter.window?.close() }
         XCTAssertTrue(BackgroundUIMode.isOutsideAllScreens(window.frame))
         try await eventually("editor opens") { window.field(.title) != nil }
+        XCTAssertNil(window.attachedSheet)
         return presenter
     }
 
@@ -365,12 +368,16 @@ extension PasswordsWindowTests {
         let passwords = presenter.passwords
         try window.type("delete", in: .password)
         try window.save()
+        let id = try XCTUnwrap(passwords.vault.entries.first?.id)
         try await window.press("passwordsEditButton")
         try await eventually("editing login") { window.field(.username) != nil }
         try window.type("change", in: .username)
-        try window.shortcut(String(KeyEquivalent.delete.character), code: 51, modifiers: .command)
+        XCTAssertNil(window.attachedSheet)
+        try await window.press("passwordsDeleteButton")
         try await window.confirm("Delete")
         try await eventually("deleted") { passwords.vault.recentlyDeleted.count == 1 && window.field(.title) == nil }
+        XCTAssertEqual(passwords.vault.recentlyDeleted.first?.id, id)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
     }
 
     func testSetupLinkWaitsForSaveAndImportClosesEditor() async throws {
@@ -398,6 +405,7 @@ extension PasswordsWindowTests {
         try await eventually("import replaces edit") { window.field(.title) == nil && window.attachedSheet != nil }
         XCTAssertEqual(presenter.passwords.vault.entries.count, 1)
         try window.cancel()
+        try await eventually("import dismissed") { window.attachedSheet == nil }
     }
 }
 
@@ -446,7 +454,7 @@ private enum EditorField: Equatable {
     func save(twice: Bool = false) throws { try shortcut("\r", code: 36, modifiers: .command, twice: twice) }
     func cancel() throws { try (attachedSheet ?? self).shortcut("\u{1b}", code: 53, modifiers: []) }
 
-    func shortcut(_ key: String, code: UInt16, modifiers: NSEvent.ModifierFlags, twice: Bool = false) throws {
+    private func shortcut(_ key: String, code: UInt16, modifiers: NSEvent.ModifierFlags, twice: Bool = false) throws {
         layoutEditor()
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,

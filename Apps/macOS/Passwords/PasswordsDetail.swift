@@ -352,13 +352,14 @@ struct PasswordEditor: View {
                         Text("Oriv couldn’t save this item. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
                     }
                     if let entry = draft.entry {
-                        Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
-                            .orivButton(.destructive)
+                        let button = Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
                             .accessibilityIdentifier("passwordsDeleteButton")
-                            #if DEBUG
-                            // Off-screen hosts cannot click SwiftUI’s bordered destructive button.
-                            .keyboardShortcut(BackgroundUIMode.isEnabled ? KeyboardShortcut(.delete, modifiers: .command) : nil)
-                            #endif
+                        // A borderless button exposes an NSButton to the off-screen test host.
+                        if BackgroundUIMode.isEnabled, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+                            button.buttonStyle(.borderless).browserGeometryMarker("passwordsDeleteButton")
+                        } else {
+                            button.orivButton(.destructive)
+                        }
                     }
                 }
                 .padding(OrivSpacing.xl)
