@@ -101,9 +101,14 @@ struct BrowserWindow: View {
         controller.canAutoFillPassword && session.frontTab?.passwordFields.showsGlyph == false
     }
     private var trailingToolbarButtonCount: Int {
-        2 + (reservesToolbarPasswordKey ? 1 : 0) + (displayedSplit != nil ? 1 : 0)
+        2 + (reservesToolbarPasswordKey ? 1 : 0) + (toolbarExtensions != nil ? 1 : 0) + (displayedSplit != nil ? 1 : 0)
             + (showsExpandedToolbarActions && tab?.url != nil ? 1 : 0)
             + (showsExpandedToolbarActions && showsToolbarDownloads ? 1 : 0)
+    }
+    /// This profile's extensions, when it has any and the page in front isn't private.
+    private var toolbarExtensions: BrowserExtensions? {
+        guard let extensions = session.extensions, !extensions.active.isEmpty, tab?.isPrivate != true else { return nil }
+        return extensions
     }
     private var toolbarSideWidth: CGFloat {
         let count = max(2, trailingToolbarButtonCount)
@@ -1147,6 +1152,10 @@ struct BrowserWindow: View {
             }
             if showsToolbarDownloads && showsExpandedToolbarActions {
                 ToolbarDownloadsButton(indicator: controller.downloads.indicator) { controller.library = .downloads }
+                toolbarGroupDivider
+            }
+            if let toolbarExtensions {
+                ExtensionsButton(extensions: toolbarExtensions) { [weak windowContext] in windowContext?.window }
                 toolbarGroupDivider
             }
             ToolbarButton(label: OrivStrings.sitePrivacy, symbol: "shield.lefthalf.filled", active: ui.showProtection, identifier: "sitePrivacyButton") {

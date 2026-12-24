@@ -38,7 +38,17 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
         if leak_check and ('URLSession(configuration: .ephemeral)' not in text or 'URLSession.shared' in text
                            or 'api.pwnedpasswords.com' not in text or 'prefix.count == 5' not in text):
             failures.append('The password leak check must send only 5-character prefixes over an ephemeral session')
-        if (not favicon and not leak_check and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(', text) or (not vault_keychain and re.search(r'SecItem(Add|CopyMatching|Update|Delete)\(', text)) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
+        # Listed extensions: anonymous downloads of exact files, checked before they're unpacked.
+        extension_store = relative_path == 'Packages/BrowserKit/Sources/BrowserEngine/ListedExtension.swift'
+        if extension_store and ('URLSessionConfiguration.ephemeral' not in text or 'configuration.httpCookieStorage = nil' not in text
+                                or 'configuration.urlCache = nil' not in text or 'URLSession.shared' in text
+                                or not re.search(r'SHA256\.hash\(data: archive\).*== item\.sha256', text)
+                                or re.search(r'download: URL\(string: "(?!https://github\.com/[^"]+/releases/download/(?!latest/))', text)):
+            failures.append('Listed extensions must be pinned files, downloaded anonymously and checked before use')
+        # Extensions run in one place, from that list only.
+        if re.search(r'WKWebExtension\((?:resourceBaseURL|appExtensionBundle)', text) and relative_path != 'Packages/BrowserKit/Sources/BrowserEngine/BrowserExtensions.swift':
+            failures.append(f'{path.relative_to(root)} loads an extension outside the listed ones')
+        if (not favicon and not leak_check and not extension_store and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(', text) or (not vault_keychain and re.search(r'SecItem(Add|CopyMatching|Update|Delete)\(', text)) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
             failures.append(f'{path.relative_to(root)} adds an app-owned service client or credential access requiring review')
 for relative in ('project.yml', 'Packages/BrowserKit/Package.swift'):
     text = (root / relative).read_text()

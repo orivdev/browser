@@ -12,8 +12,27 @@ public final class BrowserSession {
     public let websiteData: WebsiteDataManager
     public let tabSnapshots = TabSnapshotCache()
     public static let recentLiveTabCount = 3
-    public private(set) var tabs: [BrowserTab] = []
-    public private(set) var selectedTabID: UUID? { didSet { updateTabSelection() } }
+    public private(set) var tabs: [BrowserTab] = [] {
+        didSet {
+            #if os(macOS)
+            extensions?.tabsChanged(from: oldValue, to: tabs)
+            #endif
+        }
+    }
+    public private(set) var selectedTabID: UUID? {
+        didSet {
+            updateTabSelection()
+            #if os(macOS)
+            if let extensions, selectedTabID != oldValue {
+                extensions.selectionChanged(from: tabs.first { $0.id == oldValue }, to: selectedTab)
+            }
+            #endif
+        }
+    }
+    #if os(macOS)
+    /// This profile's extensions; nil in private windows.
+    @ObservationIgnored public private(set) var extensions: BrowserExtensions?
+    #endif
     public private(set) var bookmarks: [Bookmark] = [] { didSet { suggestionRevision += 1 } }
     public private(set) var historyRevision = 0
     public var historyCount: Int { _ = historyRevision; return (try? historyStore?.count) ?? 0 }
@@ -363,6 +382,7 @@ public final class BrowserSession {
         siteIcons.shutdown()
         isShutDown = true
         #if os(macOS)
+        extensions?.shutdown()
         tabReclamationMonitor?.stop(); tabReclamationMonitor = nil
         tabReclamationTask?.cancel(); tabReclamationTask = nil
         #endif
@@ -432,6 +452,25 @@ public final class BrowserSession {
             }
         }
         return reclaimed
+    }
+
+    /// Runs the profile's extensions in this session's regular tabs.
+    func use(_ extensions: BrowserExtensions) {
+        guard !isExternalPrivate else { return }
+        self.extensions = extensions
+        extensions.session = self
+    }
+
+    /// Lets background pages go, so an extension that was just added or removed applies when they're next
+    /// opened. A page in front, or one with something to lose, waits until the person reloads it.
+    func sleepBackgroundPages(where matches: (URL) -> Bool) {
+        for tab in tabs where !tab.isPrivate && tab.isInstantiated && tab.id != selectedTabID && tab.url.map(matches) == true {
+            tab.discardBackgroundWebView { _ in }
+        }
+    }
+    /// At launch, loads a page again if it was quicker to arrive than the extension.
+    func reloadEarlyPages(where matches: (URL) -> Bool) {
+        for tab in livePages where !tab.isPrivate && tab.url.map(matches) == true { tab.reloadIfEarly() }
     }
     #endif
 
@@ -1489,14 +1528,19 @@ public final class BrowserSession {
                              dataStore: dataStore, adBlocker: adBlocker, settings: settings)
         #if os(macOS)
         tab.createWebView = { [weak self] configuration in
-            self?.makeWebView?(configuration) ?? WKWebView(frame: .zero, configuration: configuration)
+            self?.extensions?.prepare(configuration, isPrivate: isPrivate)
+            return self?.makeWebView?(configuration) ?? WKWebView(frame: .zero, configuration: configuration)
         }
+        if !isPrivate { tab.needsNewView = { [weak self] view, url in self?.extensions?.needsNewView(view, at: url) == true } }
         #endif
         tab.snapshotCache = tabSnapshots
         tab.setProfileActive(isProfileActive)
         tab.onChange = { [weak self, weak tab] in
-            guard tab?.isPrivate == false else { return }
+            guard let tab, !tab.isPrivate else { return }
             self?.scheduleSave()
+            #if os(macOS)
+            self?.extensions?.changed(tab)
+            #endif
         }
         #if os(macOS) && ORIV_BENCH
         let recordVisits = !isPrivate && !BenchmarkOptions.disabled.contains("history")

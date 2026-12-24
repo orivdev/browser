@@ -2,6 +2,15 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.3 (2026-12-24)
+
+- **Extensions, on Mac.** Settings → Extensions has a short list that Oriv has tested: Dark Reader gives bright websites a dark look, SponsorBlock skips sponsor messages inside YouTube videos, and Obsidian Web Clipper saves pages to your notes. None is on until you add it.
+- **Know what each one can see.** An extension comes from another maker, and it can read the pages it works on. Oriv says which pages those are, and what the extension contacts, before you add it.
+- **Kept to one profile.** An extension runs only in the profile you add it to, and never in private tabs. Removing it also deletes what it saved there. Reload a page that's already open to see the change.
+- **Only the version Oriv tested.** Oriv downloads an extension from its maker's releases and uses it only if it's exactly the file that was tested. Newer versions come with Oriv's own updates, and one that can see more asks you first.
+- **One button in the toolbar.** Open an extension from there. With more than one, it's a menu.
+- **Fixed:** a Settings search result could stay hidden below the window, and deleting a profile right after using it could show an error.
+
 ## 1.2 (2026-12-24)
 
 - **Summarize a page.** Choose Summarize Page from the page menu, or press ⌘T and type "summarize" on Mac. Oriv gives you a few short points that cover the page from start to finish, and they appear as they're ready.

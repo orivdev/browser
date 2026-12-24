@@ -141,6 +141,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// The page has drawn but may still be loading.
     @ObservationIgnored var onDocumentPainted: ((URL) -> Void)?
     @ObservationIgnored private var finishedDocumentRevision: Int?
+    @ObservationIgnored private var committedDocumentRevision: Int?
     @ObservationIgnored public var onWebViewDiscarded: (() -> Void)?
     @ObservationIgnored public var onWebViewCreated: ((WKWebView) -> Void)?
     @ObservationIgnored public var onDownload: ((WKDownload) -> Void)?
@@ -526,6 +527,42 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         }
     }
 
+    #if os(macOS)
+    /// Whether a page needs a new view to get the profile's extensions.
+    @ObservationIgnored var needsNewView: ((WKWebView, URL) -> Bool)?
+    @ObservationIgnored private var reloadsWhenReady = false
+
+    /// Loads a page again that arrived before the profile's extensions started.
+    func reloadIfEarly() {
+        guard backingWebView != nil, committedDocumentRevision == documentRevision else { return }
+        reloadsWhenReady = true
+        reloadIfReady()
+    }
+    /// Tried once, when the page has loaded. Later, a reload would interrupt.
+    private func reloadIfReady() {
+        guard reloadsWhenReady, let view = backingWebView, !isLoading, !view.isLoading, !isRestoringWebView else { return }
+        reloadsWhenReady = false
+        if canRebuild(view, isSelected: false, isPinned: false) { view.reload() }
+    }
+
+    /// When the person reloads a page whose view can't have the profile's extensions, builds a new
+    /// one with the same history. Like a background tab that slept, it loses its session storage.
+    private func renewInsteadOfReloading() -> Bool {
+        guard let view = backingWebView, !isClosed, let url = view.url, AddressResolver.isWebURL(url), needsNewView?(view, url) == true,
+              committedNavigationMethod == "GET", !committedNavigationHasBody,
+              hasActiveDownloads?() ?? didStartDownload == false, let state = view.interactionState else { return false }
+        dismissError()
+        savedScrollOffset = .zero
+        savedViewSize = view.bounds.size
+        savedInteractionState = state
+        releaseWebView(view)
+        hasLoaded = false
+        hasRenderedContent = false
+        activate()
+        return true
+    }
+    #endif
+
     @MainActor private final class DiscardRequest {
         private var completion:(@MainActor (Bool) -> Void)?
         private var timeout:Task<Void,Never>?
@@ -608,20 +645,27 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     private func canDiscard(_ view:WKWebView, minimumIdle: TimeInterval) -> Bool {
         #if os(macOS)
         let protectsSelection = isSelected && isProfileActive
-        guard !isPlayingAudio, presentingFrames.isEmpty, view.fullscreenState == .notInFullscreen,
-              !WebInspector.isConnected(view) else { return false }
         #else
         let protectsSelection = isSelected
         #endif
-        let policy = TabDiscardPolicy(isSelected: protectsSelection, isPinned: isPinned, isPrivate: isPrivate,
+        return recoveryClock() - lastSelectedTime >= minimumIdle && view.superview == nil && view.window == nil &&
+            canRebuild(view, isSelected: protectsSelection, isPinned: isPinned)
+    }
+
+    /// Whether nothing on the page would be lost by loading it again.
+    private func canRebuild(_ view: WKWebView, isSelected: Bool, isPinned: Bool) -> Bool {
+        #if os(macOS)
+        guard !isPlayingAudio, presentingFrames.isEmpty, view.fullscreenState == .notInFullscreen,
+              !WebInspector.isConnected(view) else { return false }
+        #endif
+        let policy = TabDiscardPolicy(isSelected: isSelected, isPinned: isPinned, isPrivate: isPrivate,
             hasEditedFields: hasEditedFields, isLoading: isLoading || view.isLoading || isRestoringWebView,
             isCapturing: isCapturingCamera || isCapturingMicrophone || hasRequestedDisplayCapture ||
                 view.cameraCaptureState != .none || view.microphoneCaptureState != .none,
             hasDownloads: hasActiveDownloads?() ?? didStartDownload, hasTerminated: contentProcessTerminated,
             hasRequestBody: pendingNavigationHasBody || committedNavigationHasBody,
             committedMethod: committedNavigationMethod, pendingMethod: pendingNavigationMethod)
-        return !isClosed && policy.allowsDiscard && recoveryClock() - lastSelectedTime >= minimumIdle &&
-            view.url == url && view.superview == nil && view.window == nil &&
+        return !isClosed && policy.allowsDiscard && view.url == url &&
             backingWebView === view && url.map(AddressResolver.isWebURL) == true
     }
 
@@ -687,12 +731,18 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             loadAddress(failedAddress, typed: false)
             return
         }
+        #if os(macOS)
+        if renewInsteadOfReloading() { return }
+        #endif
         dismissError()
         if backingWebView?.url != nil { backingWebView?.reload() }
         else if let url { navigate(to: url) }
     }
     public func stop() { requestedNavigation = nil; backingWebView?.stopLoading(); isLoading = false; finishScrollRestoration(); endRefreshing() }
     public func reloadFromOrigin() {
+        #if os(macOS)
+        if failedAddress == nil, renewInsteadOfReloading() { return }
+        #endif
         if let failedAddress, backingWebView?.url != nil {
             loadAddress(failedAddress, typed: false, cachePolicy: .reloadIgnoringLocalCacheData)
         } else if backingWebView?.reloadFromOrigin() != nil {
@@ -1476,6 +1526,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         checkedLanguageRevision = -1
         hasHiddenItems = false
         #if os(macOS)
+        reloadsWhenReady = false
         // The page can outlive the tab; its inspector window goes with the tab.
         WebInspector.close(in: view)
         passwordFields.reset()
@@ -1629,6 +1680,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
               AddressResolver.isWebURL(url) else { return }
         onDocumentReady?(url)
         checkLanguage(of: url, in: view)
+        #if os(macOS)
+        reloadIfReady()
+        #endif
     }
 
     public static let navigationStarted = Notification.Name("OrivNavigationStarted")
@@ -1676,6 +1730,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard !isClosed, backingWebView === webView else { return }
+        committedDocumentRevision = documentRevision
+        #if os(macOS)
+        // The page that arrives now has the extensions already.
+        reloadsWhenReady = false
+        #endif
         // A cross-site navigation can move the tab to another web content process.
         WebContentProcesses.shared.tabDidChange()
         #if os(macOS)

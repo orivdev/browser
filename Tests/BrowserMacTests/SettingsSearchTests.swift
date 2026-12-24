@@ -63,13 +63,13 @@ import XCTest
         let host = NSHostingController(rootView: AppearanceSettings(appearance: .constant(.light),
             controller: profiles.controller, profiles: profiles, navigation: navigation))
         host.sceneBridgingOptions = [.toolbars, .title]
-        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 660, height: 580),
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = host
         BackgroundUIMode.show(window, key: false)
         defer { window.close() }
-        try await eventually("Settings toolbar") { window.toolbar?.items.count == 7 }
+        try await eventually("Settings toolbar") { window.toolbar?.items.count == 8 }
         let toolbar = try XCTUnwrap(window.toolbar)
 
         func found(in view: NSView) -> NSView? {
