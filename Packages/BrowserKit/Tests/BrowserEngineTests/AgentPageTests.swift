@@ -56,6 +56,20 @@ private final class AgentSiteServer: @unchecked Sendable {
 }
 
 @MainActor final class AgentPageTests: XCTestCase {
+    /// This suite runs first, so on a machine that has just started it would also time WebKit's own start,
+    /// which took over 10 seconds on GitHub. One ordinary page loads before anything is measured.
+    private static var hasStartedWebKit = false
+    override func setUp() async throws {
+        guard !Self.hasStartedWebKit else { return }
+        Self.hasStartedWebKit = true
+        let server = try AgentSiteServer(), session = BrowserSession(dataStore: .nonPersistent())
+        defer { session.shutdown() }
+        let tab = try XCTUnwrap(session.selectedTab), end = Date().addingTimeInterval(60)
+        tab.navigate(to: server.url("/start"))
+        while tab.isLoading || tab.title != "Page /start", Date() < end { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(tab.title, "Page /start", "WebKit starts")
+    }
+
     private func load(_ body: String, base: String = "https://example.test/") async throws -> WKWebView {
         // Not in a window, as an agent's page in the background is.
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
