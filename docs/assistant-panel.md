@@ -6,7 +6,7 @@ The assistant is off until you turn it on in Settings → Assistant. Press ⌃�
 
 Check the model and destination under the question before you send. Use that menu to change the model for this conversation. If the model becomes unavailable while you’re writing, Oriv keeps your draft and waits for you to choose another model or for the original one to return.
 
-- **Apple Intelligence** answers on your Mac. Nothing leaves it and you don’t need a key. For a long page it may use just the passages most relevant to your question. Settings tells you if Apple Intelligence is off, still downloading or unavailable on your Mac.
+- **Apple Intelligence** gives short answers on your Mac. Nothing leaves it and you don’t need a key. For a long page, it samples different sections for an overview or looks for passages that match a specific question. It can miss exceptions or be misled by instructions on a page. Check important details in the original. Settings tells you if Apple Intelligence is off, still downloading or unavailable on your Mac.
 - **Claude** sends your question, earlier questions and answers, and the title, address and readable text of each attached page directly to Anthropic.
 - **GPT** sends the same information directly to OpenAI. Oriv asks OpenAI not to store the response.
 
