@@ -22,10 +22,12 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
         cloud_allowed = transport or timing_probe or vault_cloud
         if re.search(r'^(?:@preconcurrency )?import (ProductivityKit|AssistantKit|EventKit)\b', text, re.M) or (not cloud_allowed and re.search(r'^(?:@preconcurrency )?import CloudKit\b', text, re.M)):
             failures.append(f'{path.relative_to(root)} imports a retired service')
-        # Page summaries use Apple's model on the device, in one place, with no tools and no cloud model.
-        if (re.search(r'^(?:@preconcurrency )?import FoundationModels\b', text, re.M) and relative_path != 'Packages/BrowserKit/Sources/BrowserEngine/PageSummary.swift'
+        # Page summaries and the assistant use Apple's model on the device, with no tools and no cloud model of Apple's.
+        if (re.search(r'^(?:@preconcurrency )?import FoundationModels\b', text, re.M) and relative_path not in {
+                    'Packages/BrowserKit/Sources/BrowserEngine/PageSummary.swift',
+                    'Packages/BrowserKit/Sources/BrowserEngine/Assistant/AssistantDevice.swift'}
                 or re.search(r'PrivateCloudCompute|LanguageModelSession\([^)]*tools:', text)):
-            failures.append(f'{path.relative_to(root)} uses a language model outside on-device page summaries')
+            failures.append(f'{path.relative_to(root)} uses a language model outside page summaries and the on-device assistant')
         # Profile preferences go through SessionFactory's named defaults, never the app domain.
         for key in re.findall(r'@AppStorage\s*\(\s*([^,)]+)', text):
             if key.strip() != 'SidebarGlassOpacity.preferenceKey':
@@ -45,10 +47,25 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
                                 or not re.search(r'SHA256\.hash\(data: archive\).*== item\.sha256', text)
                                 or re.search(r'download: URL\(string: "(?!https://github\.com/[^"]+/releases/download/(?!latest/))', text)):
             failures.append('Listed extensions must be pinned files, downloaded anonymously and checked before use')
+        # The opt-in assistant: the person's own Claude or OpenAI key, sent only to that service.
+        assistant = 'Packages/BrowserKit/Sources/BrowserEngine/Assistant/'
+        assistant_transport = relative_path == assistant + 'AssistantTransport.swift'
+        if assistant_transport and ('URLSessionConfiguration.ephemeral' not in text or 'config.urlCache = nil' not in text
+                                    or 'config.httpCookieStorage = nil' not in text or 'config.urlCredentialStorage = nil' not in text
+                                    or 'request.url?.scheme == "https"' not in text or 'URLSession.shared' in text
+                                    or not re.search(r'newRequest request: URLRequest\) async -> URLRequest\? \{ nil \}', text)):
+            failures.append('The assistant must use an ephemeral https session without cookies, a cache or redirects')
+        if relative_path.startswith(assistant) and set(re.findall(r'https?://[^"\s]*', text)) - {
+                'https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses'}:
+            failures.append(f'{relative_path} names an address other than the two assistant services')
+        assistant_keychain = relative_path == assistant + 'AssistantKeychain.swift'
+        if assistant_keychain and ('kSecAttrAccessibleWhenUnlockedThisDeviceOnly' not in text or 'kSecAttrSynchronizable as String: false' not in text
+                                   or 'kSecAttrAccessGroup' in text):
+            failures.append('Assistant keys must stay on this device, unsynced and unshared')
         # Extensions run in one place, from that list only.
         if re.search(r'WKWebExtension\((?:resourceBaseURL|appExtensionBundle)', text) and relative_path != 'Packages/BrowserKit/Sources/BrowserEngine/BrowserExtensions.swift':
             failures.append(f'{path.relative_to(root)} loads an extension outside the listed ones')
-        if (not favicon and not leak_check and not extension_store and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(', text) or (not vault_keychain and re.search(r'SecItem(Add|CopyMatching|Update|Delete)\(', text)) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
+        if (not favicon and not leak_check and not extension_store and not assistant_transport and re.search(r'URLSession\.(shared|configuration)|URLSession\(configuration:', text)) or re.search(r'EKEventStore\(', text) or (not vault_keychain and not assistant_keychain and re.search(r'SecItem(Add|CopyMatching|Update|Delete)\(', text)) or (not cloud_allowed and re.search(r'CKContainer\(', text)):
             failures.append(f'{path.relative_to(root)} adds an app-owned service client or credential access requiring review')
 for relative in ('project.yml', 'Packages/BrowserKit/Package.swift'):
     text = (root / relative).read_text()
@@ -112,4 +129,4 @@ for platform in ('macOS', 'iOS'):
         failures.append(f'{path.relative_to(root)} has unexpected URL registrations: {schemes}')
 if failures:
     raise SystemExit('\n'.join(failures))
-print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; an opt-in k-anonymity password leak check; Sparkle updates only in the Developer ID beta; only the Oriv Passwords AutoFill extension; page summaries only by the on-device Apple model, without tools; no cloud AI or EventKit clients or retired entitlements.')
+print('Browser scope: two shared packages; optional browser-only CloudKit transports (continuity, Oriv Passwords); Oriv Passwords device key in the keychain, shared only through its own app and keychain groups; page-derived ephemeral site icons; an opt-in k-anonymity password leak check; Sparkle updates only in the Developer ID beta; only the Oriv Passwords AutoFill extension; page summaries only by the on-device Apple model, without tools; an opt-in assistant that uses that model or a Claude or OpenAI key the person adds; no other AI or EventKit clients or retired entitlements.')

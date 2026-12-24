@@ -11,7 +11,7 @@ struct AssistantDevice: Sendable {
         let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
         let session = LanguageModelSession(model: model, transcript: transcript)
         do {
-            let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: limit)
+            let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: limit)
             var answer = ""
             for try await snapshot in session.streamResponse(to: prompt, options: options) {
                 try Task.checkCancellation()
@@ -19,7 +19,9 @@ struct AssistantDevice: Sendable {
                 answer = snapshot.content
             }
             // Foundation Models ends normally at the cap. OS 26 has no response usage or finish reason.
+            #if compiler(>=6.4) // The 27 SDK. GitHub still builds with 26's.
             if #available(macOS 27, iOS 27, *) { return session.usage.output.totalTokenCount >= limit }
+            #endif
             if #available(macOS 26.4, iOS 26.4, *),
                let total = try? await model.tokenCount(for: answer), let framing = try? await model.tokenCount(for: "") {
                 return total - framing >= limit
@@ -34,6 +36,7 @@ struct AssistantDevice: Sendable {
             default: throw AssistantProblem.failed(status: nil)
             }
         } catch {
+            #if compiler(>=6.4)
             if #available(macOS 27, iOS 27, *), let error = error as? LanguageModelError {
                 switch error {
                 case .contextSizeExceeded: throw AssistantProblem.tooMuchText
@@ -44,6 +47,7 @@ struct AssistantDevice: Sendable {
                 }
             }
             if #available(macOS 27, iOS 27, *), error is SystemLanguageModel.Error { throw AssistantProblem.notAvailable }
+            #endif
             throw error
         }
     }
