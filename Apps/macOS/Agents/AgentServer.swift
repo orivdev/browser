@@ -4,6 +4,16 @@ import Foundation
 import Observation
 import OrivVault
 
+struct AgentIdentity: Equatable {
+    enum Recipient { case agent, terminal, program }
+    let name: String
+    var detail = "Oriv can’t confirm this name."
+    var isVerified = false
+    var recipient = Recipient.agent
+
+    var signInName: String { isVerified ? name : "\(name) (not confirmed)" }
+}
+
 /// A small MCP server for AI agents on this Mac. It offers two separate things, each off until the
 /// person turns it on: reading pages on sites they approve (`AgentPages`), and signing in. For signing
 /// in, agents never get a password or code: they ask Oriv to fill the login field focused in the front
@@ -17,7 +27,42 @@ import OrivVault
     /// The tab agents work in: the front browser window's selected tab. Set by the app.
     @ObservationIgnored var frontTab: () -> BrowserTab? = { nil }
     @ObservationIgnored private var socket: AgentSocket?
-    /// The name each connected agent gave, by connection.
+    // MCP holders are connection numbers. Commands use negative numbers that outlive the socket.
+    @MainActor private final class Holder {
+        let id: Int
+        private(set) var active = false
+        private var queue: [(id: UUID, turn: CheckedContinuation<Bool, Never>)] = []
+
+        init(_ id: Int) { self.id = id }
+
+        func begin() async -> Bool {
+            if !active { active = true; return true }
+            let id = UUID()
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { queue.append((id, $0)) }
+            } onCancel: {
+                Task { @MainActor in
+                    if let index = self.queue.firstIndex(where: { $0.id == id }) {
+                        self.queue.remove(at: index).turn.resume(returning: false)
+                    }
+                }
+            }
+        }
+
+        func finish() {
+            if queue.isEmpty { active = false }
+            else { queue.removeFirst().turn.resume(returning: true) }
+        }
+
+        func cancelWaiting() {
+            for item in queue { item.turn.resume(returning: false) }
+            queue.removeAll()
+        }
+    }
+    @ObservationIgnored private var holders: [AgentCaller: Holder] = [:]
+    @ObservationIgnored private var nextHolder = 0
+    @ObservationIgnored private var cleanup: Task<Void, Never>?
+    @ObservationIgnored private var verifiedCallers: [Int: AgentCaller] = [:]
     @ObservationIgnored private var agents: [Int: String] = [:]
     /// What the person allowed each connection. Any program can take another agent's name, so a
     /// permission belongs to the connection it was given to and ends with it.
@@ -49,16 +94,21 @@ import OrivVault
         self.socketPath = socketPath
         isEnabled = defaults.bool(forKey: Self.enabledKey)
         pages = AgentPages(defaults: defaults, asking: asking)
-        pages.enabledChanged = { [weak self] in self?.update() }
+        pages.enabledChanged = { [weak self] in
+            guard let self else { return }
+            if !pages.isEnabled { clearHolders() }
+            update()
+        }
     }
 
     func launch() { update() }
 
-    /// Ways to connect an agent. `nc` speaks to the socket over stdin and stdout.
+    /// The bundled command works even before it has been linked on PATH.
     enum Setup: CaseIterable {
-        case claude, codex, other
+        case command, claude, codex, other
         var title: String {
             switch self {
+            case .command: "Command line"
             case .claude: "Claude Code"
             case .codex: "Codex"
             case .other: "Other agents"
@@ -66,33 +116,34 @@ import OrivVault
         }
         var steps: String {
             switch self {
+            case .command: "Paste this command into Terminal to install oriv for your account."
             case .claude, .codex: "Copy the command, paste it into Terminal once, then start \(title) again."
             case .other: "Copy the settings into the agent’s MCP configuration, then start it again."
             }
         }
     }
     func setup(_ kind: Setup) -> String {
-        let path = "'" + socketPath.replacing("'", with: "'\\''") + "'"
+        let helper = AgentPeer.helper.path
+        let path = "'" + helper.replacing("'", with: "'\\''") + "'"
         return switch kind {
-        case .claude: "claude mcp add --scope user oriv -- /usr/bin/nc -U \(path)"
-        case .codex: "codex mcp add oriv -- /usr/bin/nc -U \(path)"
-        case .other: """
-            {
-              "mcpServers": {
-                "oriv": {
-                  "command": "/usr/bin/nc",
-                  "args": ["-U", "\(socketPath)"]
-                }
-              }
-            }
-            """
+        case .command: "\(path) install"
+        case .claude: "claude mcp add --scope user oriv -- \(path) mcp"
+        case .codex: "codex mcp add oriv -- \(path) mcp"
+        case .other: Self.encode(["mcpServers": ["oriv": ["command": helper, "args": ["mcp"]] as [String: Any]]], pretty: true) ?? ""
         }
     }
 
     private func start() {
         guard socket == nil else { return }
-        let socket = AgentSocket(path: socketPath, handle: { [weak self] line, reply, connection in
-            Task { @MainActor in reply(await self?.respond(to: line, connection: connection)) }
+        let socket = AgentSocket(path: socketPath, handle: { [weak self] message, reply, connection in
+            guard let self else { return }
+            switch message {
+            case .mcp(let line, let caller):
+                if let caller { verifiedCallers[connection] = caller }
+                reply(await respond(to: line, connection: connection))
+            case .command(let command, let caller):
+                await run(command, caller: caller, reply: reply)
+            }
         }, closed: { [weak self] connection in
             Task { @MainActor in self?.ended(connection) }
         })
@@ -105,10 +156,19 @@ import OrivVault
         }
     }
 
+    private func clearHolders() {
+        for holder in holders.values { holder.cancelWaiting() }
+        holders = [:]
+        cleanup?.cancel()
+        cleanup = nil
+    }
+
     private func stop() {
         socket?.stop()
         socket = nil
         agents = [:]
+        verifiedCallers = [:]
+        clearHolders()
         grants = [:]
         asking.leftAll()
         pages.endAll()
@@ -117,6 +177,7 @@ import OrivVault
     /// The agent disconnected: what it was allowed ends now.
     func ended(_ connection: Int) {
         agents[connection] = nil
+        verifiedCallers[connection] = nil
         asking.left(connection)
         pages.ended(connection)
         endSignIn(connection)
@@ -130,11 +191,13 @@ import OrivVault
     func stopAgent(_ connection: Int) {
         endSignIn(connection)
         asking.left(connection)
+        holders.values.first { $0.id == connection }?.cancelWaiting()
         pages.stop(connection)
     }
     func stopAllAgents() {
         grants = [:]
         passwords.revokeAllAgentGrants()
+        clearHolders()
         pages.stopAll()
     }
     /// The person ends one permission to sign in.
@@ -143,6 +206,88 @@ import OrivVault
         asking.declined()
     }
     var hasWorkingAgents: Bool { !pages.grants.isEmpty || !passwords.agentGrants.isEmpty }
+
+    // MARK: Commands
+
+    private func holder(for caller: AgentCaller) -> Holder {
+        var key = caller
+        // A single agent can use a fresh terminal for every command.
+        key.terminal = nil
+        if let existing = holders[key], existing.active || pages.grants.contains(where: { $0.holder == existing.id && $0.expiresAt > .now }) {
+            return existing
+        }
+        nextHolder -= 1
+        let holder = Holder(nextHolder)
+        holders[key] = holder
+        if cleanup == nil {
+            cleanup = Task { [weak self] in
+                while let count = self?.holders.count, count > 0 {
+                    do { try await Task.sleep(for: .seconds(15), tolerance: .seconds(3)) } catch { return }
+                    self?.reap()
+                }
+                self?.cleanup = nil
+            }
+        }
+        return holder
+    }
+
+    func reap(now: Date = .now) {
+        for (caller, holder) in holders {
+            let finished = !holder.active && !pages.grants.contains { $0.holder == holder.id && $0.expiresAt > now }
+            if finished || caller.process.hasExited {
+                holders[caller] = nil
+                holder.cancelWaiting()
+                asking.left(holder.id)
+                pages.ended(holder.id)
+            }
+        }
+    }
+
+    func run(_ command: PageCommand, caller: AgentCaller, reply: @escaping AgentSocket.Reply) async {
+        func send(_ message: CommandReply) {
+            if let data = try? JSONEncoder().encode(message) { reply(String(decoding: data, as: UTF8.self)) }
+        }
+        guard pages.isEnabled else {
+            return send(.init(code: .unavailable, text: "Turn on page reading in Oriv under Settings > AI Agents."))
+        }
+        if command.tool == "status" { return send(.init(code: .ok, text: "Oriv is running and page reading is on.")) }
+        guard AgentPages.toolNames.contains(command.tool), !caller.process.hasExited else {
+            return send(.init(code: .denied, text: "Oriv couldn’t confirm this request."))
+        }
+        let holder = holder(for: caller)
+        guard await holder.begin() else { return send(.init(code: .denied, text: "The request ended.")) }
+        defer { pages.commandProgress[holder.id] = nil; holder.finish() }
+        guard !Task.isCancelled, !caller.process.hasExited, holders.values.contains(where: { $0 === holder }) else {
+            return send(.init(code: .denied, text: "The request ended."))
+        }
+        pages.commandProgress[holder.id] = { send(.init(code: .waiting, text: "Oriv is asking for permission…", asking: true)) }
+        let outcome = await pages.command(command, identity: Self.identity(caller), holder: holder.id)
+        send(.init(code: outcome.code, text: outcome.text, picture: outcome.picture))
+    }
+
+    static func identity(_ caller: AgentCaller?, claimed: String? = nil, mcp: Bool = false) -> AgentIdentity {
+        guard let caller else { return AgentIdentity(name: claimed ?? "An AI agent") }
+        let name = agentName(caller.name)
+        let terminal = caller.terminal.map { agentName($0) }
+        if caller.isSession {
+            let window = if let terminal, terminal != "Terminal" { "a terminal window in \(terminal)" } else { "a Terminal window" }
+            return AgentIdentity(name: "Terminal session", detail: "Commands typed in \(window).", isVerified: true, recipient: .terminal)
+        }
+        let recipient: AgentIdentity.Recipient = mcp ? .agent : .program
+        if caller.validSignature, let signer = caller.signer, let identifier = caller.identifier {
+            let short: String
+            switch (identifier, signer) {
+            case ("com.anthropic.claude-code", "Anthropic PBC"): short = "Claude Code"
+            case ("codex", "OpenAI OpCo, LLC"): short = "Codex"
+            default: short = name
+            }
+            let location = terminal.map { ", running in \($0)" } ?? ""
+            let detail = "Signed by \(agentName(signer))\(location)."
+            return AgentIdentity(name: short, detail: detail, isVerified: true, recipient: recipient)
+        }
+        let started = claimed == nil ? "" : " It was started by \(name)."
+        return AgentIdentity(name: claimed ?? name, detail: "Oriv can’t confirm this name." + started, recipient: recipient)
+    }
 
     // MARK: MCP
 
@@ -179,7 +324,8 @@ import OrivVault
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let arguments = params["arguments"] as? [String: Any] ?? [:]
-            let outcome = await call(name, arguments: arguments, agent: agents[connection] ?? "An AI agent", connection: connection)
+            let identity = Self.identity(verifiedCallers[connection], claimed: agents[connection], mcp: true)
+            let outcome = await call(name, arguments: arguments, agent: identity.signInName, connection: connection, identity: identity)
             var content: [[String: Any]] = [["type": "text", "text": outcome.text]]
             if let picture = outcome.picture { content.append(["type": "image", "data": picture.base64EncodedString(), "mimeType": "image/jpeg"]) }
             result = ["content": content, "isError": outcome.isError] as [String: Any]
@@ -204,9 +350,11 @@ import OrivVault
         return cleaned.isEmpty ? "An AI agent" : String(cleaned.prefix(64))
     }
 
-    private static func encode(_ object: [String: Any]) -> String? {
+    private static func encode(_ object: [String: Any], pretty: Bool = false) -> String? {
         guard JSONSerialization.isValidJSONObject(object) else { return nil }
-        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+        var options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+        if pretty { options.insert(.prettyPrinted) }
+        return (try? JSONSerialization.data(withJSONObject: object, options: options))
             .flatMap { String(data: $0, encoding: .utf8) }
     }
 
@@ -246,10 +394,11 @@ import OrivVault
 
     struct Outcome: Equatable {
         let text: String
-        var isError = false
+        var code: CommandExit = .ok
+        var isError: Bool { code != .ok }
         /// A picture of the page, as a JPEG.
         var picture: Data?
-        static func error(_ text: String) -> Outcome { Outcome(text: text, isError: true) }
+        static func error(_ text: String, _ code: CommandExit = .failed) -> Outcome { Outcome(text: text, code: code) }
     }
 
     /// The front tab and the site to sign in on: the frame of the login field in focus, or the page.
@@ -260,9 +409,9 @@ import OrivVault
         return (tab, site, focus)
     }
 
-    func call(_ name: String, arguments: [String: Any], agent: String, connection: Int) async -> Outcome {
+    func call(_ name: String, arguments: [String: Any], agent: String, connection: Int, identity: AgentIdentity? = nil) async -> Outcome {
         if AgentPages.toolNames.contains(name) {
-            return await pages.call(name, arguments: arguments, agent: agent, connection: connection)
+            return await pages.call(name, arguments: arguments, identity: identity ?? AgentIdentity(name: agent), holder: connection)
         }
         guard isEnabled else { return .error("Agent access is off in Oriv's settings.") }
         guard passwords.isEnabled, passwords.isReady else {

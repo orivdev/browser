@@ -74,6 +74,33 @@ settings:
       ORIV_APP_NAME: Oriv-Browser-Dev
       ORIV_BUILD_CHANNEL: Development
 targets:
+  OrivCommand:
+    type: tool
+    platform: macOS
+    productName: oriv
+    sources:
+    - Apps/AgentProtocol
+    - Apps/Command
+    settings:
+      base:
+        PRODUCT_NAME: oriv
+        PRODUCT_MODULE_NAME: OrivCommand
+        PRODUCT_BUNDLE_IDENTIFIER: dev.oriv.command
+        # Keep the identifier through archive/export, which overrides OTHER_CODE_SIGN_FLAGS.
+        GENERATE_INFOPLIST_FILE: true
+        CREATE_INFOPLIST_SECTION_IN_BINARY: true
+        OTHER_CODE_SIGN_FLAGS: "$(inherited) --options runtime"
+        ENABLE_HARDENED_RUNTIME: true
+        ENABLE_APP_SANDBOX: false
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: false
+        SKIP_INSTALL: true
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+        Release:
+          ONLY_ACTIVE_ARCH: false
+        ContinuityRelease:
+          ONLY_ACTIVE_ARCH: false
   PersonalBrowser:
     attributes:
       SystemCapabilities:
@@ -91,9 +118,19 @@ targets:
       type: file
       buildPhase: resources
     - path: Apps/macOS
+    - path: Apps/AgentProtocol
     - path: THIRD_PARTY_NOTICES.md
       buildPhase: resources
     dependencies:
+    - target: OrivCommand
+      link: false
+      embed: true
+      # The tool is already signed. Signing again on copy drops runtime on ad-hoc builds.
+      codeSign: false
+      removeHeaders: false
+      copy:
+        destination: wrapper
+        subpath: Contents/Helpers
     - target: OrivAutoFillMac
     - package: BrowserKit
       product: BrowserCore
@@ -126,8 +163,8 @@ targets:
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoadsInWebContent: true
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/PersonalBrowser.entitlements
         ENABLE_HARDENED_RUNTIME: true
-        MARKETING_VERSION: '1.5'
-        CURRENT_PROJECT_VERSION: '106'
+        MARKETING_VERSION: '1.6'
+        CURRENT_PROJECT_VERSION: '107'
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.qa
@@ -219,8 +256,8 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         # iPhone only for the public beta.
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: '1.5'
-        CURRENT_PROJECT_VERSION: '106'
+        MARKETING_VERSION: '1.6'
+        CURRENT_PROJECT_VERSION: '107'
         INFOPLIST_KEY_CFBundleDisplayName: Oriv-Dev
       configs:
         BrowserDevelopment:
@@ -285,6 +322,8 @@ targets:
     platform: macOS
     sources:
     - Tests/BrowserMacTests
+    - Apps/Command/Support
+    - Apps/Command/Caller.swift
     - Tests/BrowserCompatibilityTests
     - Tests/Support
     # The AutoFill extension's model and screens, tested here because extensions can't host tests.
@@ -303,6 +342,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: true
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ORIV_COMMAND_TESTS"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/$(ORIV_APP_NAME).app/Contents/MacOS/$(ORIV_APP_NAME)"
         BUNDLE_LOADER: "$(TEST_HOST)"
   OrivMobileTests:
@@ -385,8 +425,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: '1.5'
-        CURRENT_PROJECT_VERSION: '106'
+        MARKETING_VERSION: '1.6'
+        CURRENT_PROJECT_VERSION: '107'
         SKIP_INSTALL: true
       configs:
         ContinuityDevelopment:
@@ -439,8 +479,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.mac.autofill
         PRODUCT_NAME: OrivAutoFill
         ENABLE_HARDENED_RUNTIME: true
-        MARKETING_VERSION: '1.5'
-        CURRENT_PROJECT_VERSION: '106'
+        MARKETING_VERSION: '1.6'
+        CURRENT_PROJECT_VERSION: '107'
         SKIP_INSTALL: true
       configs:
         # Debug builds are ad hoc and unsandboxed, so macOS never offers their extension.

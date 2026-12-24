@@ -17,10 +17,15 @@ import BrowserEngine
         } else {
             "It opens pages in its own tab\(profile), including what you’re signed in to. It can’t click or type."
         }
+        let destination = switch request.identity.recipient {
+        case .agent: "Page text and pictures go to this agent and its AI service."
+        case .program: "Page text and pictures go to this program. It may send them elsewhere."
+        case .terminal: "Page text and pictures go to that window and whatever runs in it."
+        }
         return """
-            Page text and pictures go to this agent and its AI service. \(what)
+            \(request.identity.detail) \(destination)
 
-            The program calls itself “\(request.agent)”. Allow only if you just asked it to do this.
+            \(what) Allow only if you just asked it to do this.
             """
     }
     /// The page chose its title, so it can't close the quotes around it.

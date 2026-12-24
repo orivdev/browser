@@ -51,17 +51,26 @@ private final class LocalPage: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
     private var count = 0
+    private var held: NWConnection?
     /// How many times the page itself was asked for.
     var requests: Int { lock.withLock { count } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/")! }
-    init() throws {
+    init(holdFirstRequest: Bool = false) throws {
         listener = try NWListener(using: .tcp, on: .any)
         let ready = DispatchSemaphore(value: 0)
         listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
         listener.newConnectionHandler = { [weak self] connection in
             connection.start(queue: .global())
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, _, _ in
-                if data?.starts(with: Data("GET / ".utf8)) == true { self?.lock.withLock { self?.count += 1 } }
+                if let self, data?.starts(with: Data("GET / ".utf8)) == true {
+                    let wait = lock.withLock {
+                        count += 1
+                        guard holdFirstRequest, count == 1 else { return false }
+                        held = connection
+                        return true
+                    }
+                    if wait { return }
+                }
                 let body = "<!doctype html><title>Harbour</title><p style='height:3000px'>The ferry returns."
                 let reply = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
@@ -70,7 +79,7 @@ private final class LocalPage: @unchecked Sendable {
         listener.start(queue: .global())
         guard ready.wait(timeout: .now() + 5) == .success else { throw URLError(.cannotConnectToHost) }
     }
-    func stop() { listener.cancel() }
+    func stop() { listener.cancel(); lock.withLock { held?.cancel() } }
 }
 
 /// Extensions run from a list of exact files, per profile, and never in private tabs.
@@ -227,7 +236,7 @@ private final class LocalPage: @unchecked Sendable {
     }
 
     func testARelaunchLoadsItAndANewTestedVersionReplacesTheOld() async throws {
-        let server = try LocalPage(); defer { server.stop() }
+        let server = try LocalPage(holdFirstRequest: true); defer { server.stop() }
         let directory = try folder(), old = package(), new = package(version: "1.1")
         _ = try ExtensionStore.install(old, item(old), into: directory)
         let listed = item(new, version: "1.1")
@@ -235,10 +244,25 @@ private final class LocalPage: @unchecked Sendable {
         let extensions = try XCTUnwrap(session.extensions)
         let tab = try XCTUnwrap(session.selectedTab)
         tab.navigate(to: server.url)
+        try await eventually("the page starts loading") { server.requests == 1 }
         try await eventually("the new version is on") { extensions.states["marker"] == .on }
         tab.reload()
         try await eventually("the page has the new version") { await mark(tab) == "1.1" }
         XCTAssertEqual(ExtensionStore.record("marker", in: directory)?.version, "1.1")
+    }
+
+    func testReloadDuringTheFirstLoadPicksUpANewExtension() async throws {
+        let server = try LocalPage(holdFirstRequest: true); defer { server.stop() }
+        let data = package(), listed = item(data)
+        let session = self.session(try folder(), [listed], fetch: { _ in data }); defer { session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
+        extensions.settleTime = .zero
+        tab.navigate(to: server.url)
+        try await eventually("the page starts loading") { server.requests == 1 }
+        extensions.add(listed)
+        try await eventually("it's on") { extensions.states["marker"] == .on }
+        tab.reloadFromOrigin()
+        try await eventually("the page has it") { await mark(tab) == "1.0" }
     }
 
     private func mark(_ tab: BrowserTab) async -> String? {
@@ -372,6 +396,31 @@ private final class LocalPage: @unchecked Sendable {
         try await eventually("the next page opens") { tab.url == other.url && !tab.isLoading }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(other.requests, 1); XCTAssertEqual(server.requests, 2)
+    }
+
+    func testDeletingAProfileWaitsBrieflyForItsLastPageToClose() async throws {
+        let server = try LocalPage(); defer { server.stop() }
+        let profile = UUID()
+        do {
+            let session = BrowserSession(dataStore: WKWebsiteDataStore(forIdentifier: profile))
+            let tab = try XCTUnwrap(session.selectedTab)
+            tab.navigate(to: server.url)
+            try await eventually("the page opens") { await mark(tab) == "" }
+            do {
+                try await SessionFactory.removeNamedWebsiteDataStore(profile)
+                XCTFail("Deleted a store with a page still open")
+            } catch let error as NSError {
+                XCTAssertEqual(error.domain, "WKWebSiteDataStore")
+                XCTAssertEqual(error.code, WKError.Code.unknown.rawValue)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                session.shutdown()
+            }
+        }
+        try await SessionFactory.removeNamedWebsiteDataStore(profile)
+        let stores = await WKWebsiteDataStore.allDataStoreIdentifiers
+        XCTAssertFalse(stores.contains(profile))
     }
 
     func testAProfileCanBeDeletedRightAfterUsingOne() async throws {

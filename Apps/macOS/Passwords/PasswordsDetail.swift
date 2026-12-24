@@ -310,6 +310,8 @@ struct PasswordEditor: View {
     /// Called with the saved item's ID, or nil when nothing could be saved.
     let saved: (UUID?) -> Void
     let delete: (VaultEntry) -> Void
+    weak var window: NSWindow? = nil
+    @State private var saving = false
     @State private var showsPassword = false
     @State private var replacedPassword = false
     @State private var confirmDiscard = false
@@ -350,9 +352,14 @@ struct PasswordEditor: View {
                         Text("Oriv couldn’t save this item. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
                     }
                     if let entry = draft.entry {
-                        Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
-                            .orivButton(.destructive)
+                        let button = Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
                             .accessibilityIdentifier("passwordsDeleteButton")
+                        // A borderless button exposes an NSButton to the off-screen test host.
+                        if BackgroundUIMode.isEnabled, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+                            button.buttonStyle(.borderless).browserGeometryMarker("passwordsDeleteButton")
+                        } else {
+                            button.orivButton(.destructive)
+                        }
                     }
                 }
                 .padding(OrivSpacing.xl)
@@ -407,6 +414,7 @@ struct PasswordEditor: View {
                             .orivButton(.quiet)
                             .help(showsPassword ? "Hide password" : "Show password")
                             .accessibilityLabel(showsPassword ? "Hide password" : "Show password")
+                            .browserGeometryMarker("togglePassword")
                         }
                         Button("Suggest Strong Password", systemImage: "key.horizontal") {
                             replacedPassword = !draft.isNew && draft.entry?.hasPassword == true
@@ -511,6 +519,7 @@ struct PasswordEditor: View {
                         Button("Add Website", systemImage: "plus") { draft.sites.append("") }
                             .orivButton(.link)
                             .accessibilityIdentifier("passwordsAddWebsiteButton")
+                            .browserGeometryMarker("passwordsAddWebsiteButton")
                     }
                 }
             }
@@ -548,12 +557,16 @@ struct PasswordEditor: View {
     }
 
     private func save() {
-        guard draft.canSave, draft.invalidSites.isEmpty else { return }
+        guard !saving else { return }
+        // Commit marked text before reading the final field value.
+        if let text = window?.firstResponder as? NSTextView, text.hasMarkedText() { text.unmarkText() }
+        guard window?.makeFirstResponder(nil) != false, draft.canSave, draft.invalidSites.isEmpty else { return }
+        saving = true
         if let entry = draft.entry {
-            guard passwords.update(entry, with: draft.edit) else { failed = true; return }
+            guard passwords.update(entry, with: draft.edit) else { saving = false; failed = true; return }
             saved(entry.id)
         } else {
-            guard let entry = passwords.add(draft.edit, kind: draft.kind) else { failed = true; return }
+            guard let entry = passwords.add(draft.edit, kind: draft.kind) else { saving = false; failed = true; return }
             saved(entry.id)
         }
     }

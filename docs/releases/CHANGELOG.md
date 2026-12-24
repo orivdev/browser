@@ -2,6 +2,17 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.6 (2026-12-24)
+
+- **Oriv in your terminal, on Mac.** The new `oriv` command opens and reads web pages from Terminal, a script or any AI agent. Try `oriv open example.com`, `oriv find "text"` or `oriv picture`. Settings → AI Agents has the line that sets it up.
+- **You still approve each website.** The command asks in Oriv before it reads a site, and you choose for how long. Commands in one terminal window share that permission, and other windows and programs ask for their own.
+- **See who is asking.** Oriv now checks which program wants to read a page and who signed it, such as Claude Code, signed by Anthropic. If it can't confirm the name, it says so.
+- **Reading only.** The command can't click, type, download or see private tabs and passwords.
+- **Agents connect in a new way.** Copy the new line from Settings → AI Agents to have Oriv recognize your agent. The old way still works, but is shown as not confirmed.
+- **Fixed: saving in Oriv Passwords could crash Oriv, on Mac.** Saving, canceling or locking while you were still in a field could close Oriv. What you typed last is now saved with the rest.
+- **Fixed: reloading a page before it first appeared.** Pressing Reload while a slow page was still opening could leave it loading forever.
+- **Fixed: deleting a profile you just used** could show an error when its last page was still closing. Oriv now waits a moment and tries again.
+
 ## 1.5 (2026-12-24)
 
 - **Print and Save as PDF now have the whole page.** Sections that fade in as you scroll printed blank, pictures further down were missing, apps such as web mail stopped after the first screen, colors were left out, and soft fades could turn solid black. Oriv now goes through the page first, so all of it is there.

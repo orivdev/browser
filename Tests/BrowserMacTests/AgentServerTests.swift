@@ -157,6 +157,10 @@ import XCTest
 
         _ = await server.call("request_sign_in_access", arguments: [:], agent: agent, connection: 3)
         XCTAssertEqual(passwords.agentGrants.count, 1)
+        _ = await server.respond(to: #"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"Raw Reader"}}}"#, connection: 4)
+        _ = await server.respond(to: #"{"id":2,"method":"tools/call","params":{"name":"request_sign_in_access"}}"#, connection: 4)
+        XCTAssertTrue(presence.requests.last?.contains("Raw Reader (not confirmed)") == true)
+        XCTAssertEqual(passwords.agentLog.last?.agent, "Raw Reader (not confirmed)")
         server.isEnabled = false
         XCTAssertTrue(passwords.agentGrants.isEmpty, "turning agent access off ends every grant")
     }

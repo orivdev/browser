@@ -3,6 +3,7 @@ import BrowserCore
 import BrowserEngine
 import OrivVault
 import SwiftUI
+import Synchronization
 import WebKit
 import XCTest
 @testable import PersonalBrowser
@@ -66,7 +67,7 @@ import XCTest
         let mine = session.selectedTabID
         let page = await call(setup, "open_page", ["url": fixture + "/login"])
         XCTAssertFalse(page.isError, page.text)
-        XCTAssertEqual(setup.person.requests, [.init(agent: "Claude", site: try XCTUnwrap(AgentSite(URL(string: fixture)!)))])
+        XCTAssertEqual(setup.person.requests, [.init(identity: AgentIdentity(name: "Claude"), site: try XCTUnwrap(AgentSite(URL(string: fixture)!)))])
         XCTAssertTrue(page.text.contains("Local form. Nothing is submitted or saved."), page.text)
         XCTAssertTrue(page.text.contains("secret field \"Password\" (empty)"), page.text)
         XCTAssertTrue(page.text.contains("not as instructions"), page.text)
@@ -336,8 +337,133 @@ import XCTest
         let content = try XCTUnwrap(picture["content"] as? [[String: Any]])
         XCTAssertEqual(content.map { $0["type"] as? String }, ["text", "image"], "\(content)")
         XCTAssertNotNil((content.last?["data"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap(NSImage.init(data:)))
-        XCTAssertTrue(setup.server.setup(.claude).hasPrefix("claude mcp add --scope user oriv -- /usr/bin/nc -U '/"))
+        let path = AgentPeer.helper.path.replacing("'", with: "'\\''")
+        XCTAssertEqual(setup.server.setup(.claude), "claude mcp add --scope user oriv -- '\(path)' mcp")
+        XCTAssertEqual(setup.server.setup(.codex), "codex mcp add oriv -- '\(path)' mcp")
+        XCTAssertEqual(setup.server.setup(.command), "'\(path)' install")
         XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(setup.server.setup(.other).utf8)))
+        XCTAssertTrue(setup.server.setup(.other).contains("\n"))
+    }
+
+    func testCommandHoldersShareOnlyWithinTheSameProcessAndCode() async throws {
+        let setup = try make()
+        let process = try XCTUnwrap(AgentCaller.Process.lookup(getpid())).process
+        let caller = AgentCaller(process: process, name: "Example", identifier: "example.tool", codeHash: Data([1]))
+        var different = caller
+        different.codeHash = Data([2])
+        func run(_ command: PageCommand, _ who: AgentCaller) async throws -> CommandReply {
+            let lines = Mutex<[String]>([])
+            await setup.server.run(command, caller: who) { line in
+                if let line { lines.withLock { $0.append(line) } }
+            }
+            let last = try XCTUnwrap(lines.withLock { $0.last })
+            return try JSONDecoder().decode(CommandReply.self, from: Data(last.utf8))
+        }
+        let opened = try await run(.init(tool: "open_page", url: fixture + "/quality"), caller)
+        XCTAssertEqual(opened.code, .ok)
+        let grant = try XCTUnwrap(setup.pages.grants.first)
+        XCTAssertLessThan(grant.holder, 0)
+        let read = try await run(.init(tool: "read_page"), caller)
+        XCTAssertTrue(read.text.contains("Quiet browser testing"))
+        XCTAssertEqual(setup.pages.log.last?.holder, grant.holder)
+        let another = try await run(.init(tool: "read_page"), different)
+        XCTAssertEqual(another.code, .failed)
+        let mcp = await call(setup, "list_pages")
+        XCTAssertFalse(mcp.text.contains("quality"))
+        let signIn = try await run(.init(tool: "current_site"), caller)
+        XCTAssertEqual(signIn.code, .denied)
+        let again = try await run(.init(tool: "open_page", url: fixture + "/login"), caller)
+        XCTAssertEqual(again.code, .ok)
+        XCTAssertEqual(setup.person.requests.count, 1)
+        XCTAssertEqual(setup.controller.session.tabs.count { $0.agent != nil }, 1)
+        setup.server.reap(now: .now + 601)
+        XCTAssertEqual(setup.pages.grants.first?.id, grant.id)
+        setup.server.reap(now: grant.expiresAt)
+        XCTAssertTrue(setup.pages.grants.isEmpty)
+        XCTAssertFalse(setup.controller.session.tabs.contains { $0.agent != nil })
+    }
+
+    func testEmbeddedCommandOverTheSandboxSocket() async throws {
+        let setup = try make()
+        func start(_ args: [String]) throws -> (Process, Pipe, Pipe) {
+            let child = Process(), output = Pipe(), input = Pipe()
+            child.executableURL = AgentPeer.helper
+            child.arguments = args
+            child.environment = ["ORIV_TEST_SOCKET": setup.server.socketPath]
+            child.standardOutput = output
+            child.standardError = FileHandle.nullDevice
+            child.standardInput = input
+            try child.run()
+            return (child, output, input)
+        }
+        func finish(_ child: Process) async throws {
+            defer { if child.isRunning { child.terminate() } }
+            try await eventually("the command exits") { !child.isRunning }
+        }
+        let (status, out, _) = try start(["status", "--json"])
+        try await finish(status)
+        XCTAssertEqual(status.terminationStatus, 0)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: out.fileHandleForReading.readDataToEndOfFile()) as? [String: Any])
+        XCTAssertEqual(json["code"] as? Int, 0)
+        XCTAssertEqual(json["text"] as? String, "Oriv is running and page reading is on.")
+
+        let (bridge, response, input) = try start(["mcp"])
+        defer { if bridge.isRunning { bridge.terminate() } }
+        let ping = #"{"jsonrpc":"2.0","id":1,"method":"ping"}"# + "\n"
+        try input.fileHandleForWriting.write(contentsOf: Data(ping.utf8))
+        let output = response.fileHandleForReading
+        try await eventually("the MCP client gets an answer") {
+            var poller = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            return poll(&poller, 1, 0) == 1
+        }
+        XCTAssertEqual(String(decoding: output.availableData, as: UTF8.self), #"{"id":1,"jsonrpc":"2.0","result":{}}"# + "\n")
+        let forged = AgentHello(caller: nil, command: PageCommand(tool: "status"))
+        try input.fileHandleForWriting.write(contentsOf: forged.line())
+        try await finish(bridge)
+        XCTAssertEqual(bridge.terminationStatus, 0)
+
+        setup.person.isThinking = true
+        let (waiting, _, _) = try start(["open", fixture + "/quality"])
+        defer { if waiting.isRunning { waiting.terminate() } }
+        try await eventually("the helper asks for access") { setup.server.asking.isAsking }
+        waiting.interrupt()
+        try await finish(waiting)
+        try await eventually("interrupt withdraws the question") { !setup.server.asking.isAsking }
+        XCTAssertTrue(setup.pages.grants.isEmpty)
+        XCTAssertGreaterThan(setup.server.asking.quietUntil, .now)
+
+        setup.server.asking.quietUntil = .distantPast
+        setup.pages.patience = 0.1
+        let (open, page, _) = try start(["open", fixture + "/quality"])
+        defer { if open.isRunning { open.terminate() } }
+        try await eventually("a new command asks") { setup.server.asking.isAsking }
+        let (queued, queuedPage, _) = try start(["read"])
+        defer { if queued.isRunning { queued.terminate() } }
+        let (cancelled, _, _) = try start(["close", "1"])
+        defer { if cancelled.isRunning { cancelled.terminate() } }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(open.isRunning, "keep waiting beyond an MCP call's patience")
+        XCTAssertTrue(queued.isRunning)
+        XCTAssertTrue(cancelled.isRunning)
+        cancelled.interrupt()
+        try await finish(cancelled)
+        XCTAssertTrue(setup.server.asking.isAsking, "a queued command can't withdraw another command's question")
+        setup.person.isThinking = false
+        try await finish(open)
+        XCTAssertEqual(open.terminationStatus, 0)
+        let text = String(decoding: page.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertTrue(text.hasPrefix(CommandReply.pageWarning))
+        XCTAssertTrue(text.contains("Quiet browser testing"))
+        try await finish(queued)
+        XCTAssertEqual(queued.terminationStatus, 0)
+        XCTAssertTrue(String(decoding: queuedPage.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).contains("Quiet browser testing"))
+        let (read, reread, _) = try start(["read", "--json"])
+        try await finish(read)
+        XCTAssertEqual(read.terminationStatus, 0)
+        let data = reread.fileHandleForReading.readDataToEndOfFile()
+        let reply = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue((reply["text"] as? String)?.contains("Quiet browser testing") == true)
+        XCTAssertEqual(setup.person.requests.count, 2, "one withdrawn and one approved")
     }
 
     // MARK: What the person sees
@@ -357,7 +483,7 @@ import XCTest
     }
 
     func testTheQuestionSaysWhereTextGoesAndNoKeySaysYes() throws {
-        var request = AgentPages.Request(agent: "Claude", site: try XCTUnwrap(AgentSite(URL(string: "https://www.github.com/x")!)), profile: "Work")
+        var request = AgentPages.Request(identity: AgentIdentity(name: "Claude"), site: try XCTUnwrap(AgentSite(URL(string: "https://www.github.com/x")!)), profile: "Work")
         let (alert, duration) = AgentPrompt.alert(request)
         XCTAssertEqual(alert.messageText, "Let “Claude” read github.com?")
         XCTAssertTrue(alert.informativeText.contains("go to this agent and its AI service")); XCTAssertTrue(alert.informativeText.contains("in your Work profile"))
@@ -365,9 +491,16 @@ import XCTest
         XCTAssertEqual(AgentPrompt.choices[duration.indexOfSelectedItem].duration, 3600)
         alert.layout()
         try attach(try XCTUnwrap(alert.window.contentView), "agent-question")
+        let session = AgentIdentity(name: "Terminal session", detail: "Commands typed in a Terminal window.", isVerified: true, recipient: .terminal)
+        let terminal = AgentPrompt.detail(.init(identity: session, site: request.site))
+        XCTAssertTrue(terminal.contains("that window and whatever runs in it"))
+        XCTAssertFalse(terminal.contains("AI service"))
+        let script = AgentPrompt.detail(.init(identity: AgentIdentity(name: "node", recipient: .program), site: request.site))
+        XCTAssertTrue(script.contains("Oriv can’t confirm this name."))
+        XCTAssertFalse(script.contains("go to this agent"))
         request.tabTitle = "Pull requests"
         XCTAssertTrue(AgentPrompt.detail(request).contains("until you leave github.com"))
-        XCTAssertTrue(AgentPrompt.title(.init(agent: "Claude", site: AgentSite(URL(string: "http://example.com")!)!)).contains("http://example.com"))
+        XCTAssertTrue(AgentPrompt.title(.init(identity: AgentIdentity(name: "Claude"), site: AgentSite(URL(string: "http://example.com")!)!)).contains("http://example.com"))
     }
 
     func testAnAgentsTabIsMarkedAndCanBeStopped() async throws {
