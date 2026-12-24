@@ -58,6 +58,11 @@ import WebKit
                 privateTabIsolation ?? PrivateTabIsolation(defaults: testing ? nil : .standard)), externalPrivate: profile == nil,
             faviconDirectory: profileDirectory?.appendingPathComponent("Favicons", isDirectory: true)
         )
+        #if os(macOS)
+        if let profile, let profileDirectory {
+            session.use(BrowserExtensions(directory: Self.extensionsDirectory(in: profileDirectory), storageID: testing ? nil : profile.id))
+        }
+        #endif
     }
 
     /// The per-profile preference store, also read for profiles whose session is not loaded.
@@ -82,6 +87,11 @@ import WebKit
             try await removeNamedWebsiteDataStore(profile.id)
             #if os(iOS)
             try removeDirectory(downloadStagingDirectory(for: profile.id))
+            #else
+            // Only a profile that added one has anything to remove.
+            if FileManager.default.fileExists(atPath: extensionsDirectory(in: profile.directory(in: rootOverride ?? storageRoot)).path) {
+                await BrowserExtensions.removeData(storageID: profile.id)
+            }
             #endif
             UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         }
@@ -89,6 +99,8 @@ import WebKit
             try removeDirectory(profile.directory(in: rootOverride ?? storageRoot))
         }
     }
+
+    private static func extensionsDirectory(in profile: URL) -> URL { profile.appendingPathComponent("Extensions", isDirectory: true) }
 
     static func removeNamedWebsiteDataStore(_ id: UUID) async throws {
         guard await WKWebsiteDataStore.allDataStoreIdentifiers.contains(id) else { return }

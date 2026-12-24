@@ -526,6 +526,28 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         }
     }
 
+    #if os(macOS)
+    /// Builds this page again where it is, with its history and scroll position, for a change
+    /// only a new view picks up. A page with something to lose stays as it is.
+    func renew() {
+        guard let view = backingWebView, canRebuild(view, isSelected: false, isPinned: false) else { return }
+        let revision = documentRevision
+        Task { [weak self, weak view] in
+            guard let view, await view.requestMediaPlaybackState() == .none else { return }
+            let offset = try? await view.evaluateJavaScript("[scrollX,scrollY]") as? [Double]
+            guard let self, documentRevision == revision, canRebuild(view, isSelected: false, isPinned: false),
+                  let state = view.interactionState else { return }
+            savedScrollOffset = offset.flatMap { $0.count == 2 && $0.allSatisfy(\.isFinite) ? CGPoint(x: $0[0], y: $0[1]) : nil } ?? .zero
+            savedViewSize = view.bounds.size
+            savedInteractionState = state
+            releaseWebView(view)
+            hasLoaded = false
+            hasRenderedContent = false
+            if isSelected && isProfileActive { activate() }
+        }
+    }
+    #endif
+
     @MainActor private final class DiscardRequest {
         private var completion:(@MainActor (Bool) -> Void)?
         private var timeout:Task<Void,Never>?
@@ -608,20 +630,27 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     private func canDiscard(_ view:WKWebView, minimumIdle: TimeInterval) -> Bool {
         #if os(macOS)
         let protectsSelection = isSelected && isProfileActive
-        guard !isPlayingAudio, presentingFrames.isEmpty, view.fullscreenState == .notInFullscreen,
-              !WebInspector.isConnected(view) else { return false }
         #else
         let protectsSelection = isSelected
         #endif
-        let policy = TabDiscardPolicy(isSelected: protectsSelection, isPinned: isPinned, isPrivate: isPrivate,
+        return recoveryClock() - lastSelectedTime >= minimumIdle && view.superview == nil && view.window == nil &&
+            canRebuild(view, isSelected: protectsSelection, isPinned: isPinned)
+    }
+
+    /// Whether nothing on the page would be lost by loading it again.
+    private func canRebuild(_ view: WKWebView, isSelected: Bool, isPinned: Bool) -> Bool {
+        #if os(macOS)
+        guard !isPlayingAudio, presentingFrames.isEmpty, view.fullscreenState == .notInFullscreen,
+              !WebInspector.isConnected(view) else { return false }
+        #endif
+        let policy = TabDiscardPolicy(isSelected: isSelected, isPinned: isPinned, isPrivate: isPrivate,
             hasEditedFields: hasEditedFields, isLoading: isLoading || view.isLoading || isRestoringWebView,
             isCapturing: isCapturingCamera || isCapturingMicrophone || hasRequestedDisplayCapture ||
                 view.cameraCaptureState != .none || view.microphoneCaptureState != .none,
             hasDownloads: hasActiveDownloads?() ?? didStartDownload, hasTerminated: contentProcessTerminated,
             hasRequestBody: pendingNavigationHasBody || committedNavigationHasBody,
             committedMethod: committedNavigationMethod, pendingMethod: pendingNavigationMethod)
-        return !isClosed && policy.allowsDiscard && recoveryClock() - lastSelectedTime >= minimumIdle &&
-            view.url == url && view.superview == nil && view.window == nil &&
+        return !isClosed && policy.allowsDiscard && view.url == url &&
             backingWebView === view && url.map(AddressResolver.isWebURL) == true
     }
 
