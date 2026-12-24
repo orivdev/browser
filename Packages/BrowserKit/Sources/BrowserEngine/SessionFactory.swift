@@ -111,9 +111,9 @@ import WebKit
                 return
             } catch let error as NSError where error.domain == "WKWebSiteDataStore" &&
                 error.code == WKError.Code.unknown.rawValue &&
-                ["Failed to delete files on disk", "Data store is in use (by network process)"].contains(error.localizedDescription) {
-                // A recently used store can still be settling on disk after
-                // its views are released. Allow a bounded retry of these errors.
+                ["Data store is in use", "Data store is in use (by network process)",
+                 "Failed to delete files on disk"].contains(error.localizedDescription) {
+                // WebKit can still be closing a page or its network session after shutdown.
                 try await Task.sleep(for: .milliseconds(delay))
             }
         }

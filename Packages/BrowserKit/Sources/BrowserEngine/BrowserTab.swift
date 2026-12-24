@@ -754,12 +754,29 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         backingWebView?.scrollView.refreshControl?.endRefreshing()
         #endif
     }
+
+    // Before the first commit WebKit has no document to reload and can stay stuck
+    // loading. Restart only an address we requested ourselves (always a GET).
+    private func restartFirstLoad() -> Bool {
+        guard let request = requestedNavigation, let view = backingWebView,
+              view.backForwardList.currentItem == nil, AddressResolver.isWebURL(request.url) else { return false }
+        #if os(macOS)
+        if needsNewView?(view, request.url) == true, hasActiveDownloads?() ?? didStartDownload == false {
+            releaseWebView(view)
+        }
+        #endif
+        loadAddress(request.url, typed: typedNavigation === request.navigation,
+                    recordHistory: !isReloadingForgottenSite, cachePolicy: .reloadIgnoringLocalCacheData)
+        return true
+    }
+
     public func reload() {
         personActed()
         if let failedAddress {
             loadAddress(failedAddress, typed: false)
             return
         }
+        if restartFirstLoad() { return }
         #if os(macOS)
         if renewInsteadOfReloading() { return }
         #endif
@@ -770,6 +787,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public func stop() { requestedNavigation = nil; backingWebView?.stopLoading(); isLoading = false; finishScrollRestoration(); endRefreshing() }
     public func reloadFromOrigin() {
         personActed()
+        if failedAddress == nil, restartFirstLoad() { return }
         #if os(macOS)
         if failedAddress == nil, renewInsteadOfReloading() { return }
         #endif
