@@ -40,11 +40,14 @@ import XCTest
         XCTAssertNotNil(PasswordsExchange.shared.receiveError)
     }
 
-    func testTheSameExportIsTakenOnce() throws {
+    func testTheSameExportIsTakenOnce() async throws {
         let token = UUID()
         XCTAssertEqual(try continueActivity([ASCredentialImportToken: token]), true)
         XCTAssertEqual(try continueActivity([ASCredentialImportToken: token]), true)
         XCTAssertEqual(presented, 1)
+        // Let teardown consume the invalid token’s error before another test opens Passwords.
+        try await eventually("the import finishes") { !PasswordsExchange.shared.isReceiving }
+        XCTAssertNotNil(PasswordsExchange.shared.receiveError)
     }
 
     func testAnExportWithoutATokenSaysSo() throws {
