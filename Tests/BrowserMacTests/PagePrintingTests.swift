@@ -161,6 +161,56 @@ import XCTest
 
     // MARK: Printing
 
+    /// WebKit prints the see-through parts of a gradient, and anything with a mask, as solid black.
+    func testFadesAndMasksKeepTheirLookOnPaper() async throws {
+        let icon = "url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='50' height='100'/%3E%3C/svg%3E&quot;)"
+        let tab = try await open("""
+            <style>body{margin:0;background:#fff}section{position:relative;height:100px;background-color:#0f0}
+            #before::before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 50%,rgb(255 0 0 / .5) 50%)}
+            #none{background-image:linear-gradient(transparent,red)}@media print{#none{background-image:none}}</style>
+            <section id=fade style="background-image:linear-gradient(90deg,transparent 50%,rgb(255 0 0 / .5) 50%)"></section>
+            <section id=before></section><section id=none></section>
+            <section id=icon style="background-color:#00f;mask:\(icon) 0 0/100% 100%"></section>
+            <section id=words style="mask-image:linear-gradient(black,transparent)">Words</section>
+            """)
+        let page = try XCTUnwrap(tab.webView)
+        let looks = "[...document.querySelectorAll('section')].flatMap(e => [null, '::before'].map(p => { const s = getComputedStyle(e, p); return [s.backgroundImage, s.backgroundSize, s.backgroundPosition, s.backgroundRepeat, s.backgroundOrigin, s.backgroundColor, s.maskImage].join() + e.attributes.length })).join('\\n')"
+        let before = try await page.evaluateJavaScript(looks) as? String
+        let info = NSPrintInfo(); info.paperSize = CGSize(width: 600, height: 800)
+        info.leftMargin = 0; info.rightMargin = 0; info.topMargin = 0; info.bottomMargin = 0
+        let data = try await PagePrinter.layOut(page, info: info, backgrounds: true)
+        let document = try XCTUnwrap(PDFDocument(data: data)), sheet = try XCTUnwrap(document.page(at: 0))
+        let after = try await page.evaluateJavaScript(looks) as? String
+        XCTAssertEqual(after, before, "the page is as it was")
+        XCTAssertEqual(page.mediaType, nil)
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: 600, height: 800, bitsPerComponent: 8, bytesPerRow: 0,
+            space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        canvas.setFillColor(gray: 1, alpha: 1); canvas.fill(CGRect(x: 0, y: 0, width: 600, height: 800))
+        sheet.draw(with: .mediaBox, to: canvas)
+        let image = NSBitmapImageRep(cgImage: try XCTUnwrap(canvas.makeImage()))
+        let shot = XCTAttachment(data: try XCTUnwrap(image.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
+        shot.name = "paper-fades"; shot.lifetime = .keepAlways; add(shot)
+        // How tall 100 px of the page is on this sheet.
+        let row = try XCTUnwrap((0..<image.pixelsHigh).last { y in
+            guard let c = image.colorAt(x: image.pixelsWide - 4, y: y) else { return false }
+            return c.redComponent + c.blueComponent < 0.3 && c.greenComponent > 0.7
+        }) + 1
+        func look(_ section: Int, _ x: Double) throws -> String {
+            let y = Int((Double(section) + 0.8) * Double(row) / 5)
+            let c = try XCTUnwrap(image.colorAt(x: Int(Double(image.pixelsWide) * x), y: y))
+            return [c.redComponent, c.greenComponent, c.blueComponent].map { $0 < 0.3 ? "0" : $0 > 0.75 ? "1" : "½" }.joined()
+        }
+        for section in 0...1 {
+            XCTAssertEqual(try look(section, 0.25), "010", "clear part of \(section)")
+            XCTAssertEqual(try look(section, 0.75), "½½0", "faded part of \(section)")
+        }
+        XCTAssertEqual(try look(2, 0.75), "010", "the page's own print style stays")
+        XCTAssertEqual(try look(3, 0.25), "001", "the icon")
+        XCTAssertEqual(try look(3, 0.75), "111", "around the icon")
+        XCTAssertEqual(try look(4, 0.75), "010", "content that fades out is all there")
+        XCTAssertEqual(sheet.string?.contains("Words"), true)
+    }
+
     func testPrintingGivesTheSheetsInThePreview() async throws {
         _ = try await open(paragraphs)
         let preview = try await preview(.print)

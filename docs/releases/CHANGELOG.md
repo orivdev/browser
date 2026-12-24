@@ -4,7 +4,7 @@ Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every versio
 
 ## 1.5 (2026-12-24)
 
-- **Print and Save as PDF now have the whole page.** Sections that fade in as you scroll printed blank, pictures further down were missing, apps such as web mail stopped after the first screen, and colors were left out. Oriv now goes through the page first, so all of it is there.
+- **Print and Save as PDF now have the whole page.** Sections that fade in as you scroll printed blank, pictures further down were missing, apps such as web mail stopped after the first screen, colors were left out, and soft fades could turn solid black. Oriv now goes through the page first, so all of it is there.
 - **See it before you print it, on Mac.** ⌘P opens a preview of the exact sheets that come out. Choose As on screen for the page as you see it, or For paper for the site's own print layout. Pick the paper size, orientation and margins, then print it, save it as a PDF or picture, or copy it.
 - **Capture any part of a page, on Mac.** Press ⇧⌘S and drag over an area, or choose What's Showing or Whole Page in the File menu. Animations are captured as they look at that moment, after sections that fade in have appeared.
 - **PDFs you can search.** In a PDF of the whole page you can select and search the text, and links work.

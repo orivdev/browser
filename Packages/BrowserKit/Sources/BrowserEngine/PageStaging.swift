@@ -74,6 +74,13 @@ private typealias PlatformView = UIView
         _ = try await run("orivStage.noteGone(); orivStage.go(0)")
         try await arrive()
         _ = try await run("orivStage.reveal(wrapsCode)", ["wrapsCode": wrapsCode])
+        if wrapsCode, let webView {
+            // What the page looks like in print, not on screen, is what's kept.
+            let media = webView.mediaType
+            webView.mediaType = "print"
+            defer { webView.mediaType = media }
+            _ = try await run("await orivStage.keepSeeThrough()")
+        }
         await frame()
     }
 
@@ -133,7 +140,7 @@ private typealias PlatformView = UIView
     private static let script = #"""
     globalThis.orivStage?.finish();
     globalThis.orivStage = (() => {
-      const changed = [], places = [], hidden = new Map(), visible = new Map(), shown = new Map();
+      const changed = [], tagged = [], places = [], hidden = new Map(), visible = new Map(), shown = new Map();
       const root = document.scrollingElement || document.documentElement;
       let sheet = null, panel = null, scroller = root, seen = true, watcher = null;
       // The page's own watchers for what's in view are told no later than this one, which is newest.
@@ -174,6 +181,38 @@ private typealias PlatformView = UIView
         settle();
         for (const [e, transform] of visible) if (opacity(e) < 0.95) { shown.set(e, transform); visible.delete(e); }
       };
+
+      // The parts of a list, such as a background's layers, without splitting inside brackets or quotes.
+      const parts = value => {
+        const found = ['']; let depth = 0, quote = '';
+        for (const c of value) {
+          if (quote) { if (c === quote) quote = ''; } else if (c === '"' || c === "'") quote = c;
+          else if (c === '(') depth++; else if (c === ')') depth--;
+          else if (c === ',' && !depth) { found.push(''); continue; }
+          found[found.length - 1] += c;
+        }
+        return found.map(p => p.trim());
+      };
+      const pictures = new Map();
+      // A picture of an empty box with this style, or nothing when the site doesn't allow one.
+      const picture = (width, height, detail, style) => {
+        const key = `${width} ${height} ${style}`;
+        if (!pictures.has(key)) pictures.set(key, (async () => {
+          const scale = Math.min(detail, Math.sqrt(2e6 / (width * height)));
+          const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+          const safe = style.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/'/g, '&apos;');
+          const image = new Image();
+          image.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'><foreignObject width='${w}' height='${h}'><div xmlns='http://www.w3.org/1999/xhtml' style='zoom:${scale};width:${width}px;height:${height}px;${safe}'></div></foreignObject></svg>`);
+          try {
+            await image.decode();
+            const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').drawImage(image, 0, 0);
+            return `url("${canvas.toDataURL()}")`;
+          } catch { return null; }
+        })());
+        return pictures.get(key);
+      };
+      const isSeeThrough = layer => /gradient\(/.test(layer) && /rgba\(|\/ [\d.]/.test(layer);
 
       return {
         begin() {
@@ -244,6 +283,72 @@ private typealias PlatformView = UIView
             if (e.scrollWidth > e.clientWidth + 1) for (const x of [e, ...e.querySelectorAll('code')]) { set(x, 'white-space', 'pre-wrap'); set(x, 'overflow-wrap', 'anywhere'); }
           }
         },
+        // WebKit prints the see-through parts of a gradient as solid black, and paints a mask on top of what it
+        // should cut out. Pictures print as they look, so each becomes a picture of itself.
+        async keepSeeThrough() {
+          const found = [];
+          for (const e of [document.documentElement, document.body, ...all()]) {
+            if (!(e instanceof HTMLElement)) continue;
+            for (const pseudo of [null, '::before', '::after']) {
+              const style = getComputedStyle(e, pseudo);
+              if (pseudo && style.content === 'none' || style.display === 'none') continue;
+              const mask = style.maskImage || 'none', images = parts(style.backgroundImage);
+              if (mask === 'none' && !images.some(isSeeThrough)) continue;
+              const px = name => parseFloat(style[name]) || 0, bordered = style.boxSizing === 'border-box' ? -1 : 0;
+              const side = (length, a, b) => px(length) + (bordered ? -px(`border${a}Width`) - px(`border${b}Width`) : px(`padding${a}`) + px(`padding${b}`));
+              const width = Math.round(pseudo ? side('width', 'Left', 'Right') : e.clientWidth || e.offsetWidth);
+              const height = Math.round(pseudo ? side('height', 'Top', 'Bottom') : e.clientHeight || e.offsetHeight);
+              if (!(width > 0 && height > 0)) continue;
+              const list = name => parts(style[name]);
+              found.push({ e, pseudo, width, height, mask, images, color: style.backgroundColor,
+                isEmpty: pseudo ? /^(""|normal)$/.test(style.content) : !e.childNodes.length && !/^(IMG|VIDEO|CANVAS|IFRAME|INPUT|TEXTAREA|SELECT|OBJECT|EMBED)$/.test(e.tagName),
+                sizes: list('backgroundSize'), places: list('backgroundPosition'), repeats: list('backgroundRepeat'), origins: list('backgroundOrigin'),
+                maskSize: style.maskSize, maskPlace: style.maskPosition, maskRepeat: style.maskRepeat });
+            }
+          }
+          const until = performance.now() + 5000;
+          const draw = (...box) => performance.now() < until ? picture(...box) : null;
+          await Promise.all(found.map(async f => {
+            const values = {}, isOurs = value => !/url\((?!["']?data:)/.test(value);
+            const each = (list, i) => list[i % list.length];
+            if (f.mask !== 'none') {
+              values['mask-image'] = 'none';
+              if (f.isEmpty) {
+                // An icon cut out of a color, usually.
+                const background = f.images.map((image, i) => `${image} ${each(f.places, i)} / ${each(f.sizes, i)} ${each(f.repeats, i)}`).join(',');
+                const whole = isOurs(f.mask) && isOurs(f.images.join()) && await draw(f.width, f.height, 4,
+                  `background:${background};background-color:${f.color};mask:${f.mask};mask-size:${f.maskSize};mask-position:${f.maskPlace};mask-repeat:${f.maskRepeat}`);
+                if (whole || /url\(/.test(f.mask)) {
+                  Object.assign(values, { 'background-color': 'transparent', 'background-image': whole || f.mask, 'background-size': whole ? '100% 100%' : f.maskSize,
+                    'background-position': whole ? '0% 0%' : f.maskPlace, 'background-repeat': whole ? 'no-repeat' : f.maskRepeat, 'print-color-adjust': 'exact' });
+                }
+              }
+            }
+            if (!values['background-image'] && f.images.some(isSeeThrough)) {
+              const now = { images: [], sizes: [], places: [], repeats: [], origins: [] };
+              for (const [i, image] of f.images.entries()) {
+                const size = each(f.sizes, i), place = each(f.places, i), repeat = each(f.repeats, i), ours = isSeeThrough(image);
+                now.images.push(ours ? await draw(f.width, f.height, 1, `background:${image} ${place} / ${size} ${repeat}`) || 'none' : image);
+                now.sizes.push(ours ? '100% 100%' : size); now.places.push(ours ? '0% 0%' : place);
+                now.repeats.push(ours ? 'no-repeat' : repeat); now.origins.push(ours ? 'padding-box' : each(f.origins, i));
+              }
+              Object.assign(values, { 'background-image': now.images.join(), 'background-size': now.sizes.join(), 'background-position': now.places.join(),
+                'background-repeat': now.repeats.join(), 'background-origin': now.origins.join() });
+            }
+            f.values = Object.entries(values);
+          }));
+          for (const { e, pseudo, values } of found) {
+            if (!pseudo) { for (const [name, value] of values) set(e, name, value); continue; }
+            if (!sheet) continue;
+            if (!e.dataset.orivPrint) { e.dataset.orivPrint = tagged.length + 1; tagged.push(e); }
+            sheet.insertRule(`[data-oriv-print="${e.dataset.orivPrint}"]${pseudo} { ${values.map(([name, value]) => `${name}: ${value} !important`).join('; ')} }`);
+          }
+          // A new picture is drawn a moment later, even one that's part of the page.
+          await Promise.all([...pictures.values()].map(async made => {
+            const url = await made; if (!url) return;
+            const image = new Image(); image.src = url.slice(5, -2); await image.decode().catch(() => {});
+          }));
+        },
         // Everything below is for a picture put together from one screen after another.
         size() {
           for (const e of all()) if (getComputedStyle(e).position === 'sticky') { set(e, 'position', 'relative'); set(e, 'inset', 'auto'); }
@@ -303,6 +408,7 @@ private typealias PlatformView = UIView
         finish() {
           watcher?.disconnect();
           if (sheet) document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter(s => s !== sheet);
+          for (const e of tagged) delete e.dataset.orivPrint;
           // A value the page has changed since is the page's own.
           for (const [e, name, old, priority, ours] of changed.reverse()) {
             if (e.style.getPropertyValue(name) !== ours) continue;
