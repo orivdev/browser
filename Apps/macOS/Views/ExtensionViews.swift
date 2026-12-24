@@ -28,10 +28,10 @@ struct ExtensionSettings: View {
             }
         }
         .confirmationDialog("Add \(adding?.name ?? "")?", isPresented: present($adding), presenting: adding) { item in
-            Button("Add") { extensions?.add(item) }
+            Button("Allow and Add") { extensions?.add(item) }
             Button("Cancel", role: .cancel) {}
         } message: { item in
-            Text("\(item.access)\n\nIt’s made by \(item.maker), not Oriv. Oriv downloads version \(item.version) from GitHub and checks that it’s the one Oriv tested. Open pages may load again. A page with a video or typed text gets it when you reload it.")
+            Text("\(item.access)\n\nIt’s made by \(item.maker), not Oriv. Oriv downloads version \(item.version) from GitHub and checks that it’s the one Oriv tested. Reload the pages you have open to use it there.")
         }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: present($removing), presenting: removing) { item in
             Button("Remove", role: .destructive) {
@@ -39,7 +39,7 @@ struct ExtensionSettings: View {
                 Task { await extensions?.remove(item) }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("Its settings in this profile are deleted too.") }
+        } message: { _ in Text("Its settings in this profile are deleted too. Pages you have open keep it until you reload them.") }
     }
 
     private func present(_ item: Binding<ListedExtension?>) -> Binding<Bool> {
@@ -53,13 +53,17 @@ struct ExtensionSettings: View {
             VStack(alignment: .leading, spacing: OrivSpacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: OrivSpacing.small) {
                     Text(item.name).font(OrivType.headline)
-                    Link(item.maker, destination: item.homepage).font(OrivType.caption).foregroundStyle(theme.accent)
+                    Link(destination: item.homepage) { Text("by \(Text(item.maker).underline())") }
+                        .font(OrivType.caption).foregroundStyle(theme.textSecondary).help(item.homepage.absoluteString)
                         .accessibilityLabel("\(item.name)’s website, by \(item.maker)")
                 }
                 Text(item.summary).font(OrivType.body)
-                Text(item.access).font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                if case .failed(let problem) = state {
-                    Text(problem).font(OrivType.caption).foregroundStyle(theme.danger)
+                Text(item.access).font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                switch state {
+                case .failed(let problem): warning(problem)
+                case .review: warning("Oriv has a new version of this. It’s off until you agree to what it can see.")
+                case .on where extensions.added.contains(item.id): Text("Reload the pages you have open to use it there.").font(OrivType.detail)
+                default: EmptyView()
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -72,23 +76,41 @@ struct ExtensionSettings: View {
 
     @ViewBuilder private func controls(_ item: ListedExtension, _ state: BrowserExtensions.State?, _ extensions: BrowserExtensions) -> some View {
         switch state {
-        case .adding:
-            HStack(spacing: OrivSpacing.small) {
-                ProgressView().controlSize(.small)
-                Text("Adding…").font(OrivType.body).foregroundStyle(theme.textSecondary)
-            }
+        case .adding, .removing:
+            Button(state == .adding ? "Adding…" : "Removing…") {}.orivButton(.secondary, busy: true)
+                .accessibilityLabel(state == .adding ? "Adding \(item.name)" : "Removing \(item.name)")
         case .on:
             HStack(spacing: OrivSpacing.small) {
                 if extensions.hasOptions(item) {
                     Button("Options…") { extensions.openOptions(item) }.orivButton(.secondary).accessibilityLabel("\(item.name) options")
                 }
-                Button("Remove…") { removing = item }.orivButton(.secondary).accessibilityLabel("Remove \(item.name)")
+                removeButton(item)
             }
         case .failed:
-            Button("Try Again") { extensions.add(item) }.orivButton(.secondary).accessibilityLabel("Try adding \(item.name) again")
+            HStack(spacing: OrivSpacing.small) {
+                Button(OrivStrings.tryAgain) { extensions.add(item) }.orivButton(.secondary).accessibilityLabel("Try adding \(item.name) again")
+                removeButton(item)
+            }
+        case .review:
+            HStack(spacing: OrivSpacing.small) {
+                Button("Review…") { adding = item }.orivButton(.secondary).accessibilityLabel("Review \(item.name)")
+                removeButton(item)
+            }
         case nil:
             Button("Add…") { adding = item }.orivButton(.secondary).accessibilityLabel("Add \(item.name)")
         }
+    }
+
+    private func warning(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: OrivSpacing.xs) {
+            Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+            Text(text)
+        }
+        .font(OrivType.detail).foregroundStyle(theme.danger)
+    }
+
+    private func removeButton(_ item: ListedExtension) -> some View {
+        Button("Remove…", role: .destructive) { removing = item }.orivButton(.destructive).accessibilityLabel("Remove \(item.name)")
     }
 }
 
@@ -96,14 +118,14 @@ struct ExtensionSettings: View {
 struct ExtensionIcon: View {
     @Environment(\.browserTheme) private var theme
     static let large = OrivTarget.macToolbar
-    static let toolbar = CGSize(width: OrivIcon.toolbar, height: OrivIcon.toolbar)
+    static let toolbar = CGSize(width: OrivIcon.rail, height: OrivIcon.rail)
     let image: NSImage?
     let size: CGSize
 
     var body: some View {
         Group {
             if let image { Image(nsImage: image).resizable().interpolation(.high).scaledToFit() }
-            else { Image(systemName: "puzzlepiece.extension").resizable().scaledToFit().foregroundStyle(theme.textSecondary) }
+            else { Image(systemName: "puzzlepiece.extension").font(.system(size: OrivIcon.rail)).foregroundStyle(theme.textSecondary) }
         }
         .frame(width: size.width, height: size.height)
         .accessibilityHidden(true)
@@ -132,6 +154,7 @@ struct ExtensionsButton: View {
                                 Text(item.name)
                             } icon: {
                                 if let icon = extensions.action(for: item)?.icon(for: ExtensionIcon.toolbar) { Image(nsImage: icon) }
+                                else { Image(systemName: "puzzlepiece.extension") }
                             }
                         }
                     }
@@ -139,7 +162,7 @@ struct ExtensionsButton: View {
                     label { Image(systemName: "puzzlepiece.extension").font(OrivIcon.toolbarFont) }
                 }
                 .menuStyle(.button).menuIndicator(.hidden).menuOrder(.fixed)
-                .help("Extensions").accessibilityLabel("Extensions")
+                .help("Extensions").accessibilityLabel("Extensions").accessibilityHint("Shows the extensions that are on")
             }
         }
         .buttonStyle(ToolbarButtonStyle())
@@ -198,6 +221,9 @@ private struct ExtensionAnchor: NSViewRepresentable {
         BackgroundUIMode.show(shown.window, key: true)
     }
     /// Its pages go with it when an extension is removed or its profile closes.
+    static func isKey(_ item: ListedExtension, of session: BrowserSession?) -> Bool {
+        open[item.id].map { $0.session === session && $0.window.isKeyWindow } == true
+    }
     static func close(_ id: String) { open[id]?.window.close() }
     static func closeAll(of session: BrowserSession) {
         session.extensions?.available.forEach { item in

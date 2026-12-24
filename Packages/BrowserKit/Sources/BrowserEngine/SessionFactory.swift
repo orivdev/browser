@@ -60,7 +60,7 @@ import WebKit
         )
         #if os(macOS)
         if let profile, let profileDirectory {
-            session.use(BrowserExtensions(directory: Self.extensionsDirectory(in: profileDirectory), storageID: testing ? nil : profile.id))
+            session.use(BrowserExtensions(directory: Self.extensionsDirectory(in: profileDirectory), storageID: testing ? nil : profile.id, dataStore: dataStore))
         }
         #endif
     }

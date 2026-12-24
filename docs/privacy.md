@@ -67,12 +67,13 @@ When you choose Summarize Page, Oriv reads the text of the page that is open and
 
 ## Extensions on Mac
 
-Oriv offers a short list of extensions in Settings → Extensions. They're made by others, and none runs until you add it. An extension can read and change the pages it works on, including what you type there and passwords filled there, and it can contact its own maker or other services. Oriv shows which pages each one works on, and what it contacts, before you add it. What an extension does with that is covered by its maker's privacy policy, not this one.
+Oriv offers a short list of extensions in Settings → Extensions. They're made by others, and none runs until you add it. An extension can read and change the pages it works on, including what you type there and passwords filled there, and it can contact its own maker or other services. Oriv shows which pages each one works on, and the services its tested version contacts, before you add it. What an extension does with that is covered by its maker's privacy policy, not this one.
 
 - **Per profile.** An extension runs only in the profile you add it to. It never runs in private tabs or private windows, and it isn't told about them.
-- **The tested file only.** When you add one, Oriv downloads it from its maker's releases on GitHub, with no cookies and nothing about you or your profile. Oriv uses it only if its size and SHA-256 match the file that was tested. GitHub sees your IP address, as with any download.
-- **Nothing extra later.** An extension gets what its tested version asks for. Requests for more are refused, and so are messages to other apps on your Mac.
-- **What it saves.** An extension's settings stay in that profile on your Mac. Removing the extension, or deleting the profile, deletes them. Clearing browsing data or forgetting a site doesn't.
+- **The tested file only.** When you add one, Oriv downloads it from its maker's releases on GitHub, with no cookies and nothing about you or your profile. Oriv uses it only if its size and SHA-256 match the file that was tested, and checks that again each time it starts. GitHub sees your IP address, as with any download.
+- **Nothing extra later.** An extension gets what its tested version asks for. Requests for more are refused, and so are messages to other apps on your Mac. If Oriv lists a new version that can see more, it stays off until you agree.
+- **No interruptions.** An extension can open pages, or ask to open another app, only while you're using it.
+- **What it saves.** An extension's settings stay in that profile on your Mac. Removing the extension, or deleting the profile, deletes them. macOS keeps a small note of the extension's name and version. Forgetting a site doesn't change an extension's settings. Clearing website data can remove files its own pages saved.
 
 ## Scanning QR codes
 

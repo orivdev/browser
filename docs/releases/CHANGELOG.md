@@ -6,8 +6,8 @@ Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every versio
 
 - **Extensions, on Mac.** Settings → Extensions has a short list that Oriv has tested: Dark Reader gives bright websites a dark look, SponsorBlock skips sponsor messages inside YouTube videos, and Obsidian Web Clipper saves pages to your notes. None is on until you add it.
 - **Know what each one can see.** An extension comes from another maker, and it can read the pages it works on. Oriv says which pages those are, and what the extension contacts, before you add it.
-- **Kept to one profile.** An extension runs only in the profile you add it to, and never in private tabs. Removing it also deletes what it saved there.
-- **Only the version Oriv tested.** Oriv downloads an extension from its maker's releases and uses it only if it's exactly the file that was tested. Newer versions come with Oriv's own updates.
+- **Kept to one profile.** An extension runs only in the profile you add it to, and never in private tabs. Removing it also deletes what it saved there. Reload a page that's already open to see the change.
+- **Only the version Oriv tested.** Oriv downloads an extension from its maker's releases and uses it only if it's exactly the file that was tested. Newer versions come with Oriv's own updates, and one that can see more asks you first.
 - **One button in the toolbar.** Open an extension from there. With more than one, it's a menu.
 
 ## 1.2 (2026-12-24)

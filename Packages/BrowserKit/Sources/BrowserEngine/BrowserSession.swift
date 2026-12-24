@@ -461,15 +461,16 @@ public final class BrowserSession {
         extensions.session = self
     }
 
-    /// Loads regular pages again so an extension that was just added or removed applies to them.
-    /// Pages with unsaved text, media, downloads or a sent form wait for a reload or their next page.
-    func renewPages(openedOnly: Bool = false, where matches: @escaping (URL) -> Bool) {
-        for tab in livePages where !tab.isPrivate && tab.isInstantiated {
-            // At launch the page has the extension already, unless it was quicker to arrive.
-            if openedOnly, !tab.hasCommittedPage { continue }
-            // A view made before the first extension never reaches one, wherever it goes next.
-            if tab.url.map(matches) == true || extensions?.isConnected(to: tab.webView) == false { tab.renew(where: matches) }
+    /// Lets background pages go, so an extension that was just added or removed applies when they're next
+    /// opened. A page in front, or one with something to lose, waits until the person reloads it.
+    func sleepBackgroundPages(where matches: (URL) -> Bool) {
+        for tab in tabs where !tab.isPrivate && tab.isInstantiated && tab.id != selectedTabID && tab.url.map(matches) == true {
+            tab.discardBackgroundWebView { _ in }
         }
+    }
+    /// At launch, loads a page again if it was quicker to arrive than the extension.
+    func reloadEarlyPages(where matches: (URL) -> Bool) {
+        for tab in livePages where !tab.isPrivate && tab.url.map(matches) == true { tab.reloadIfEarly() }
     }
     #endif
 
@@ -1530,6 +1531,7 @@ public final class BrowserSession {
             self?.extensions?.prepare(configuration, isPrivate: isPrivate)
             return self?.makeWebView?(configuration) ?? WKWebView(frame: .zero, configuration: configuration)
         }
+        if !isPrivate { tab.needsNewView = { [weak self] view, url in self?.extensions?.needsNewView(view, at: url) == true } }
         #endif
         tab.snapshotCache = tabSnapshots
         tab.setProfileActive(isProfileActive)

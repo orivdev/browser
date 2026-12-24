@@ -1,6 +1,7 @@
 import AppKit
 import BrowserCore
 @testable import BrowserEngine
+import CryptoKit
 import SwiftUI
 import WebKit
 import XCTest
@@ -8,24 +9,37 @@ import XCTest
 
 /// The extensions list in Settings and the toolbar button, with stand-ins for the real extensions.
 @MainActor final class ExtensionWindowTests: BackgroundUITestCase {
-    private func folder(_ added: [String]) throws -> URL {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for item in ListedExtension.all where added.contains(item.id) {
-            let place = root.appendingPathComponent(item.id).appendingPathComponent(item.version)
-            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+    /// A ZIP archive of files stored as they are.
+    private func archive(_ files: [(String, Data)]) -> Data {
+        var body = Data(), directory = Data()
+        func put(_ data: inout Data, _ values: [(Int, Int)]) { for (value, size) in values { for byte in 0..<size { data.append(UInt8(value >> (8 * byte) & 0xff)) } } }
+        for (name, contents) in files {
+            let offset = body.count
+            put(&body, [(0x0403_4b50, 4), (20, 2), (0, 2), (0, 2), (0, 4), (0, 4), (contents.count, 4), (contents.count, 4), (name.utf8.count, 2), (0, 2)])
+            body.append(Data(name.utf8)); body.append(contents)
+            put(&directory, [(0x0201_4b50, 4), (20, 2), (20, 2), (0, 2), (0, 2), (0, 4), (0, 4), (contents.count, 4), (contents.count, 4), (name.utf8.count, 2), (0, 2), (0, 2), (0, 2), (0, 2), (0, 4), (offset, 4)])
+            directory.append(Data(name.utf8))
+        }
+        let start = body.count
+        body.append(directory)
+        put(&body, [(0x0605_4b50, 4), (0, 2), (0, 2), (files.count, 2), (files.count, 2), (directory.count, 4), (start, 4), (0, 2)])
+        return body
+    }
+    /// The real list, with a small stand-in for each one's file.
+    private func standIns() throws -> [(ListedExtension, Data)] {
+        try ListedExtension.all.map { item in
             let color: NSColor = item.id == "dark-reader" ? .systemTeal : .systemRed
             let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { color.setFill(); NSBezierPath(roundedRect: $0, xRadius: 14, yRadius: 14).fill(); return true }
             let png = try XCTUnwrap(icon.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:]))
-            for (name, data) in ["manifest.json": Data("""
+            let data = archive([("manifest.json", Data("""
                 {"manifest_version":3,"name":"\(item.name)","version":"\(item.version)","description":"-","icons":{"64":"i.png"},
                  "action":{"default_popup":"p.html","default_icon":{"64":"i.png"}},"options_ui":{"page":"o.html"}}
-                """.utf8), "i.png": png, "p.html": Data("<!doctype html><p>Pop-up".utf8),
-                "o.html": Data("<!doctype html><title>Options</title><p>Options <a href='https://example.test/help'>Help</a>".utf8),
-                ".oriv-installed": Data(item.version.utf8)] as [String: Data] { try data.write(to: place.appendingPathComponent(name)) }
+                """.utf8)), ("i.png", png), ("p.html", Data("<!doctype html><p>Pop-up".utf8)),
+                ("o.html", Data("<!doctype html><title>Options</title><p>Options <a href='https://example.test/help'>Help</a>".utf8))])
+            return (ListedExtension(id: item.id, name: item.name, maker: item.maker, summary: item.summary, access: item.access, reach: item.reach,
+                                    version: item.version, homepage: item.homepage, download: item.download, size: data.count,
+                                    sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()), data)
         }
-        return root
     }
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
     private func marker(_ name: String, in window: NSWindow) -> NSView? {
@@ -33,7 +47,11 @@ import XCTest
     }
     private func controller(_ added: [String]) async throws -> (BrowserController, BrowserExtensions) {
         let controller = BrowserController(testing: true)
-        let extensions = BrowserExtensions(directory: try folder(added), storageID: nil)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let list = try standIns()
+        for (item, data) in list where added.contains(item.id) { _ = try ExtensionStore.install(data, item, into: directory) }
+        let extensions = BrowserExtensions(directory: directory, storageID: nil, dataStore: controller.session.regularWebsiteDataStore, catalog: list.map(\.0))
         controller.session.use(extensions)
         extensions.openPage = { [weak session = controller.session] item, url, configuration in
             if let session { ExtensionPageWindow.show(item, url: url, configuration: configuration, session: session) }
@@ -99,7 +117,7 @@ import XCTest
             let (controller, extensions) = try await controller(["dark-reader", "sponsorblock"]); defer { controller.shutdown() }
             controller.appearance = appearance
             extensions.fetch = { _ in throw URLError(.notConnectedToInternet) }
-            let settings = window(AppearanceSettings(appearance: .constant(appearance), controller: controller, profiles: profiles, initialPane: .extensions).environment(\.snapshotUnscrolled, true), NSSize(width: 740, height: 560))
+            let settings = window(AppearanceSettings(appearance: .constant(appearance), controller: controller, profiles: profiles, initialPane: .extensions).environment(\.snapshotUnscrolled, true), NSSize(width: 740, height: 660))
             settings.appearance = NSAppearance(named: appearance == .light ? .aqua : .darkAqua); defer { settings.close() }
             try await Task.sleep(for: .milliseconds(700))
             try attach(settings, "extensions-settings-\(suffix)")

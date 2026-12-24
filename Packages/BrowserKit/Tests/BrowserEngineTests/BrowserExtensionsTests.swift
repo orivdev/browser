@@ -77,27 +77,27 @@ private final class LocalPage: @unchecked Sendable {
         return url
     }
     /// A small extension that marks pages, remembers why it started and tries to overreach.
-    private func package(version: String = "1.0", manifest extra: String = "") -> Data {
+    private func package(version: String = "1.0", permissions: String = "") -> Data {
         zip([("manifest.json", Data("""
-            {"manifest_version":3,"name":"Marker","version":"\(version)","description":"-","permissions":["storage","scripting"],"host_permissions":["*://*/*"],
+            {"manifest_version":3,"name":"Marker","version":"\(version)","description":"-","permissions":["storage","scripting"\(permissions)],"host_permissions":["*://*/*"],
              "background":{"scripts":["b.js"],"persistent":false},"action":{"default_popup":"p.html"},"options_ui":{"page":"o.html"},
-             "content_scripts":[{"matches":["*://*/*"],"js":["c.js"],"run_at":"document_start"}]\(extra)}
+             "content_scripts":[{"matches":["*://*/*"],"js":["c.js"],"run_at":"document_start"}]}
             """.utf8), deflate: true),
             ("b.js", Data("""
-            chrome.runtime.onInstalled.addListener(d => chrome.storage.local.set({reason: d.reason}));
-            chrome.runtime.onMessage.addListener(m => { if (m === 'welcome') { chrome.tabs.create({url: chrome.runtime.getURL('o.html')}); chrome.tabs.create({url: 'http://127.0.0.1:9/'}); } });
+            chrome.runtime.onInstalled.addListener(d => { if (d.reason === 'install') chrome.storage.local.set({reason: d.reason}); });
+            chrome.runtime.onMessage.addListener(m => { if (m === 'welcome') { chrome.tabs.create({url: chrome.runtime.getURL('o.html')}); chrome.tabs.create({url: 'http://127.0.0.1:9/'}); chrome.tabs.create({url: 'obsidian://new'}); chrome.tabs.create({url: 'otpauth://totp/a'}); chrome.runtime.openOptionsPage(); chrome.tabs.update({url: 'http://127.0.0.1:9/moved'}); } });
             """.utf8), deflate: true),
             ("c.js", Data("document.documentElement.dataset.marker = '\(version)'; chrome.runtime.sendMessage('welcome');".utf8), deflate: false),
             ("p.html", Data("<!doctype html><p>Pop-up".utf8), deflate: false), ("o.html", Data("<!doctype html><p>Options".utf8), deflate: false)])
     }
-    private func item(_ data: Data, id: String = "marker", version: String = "1.0", reach: ListedExtension.Reach = .everySite) -> ListedExtension {
-        ListedExtension(id: id, name: "Marker", maker: "Example", summary: "-", access: "-", reach: reach, version: version,
+    private func item(_ data: Data, id: String = "marker", version: String = "1.0", access: String = "-", apps: Set<String> = [], reach: ListedExtension.Reach = .everySite) -> ListedExtension {
+        ListedExtension(id: id, name: "Marker", maker: "Example", summary: "-", access: access, apps: apps, reach: reach, version: version,
                         homepage: URL(string: "https://example.com/")!, download: URL(string: "https://example.com/\(version).zip")!,
                         size: data.count, sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
     }
-    private func session(_ directory: URL, _ catalog: [ListedExtension], fetch: @escaping @Sendable (URL) async throws -> Data = { _ in throw URLError(.notConnectedToInternet) }) -> BrowserSession {
+    private func session(_ directory: URL, _ catalog: [ListedExtension], storageID: UUID? = nil, fetch: @escaping @Sendable (URL) async throws -> Data = { _ in throw URLError(.notConnectedToInternet) }) -> BrowserSession {
         let session = BrowserSession(dataStore: .default())
-        session.use(BrowserExtensions(directory: directory, storageID: nil, catalog: catalog, fetch: fetch))
+        session.use(BrowserExtensions(directory: directory, storageID: storageID, dataStore: session.regularWebsiteDataStore, catalog: catalog, fetch: fetch))
         return session
     }
     private func eventually(_ what: String, timeout: TimeInterval = 15, _ check: () async throws -> Bool) async throws {
@@ -121,13 +121,22 @@ private final class LocalPage: @unchecked Sendable {
         for bad in [changed, data + Data([0]), Data()] {
             XCTAssertThrowsError(try ExtensionStore.install(bad, listed, into: directory)) { XCTAssertEqual($0 as? ExtensionArchiveError, .changed) }
         }
-        XCTAssertNil(ExtensionStore.installed(listed, in: directory))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("marker").path), "Nothing is left behind")
-        _ = try ExtensionStore.install(data, listed, into: directory)
-        XCTAssertEqual(ExtensionStore.installed(listed, in: directory)?.version, "1.0")
+        XCTAssertEqual(ExtensionStore.present(in: directory), [], "Nothing is left behind")
+        let folder = try ExtensionStore.install(data, listed, into: directory)
+        XCTAssertEqual(ExtensionStore.record("marker", in: directory)?.asks, ["storage", "scripting", "*://*/*"])
+        // Files changed on this Mac are put right before anything runs, and so are extra ones.
+        let script = folder.appendingPathComponent("c.js"), tested = try Data(contentsOf: script)
+        try Data("changed".utf8).write(to: script)
+        XCTAssertEqual(try Data(contentsOf: ExtensionStore.open(listed, in: directory).appendingPathComponent("c.js")), tested)
+        let extra = folder.appendingPathComponent("extra.js")
+        try tested.write(to: extra)
+        _ = try ExtensionStore.open(listed, in: directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extra.path))
+        // A changed archive, or one Oriv no longer lists, isn't used at all.
         let newer = package(version: "1.1")
-        _ = try ExtensionStore.install(newer, item(newer, version: "1.1"), into: directory)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("marker").path), ["1.1"], "One version is kept")
+        XCTAssertThrowsError(try ExtensionStore.open(item(newer, version: "1.1"), in: directory))
+        try changed.write(to: directory.appendingPathComponent("marker/extension.zip"))
+        XCTAssertThrowsError(try ExtensionStore.open(listed, in: directory))
     }
 
     func testTheListIsPinnedAndSaysWhatEachOneSees() {
@@ -146,7 +155,7 @@ private final class LocalPage: @unchecked Sendable {
         let session = self.session(try folder(), ListedExtension.all); addTeardownBlock { @MainActor in session.shutdown() }
         XCTAssertNil(session.selectedTab?.webView.configuration.webExtensionController)
         XCTAssertEqual(session.extensions?.active, [])
-        let hidden = BrowserSession(externalPrivate: true); hidden.use(BrowserExtensions(directory: try folder(), storageID: nil)); defer { hidden.shutdown() }
+        let hidden = BrowserSession(externalPrivate: true); hidden.use(BrowserExtensions(directory: try folder(), storageID: nil, dataStore: .nonPersistent())); defer { hidden.shutdown() }
         XCTAssertNil(hidden.extensions, "A private window has none")
     }
 
@@ -160,14 +169,16 @@ private final class LocalPage: @unchecked Sendable {
         extensions.openPage = { _, url, _ in pages.append(url) }
         tab.navigate(to: server.url)
         try await eventually("the page opens") { tab.title == "Harbour" && !tab.isLoading }
-        let first = await mark(tab); XCTAssertEqual(first, "")
+        let first = await mark(tab), view = tab.webView; XCTAssertEqual(first, "")
         let hidden = session.addTab(url: server.url, isPrivate: true, select: false)
         hidden.activate()
 
         extensions.add(listed); extensions.add(listed)
         XCTAssertEqual(extensions.states["marker"], .adding)
         try await eventually("it's on") { extensions.states["marker"] == .on }
-        try await eventually("the open page has it") { await mark(tab) == "1.0" }
+        XCTAssertTrue(tab.webView === view, "The page in front isn't loaded again by itself")
+        tab.reload()
+        try await eventually("a reload brings it") { await mark(tab) == "1.0" }
         try await eventually("the private page opens") { hidden.title == "Harbour" && !hidden.isLoading }
         let secret = await mark(hidden); XCTAssertEqual(secret, "", "Private tabs never get it")
         XCTAssertNil(hidden.webView.configuration.webExtensionController)
@@ -187,9 +198,10 @@ private final class LocalPage: @unchecked Sendable {
         XCTAssertEqual(pages.last?.lastPathComponent, "o.html")
 
         await extensions.remove(listed)
-        XCTAssertNil(extensions.states["marker"]); XCTAssertNil(ExtensionStore.installed(listed, in: directory))
+        XCTAssertNil(extensions.states["marker"]); XCTAssertEqual(ExtensionStore.present(in: directory), [])
+        tab.reload()
         try await eventually("the page is without it") { await mark(tab) == "" }
-        XCTAssertNil(tab.webView.configuration.webExtensionController, "Nothing is left running")
+        XCTAssertNil(session.addTab(url: server.url).webView.configuration.webExtensionController, "Nothing is left running")
     }
 
     func testAChangedDownloadIsRefusedAndCanBeTriedAgain() async throws {
@@ -215,12 +227,13 @@ private final class LocalPage: @unchecked Sendable {
         _ = try ExtensionStore.install(old, item(old), into: directory)
         let listed = item(new, version: "1.1")
         let session = self.session(directory, [listed], fetch: { _ in new }); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions)
         let tab = try XCTUnwrap(session.selectedTab)
         tab.navigate(to: server.url)
-        try await eventually("the page has the new version") {
-            await mark(tab) == "1.1"
-        }
-        XCTAssertEqual(ExtensionStore.installed(listed, in: directory)?.version, "1.1")
+        try await eventually("the new version is on") { extensions.states["marker"] == .on }
+        tab.reload()
+        try await eventually("the page has the new version") { await mark(tab) == "1.1" }
+        XCTAssertEqual(ExtensionStore.record("marker", in: directory)?.version, "1.1")
     }
 
     private func mark(_ tab: BrowserTab) async -> String? {
@@ -228,63 +241,151 @@ private final class LocalPage: @unchecked Sendable {
         return try? await tab.webView.evaluateJavaScript("document.documentElement.dataset.marker ?? ''") as? String
     }
 
-    func testQuickChangesAllReachTheOpenPage() async throws {
+    /// A session whose page is open, with the extension on.
+    private func running(_ listed: ListedExtension, _ data: Data, storageID: UUID? = nil, at url: URL? = nil) async throws -> (BrowserSession, BrowserExtensions, URL) {
+        let directory = try folder()
+        let session = self.session(directory, [listed], storageID: storageID, fetch: { _ in data }); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
+        if storageID == nil { extensions.settleTime = .zero }
+        if let url { tab.navigate(to: url); try await eventually("the page opens") { await mark(tab) == "" } }
+        extensions.add(listed)
+        try await eventually("it's on") { extensions.states["marker"] == .on }
+        return (session, extensions, directory)
+    }
+
+    func testReloadingFollowsEveryChange() async throws {
         let server = try LocalPage(); defer { server.stop() }
         let data = package(), listed = item(data)
-        let session = self.session(try folder(), [listed], fetch: { _ in data }); addTeardownBlock { @MainActor in session.shutdown() }
-        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
-        extensions.settleTime = .zero
-        tab.navigate(to: server.url)
-        try await eventually("the page opens") { await mark(tab) == "" }
-        // Each change comes while the page is still settling from the one before.
-        for round in 1...4 {
-            extensions.add(listed)
-            try await eventually("added \(round)", timeout: 5) { (try? await tab.webView.evaluateJavaScript("document.documentElement.dataset.marker") as? String) == "1.0" }
+        let (session, extensions, _) = try await running(listed, data, at: server.url), tab = try XCTUnwrap(session.selectedTab)
+        for round in 1...3 {
+            tab.reload()
+            try await eventually("added \(round)", timeout: 5) { await mark(tab) == "1.0" }
             await extensions.remove(listed)
+            tab.reload()
             try await eventually("removed \(round)", timeout: 5) { await mark(tab) == "" }
+            extensions.add(listed)
+            try await eventually("on \(round)") { extensions.states["marker"] == .on }
         }
     }
 
-    func testAPageWithTypedTextWaitsForAReload() async throws {
+    func testAPageThatWasQuickerThanTheExtensionAtLaunchLoadsAgain() async throws {
+        let server = try LocalPage(); defer { server.stop() }
+        let directory = try folder(), data = package(), listed = item(data)
+        _ = try ExtensionStore.install(data, listed, into: directory)
+        let session = self.session(directory, [listed]); addTeardownBlock { @MainActor in session.shutdown() }
+        let tab = try XCTUnwrap(session.selectedTab)
+        tab.navigate(to: server.url)
+        try await eventually("the page has it") { await mark(tab) == "1.0" }
+    }
+
+    func testABackgroundPageGetsItWhenOpenedAndTypedTextIsKept() async throws {
         let server = try LocalPage(); defer { server.stop() }
         let data = package(), listed = item(data)
         let session = self.session(try folder(), [listed], fetch: { _ in data }); addTeardownBlock { @MainActor in session.shutdown() }
-        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
+        let extensions = try XCTUnwrap(session.extensions), typed = try XCTUnwrap(session.selectedTab)
         extensions.settleTime = .zero
-        tab.navigate(to: server.url)
-        try await eventually("the page opens") { await mark(tab) == "" }
-        let view = tab.webView
-        tab.recordFieldEdit()
+        let idle = session.addTab(url: server.url)
+        typed.navigate(to: server.url)
+        try await eventually("both open") { let a = await mark(typed), b = await mark(idle); return a == "" && b == "" }
+        typed.recordFieldEdit()
+        session.addTab()
+        let view = typed.webView
         extensions.add(listed)
-        try await eventually("it's on") { extensions.states["marker"] == .on }
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(tab.webView === view, "Typed text isn't thrown away")
-        tab.reload()
-        try await eventually("a reload brings it") { await mark(tab) == "1.0" }
+        try await eventually("the idle page sleeps") { !idle.isInstantiated }
+        XCTAssertTrue(typed.webView === view, "Typed text isn't thrown away")
+        session.selectTab(idle.id)
+        try await eventually("it has the extension") { await mark(idle) == "1.0" }
     }
 
-    func testAPageElsewhereGetsItOnReachingItsSite() async throws {
+    func testItOpensThingsOnlyWhileItsUsedAndOnlyItsOwnApp() async throws {
         let server = try LocalPage(); defer { server.stop() }
-        let data = package(), listed = item(data, reach: .sites(["127.0.0.1"]))
-        let session = self.session(try folder(), [listed], fetch: { _ in data }); addTeardownBlock { @MainActor in session.shutdown() }
-        let extensions = try XCTUnwrap(session.extensions), tab = try XCTUnwrap(session.selectedTab)
-        extensions.settleTime = .zero
-        tab.navigate(to: URL(string: "http://localhost:\(server.url.port!)/")!)
-        try await eventually("the page opens") { await mark(tab) == "" }
-        let view = tab.webView
-        extensions.add(listed)
-        try await eventually("it's on") { extensions.states["marker"] == .on }
-        XCTAssertTrue(tab.webView === view, "Other sites aren't loaded again")
-        tab.navigate(to: server.url)
-        try await eventually("its site has it") { await mark(tab) == "1.0" }
+        let data = package(), listed = item(data, apps: ["obsidian"])
+        let (session, extensions, _) = try await running(listed, data, at: server.url)
+        var opened: [URL] = [], pages = 0, outside: [URL] = []
+        extensions.openApp = { opened.append($1) }
+        extensions.openPage = { _, _, _ in pages += 1 }
+        extensions.presentPopup = { _, _ in true }
+        session.handleExternalURL = { outside.append($0) }
+        let tab = try XCTUnwrap(session.selectedTab)
+        // Each page load makes it try everything.
+        tab.reload()
+        try await eventually("the page has it") { await mark(tab) == "1.0" }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(opened, []); XCTAssertEqual(pages, 0); XCTAssertEqual(session.tabs.count, 1); XCTAssertEqual(tab.url, server.url)
+        extensions.perform(listed)
+        tab.reload()
+        try await eventually("used, it may") { opened.map(\.scheme) == ["obsidian"] && pages > 0 && session.tabs.count > 1 }
+        XCTAssertEqual(outside, [], "Not through the path websites use")
     }
 
-    func testAnUnlistedExtensionNeverLoads() throws {
-        let directory = try folder(), data = package()
-        _ = try ExtensionStore.install(data, item(data, id: "dropped"), into: directory)
-        let session = self.session(directory, [item(data)]); addTeardownBlock { @MainActor in session.shutdown() }
-        XCTAssertEqual(session.extensions?.states, [:])
-        XCTAssertNil(session.selectedTab?.webView.configuration.webExtensionController)
+    func testAskingForMoreWaitsForTheNextYes() async throws {
+        let old = package(), new = package(version: "1.1")
+        for (listed, archive) in [(item(new, version: "1.1", access: "More"), new),
+                                  { let more = package(version: "1.1", permissions: ",\"cookies\""); return (item(more, version: "1.1"), more) }()] {
+            let directory = try folder()
+            _ = try ExtensionStore.install(old, item(old), into: directory)
+            let session = self.session(directory, [listed], fetch: { _ in archive }); addTeardownBlock { @MainActor in session.shutdown() }
+            let extensions = try XCTUnwrap(session.extensions)
+            extensions.settleTime = .zero
+            try await eventually("it waits") { extensions.states["marker"] == .review }
+            XCTAssertEqual(ExtensionStore.record("marker", in: directory)?.version, "1.0"); XCTAssertEqual(extensions.active, [])
+            extensions.add(listed)
+            try await eventually("agreed") { extensions.states["marker"] == .on }
+            XCTAssertEqual(ExtensionStore.record("marker", in: directory)?.version, "1.1")
+        }
+    }
+
+    func testAnOldVersionNeverRunsWhenTheNewOneCantBeDownloaded() async throws {
+        let directory = try folder(), old = package(), new = package(version: "1.1")
+        _ = try ExtensionStore.install(old, item(old), into: directory)
+        let session = self.session(directory, [item(new, version: "1.1")]); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions)
+        try await eventually("it says so") { extensions.states["marker"]?.isFailed == true }
+        await extensions.remove(item(new, version: "1.1"))
+        XCTAssertEqual(ExtensionStore.present(in: directory), [])
+    }
+
+    func testEachProfileKeepsItsOwnDataAndRemovingDeletesIt() async throws {
+        let profile = UUID(), store = WKWebsiteDataStore.nonPersistent()
+        let own = BrowserExtensions(directory: try folder(), storageID: nil, dataStore: store)
+        XCTAssertTrue(own.makeController().configuration.defaultWebsiteDataStore === store)
+        XCTAssertTrue(own.makeController().configuration.webViewConfiguration.websiteDataStore === store)
+
+        let data = package(), listed = item(data)
+        // WebKit's note of the name and version outlasts the data, with nothing in it.
+        let saved = {
+            await WKWebExtensionController(configuration: .init(identifier: profile)).dataRecords(ofTypes: WKWebExtensionController.allExtensionDataTypes)
+                .contains { $0.totalSizeInBytes > 0 }
+        }
+        let (_, extensions, directory) = try await running(listed, data, storageID: profile)
+        for time in 1...2 {
+            try await eventually("it saved something, time \(time)") { await saved() }
+            await extensions.remove(listed)
+            let left = await saved(); XCTAssertFalse(left); XCTAssertEqual(ExtensionStore.present(in: directory), [])
+            extensions.add(listed)
+            try await eventually("it's on again") { extensions.states["marker"] == .on }
+        }
+        // Only a first install makes it save its reason, so an extension that's added again can make a new ID.
+        try await eventually("it saved again") { await saved() }
+
+        // One that left the list goes with what it saved, though it never starts.
+        extensions.shutdown()
+        let session = self.session(directory, [], storageID: profile); addTeardownBlock { @MainActor in session.shutdown() }
+        try await eventually("it's gone") { ExtensionStore.present(in: directory).isEmpty }
+        let left = await saved(); XCTAssertFalse(left)
+        XCTAssertEqual(session.extensions?.states, [:]); XCTAssertNil(session.selectedTab?.webView.configuration.webExtensionController)
+        await BrowserExtensions.removeData(storageID: profile)
+    }
+
+    func testRemovingWhileItsBeingAddedLeavesNothing() async throws {
+        let directory = try folder(), data = package(), listed = item(data)
+        let session = self.session(directory, [listed], fetch: { _ in try? await Task.sleep(for: .milliseconds(150)); return data }); addTeardownBlock { @MainActor in session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions)
+        extensions.add(listed)
+        try await Task.sleep(for: .milliseconds(50))
+        await extensions.remove(listed)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(extensions.states["marker"]); XCTAssertEqual(ExtensionStore.present(in: directory), [])
     }
 }
 #endif

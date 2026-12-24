@@ -8,16 +8,20 @@ import WebKit
 /// has no controller at all, and private tabs are never given one.
 @MainActor @Observable public final class BrowserExtensions {
     public enum State: Equatable, Sendable {
-        case adding, on, failed(String)
+        /// `review`: Oriv lists a version that asks for more than the person agreed to.
+        case adding, on, removing, review, failed(String)
     }
 
     public private(set) var states: [String: State] = [:]
+    /// Added since Oriv opened. Pages in front get one when they're reloaded.
+    public private(set) var added: Set<String> = []
     /// Moves when an extension changes its button's icon, title or badge.
     public private(set) var actionRevision = 0
 
     @ObservationIgnored weak var session: BrowserSession? { didSet { session?.tabs.forEach(opened) } }
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let storageID: UUID?
+    @ObservationIgnored private let dataStore: WKWebsiteDataStore
     @ObservationIgnored private let catalog: [ListedExtension]
     @ObservationIgnored private var controller: WKWebExtensionController?
     @ObservationIgnored private var controllerAge: ContinuousClock.Instant?
@@ -26,15 +30,18 @@ import WebKit
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var tabs: [UUID: ExtensionTab] = [:]
     @ObservationIgnored fileprivate lazy var window = ExtensionWindow(host: self)
-    /// When the person last used an extension, and when each one started. Welcome and what's-new
-    /// pages come right after a start, and stay closed unless it's being used.
-    @ObservationIgnored private var lastUse: ContinuousClock.Instant?
-    @ObservationIgnored private var starts: [String: ContinuousClock.Instant] = [:]
+    /// When the person last used each extension. An extension opens pages, tabs and links only then,
+    /// so it can't interrupt with a welcome page or a question.
+    @ObservationIgnored private var lastUse: [String: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var popUps: [String: WKWebExtension.Action] = [:]
 
     /// Shows an extension's pop-up from its button.
     @ObservationIgnored public var presentPopup: ((String, WKWebExtension.Action) -> Bool)?
     /// Shows one of an extension's own pages, such as its options.
     @ObservationIgnored public var openPage: ((ListedExtension, URL, WKWebViewConfiguration) -> Void)?
+    @ObservationIgnored public var isPageOpen: ((ListedExtension) -> Bool)?
+    /// Asks before opening another app's link for an extension.
+    @ObservationIgnored public var openApp: ((ListedExtension, URL) -> Void)?
     @ObservationIgnored public var windowProvider: (() -> NSWindow?)?
     @ObservationIgnored var fetch: @Sendable (URL) async throws -> Data
     /// WebKit tells an extension it was just installed only when its controller is over five
@@ -51,20 +58,32 @@ import WebKit
     /// Extensions' own pages share one pool, so turning them on and off keeps no more than that.
     private static let pagePool = WKProcessPool()
 
-    init(directory: URL, storageID: UUID?, catalog: [ListedExtension] = ListedExtension.all,
+    init(directory: URL, storageID: UUID?, dataStore: WKWebsiteDataStore, catalog: [ListedExtension] = ListedExtension.all,
          fetch: @escaping @Sendable (URL) async throws -> Data = { try await ExtensionStore.fetch($0) }) {
         self.directory = directory
         self.storageID = storageID
+        self.dataStore = dataStore
         self.catalog = catalog
         self.fetch = fetch
-        let added = catalog.compactMap { item in ExtensionStore.installed(item, in: directory).map { (item, $0) } }
-        guard !added.isEmpty else { return }
-        startController()
-        for (item, copy) in added {
-            states[item.id] = .on
-            tasks[item.id] = Task { [weak self] in
-                await self?.load(item, from: copy.folder, isNew: false)
-                if copy.version != item.version { await self?.update(item) }
+        let present = ExtensionStore.present(in: directory)
+        guard !present.isEmpty else { return }
+        for item in catalog where present.contains(item.id) {
+            guard let record = ExtensionStore.record(item.id, in: directory) else { continue }
+            if record.version == item.version, record.access == item.access {
+                startController()
+                states[item.id] = .on
+                tasks[item.id] = Task { [weak self] in await self?.start(item) }
+            } else if record.access == item.access {
+                startController()
+                states[item.id] = .adding
+                tasks[item.id] = Task { [weak self] in await self?.replace(item, agreed: record) }
+            } else { states[item.id] = .review }
+        }
+        // One that left the list goes with everything it saved.
+        let dropped = present.subtracting(catalog.map(\.id))
+        if !dropped.isEmpty {
+            Task { [weak self] in
+                for id in dropped { await self?.erase(id) }
             }
         }
     }
@@ -76,83 +95,120 @@ import WebKit
     // MARK: Adding and removing
 
     public func add(_ item: ListedExtension) {
-        guard catalog.contains(item), states[item.id] == nil || states[item.id]?.isFailed == true else { return }
+        guard catalog.contains(item), states[item.id].map({ $0.isFailed || $0 == .review }) != false else { return }
         states[item.id] = .adding
         startController()
-        let fetch = fetch, directory = directory
-        tasks[item.id] = Task { [weak self] in
-            do {
-                let archive = try await fetch(item.download)
-                let folder = try await Task.detached(priority: .userInitiated) {
-                    try ExtensionStore.install(archive, item, into: directory)
-                }.value
-                guard let self, !Task.isCancelled else { return }
-                if let age = controllerAge { try await Task.sleep(until: age + settleTime, clock: .continuous) }
-                await load(item, from: folder, isNew: true)
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                states[item.id] = .failed((error as? ExtensionArchiveError)?.localizedDescription
-                    ?? "\(item.name) couldn’t be downloaded. Check your connection and try again.")
-                stopControllerIfUnused()
-            }
-        }
+        tasks[item.id] = Task { [weak self] in await self?.download(item, agreed: nil) }
     }
 
     /// Takes the extension and everything it saved out of this profile.
     public func remove(_ item: ListedExtension) async {
-        tasks.removeValue(forKey: item.id)?.cancel()
-        states[item.id] = nil
-        if let context = contexts.removeValue(forKey: item.id), let controller {
-            try? controller.unload(context)
-            let types = WKWebExtensionController.allExtensionDataTypes
-            if let record = await controller.dataRecord(ofTypes: types, for: context) {
-                await withCheckedContinuation { done in controller.removeData(ofTypes: types, from: [record]) { done.resume() } }
-            }
+        guard let state = states[item.id], state != .removing else { return }
+        states[item.id] = .removing
+        if let task = tasks.removeValue(forKey: item.id) {
+            // It may be writing files, which would come back after this.
+            task.cancel()
+            await task.value
         }
-        try? ExtensionStore.remove(item, from: directory)
+        if let context = contexts.removeValue(forKey: item.id) { try? controller?.unload(context) }
+        await erase(item.id)
+        states[item.id] = nil; added.remove(item.id); lastUse[item.id] = nil; popUps[item.id] = nil
         stopControllerIfUnused()
         actionRevision += 1
-        session?.renewPages { item.reaches($0) }
+        session?.sleepBackgroundPages { item.reaches($0) }
     }
 
-    private func update(_ item: ListedExtension) async {
-        guard let archive = try? await fetch(item.download), !Task.isCancelled,
-              let folder = try? ExtensionStore.install(archive, item, into: directory) else { return }
-        if let old = contexts.removeValue(forKey: item.id) { try? controller?.unload(old) }
+    /// WebKit keeps a note of each identifier it has seen, even after its data is deleted, and would
+    /// not tell an extension that's added again that it's new. So each addition has its own.
+    private static func identifier(_ id: String, _ addition: UUID? = nil) -> String { "dev.oriv.extension.\(id)." + (addition?.uuidString ?? "") }
+    /// Deletes files and saved data, whether or not the extension ever started.
+    private func erase(_ id: String) async {
+        let controller = controller ?? makeController()
+        let types = WKWebExtensionController.allExtensionDataTypes
+        let records = await controller.dataRecords(ofTypes: types).filter { $0.uniqueIdentifier.hasPrefix(Self.identifier(id)) }
+        if !records.isEmpty {
+            await withCheckedContinuation { done in controller.removeData(ofTypes: types, from: records) { done.resume() } }
+        }
+        try? ExtensionStore.remove(id, from: directory)
+    }
+
+    /// Starts one that was added before, after checking its files again.
+    private func start(_ item: ListedExtension) async {
+        let directory = directory
+        guard let folder = try? await Task.detached(priority: .userInitiated, operation: { try ExtensionStore.open(item, in: directory) }).value else {
+            // Changed or damaged on this Mac, so it's downloaded again.
+            if let record = ExtensionStore.record(item.id, in: directory), !Task.isCancelled { await replace(item, agreed: record) }
+            return
+        }
         await load(item, from: folder, isNew: false)
+    }
+    private func replace(_ item: ListedExtension, agreed: ExtensionStore.Record) async {
+        states[item.id] = .adding
+        await download(item, agreed: agreed)
+    }
+
+    /// `agreed` is what the person accepted before; nil when they just did.
+    private func download(_ item: ListedExtension, agreed: ExtensionStore.Record?) async {
+        // Agreeing to a new version keeps what the old one saved.
+        let fetch = fetch, directory = directory, kept = ExtensionStore.record(item.id, in: directory)?.addition
+        do {
+            let archive = try await fetch(item.download)
+            try Task.checkCancellation()
+            let folder: URL? = try await Task.detached(priority: .userInitiated) {
+                if let agreed, try !agreed.covers(ExtensionStore.verified(archive, item).record) { return nil }
+                return try ExtensionStore.install(archive, item, into: directory, addition: agreed?.addition ?? kept ?? UUID())
+            }.value
+            try Task.checkCancellation()
+            guard let folder else { states[item.id] = .review; stopControllerIfUnused(); return }
+            if agreed == nil, let age = controllerAge { try await Task.sleep(until: age + settleTime, clock: .continuous) }
+            await load(item, from: folder, isNew: true)
+        } catch {
+            guard !Task.isCancelled else { return }
+            states[item.id] = .failed((error as? ExtensionArchiveError)?.localizedDescription
+                ?? "\(item.name) couldn’t be downloaded. Check your connection and try again.")
+            stopControllerIfUnused()
+        }
     }
 
     private func load(_ item: ListedExtension, from folder: URL, isNew: Bool) async {
         do {
             let webExtension = try await WKWebExtension(resourceBaseURL: folder)
-            guard !Task.isCancelled, let controller else { return }
+            guard !Task.isCancelled, let controller, let record = ExtensionStore.record(item.id, in: directory) else { return }
             let context = WKWebExtensionContext(for: webExtension)
-            // The same identifier each time keeps what the extension saved.
-            context.uniqueIdentifier = "dev.oriv.extension.\(item.id)"
+            // The same identifier at every launch keeps what the extension saved.
+            context.uniqueIdentifier = Self.identifier(item.id, record.addition)
             // Adding it, after reading what it can see, is the consent to what this exact version declares.
             webExtension.requestedPermissions.forEach { context.setPermissionStatus(.grantedExplicitly, for: $0) }
             webExtension.allRequestedMatchPatterns.forEach { context.setPermissionStatus(.grantedExplicitly, for: $0) }
-            starts[item.id] = .now
             try controller.load(context)
             contexts[item.id] = context
             states[item.id] = .on
             actionRevision += 1
-            // Pages that opened first don't have it yet.
-            session?.renewPages(openedOnly: !isNew) { item.reaches($0) }
+            if isNew { added.insert(item.id); session?.sleepBackgroundPages { item.reaches($0) } }
+            else { session?.reloadEarlyPages { item.reaches($0) } }
         } catch {
+            guard !Task.isCancelled else { return }
             states[item.id] = .failed("\(item.name) couldn’t start.")
+            stopControllerIfUnused()
         }
     }
 
-    private func startController() {
-        guard controller == nil else { return }
+    func makeController() -> WKWebExtensionController {
         let configuration = storageID.map { WKWebExtensionController.Configuration(identifier: $0) } ?? .nonPersistent()
         let pages = WKWebViewConfiguration()
         // Extensions look for Safari's name to choose the code that suits WebKit.
         pages.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
         pages.processPool = Self.pagePool
+        // Otherwise WebKit uses the Personal profile's cookies and caches for every profile.
+        pages.websiteDataStore = dataStore
         configuration.webViewConfiguration = pages
-        let controller = WKWebExtensionController(configuration: configuration), delegate = ControllerDelegate(host: self)
+        configuration.defaultWebsiteDataStore = dataStore
+        return WKWebExtensionController(configuration: configuration)
+    }
+
+    private func startController() {
+        guard controller == nil else { return }
+        let controller = makeController(), delegate = ControllerDelegate(host: self)
         controller.delegate = delegate
         self.controller = controller; self.delegate = delegate
         controllerAge = .now
@@ -161,7 +217,7 @@ import WebKit
     }
 
     private func stopControllerIfUnused() {
-        guard contexts.isEmpty, !states.values.contains(where: { !$0.isFailed }) else { return }
+        guard contexts.isEmpty, !states.values.contains(where: { $0 == .adding || $0 == .on }) else { return }
         controller = nil; delegate = nil; controllerAge = nil; tabs = [:]
     }
 
@@ -169,7 +225,7 @@ import WebKit
         tasks.values.forEach { $0.cancel() }; tasks = [:]
         contexts.values.forEach { try? controller?.unload($0) }; contexts = [:]
         controller = nil; delegate = nil; tabs = [:]
-        presentPopup = nil; openPage = nil; windowProvider = nil
+        presentPopup = nil; openPage = nil; isPageOpen = nil; openApp = nil; windowProvider = nil; popUps = [:]
     }
 
     /// Deletes what every extension saved for a profile that is being deleted.
@@ -189,43 +245,50 @@ import WebKit
 
     /// What clicking the extension's button does.
     public func perform(_ item: ListedExtension) {
-        lastUse = .now
+        lastUse[item.id] = .now
         contexts[item.id]?.performAction(for: session?.frontTab.flatMap(adapter(for:)))
     }
 
     public func hasOptions(_ item: ListedExtension) -> Bool { _ = actionRevision; return contexts[item.id]?.optionsPageURL != nil }
+    /// What clicking Options does.
     public func openOptions(_ item: ListedExtension) {
-        lastUse = .now
+        lastUse[item.id] = .now
         if let context = contexts[item.id], let url = context.optionsPageURL { show(url, in: context) }
+    }
+
+    /// Whether the person is using this extension now: its pop-up or page is open, or was a moment ago.
+    fileprivate func isInUse(_ context: WKWebExtensionContext) -> Bool {
+        guard session?.isProfileActive == true, let item = item(for: context) else { return false }
+        return lastUse[item.id].map { ContinuousClock.now - $0 < .seconds(120) } == true
+            || popUps[item.id]?.popupPopover?.isShown == true || isPageOpen?(item) == true
     }
 
     fileprivate func item(for context: WKWebExtensionContext) -> ListedExtension? {
         contexts.first { $0.value === context }.flatMap { found in catalog.first { $0.id == found.key } }
     }
     fileprivate func popUp(_ action: WKWebExtension.Action, for context: WKWebExtensionContext) -> Bool {
-        lastUse = .now
-        return item(for: context).map { presentPopup?($0.id, action) == true } ?? false
+        guard isInUse(context), let item = item(for: context) else { return false }
+        popUps[item.id] = action
+        return presentPopup?(item.id, action) == true
     }
 
-    /// Opens a page for an extension. Its own pages get their own window.
+    /// Opens a page for an extension that's in use. Its own pages get their own window.
     fileprivate func open(_ url: URL, for context: WKWebExtensionContext, select: Bool) -> ExtensionTab? {
-        guard let session, let item = item(for: context) else { return nil }
-        let now = ContinuousClock.now
-        guard lastUse.map({ now - $0 < .seconds(120) }) == true || starts[item.id].map({ now - $0 > .seconds(30) }) == true else { return nil }
+        guard isInUse(context), let session, let item = item(for: context) else { return nil }
         if url.scheme == context.baseURL.scheme, url.host() == context.baseURL.host() {
             show(url, in: context)
-            return nil
+        } else if AddressResolver.isWebURL(url) {
+            return adapter(for: session.addTab(url: url, select: select))
+        } else if let scheme = url.scheme?.lowercased(), item.apps.contains(scheme) {
+            openApp?(item, url)
         }
-        if AddressResolver.isWebURL(url) { return adapter(for: session.addTab(url: url, select: select)) }
-        // Another app's link, such as obsidian://. Oriv asks before opening it, as for any page.
-        if item.reach == .everySite { session.handleExternalURL?(url) }
         return nil
     }
     private func show(_ url: URL, in context: WKWebExtensionContext) {
         guard let item = item(for: context), let configuration = context.webViewConfiguration else { return }
         openPage?(item, url, configuration)
     }
-    fileprivate func openOptions(for context: WKWebExtensionContext) { item(for: context).map(openOptions) }
+    fileprivate func openOptions(for context: WKWebExtensionContext) { if isInUse(context), let url = context.optionsPageURL { show(url, in: context) } }
     fileprivate func actionChanged() { actionRevision += 1 }
 
     // MARK: Tabs
@@ -236,8 +299,11 @@ import WebKit
         if configuration.webExtensionController != nil { Self.keepPool(of: configuration) }
     }
 
-    /// Whether the page's view can run what this profile has added.
-    func isConnected(to view: WKWebView) -> Bool { controller == nil || view.configuration.webExtensionController === controller }
+    /// Whether a page needs a new view to get an extension: WebKit connects a view only as it's made.
+    func needsNewView(_ view: WKWebView, at url: URL) -> Bool {
+        guard let controller, view.configuration.webExtensionController !== controller else { return false }
+        return active.contains { $0.reaches(url) }
+    }
 
     fileprivate var visibleTabs: [BrowserTab] { session?.orderedTabs.filter { !$0.isPrivate } ?? [] }
 
@@ -329,14 +395,20 @@ extension BrowserExtensions.State {
     func isMuted(for context: WKWebExtensionContext) -> Bool { tab?.isAudioMuted ?? false }
     func zoomFactor(for context: WKWebExtensionContext) -> Double { tab?.pageZoom ?? 1 }
     func isSelected(for context: WKWebExtensionContext) -> Bool { tab.map { $0.id == host?.session?.selectedTabID } ?? false }
-    func activate(for context: WKWebExtensionContext) async throws { if let tab { host?.session?.selectTab(tab.id) } }
-    func loadURL(_ url: URL, for context: WKWebExtensionContext) async throws {
-        if AddressResolver.isWebURL(url) { tab?.navigate(to: url) } else { _ = host?.open(url, for: context, select: true) }
+    // What an extension does to tabs happens only while it's being used.
+    private func usable(_ context: WKWebExtensionContext) throws -> BrowserTab {
+        guard let tab, host?.isInUse(context) == true else { throw CocoaError(.userCancelled) }
+        return tab
     }
-    func reload(fromOrigin: Bool, for context: WKWebExtensionContext) async throws { fromOrigin ? tab?.reloadFromOrigin() : tab?.reload() }
-    func goBack(for context: WKWebExtensionContext) async throws { tab?.goBack() }
-    func goForward(for context: WKWebExtensionContext) async throws { tab?.goForward() }
-    func close(for context: WKWebExtensionContext) async throws { if let tab { host?.session?.closeTab(tab.id) } }
+    func activate(for context: WKWebExtensionContext) async throws { host?.session?.selectTab(try usable(context).id) }
+    func loadURL(_ url: URL, for context: WKWebExtensionContext) async throws {
+        let tab = try usable(context)
+        if AddressResolver.isWebURL(url) { tab.navigate(to: url) } else { _ = host?.open(url, for: context, select: true) }
+    }
+    func reload(fromOrigin: Bool, for context: WKWebExtensionContext) async throws { let tab = try usable(context); fromOrigin ? tab.reloadFromOrigin() : tab.reload() }
+    func goBack(for context: WKWebExtensionContext) async throws { try usable(context).goBack() }
+    func goForward(for context: WKWebExtensionContext) async throws { try usable(context).goForward() }
+    func close(for context: WKWebExtensionContext) async throws { host?.session?.closeTab(try usable(context).id) }
 }
 
 /// The profile's window, as extensions see it. Private tabs aren't in it.
@@ -358,6 +430,6 @@ extension BrowserExtensions.State {
     func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
     func frame(for context: WKWebExtensionContext) -> CGRect { host?.windowProvider?()?.frame ?? .null }
     func screenFrame(for context: WKWebExtensionContext) -> CGRect { host?.windowProvider?()?.screen?.frame ?? .null }
-    func focus(for context: WKWebExtensionContext) async throws { host?.windowProvider?()?.makeKeyAndOrderFront(nil) }
+    func focus(for context: WKWebExtensionContext) async throws { if host?.isInUse(context) == true { host?.windowProvider?()?.makeKeyAndOrderFront(nil) } }
 }
 #endif

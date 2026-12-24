@@ -26,7 +26,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .appearance: 810
         case .privacy: 940
         case .passwords: 760
-        case .extensions: 540
+        case .extensions: 660
         case .about: AppIdentity.isDevelopment ? 580 : 600
         }
     }

@@ -327,16 +327,24 @@ final class BrowserController {
         session.extensions?.openPage = { [weak session] item, url, configuration in
             if let session { ExtensionPageWindow.show(item, url: url, configuration: configuration, session: session) }
         }
+        session.extensions?.isPageOpen = { [weak session] in ExtensionPageWindow.isKey($0, of: session) }
+        session.extensions?.openApp = { [weak self] item, url in
+            self?.askToOpen(url, "Open another application for \(item.name)?")
+        }
         session.handleExternalURL = { [weak self] url in
             guard let self, self.session.isProfileActive || !self.session.windowPages.isEmpty else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self.session.frontTab?.url) { return }
-            let alert = NSAlert()
-            alert.messageText = "Open another application?"
-            alert.informativeText = ExternalAppText.detail(url)
-            alert.addButton(withTitle: "Open")
-            alert.addButton(withTitle: "Cancel")
-            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+            askToOpen(url, "Open another application?")
         }
+    }
+
+    private func askToOpen(_ url: URL, _ question: String) {
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = ExternalAppText.detail(url)
+        alert.addButton(withTitle: "Open")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
     }
 
     @ObservationIgnored weak var sidebarWithPendingDrop: SidebarCollectionData?
