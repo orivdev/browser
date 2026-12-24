@@ -59,9 +59,15 @@ import OrivVault
         case claude, codex, other
         var title: String {
             switch self {
-            case .claude: "Command for Claude Code"
-            case .codex: "Command for Codex"
-            case .other: "Settings for other agents"
+            case .claude: "Claude Code"
+            case .codex: "Codex"
+            case .other: "Other agents"
+            }
+        }
+        var steps: String {
+            switch self {
+            case .claude, .codex: "Copy the command, paste it into Terminal once, then start \(title) again."
+            case .other: "Copy the settings into the agent’s MCP configuration, then start it again."
             }
         }
     }
@@ -123,12 +129,18 @@ import OrivVault
     /// asked goes away, and it can't ask again straight away.
     func stopAgent(_ connection: Int) {
         endSignIn(connection)
+        asking.left(connection)
         pages.stop(connection)
     }
     func stopAllAgents() {
         grants = [:]
         passwords.revokeAllAgentGrants()
         pages.stopAll()
+    }
+    /// The person ends one permission to sign in.
+    func stopSigningIn(_ grant: VaultAgentGrant) {
+        passwords.revokeAgentGrant(grant.id)
+        asking.declined()
     }
     var hasWorkingAgents: Bool { !pages.grants.isEmpty || !passwords.agentGrants.isEmpty }
 
@@ -280,7 +292,7 @@ import OrivVault
             // Agent access may have been turned off, or the agent gone, while Touch ID was showing.
             if let granted, !isConnected {
                 passwords.revokeAgentGrant(granted.id)
-                return .error("The connection closed.")
+                return .error("The question ended before the person answered.")
             }
             guard let grant = granted, isEnabled, passwords.isReady else {
                 if let granted { passwords.revokeAgentGrant(granted.id) }

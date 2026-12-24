@@ -116,6 +116,12 @@ import XCTest
         XCTAssertFalse(next.isError, next.text); XCTAssertTrue(next.text.contains("/two"), next.text)
         let stale = await call(setup, "follow_link", ["tab": id, "link": link])
         XCTAssertTrue(stale.isError, "a number from an earlier page leads nowhere")
+        let began = Date.now
+        let section = await call(setup, "open_page", ["url": fixture + "/two#part", "tab": id])
+        XCTAssertFalse(section.isError, section.text); XCTAssertTrue(section.text.contains("/two#part"), section.text)
+        XCTAssertLessThan(Date.now.timeIntervalSince(began), 10, "another part of the same page loads nothing to wait for")
+        let list = await call(setup, "list_pages")
+        XCTAssertTrue(list.text.contains("Tab \(id) (yours): “") && list.text.contains("/two#part"), list.text)
         let file = await call(setup, "open_page", ["url": fixture + "/large-download", "tab": id])
         XCTAssertTrue(file.isError); XCTAssertTrue(file.text.contains("download"), file.text)
 
@@ -141,9 +147,25 @@ import XCTest
             XCTAssertNil(outcome.picture, name)
         }
         XCTAssertNil(setup.pages.status(of: tab)?.site)
+        // Back on the approved site by their own hand, the tab is still theirs. The agent reads it, and links open beside it.
+        tab.navigate(to: try XCTUnwrap(URL(string: fixture + "/quality")))
+        try await eventually("the person comes back", timeout: 15) { !tab.isLoading && tab.title == "Browser quality fixture" }
+        let theirs = await call(setup, "open_page", ["url": fixture + "/login", "tab": id])
+        XCTAssertTrue(theirs.isError); XCTAssertTrue(theirs.text.contains("person is using"), theirs.text)
+        let reread = await call(setup, "read_page", ["tab": id])
+        let open = try XCTUnwrap(reread.text.firstMatch(of: /⟦(\d+) link "Open second tab"/).flatMap { Int($0.1) }, reread.text)
+        let beside = await call(setup, "follow_link", ["tab": id, "link": open])
+        XCTAssertFalse(beside.isError, beside.text); XCTAssertNotEqual(try number(beside), id); XCTAssertEqual(tab.url?.path, "/quality")
+        _ = await call(setup, "close_page", ["tab": try number(beside)])
+
+        // Elsewhere again, they let it read the tab after all, which then is one of theirs.
+        tab.navigate(to: try XCTUnwrap(URL(string: elsewhere + "/login")))
+        try await eventually("the person leaves again", timeout: 15) { !tab.isLoading && tab.title == "AutoFill check" }
         let taken = await call(setup, "open_page", ["url": fixture + "/quality", "tab": id])
         XCTAssertTrue(taken.isError); XCTAssertEqual(tab.url?.host, "localhost", "an agent can't pull the page away from the person")
-        for _ in 0..<4 { _ = await call(setup, "open_page", ["url": fixture + "/quality"]) }
+        let given = await call(setup, "ask_to_read_front_tab")
+        XCTAssertFalse(given.isError, given.text); XCTAssertTrue(given.text.contains("Local form")); XCTAssertEqual(tab.agent?.opened, false)
+        for _ in 0..<5 { _ = await call(setup, "open_page", ["url": fixture + "/quality"]) }
         let many = await call(setup, "open_page", ["url": fixture + "/quality"])
         XCTAssertTrue(many.isError, "at most \(AgentPages.tabLimit) tabs")
     }
@@ -165,13 +187,24 @@ import XCTest
         let shared = await call(setup, "ask_to_read_front_tab")
         XCTAssertFalse(shared.isError, shared.text); XCTAssertTrue(shared.text.contains("Quiet browser testing"))
         XCTAssertEqual(setup.person.requests.last?.tabTitle, "Browser quality fixture")
-        let id = try number(shared)
+        var id = try number(shared)
+        // Leaving the site ends it, and coming back doesn't bring it back.
+        tab.navigate(to: try XCTUnwrap(URL(string: elsewhere + "/quality")))
+        try await eventually("leaving ends it", timeout: 15) { tab.agent == nil }
+        XCTAssertTrue(setup.pages.grants.isEmpty); XCTAssertEqual(setup.pages.log.last?.kind, .left)
+        tab.navigate(to: try XCTUnwrap(URL(string: fixture + "/quality")))
+        try await eventually("back again", timeout: 15) { !tab.isLoading && tab.url?.host == "127.0.0.1" }
+        let after = await call(setup, "read_page", ["tab": id])
+        XCTAssertTrue(after.isError, after.text)
+        let again = await call(setup, "ask_to_read_front_tab")
+        XCTAssertFalse(again.isError, again.text); XCTAssertEqual(setup.person.requests.count, 2)
+        id = try number(again)
         let own = await call(setup, "open_page", ["url": fixture + "/login", "tab": id])
         XCTAssertTrue(own.isError, "an agent can't move the person's tab")
         setup.person.answer = nil
         let site = await call(setup, "open_page", ["url": fixture + "/login"])
         XCTAssertTrue(site.isError, "one shared tab isn't the whole site")
-        XCTAssertEqual(setup.person.requests.count, 2)
+        XCTAssertEqual(setup.person.requests.count, 3)
 
         let closed = await call(setup, "close_page", ["tab": id])
         XCTAssertFalse(closed.isError); XCTAssertNil(tab.agent)
@@ -210,6 +243,10 @@ import XCTest
         _ = await call(setup, "open_page", ["url": fixture + "/quality"], on: 3)
         XCTAssertEqual(setup.person.requests.count, count, "a stopped agent can't ask again straight away")
 
+        _ = try await open(5)
+        setup.pages.end(try XCTUnwrap(setup.pages.grants.first))
+        XCTAssertGreaterThan(setup.server.asking.quietUntil, .now + 30, "ending one permission is a no as well")
+
         _ = try await open(4)
         setup.pages.isEnabled = false
         XCTAssertTrue(setup.pages.grants.isEmpty); XCTAssertFalse(session.tabs.contains { $0.agent != nil })
@@ -229,6 +266,14 @@ import XCTest
         setup.server.ended(1)
         try await eventually("the question goes") { !setup.server.asking.isAsking }
         XCTAssertTrue(setup.pages.grants.isEmpty)
+        let soon = await call(setup, "open_page", ["url": url], on: 2)
+        XCTAssertTrue(soon.isError); XCTAssertEqual(setup.person.requests.count, 1, "leaving before the answer doesn't clear the way for the next question")
+        let first = setup.server.asking.quietUntil
+        XCTAssertLessThan(first, .now + 10)
+        setup.server.asking.quietUntil = .distantPast
+        XCTAssertNil(setup.server.asking.begin(7)); setup.server.stopAgent(7); XCTAssertFalse(setup.server.asking.end(), "Stop ends a question about signing in too")
+        XCTAssertGreaterThan(setup.server.asking.quietUntil, .now + 30)
+        setup.server.asking.quietUntil = .distantPast
 
         setup.pages.patience = 5
         let answered = Task { await self.call(setup, "open_page", ["url": url], on: 3) }
@@ -278,13 +323,13 @@ import XCTest
         var request = AgentPages.Request(agent: "Claude", site: try XCTUnwrap(AgentSite(URL(string: "https://www.github.com/x")!)), profile: "Work")
         let (alert, duration) = AgentPrompt.alert(request)
         XCTAssertEqual(alert.messageText, "Let “Claude” read github.com?")
-        XCTAssertTrue(alert.informativeText.contains("go to this agent and the AI service it uses")); XCTAssertTrue(alert.informativeText.contains("in your Work profile"))
+        XCTAssertTrue(alert.informativeText.contains("go to this agent and its AI service")); XCTAssertTrue(alert.informativeText.contains("in your Work profile"))
         XCTAssertEqual(alert.buttons.map(\.keyEquivalent), ["", "\u{1b}"])
         XCTAssertEqual(AgentPrompt.choices[duration.indexOfSelectedItem].duration, 3600)
         alert.layout()
         try attach(try XCTUnwrap(alert.window.contentView), "agent-question")
         request.tabTitle = "Pull requests"
-        XCTAssertTrue(AgentPrompt.detail(request).contains("until you leave the site"))
+        XCTAssertTrue(AgentPrompt.detail(request).contains("until you leave github.com"))
         XCTAssertTrue(AgentPrompt.title(.init(agent: "Claude", site: AgentSite(URL(string: "http://example.com")!)!)).contains("http://example.com"))
     }
 
@@ -320,6 +365,19 @@ import XCTest
             XCTAssertEqual(pages.status(of: tab).map(AgentTabFrame.title), "Claude can read 127.0.0.1:8768")
             try await Task.sleep(for: .milliseconds(500))
             try attach(try XCTUnwrap(window.contentView), "agent-tab-\(appearance.rawValue)", scale: 1)
+            // What's typed is covered under the toolbar's inset too, at the top of the page and further down.
+            _ = try await tab.webView.callAsyncJavaScript("""
+                document.body.innerHTML = '<div style="height:300px"></div><input value=x style="display:block;width:100%;height:60px;border:0;background:rgb(255,0,0)"><div style="height:3000px"></div>';
+                """, arguments: [:], in: nil, contentWorld: .page)
+            for scroll in [0, 150] {
+                _ = try await tab.webView.callAsyncJavaScript("scrollTo(0, y)", arguments: ["y": scroll], in: nil, contentWorld: .page)
+                try await Task.sleep(for: .milliseconds(200))
+                let shot = await server.call("take_picture", arguments: ["tab": try number(page)], agent: "Claude", connection: 900 + index)
+                let rep = try XCTUnwrap(shot.picture.flatMap(NSBitmapImageRep.init(data:)), shot.text)
+                let red = (0..<rep.pixelsHigh).filter { rep.colorAt(x: rep.pixelsWide / 2, y: $0)?.usingColorSpace(.sRGB).map { $0.redComponent > 0.8 && $0.blueComponent < 0.3 } == true }
+                XCTAssertTrue(red.isEmpty, "scrolled \(scroll): the field shows at \(red.first ?? 0)")
+                XCTAssertGreaterThan(tab.webView.obscuredContentInsets.top, 0)
+            }
             server.stopAgent(900 + index)
             try await eventually("the bar goes") { bar() == nil }
             XCTAssertNil(tab.agent)

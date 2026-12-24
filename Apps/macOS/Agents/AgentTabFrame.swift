@@ -3,24 +3,34 @@ import BrowserEngine
 import OrivVault
 import SwiftUI
 
-/// Shown around a page an AI agent can read: a coloured edge, who it is and until when, what it did,
-/// and Stop.
+/// The coloured edge of a page an AI agent can read. Drawn over the whole page card, toolbar included.
+struct AgentTabEdge: View {
+    @Environment(\.browserTheme) private var theme
+    let tab: BrowserTab
+    let server: AgentServer
+    let radius: CGFloat
+    var increasedContrast = false
+
+    var body: some View {
+        if server.pages.status(of: tab) != nil {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(theme.accent, lineWidth: increasedContrast ? 2 * OrivOutline.focus : OrivOutline.focus)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+/// Shown over a page an AI agent can read: who it is and until when, what it did, and Stop.
 struct AgentTabFrame: View {
     @Environment(\.browserTheme) private var theme
     let tab: BrowserTab
     let server: AgentServer
     let mode: OrivMacV3.AppearanceMode
-    var increasedContrast = false
     @State private var showsActivity = false
 
     var body: some View {
         if let status = server.pages.status(of: tab) {
-            ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: OrivMacV3.Radius.pageCard, style: .continuous)
-                    .strokeBorder(theme.accent, lineWidth: increasedContrast ? 2 * OrivOutline.focus : OrivOutline.focus)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-                bar(status).padding(OrivSpacing.medium)
-            }
+            bar(status).padding(OrivSpacing.medium).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
 
@@ -29,11 +39,18 @@ struct AgentTabFrame: View {
         return status.isReading ? "\(status.agent) is reading \(site)" : "\(status.agent) can read \(site)"
     }
 
+    /// The same words with the agent and the site standing out.
+    private func title(_ status: AgentPages.Status) -> Text {
+        let agent = Text(status.agent).font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
+        guard let site = status.site else { return Text("\(agent) can’t read this website") }
+        return Text("\(agent) \(status.isReading ? "is reading" : "can read") \(Text(site).font(OrivType.bodyEmphasized).foregroundStyle(theme.text))")
+    }
+
     private func bar(_ status: AgentPages.Status) -> some View {
         HStack(spacing: OrivSpacing.small) {
             Image(systemName: status.site == nil ? "eye.slash" : "eye.fill").foregroundStyle(theme.accent).accessibilityHidden(true)
             HStack(spacing: OrivSpacing.xs) {
-                Text(Self.title(status)).font(OrivType.body).foregroundStyle(theme.text).lineLimit(1).truncationMode(.middle)
+                title(status).font(OrivType.body).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.middle)
                 if let end = status.expiresAt {
                     Text("until \(end.formatted(date: .omitted, time: .shortened))")
                         .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.textSecondary).fixedSize()
@@ -43,7 +60,7 @@ struct AgentTabFrame: View {
             ToolbarButton(label: "What \(status.agent) did", symbol: "list.bullet", identifier: "agentActivity") { showsActivity.toggle() }
                 .popover(isPresented: $showsActivity, arrowEdge: .top) { activity(status) }
             Button("Stop") { server.stopAgent(status.connection) }
-                .orivButton(.secondary)
+                .orivButton(.destructive)
                 .help("Stop \(status.agent) reading in Oriv. ⌥⌘. stops every agent")
                 .accessibilityLabel("Stop \(status.agent)")
                 .accessibilityIdentifier("agentStop")
@@ -51,8 +68,9 @@ struct AgentTabFrame: View {
         .padding(.leading, OrivSpacing.medium)
         .padding(.trailing, OrivSpacing.small)
         .padding(.vertical, OrivSpacing.xs)
-        .modifier(BrowserGlass(radius: OrivRadius.control + OrivSpacing.xs))
-        .orivV3Shadow(OrivMacV3.Popover.elevation(mode))
+        // Solid, so it reads over any page.
+        .orivV3Glass(OrivMacV3.Popover.glassFill(mode), in: Capsule(), forceSolid: true)
+        .orivV3Shadow(OrivMacV3.Address.restShadow(mode))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("AI agent")
         .browserGeometryMarker("agentTabBar")
@@ -89,6 +107,7 @@ struct AgentTabFrame: View {
         case .read: "read a page on \(event.site)"
         case .searched: "searched a page on \(event.site)"
         case .pictured: "took a picture on \(event.site)"
+        case .left: "no longer reads your tab, which left \(event.site)"
         case .stopped: "stopped on \(event.site)"
         }
         return Entry(id: event.id, date: event.date, text: "\(time(event.date)) · \(event.agent) \(what)")

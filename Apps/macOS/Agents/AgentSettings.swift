@@ -21,31 +21,31 @@ struct AgentSettings: View {
         let signIns = passwords.agentGrants.filter { $0.expiresAt > clock }
         let next = (signIns.map(\.expiresAt) + pages.grants.map(\.expiresAt)).min()
         Group {
-            SettingsGroup("AI agents", scope: "This Mac", detail: "Agents are apps such as Claude Code and Codex. Only apps on this Mac can connect, and only for what you turn on here.") {
-                SettingRow(detail: "Oriv asks you about each website, then the agent reads it in its own marked tab. It can also ask to read the tab you’re on. It can’t click, type, or see private tabs or password fields. Page text and pictures go to the agent and the AI service it uses.") {
+            SettingsGroup("AI agents", scope: "All profiles on this Mac") {
+                SettingRow(detail: "For agents on this Mac, such as Claude Code or Codex. Oriv asks you before one reads a website or your current tab. It can’t click, type, or see private tabs or passwords. Page text and pictures go to the agent’s AI service.") {
                     toggle("Let AI agents read pages you approve", isOn: $pages.isEnabled, id: "orivAgentPagesToggle")
                 }
                 SettingRow(detail: passwords.isReady
-                    ? "Agents ask Oriv to sign in on the tab in front. They never see your passwords or codes: Oriv fills them only on websites you allow with Touch ID or your Mac password, for up to 8 hours."
+                    ? "Oriv fills your login on websites you allow with Touch ID or your Mac password, for up to 8 hours. Agents never see your passwords or codes."
                     : "Turn on Oriv Passwords first, in Passwords.") {
-                    toggle("Let AI agents sign in for you", isOn: $server.isEnabled, id: "orivPasswordsAgentToggle")
-                        .disabled(!passwords.isReady && !server.isEnabled)
+                    toggle("Let AI agents sign in for you", isOn: $server.isEnabled, id: "orivPasswordsAgentToggle",
+                           isAvailable: passwords.isReady || server.isEnabled)
                 }
                 if let failure = server.failure, server.isEnabled || pages.isEnabled {
                     Text(failure).font(OrivType.caption).foregroundStyle(theme.danger).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if server.isEnabled || pages.isEnabled {
-                SettingsGroup("Connect an agent", detail: "Paste a command into Terminal once, then start the agent again. macOS may ask whether that app can use data from other apps.") {
+                SettingsGroup("Connect an agent", detail: "macOS may ask whether the agent’s app can use data from other apps. Allow it to connect.") {
                     ForEach(AgentServer.Setup.allCases, id: \.self, content: setup)
                 }
                 if !signIns.isEmpty || !pages.grants.isEmpty {
                     SettingsGroup("Allowed now") {
                         ForEach(pages.grants) { grant in
-                            permission("\(grant.agent) reads \(grant.site.name)\(grant.tab == nil ? "" : " in one tab")", until: grant.expiresAt) { pages.end(grant) }
+                            permission("\(grant.agent) can read \(grant.site.name)\(grant.tab == nil ? "" : " in one tab")", until: grant.expiresAt) { pages.end(grant) }
                         }
                         ForEach(signIns) { grant in
-                            permission("\(grant.agent) signs in on \(Self.host(grant.site))", until: grant.expiresAt) { passwords.revokeAgentGrant(grant.id) }
+                            permission("\(grant.agent) can sign in on \(Self.host(grant.site))", until: grant.expiresAt) { server.stopSigningIn(grant) }
                         }
                         if signIns.count + pages.grants.count > 1 {
                             Button("Stop All Agents") { server.stopAllAgents() }.orivButton(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
@@ -55,11 +55,10 @@ struct AgentSettings: View {
                 let recent = AgentActivity.entries(server, limit: 8)
                 if !recent.isEmpty {
                     SettingsGroup("Recent activity") {
-                        HStack(alignment: .top, spacing: OrivSpacing.small) {
-                            AgentActivityList(entries: recent).frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Clear") { pages.clearLog(); passwords.clearAgentLog() }
-                                .orivButton(.secondary).accessibilityLabel("Clear recent activity")
-                        }
+                        AgentActivityList(entries: recent).frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Clear") { pages.clearLog(); passwords.clearAgentLog() }
+                            .orivButton(.secondary).accessibilityLabel("Clear recent activity")
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
             }
@@ -72,17 +71,19 @@ struct AgentSettings: View {
         }
     }
 
-    private func toggle(_ title: String, isOn: Binding<Bool>, id: String) -> some View {
+    private func toggle(_ title: String, isOn: Binding<Bool>, id: String, isAvailable: Bool = true) -> some View {
         Toggle(isOn: isOn) {
             HStack(spacing: OrivSpacing.small) {
-                Text(title)
-                Badge(text: "Beta")
+                Text(title).foregroundStyle(isAvailable ? theme.text : theme.textTertiary)
+                Badge(text: "Beta").opacity(isAvailable ? 1 : 0.5)
             }
         }
+        .disabled(!isAvailable)
         .accessibilityIdentifier(id)
     }
 
     private func setup(_ kind: AgentServer.Setup) -> some View {
+        // The command is there to check before pasting it; Copy is all most people need.
         DisclosureGroup {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(server.setup(kind))
@@ -100,10 +101,15 @@ struct AgentSettings: View {
             }
             .padding(.top, OrivSpacing.xs)
         } label: {
-            LabeledContent(kind.title) {
+            HStack(spacing: OrivSpacing.small) {
+                VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                    Text(kind.title)
+                    Text(kind.steps).font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: OrivSpacing.small)
                 Button(copied == kind ? "Copied" : "Copy", systemImage: copied == kind ? "checkmark" : "doc.on.doc") { copy(kind) }
                     .orivButton(.secondary)
-                    .accessibilityLabel(copied == kind ? "Copied" : "Copy: \(kind.title)")
+                    .accessibilityLabel(copied == kind ? "Copied" : "Copy for \(kind.title)")
                     .accessibilityIdentifier("orivAgentCopy-\(kind)")
             }
         }

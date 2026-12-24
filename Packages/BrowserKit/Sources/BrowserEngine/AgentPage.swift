@@ -54,6 +54,15 @@ public struct AgentPage: Sendable, Equatable {
                          lines: found["lines"] as? [String] ?? [], isPartial: found["partial"] as? Bool ?? false, nextNumber: next)
     }
 
+    /// The page's origin, address and title, without its text.
+    @MainActor static func place(_ view: WKWebView) async -> AgentPage? {
+        guard let found = try? await view.callAsyncJavaScript(script + "return {origin: self.origin, url: location.href, title: titleOf()};",
+                                                              arguments: [:], in: nil, contentWorld: world) as? [String: Any],
+              let origin = found["origin"] as? String else { return nil }
+        return AgentPage(origin: origin, url: (found["url"] as? String).flatMap(URL.init(string:)), title: found["title"] as? String ?? "",
+                         lines: [], isPartial: false, nextNumber: 0)
+    }
+
     /// Where a numbered link leads, and the origin of the document it's on.
     @MainActor static func link(_ number: Int, in view: WKWebView) async -> (origin: String, url: URL?)? {
         guard let found = try? await view.callAsyncJavaScript(script + "return link(number);", arguments: ["number": number],
@@ -129,7 +138,7 @@ public struct AgentPage: Sendable, Equatable {
         context.interpolationQuality = .high
         context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(gray: 0.35, alpha: 1)
-        // The page's own size is in its points, whatever the zoom.
+        // The page's own size is in its points, whatever the zoom. The picture starts where the page does, below the toolbar.
         let scale = Double(width) / before.size.width
         for rect in before.rects + after.rects {
             let covered = CGRect(x: rect.minX * scale, y: Double(height) - rect.maxY * scale, width: rect.width * scale, height: rect.height * scale)
@@ -154,10 +163,18 @@ public struct AgentPage: Sendable, Equatable {
     // Only Oriv writes ⟦ and ⟧ in what an agent reads, so a page's own words can't pass for a control.
     const plain = text => text.replace(/[⟦⟧]/g, '');
     const quoted = (text, limit) => '"' + plain(clean(text, limit)).replace(/"/g, "'") + '"';
+    const titleOf = () => plain(clean(document.title, 300));
+    // A label's own words. A field inside it holds what the person typed, not what it's called.
+    const wordsOf = node => {
+        if (!node) return '';
+        if (node.nodeType === 3) return node.data;
+        if (node.nodeType !== 1 || /^(textarea|input|select|script|style|template|noscript)$/.test(node.localName) || node.isContentEditable) return '';
+        return [...node.childNodes].map(wordsOf).join('');
+    };
     const labelOf = element => {
         const by = element.getAttribute('aria-labelledby');
-        const named = by && by.split(/\s+/).map(id => element.getRootNode().getElementById?.(id)?.textContent ?? '').join(' ');
-        return clean(named, 120) || clean(element.getAttribute('aria-label'), 120) || clean([...(element.labels ?? [])].map(l => l.textContent).join(' '), 120)
+        const named = by && by.split(/\s+/).map(id => wordsOf(element.getRootNode().getElementById?.(id))).join(' ');
+        return clean(named, 120) || clean(element.getAttribute('aria-label'), 120) || clean([...(element.labels ?? [])].map(wordsOf).join(' '), 120)
             || clean(element.getAttribute('placeholder'), 120) || clean(element.getAttribute('title'), 120);
     };
     const isField = element => /^(input|textarea|select)$/.test(element.localName);
@@ -337,7 +354,7 @@ public struct AgentPage: Sendable, Equatable {
         if (document.body) visit(document.body, document.documentElement);
         flush();
         for (const [known, held] of agent.items) if (!held.deref()?.isConnected) agent.items.delete(known);
-        return {origin: self.origin, url: location.href, title: plain(clean(document.title, 300)), lines, partial, next: agent.next};
+        return {origin: self.origin, url: location.href, title: titleOf(), lines, partial, next: agent.next};
     }
 
     const item = number => { const found = agent.items.get(number)?.deref(); return found?.isConnected ? found : null; };
@@ -370,8 +387,12 @@ public struct AgentPage: Sendable, Equatable {
                 const box = element.getBoundingClientRect();
                 if (!box.width || !box.height) continue;
                 const inner = frame ? sameOrigin(element) : null;
-                if (inner) look(inner, x + box.left + element.clientLeft, y + box.top + element.clientTop);
-                else rects.push([x + box.left, y + box.top, box.width, box.height]);
+                // A frame drawn at another size or angle is covered whole, since places in it can't be added up.
+                const isPlain = Math.abs(box.width - element.offsetWidth) < 1 && Math.abs(box.height - element.offsetHeight) < 1;
+                if (inner && isPlain) {
+                    const style = getComputedStyle(element);
+                    look(inner, x + box.left + element.clientLeft + parseFloat(style.paddingLeft), y + box.top + element.clientTop + parseFloat(style.paddingTop));
+                } else rects.push([x + box.left, y + box.top, box.width, box.height]);
             }
         };
         look(document, 0, 0);

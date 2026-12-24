@@ -7,7 +7,7 @@ Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every versio
 - **Let your AI agent read pages, on Mac.** Connect an agent you already use, such as Claude Code or Codex, and it can open and read web pages in Oriv for you. It's off until you turn it on in Settings → AI Agents, which has the command to connect each one.
 - **You approve each website.** Oriv asks before an agent reads a site, and you choose for how long. It can also ask to read the tab you're on.
 - **Always in sight.** An agent works in its own tab in the background, marked with an eye. Open it to see a colored edge, what the agent did and a Stop button. Press ⌥⌘. to stop every agent.
-- **Reading only.** Agents can't click, type or download. They never see private tabs or what you typed in a form, and pictures cover those fields.
+- **Reading only.** Agents can't click, type or download. They never see private tabs, passwords or what you typed in a form's text fields, and pictures cover those fields. Text in an online editor is read like the rest of its page.
 - **Know where the text goes.** What an agent reads goes to that agent and the AI service it uses, including pages you're signed in to. Approve only what you'd share with it.
 - **Agent sign-in moved.** Letting agents sign in for you is now in Settings → AI Agents, still with its own switch.
 

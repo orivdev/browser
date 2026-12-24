@@ -4,25 +4,23 @@ import BrowserEngine
 /// Asks the person whether an agent may read a site or the tab in front, as a sheet on Oriv's window.
 @MainActor enum AgentPrompt {
     static let choices: [(title: String, duration: TimeInterval)] = [
-        ("For 15 minutes", 15 * 60), ("For 1 hour", 60 * 60), ("For 4 hours", 4 * 60 * 60),
+        ("15 minutes", 15 * 60), ("1 hour", 60 * 60), ("4 hours", 4 * 60 * 60),
     ]
 
     static func title(_ request: AgentPages.Request) -> String {
         request.tabTitle == nil ? "Let “\(request.agent)” read \(address(request.site))?" : "Let “\(request.agent)” read this tab?"
     }
     static func detail(_ request: AgentPages.Request) -> String {
-        let place = request.profile.map { " in your \($0) profile" } ?? ""
+        let profile = request.profile.map { " in your \($0) profile" } ?? ""
         let what = if let tab = request.tabTitle {
-            "“\(title(tab))” on \(address(request.site))\(place), including anything you’re signed in to there, until you leave the site."
+            "It reads “\(title(tab))”\(profile) until you leave \(address(request.site)), including what you’re signed in to."
         } else {
-            "It opens pages on \(address(request.site)) in its own tab\(place) and reads them, including anything you’re signed in to there."
+            "It opens pages in its own tab\(profile), including what you’re signed in to. It can’t click or type."
         }
         return """
-            \(what) It can’t click, type or read password fields.
+            Page text and pictures go to this agent and its AI service. \(what)
 
-            Page text and pictures go to this agent and the AI service it uses.
-
-            “\(request.agent)” is the name the program gave itself. Allow it only if you just asked an agent to do this.
+            The program calls itself “\(request.agent)”. Allow only if you just asked it to do this.
             """
     }
     /// The page chose its title, so it can't close the quotes around it.
@@ -39,9 +37,18 @@ import BrowserEngine
         let duration = NSPopUpButton(frame: .zero, pullsDown: false)
         duration.addItems(withTitles: choices.map(\.title))
         duration.selectItem(at: 1)
-        duration.setAccessibilityLabel("How long")
+        duration.setAccessibilityLabel("Allow for")
         duration.sizeToFit()
-        alert.accessoryView = duration
+        let label = NSTextField(labelWithString: "Allow for")
+        label.setAccessibilityElement(false)
+        let row = NSStackView(views: [label, duration])
+        row.spacing = OrivSpacing.small
+        row.distribution = .fill
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        duration.setContentHuggingPriority(.init(1), for: .horizontal)
+        // oriv:raw-metric The width of a system alert's text and buttons.
+        row.frame = NSRect(x: 0, y: 0, width: 228, height: duration.frame.height)
+        alert.accessoryView = row
         // The question can appear while the person is typing, so no key answers yes.
         alert.addButton(withTitle: "Allow").keyEquivalent = ""
         alert.addButton(withTitle: "Don’t Allow").keyEquivalent = "\u{1b}"

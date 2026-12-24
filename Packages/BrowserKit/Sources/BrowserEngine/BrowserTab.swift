@@ -109,7 +109,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// Where the agent may go. Checked on every step of a load it started, redirects included.
     @ObservationIgnored private var agentAllows: ((URL) -> Bool)?
     /// The agent, not the person, chose the page being loaded or shown.
-    @ObservationIgnored private var agentLeads = false
+    @ObservationIgnored private var agentLead = AgentLead.none
+    private enum AgentLead { case none, loading, shown }
+    /// Whether nobody but the agent has used the tab since the agent last loaded a page in it.
+    public var agentLeads: Bool { agentLead != .none }
+    /// A tab the person let an agent read went to another site.
+    @ObservationIgnored private var agentLeft: (() -> Void)?
     /// Why the agent's last load stopped short.
     @ObservationIgnored public private(set) var agentStop: AgentStop?
     public enum AgentStop: Equatable, Sendable { case otherSite(URL), download }
@@ -722,7 +727,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         isLoading = true
         typedURL = typed && !isPrivate ? destination : nil
         #if os(macOS)
-        agentLeads = false; agentStop = nil
+        agentLead = .none; agentStop = nil
         #endif
         let navigation = webView.load(URLRequest(url: destination, cachePolicy: cachePolicy))
         requestedNavigation = navigation.map { ($0, destination) }
@@ -733,12 +738,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         if record != previous { onChange?() }
     }
 
-    public func goBack() { httpWarningURL = nil; pendingHTTPUpgrade = nil; requestedNavigation = nil; dismissError(); backingWebView?.goBack() }
-    public func goForward() { httpWarningURL = nil; pendingHTTPUpgrade = nil; requestedNavigation = nil; dismissError(); backingWebView?.goForward() }
+    public func goBack() { personActed(); httpWarningURL = nil; pendingHTTPUpgrade = nil; requestedNavigation = nil; dismissError(); backingWebView?.goBack() }
+    public func goForward() { personActed(); httpWarningURL = nil; pendingHTTPUpgrade = nil; requestedNavigation = nil; dismissError(); backingWebView?.goForward() }
     public func go(to item: WKBackForwardListItem) {
         guard let view = backingWebView,
               (view.backForwardList.backList + view.backForwardList.forwardList).contains(where: { $0 === item }) else { return }
-        requestedNavigation = nil; dismissError(); view.go(to: item)
+        personActed(); requestedNavigation = nil; dismissError(); view.go(to: item)
     }
     #if os(iOS)
     @objc private func pullToRefresh() { reload() }
@@ -750,6 +755,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
     }
     public func reload() {
+        personActed()
         if let failedAddress {
             loadAddress(failedAddress, typed: false)
             return
@@ -763,6 +769,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     public func stop() { requestedNavigation = nil; backingWebView?.stopLoading(); isLoading = false; finishScrollRestoration(); endRefreshing() }
     public func reloadFromOrigin() {
+        personActed()
         #if os(macOS)
         if failedAddress == nil, renewInsteadOfReloading() { return }
         #endif
@@ -1236,10 +1243,15 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     // MARK: AI agents
 
     /// Marks the tab for an agent and keeps its page running in the background, or gives it back.
-    public func setAgent(_ agent: Agent?, allows: ((URL) -> Bool)? = nil) {
+    /// `left` is called when a tab the person shared goes to a site `allows` refuses.
+    public func setAgent(_ agent: Agent?, allows: ((URL) -> Bool)? = nil, left: (() -> Void)? = nil) {
         guard !isPrivate || agent == nil else { return }
-        agentAllows = allows
-        if agent == nil { agentLeads = false; agentStop = nil }
+        if agent == nil {
+            // A page the agent asked for that hasn't arrived isn't loaded for anyone.
+            if agentLead == .loading, isLoading { stop(); if let shown = backingWebView { refresh(from: shown) } }
+            agentLead = .none; agentStop = nil
+        }
+        agentAllows = allows; agentLeft = left
         if self.agent != agent { self.agent = agent }
         updateInactiveScheduling()
     }
@@ -1249,11 +1261,17 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // oriv:raw-metric A usual window, for a page that isn't on screen yet.
         if webView.superview == nil, webView.frame.isEmpty { webView.frame = CGRect(x: 0, y: 0, width: 1280, height: 860) }
         navigate(to: url)
-        agentLeads = true
+        agentLead = .loading
     }
     /// In a tab the agent opened, unless the person is using it, nothing may download, open another
     /// app or bring a new tab forward.
     var refusesForAgent: Bool { agent?.opened == true && (agentLeads || !isSelected) }
+    /// Whether a link was followed or a form sent by a person, however they press it, and not by a script.
+    private static func isByPerson(_ action: WKNavigationAction) -> Bool {
+        let key = "_isUserInitiated"
+        return (action.navigationType == .linkActivated || action.navigationType == .formSubmitted)
+            && action.responds(to: NSSelectorFromString(key)) && action.value(forKey: key) as? Bool == true
+    }
 
     /// Reads the page, giving each control a number this tab hasn't used before.
     public func readForAgent() async -> AgentPage? {
@@ -1265,6 +1283,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public func agentLink(_ number: Int) async -> (origin: String, url: URL?)? {
         guard agent != nil, let view = webViewIfLoaded else { return nil }
         return await AgentPage.link(number, in: view)
+    }
+    /// Where the tab is, without reading the page.
+    public func placeForAgent() async -> AgentPage? {
+        guard agent != nil, let view = webViewIfLoaded else { return nil }
+        return await AgentPage.place(view)
     }
     public func pictureForAgent(near number: Int?, allowed: (URL) -> Bool) async throws(AgentPage.PictureProblem) -> (data: Data, size: CGSize) {
         guard agent != nil, let view = webViewIfLoaded else { throw .failed }
@@ -1291,6 +1314,14 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         showsAudio = false
     }
     #endif
+    /// The person clicked or typed in the page, or used a command on it. In an agent's tab, from here on the page is theirs:
+    /// its links and scripts work as in any tab, and the agent can't load another page in it. Until a page the
+    /// agent asked for arrives, what they did was on the page before it.
+    public func personActed() {
+        #if os(macOS)
+        if isSelected, agentLeads, !(agentLead == .loading && isLoading) { agentLead = .none }
+        #endif
+    }
     public func setProfileActive(_ active: Bool) {
         #if os(macOS)
         if isProfileActive && !active && isSelected { lastSelectedTime = recoveryClock() }
@@ -1793,6 +1824,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard !isClosed, backingWebView === webView else { return }
         committedDocumentRevision = documentRevision
         #if os(macOS)
+        if agentLead == .loading { agentLead = .shown }
+        if let agent, !agent.opened, webView.url.map({ agentAllows?($0) == true }) != true { agentLeft?() }
         // The page that arrives now has the extensions already.
         reloadsWhenReady = false
         #endif
@@ -2013,14 +2046,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         let mainFrame = navigationAction.targetFrame?.isMainFrame == true
         #if os(macOS)
-        if agent != nil, agentLeads, mainFrame {
-            if isSelected, navigationAction.navigationType != .other { agentLeads = false }
-            else if agentAllows?(url) != true {
-                agentStop = .otherSite(url)
-                requestedNavigation = nil
-                decisionHandler(.cancel)
-                return
-            }
+        if agentLeads, isSelected, Self.isByPerson(navigationAction) { personActed() }
+        if agent != nil, agentLeads, mainFrame, agentAllows?(url) != true {
+            agentStop = .otherSite(url)
+            requestedNavigation = nil
+            decisionHandler(.cancel)
+            return
         }
         #endif
         let kind: PrivacyNavigationKind = navigationAction.navigationType == .backForward ? .backForward : navigationAction.navigationType == .reload ? .reload : .newNavigation
@@ -2138,7 +2169,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             historyResponseAllowed = (http?.statusCode ?? 200) < 400 && !downloads
         }
         #if os(macOS)
-        if downloads, refusesForAgent { agentStop = .download; decisionHandler(.cancel); return }
+        if downloads, refusesForAgent {
+            if navigationResponse.isForMainFrame { agentStop = .download }
+            decisionHandler(.cancel); return
+        }
         #endif
         decisionHandler(downloads ? .download : .allow)
     }

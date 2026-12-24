@@ -28,11 +28,11 @@ There are no tools to click, type, run a script, read cookies, download or chang
 
 ## Rules
 
-- **Check the document, not the tab.** Every reply with something from a page is checked against the origin WebKit reports for the document that was read, after reading it. A page that moved on, a permission that ran out or a Stop in between gives the agent an error and nothing else.
-- **A permission is a connection, a site, a profile and a time.** Connection numbers are never reused. `AgentSite` treats `www.` as the same site and lets an approved `http` cover `https`; anything else is another site. Permissions for a tab of the person's cover only that tab.
-- **An agent's load can't leave.** `BrowserTab` checks every step of a load the agent started, redirects included, and cancels one that leads to a site it may not read before a request goes out. In a tab an agent opened, downloads, pop-ups and other apps are refused until the person uses the tab.
-- **The person comes first.** An agent can't load a page in a tab where the person typed something or went to another site.
-- **One question at a time**, shared with signing in (`AgentAsking`), with a growing pause after a no or a Stop. No key answers yes, and Allow works only after a moment. A call waits 45 seconds for the answer, then tells the agent to call again, because some agents give up after a minute.
+- **Check the document, not the tab.** Every reply with text, a title, an address or a picture from a page is checked against the origin of the document that was read, after reading it, and never against what the tab says about itself. Titles and addresses are the page's own words, so they stay between the marks with its text. A page that moved on, a permission that ran out or a Stop in between gives the agent an error and nothing else.
+- **A permission is a connection, a site, a profile and a time.** Connection numbers are never reused. `AgentSite` treats `www.` as the same site and lets an approved `http` cover `https`; anything else is another site. Permission for a tab of the person's covers only that tab and ends when it leaves the site.
+- **An agent's load can't leave.** `BrowserTab` checks every step of a load the agent started, redirects included, and cancels one that leads to a site it may not read before a request goes out. In a tab an agent opened, downloads, pop-ups and other apps are refused until the person uses the page. Only a real click, key press or command counts as that, never a script's click. Stopping an agent also stops a page it asked for that hasn't arrived.
+- **The person comes first.** Once the person has clicked, typed or gone somewhere in an agent's tab, the agent can't load another page in it. It can still read it while the page is on an approved site.
+- **One question at a time**, shared with signing in (`AgentAsking`), with a growing pause after a no or a Stop, and a short one when an agent leaves before the answer. No key answers yes, and Allow works only after a moment. A call waits 45 seconds for the answer, then tells the agent to call again, because some agents give up after a minute.
 - **Private tabs look like no tab.** The reply is the same as for an empty one.
 
 ## How a page is read
@@ -40,9 +40,9 @@ There are no tools to click, type, run a script, read cookies, download or chang
 `AgentPage.script` runs in its own content world, so page scripts can't see or change it, and it adds nothing to the page. It returns visible text a line at a time and writes controls as `⟦12 link "Orders" → /orders⟧`. Those brackets are removed from the page's own words, so a page can't write a control.
 
 - A number stays with one element. A tab never uses a number twice, so an old one fails instead of pointing somewhere else.
-- Fields say only whether they're filled in. Password, card, code and similar fields are called secret.
+- Text fields say only whether they're filled in. Menus say what's chosen, and checkboxes whether they're on. An editor's text (`contenteditable`) is read like the rest of the page. Password, card, code and similar fields are called secret.
 - Hidden text is left out: not displayed, transparent, clipped away, tiny, or placed off the page. Text in the background's own color isn't detected.
 - Parts from other sites are named, not read. Open shadow roots and frames of the same site are read.
-- Pictures are drawn over where secret fields, fields with something in them and other sites' frames are, both before and after the picture is taken. Fields inside a closed shadow root can't be seen by the script; the browser itself still draws password fields as dots.
+- Pictures are drawn over where secret fields, text fields with something in them and other sites' frames are, and over a whole frame that's drawn at another size, both before and after the picture is taken. Fields inside a closed shadow root can't be seen by the script; the browser itself still draws password fields as dots.
 
 Background tabs keep running while an agent has them, and aren't put to sleep or archived. A page that isn't in a window still loads and can be pictured, but WebKit doesn't run its animation frames.

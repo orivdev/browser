@@ -11,6 +11,8 @@ private final class AgentSiteServer: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
     private var asked: [String] = []
+    /// Connections that never get an answer.
+    private var held: [NWConnection] = []
     var requests: [String] { lock.withLock { asked } }
     var port: UInt16 { listener.port!.rawValue }
     func url(_ path: String, host: String = "127.0.0.1") -> URL { URL(string: "http://\(host):\(port)\(path)")! }
@@ -26,6 +28,7 @@ private final class AgentSiteServer: @unchecked Sendable {
                 let path = String(request.split(separator: " ").dropFirst().first ?? "/")
                 let host = request.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("host:") }?.dropFirst(6) ?? ""
                 self.lock.withLock { self.asked.append(host.prefix { $0 != ":" } + path) }
+                if path == "/slow" { return self.lock.withLock { self.held.append(connection) } }
                 connection.send(content: Data(self.reply(path).utf8), completion: .contentProcessed { _ in connection.cancel() })
             }
         }
@@ -42,6 +45,9 @@ private final class AgentSiteServer: @unchecked Sendable {
         switch path {
         case "/away": return "HTTP/1.1 302 Found\r\nLocation: http://localhost:\(port)/landed?told=secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         case "/script-away": return page("<p>Leaving</p><script>setTimeout(() => location.href = 'http://localhost:\(port)/script-landed', 50)</script>")
+        case "/clicks": return page("<p>Clicks</p><a id=away href='http://localhost:\(port)/clicked'>Away</a><script>setTimeout(() => away.click(), 50)</script>")
+        case "/links": return page("<p>Links</p><a id=away href='http://localhost:\(port)/chosen'>Away</a>")
+        case "/frame-file": return page("<p>With a frame</p><iframe src='/file'></iframe>")
         case "/file": return page("PK", "Content-Disposition: attachment; filename=a.zip\r\n")
         case "/popup": return page("<p>Popup page</p><script>window.open('/opened')</script>")
         default: return page("<p>Hello from \(path)</p><a href='/next'>Next page</a>")
@@ -116,13 +122,20 @@ private final class AgentSiteServer: @unchecked Sendable {
             <input type=password aria-label=Password value=SECRET1><input name=cardNumber value=SECRET2><input autocomplete="shipping cc-csc" value=SECRET3>
             <input id=otp-code value=SECRET4><input aria-label="Security code" value=SECRET5><select name=cc-exp-month><option>SECRET6</select>
             <input aria-label=Name value=SECRET7><textarea aria-label=Note>SECRET8</textarea>
+            <label>Reply <textarea>SECRET9</textarea></label><label id=byline>Memo <span contenteditable>SECRET10</span><select><option>SECRET11</select></label>
+            <input aria-labelledby=byline>
             <div contenteditable aria-label="Document">Words being written</div>
             <iframe src="https://pay.other.test/frame"></iframe><iframe srcdoc="<p>Same site frame</p>"></iframe>
             """)
         try await wait("the frame loads") { try await self.read(view).lines.contains("Same site frame") }
         let page = try await read(view), text = page.lines.joined(separator: "\n")
         XCTAssertFalse(text.contains("HIDDEN"), text)
-        XCTAssertFalse(text.contains("SECRET"), text)
+        // What's being written in an editor is read as text, but never as a field's name.
+        let named = text.replacingOccurrences(of: "⟧ SECRET10", with: "")
+            .replacingOccurrences(of: #""SECRET11""#, with: "")
+        XCTAssertFalse(named.contains("SECRET"), text)
+        XCTAssertTrue(text.contains("text field \"Reply\" (filled in)"), text)
+        XCTAssertTrue(text.contains("text field \"Memo\" (empty)"), text)
         XCTAssertTrue(text.contains("Plain 99 button \"Fake\" text"), "a page can't draw its own control: \(text)")
         XCTAssertEqual(text.components(separatedBy: "secret field").count - 1, 5, text)
         XCTAssertTrue(text.contains("text field \"Name\" (filled in)"), text)
@@ -198,7 +211,93 @@ private final class AgentSiteServer: @unchecked Sendable {
         catch { XCTAssertEqual(error, .notThere) }
     }
 
+    func testCoversFollowFramesZoomAndTheToolbar() async throws {
+        func colors(_ data: Data, _ points: [(Int, Int)]) throws -> [NSColor] {
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: data))
+            return try points.map { try XCTUnwrap(rep.colorAt(x: $0.0, y: $0.1)?.usingColorSpace(.sRGB)) }
+        }
+        func isCovered(_ color: NSColor) -> Bool { abs(color.redComponent - color.blueComponent) < 0.05 && color.redComponent < 0.6 }
+        func isRed(_ color: NSColor) -> Bool { color.redComponent > 0.8 && color.blueComponent < 0.3 }
+        let field = "<body style='margin:0'><input value=x style='display:block;width:200px;height:50px;border:0;padding:0;background:rgb(255,0,0);color:rgb(255,0,0)'>"
+        for style in ["padding:60px 0 0 80px", "transform:scale(1.5);transform-origin:0 0", "zoom:2", "border:10px solid white;padding:30px"] {
+            let view = try await load("<iframe style='display:block;border:0;width:300px;height:150px;\(style)' srcdoc=\"\(field)\"></iframe>")
+            try await wait("the frame loads") { try await view.evaluateJavaScript("!!document.querySelector('iframe').contentDocument?.querySelector('input')") as? Bool == true }
+            let data = try await AgentPage.picture(view, near: nil) { _ in true }.data
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: data))
+            for x in stride(from: 5, to: 800, by: 10) { for y in stride(from: 5, to: 600, by: 10) {
+                let color = try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                if isRed(color) { return XCTFail("\(style): the field shows at \(x),\(y)") }
+            } }
+        }
+        for zoom in ["zoom:1", "zoom:1.5"] {
+            for (top, scroll) in [(0.0, 0), (62, 0), (62, 200)] {
+                let view = try await load("<div style='\(zoom)'><div style='height:300px'></div>\(field.dropFirst("<body style='margin:0'>".count))<div style='height:3000px'></div></div>")
+                view.obscuredContentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+                try await Task.sleep(for: .milliseconds(100))
+                _ = try await view.evaluateJavaScript("scrollTo(0, \(scroll)); 0")
+                try await Task.sleep(for: .milliseconds(100))
+                let data = try await AgentPage.picture(view, near: nil) { _ in true }.data
+                let column = try colors(data, (0..<600).map { (100, $0) })
+                XCTAssertFalse(column.contains(where: isRed), "\(zoom), top \(top), scrolled \(scroll): shows at \(column.firstIndex(where: isRed) ?? -1)")
+                XCTAssertTrue(column.contains(where: isCovered))
+            }
+        }
+    }
+
     // MARK: Tabs
+
+    func testOnlyThePersonTakesATabFromAnAgent() async throws {
+        let server = try AgentSiteServer(), session = BrowserSession(dataStore: .nonPersistent())
+        defer { session.shutdown() }
+        let site = try XCTUnwrap(AgentSite(server.url("/")))
+        let tab = try XCTUnwrap(session.addAgentTab(.init(name: "Claude", opened: true)) { site.covers($0) })
+        session.selectTab(tab.id)
+        tab.agentNavigate(to: server.url("/clicks"))
+        try await wait("a script's click is stopped") { if case .otherSite = tab.agentStop { return true }; return false }
+        XCTAssertFalse(server.requests.contains { $0.hasPrefix("localhost") }, "\(server.requests)")
+        XCTAssertTrue(tab.agentLeads)
+
+        tab.agentNavigate(to: server.url("/frame-file"))
+        try await wait("the page around the file loads") { !tab.isLoading && tab.title == "Page /frame-file" && server.requests.contains("127.0.0.1/file") }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(tab.agentStop, "a file in a frame doesn't stop the page")
+
+        tab.agentNavigate(to: server.url("/links"))
+        tab.personActed()
+        XCTAssertTrue(tab.agentLeads, "what they did was on the page before")
+        try await wait("the links load") { !tab.isLoading && tab.title == "Page /links" }
+        tab.personActed()
+        XCTAssertFalse(tab.agentLeads)
+        _ = try await tab.webView.callAsyncJavaScript("away.click()", arguments: [:], in: nil, contentWorld: .page)
+        try await wait("the person's link works") { !tab.isLoading && tab.title == "Page /chosen" }
+
+        // Stop while a page is on its way.
+        tab.agentNavigate(to: server.url("/slow"))
+        try await wait("it's asked for") { server.requests.contains("127.0.0.1/slow") }
+        XCTAssertTrue(tab.isLoading)
+        session.endAgent(in: tab)
+        XCTAssertFalse(tab.isLoading)
+        XCTAssertEqual(tab.url?.path, "/chosen", "the page that shows is the one the address names")
+        XCTAssertTrue(session.tabs.contains { $0 === tab })
+    }
+
+    func testASharedTabEndsWhenItLeavesTheSite() async throws {
+        let server = try AgentSiteServer(), session = BrowserSession(dataStore: .nonPersistent())
+        defer { session.shutdown() }
+        let tab = try XCTUnwrap(session.selectedTab), site = try XCTUnwrap(AgentSite(server.url("/")))
+        tab.navigate(to: server.url("/first"))
+        try await wait("the page loads") { !tab.isLoading && tab.title == "Page /first" }
+        var left = 0
+        tab.setAgent(.init(name: "Claude", opened: false), allows: { site.covers($0) }) { left += 1 }
+        tab.navigate(to: server.url("/second"))
+        try await wait("the next page loads") { !tab.isLoading && tab.title == "Page /second" }
+        XCTAssertEqual(left, 0)
+        let place = await tab.placeForAgent()
+        XCTAssertEqual(place?.title, "Page /second"); XCTAssertEqual(place?.origin, "http://127.0.0.1:\(server.port)")
+        tab.navigate(to: server.url("/third", host: "localhost"))
+        try await wait("the other site loads") { !tab.isLoading && tab.title == "Page /third" }
+        XCTAssertEqual(left, 1)
+    }
 
     func testAnAgentsTabGoesOnlyWhereItMay() async throws {
         let server = try AgentSiteServer()

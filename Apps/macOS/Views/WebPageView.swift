@@ -39,6 +39,7 @@ struct WebPageView: NSViewRepresentable {
         host.switchCover.emptyFill = emptyFill.map { NSColor($0) }
         host.setTab(tab, profileEpoch: profileEpoch)
         (host.webView as? PasswordContextWebView)?.willReceiveClick = onPageClick
+        (host.webView as? PasswordContextWebView)?.personActed = { [weak tab] in tab?.personActed() }
         (host.webView as? PasswordContextWebView)?.hidePart = { [weak tab] point in tab?.hideItem(at: point) }
         host.isCovered = isCovered; host.showsPage = showsPage
         host.headerInset = headerInset; host.onGeometryChange = { chrome?.requestSample() }
