@@ -198,7 +198,14 @@ import SwiftUI
     }
     func find() { showsFind = true; findFocusRequest += 1; if !findText.isEmpty { search() } }
     func findNext(backwards: Bool) { if findText.isEmpty { find() } else { showsFind = true; search(backwards: backwards) } }
-    func useSelectionForFind() { Task { if let text = await tab.selectedText(), !text.isEmpty { findText = text } } }
+    @discardableResult func useSelectionForFind() -> Task<Void, Never> {
+        let query = findText, revision = tab.documentRevision
+        return Task {
+            guard let text = await tab.selectedText(), !text.isEmpty, controller.session.isWindowPage(tab),
+                  tab.documentRevision == revision, findText == query else { return }
+            findText = text
+        }
+    }
     func search(backwards: Bool = false) { tab.find(findText, backwards: backwards, caseSensitive: findCaseSensitive) }
     func closeFind() {
         showsFind = false

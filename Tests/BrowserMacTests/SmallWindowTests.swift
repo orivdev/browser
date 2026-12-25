@@ -141,6 +141,18 @@ import XCTest
         XCTAssertEqual(asked, 2); XCTAssertTrue(profiles.smallWindows.open.isEmpty)
     }
 
+    func testLateSelectionPreservesTypedFindText() async throws {
+        let profiles = makeProfiles(); defer { profiles.shutdown() }
+        let item = try await open(profiles, "<p>Selected words</p>")
+        _ = try await item.tab.webView.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('p'))")
+        let pending = item.useSelectionForFind()
+        item.findText = "New query"
+        await pending.value
+        XCTAssertEqual(item.findText, "New query")
+        await item.useSelectionForFind().value
+        XCTAssertEqual(item.findText, "Selected words")
+    }
+
     func testFindActsOnTheSmallWindow() async throws {
         let profiles = makeProfiles(); defer { profiles.shutdown() }
         let item = try await open(profiles, "<p>needle and needle"), window = try XCTUnwrap(item.window)

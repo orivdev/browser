@@ -249,6 +249,16 @@ final class BrowserController {
     var findNextRequest = 0
     var findSelectionRequest = 0
     var findBackwards = false
+    @discardableResult func useSelectionForFind() -> Task<Void, Never>? {
+        guard let tab = session.frontTab else { return nil }
+        let revision = tab.documentRevision, request = findSelectionRequest, query = profileUI.findText
+        return Task {
+            guard let text = await tab.selectedText(), !text.isEmpty,
+                  session.isProfileActive, session.frontTab === tab, tab.documentRevision == revision,
+                  findSelectionRequest == request, profileUI.findText == query else { return }
+            profileUI.findText = text
+        }
+    }
     var passwordsGuideRequest = 0
     var passwordFillRequest = 0
     var canAutoFillPassword: Bool {

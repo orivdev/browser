@@ -260,11 +260,8 @@ struct BrowserWindow: View {
                 findFocused = true
             }
             .onChange(of: controller.scoped(controller.findSelectionRequest)) { old, new in
-                guard old.owner == new.owner, let tab = session.frontTab else { return }
-                Task {
-                    guard let text = await tab.selectedText(), !text.isEmpty else { return }
-                    ui.findText = text
-                }
+                guard old.owner == new.owner else { return }
+                controller.useSelectionForFind()
             }
             .onChange(of: controller.scoped(controller.findNextRequest)) { old, new in
                 guard old.owner == new.owner else { return }
