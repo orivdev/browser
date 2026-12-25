@@ -1,4 +1,4 @@
-import BrowserCore
+@testable import BrowserCore
 import Foundation
 import Testing
 import SQLite3
@@ -195,5 +195,67 @@ import SQLite3
         try store.applyShared([], removedIDs: [remote.id],
                               clearRanges: [.distantPast...Date()], saveSession: {})
         #expect(try store.page().isEmpty)
+    }
+
+    @Test(arguments: [(seed: UInt64(1), limit: 600), (2, 600), (3, 2_000), (4, 50_000)])
+    func sharedHistoryKeptInMemoryMatchesTheDatabase(seed: UInt64, limit: Int) throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("history.sqlite")
+        let store = try VisitHistoryStore(fileURL: file, limit: limit)
+        var random = SeededGenerator(seed: seed), clock = 0.0, entries: [HistoryEntry] = []
+        func visit() -> HistoryEntry {
+            clock += Double(Int.random(in: 0..<3, using: &random))
+            // Clocks change, so a visit can also be older than the last.
+            let date = Int.random(in: 0..<20, using: &random) == 0 ? clock - 40 : clock
+            return HistoryEntry(id: random.uuid(), title: "Page", url: URL(string: "https://site\(Int.random(in: 0..<9, using: &random)).test/\(Int.random(in: 0..<70, using: &random))")!,
+                                visitedAt: Date(timeIntervalSinceReferenceDate: date), typedCount: Int.random(in: 0...1, using: &random))
+        }
+        for step in 0..<1_600 {
+            switch Int.random(in: 0..<200, using: &random) {
+            case 0..<150:
+                entries.append(visit()); try store.record(entries.last!, shared: Int.random(in: 0..<10, using: &random) > 0)
+            case 150..<185:
+                let titles = (0..<Int.random(in: 1...4, using: &random)).compactMap { _ in entries.randomElement(using: &random) }
+                try store.updateTitles(titles.map { ($0.id, $0.url, "Title \(step)") })
+            case 185..<195: if let entry = entries.randomElement(using: &random) { try store.remove(entry.id) }
+            case 195..<198:
+                let received = (0..<3).map { _ in visit() }
+                try store.applyShared(Array(try store.sharedHistory().dropLast(2)) + received, removedIDs: [], clearRanges: []) {}
+                entries += received
+            case 198: try store.clear(since: Date(timeIntervalSinceReferenceDate: clock - 5))
+            default: _ = try store.forget(#require(BrowserSite(host: "site\(Int.random(in: 0..<9, using: &random)).test")))
+            }
+            let shared = try store.sharedHistory()
+            if step % 20 == 0 || step > 1_580 {
+                #expect(try VisitHistoryStore(fileURL: file, limit: limit).sharedHistory() == shared, "seed \(seed), step \(step)")
+            }
+            #expect(try store.count <= limit + limit / 1_000, "seed \(seed), step \(step)")
+        }
+    }
+
+    @Test func aVisitDoesNotReadSharedHistoryOrCountEveryVisitAgain() throws {
+        let store = try VisitHistoryStore()
+        func visit(_ number: Int) -> HistoryEntry {
+            HistoryEntry(title: "Page", url: URL(string: "https://example.test/\(number)")!, visitedAt: Date(timeIntervalSinceReferenceDate: Double(number)))
+        }
+        for number in 0..<600 { try store.record(visit(number), shared: true) }
+        #expect(try store.sharedHistory().count == 500)
+        let statements = store.statementCount, rows = store.rowsRead
+        for number in 600..<700 { try store.record(visit(number), shared: true); _ = try store.sharedHistory() }
+        print("VISIT_COST statements=\(Double(store.statementCount - statements) / 100) rows=\(Double(store.rowsRead - rows) / 100)")
+        #expect(store.statementCount - statements <= 800)
+        #expect(store.rowsRead - rows <= 200)
+        #expect(try store.sharedHistory().first?.url == visit(699).url)
+    }
+
+    @Test func theOldestVisitsGoInGroups() throws {
+        let store = try VisitHistoryStore(limit: 2_000)
+        for number in 0..<2_300 {
+            try store.record(HistoryEntry(title: "Page", url: URL(string: "https://example.test/\(number)")!,
+                                          visitedAt: Date(timeIntervalSinceReferenceDate: Double(number))), shared: false)
+        }
+        #expect((2_000...2_002).contains(try store.count))
+        #expect(try store.page(limit: 1).first?.url.lastPathComponent == "2299")
     }
 }
