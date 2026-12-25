@@ -282,7 +282,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
         guard AddressResolver.isWebURL(url) || ["data", "blob"].contains(url.scheme?.lowercased() ?? "") else { completion(.failure(URLError(.unsupportedURL))); return }
         self.completion = completion
         view.startDownload(using: URLRequest(url: url)) { [self] download in
-            guard !cancelled else { download.cancel { _ in }; return }
+            guard !cancelled else { return }  // Left unclaimed, WebKit declines it.
             self.download = download; download.delegate = self
             observation = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
                 let count = progress.completedUnitCount

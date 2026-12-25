@@ -37,6 +37,29 @@ import Observation
         return Self.idlePresenter
     }
 
+    /// A menu, sheet or the tab grid that is still closing isn't a reason to refuse a
+    /// website: a sign-in can arrive right after its address is chosen. Anything that
+    /// stays open is.
+    private func whenPresentable(_ show: @escaping @MainActor (UIViewController) -> Void,
+                                 otherwise refuse: @escaping @MainActor () -> Void) {
+        if let presenter = websitePresenter { show(presenter); return }
+        let revision = tab?.documentRevision
+        guard mayPresentSoon(revision) else { refuse(); return }
+        Task { @MainActor [weak self] in
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, mayPresentSoon(revision) else { break }
+                if let presenter = websitePresenter { show(presenter); return }
+            }
+            refuse()
+        }
+    }
+    private func mayPresentSoon(_ revision: Int?) -> Bool {
+        guard let session, let tab, let controller, session.isProfileActive, session.selectedTab === tab,
+              tab.documentRevision == revision, pendingDialog == nil else { return false }
+        return controller.sheet == nil || controller.sheet == .tabs
+    }
+
     // UIKit may release an alert without running either action. The actions own the
     // reply, and the tab can also cancel it while the alert is still on screen.
     @MainActor private final class WebsiteDialog {
@@ -81,44 +104,56 @@ import Observation
     func webViewDidClose(_ webView: WKWebView) { if let tab { controller?.close([tab.id]) } }
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
-        guard let presenter = websitePresenter else { completionHandler(); return }
-        present(dialog(message, frame: frame), from: presenter, cancellable: false) { _ in completionHandler() }
+        let alert = dialog(message, frame: frame)
+        whenPresentable({ [weak self] presenter in
+            guard let self else { completionHandler(); return }
+            present(alert, from: presenter, cancellable: false) { _ in completionHandler() }
+        }, otherwise: completionHandler)
     }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        guard let presenter = websitePresenter else { completionHandler(false); return }
-        present(dialog(message, frame: frame), from: presenter, reply: completionHandler)
+        let alert = dialog(message, frame: frame)
+        whenPresentable({ [weak self] presenter in
+            guard let self else { completionHandler(false); return }
+            present(alert, from: presenter, reply: completionHandler)
+        }, otherwise: { completionHandler(false) })
     }
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
-        guard let presenter = websitePresenter else { completionHandler(nil); return }
         let alert = dialog(prompt, frame: frame); alert.addTextField { $0.text = defaultText }
-        present(alert, from: presenter) { [weak alert] accepted in
-            completionHandler(accepted ? alert?.textFields?.first?.text : nil)
-        }
+        whenPresentable({ [weak self] presenter in
+            guard let self else { completionHandler(nil); return }
+            present(alert, from: presenter) { [weak alert] accepted in
+                completionHandler(accepted ? alert?.textFields?.first?.text : nil)
+            }
+        }, otherwise: { completionHandler(nil) })
     }
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        guard websitePresenter != nil, let session, let tab else { decisionHandler(.deny); return }
+        guard let session, let tab else { decisionHandler(.deny); return }
         var components = URLComponents(); components.scheme = origin.protocol; components.host = origin.host
         if origin.port > 0 { components.port = origin.port }
         let rule = session.settings.rule(for: components.url, isPrivate: tab.isPrivate)
         let blocked = (type != .microphone && rule.camera == .block) || (type != .camera && rule.microphone == .block)
-        decisionHandler(blocked ? .deny : .prompt)
+        guard !blocked else { decisionHandler(.deny); return }
+        whenPresentable({ _ in decisionHandler(.prompt) }, otherwise: { decisionHandler(.deny) })
     }
     func authenticate(_ challenge: URLAuthenticationChallenge,
                       completion: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard let presenter = websitePresenter, challenge.previousFailureCount < 3 else { completion(.cancelAuthenticationChallenge, nil); return }
+        guard challenge.previousFailureCount < 3 else { completion(.cancelAuthenticationChallenge, nil); return }
         let revision = tab?.documentRevision
         let alert = UIAlertController(title: "Sign in to \(challenge.protectionSpace.host)", message: challenge.protectionSpace.protocol == "https" ? "Website sign-in" : "This connection is not encrypted.", preferredStyle: .alert)
         alert.addTextField { $0.placeholder = "Username"; $0.textContentType = .username; $0.autocapitalizationType = .none }
         alert.addTextField { $0.placeholder = "Password"; $0.textContentType = .password; $0.isSecureTextEntry = true }
-        present(alert, from: presenter, accept: "Sign in") { [weak self, weak alert] accepted in
-            guard accepted, let self, let tab, session?.selectedTab === tab, tab.documentRevision == revision,
-                  let fields = alert?.textFields, fields.count == 2 else { completion(.cancelAuthenticationChallenge, nil); return }
-            completion(.useCredential, URLCredential(user: fields[0].text ?? "", password: fields[1].text ?? "", persistence: .forSession))
-        }
+        whenPresentable({ [weak self] presenter in
+            guard let self else { completion(.cancelAuthenticationChallenge, nil); return }
+            present(alert, from: presenter, accept: "Sign in") { [weak self, weak alert] accepted in
+                guard accepted, let self, let tab, session?.selectedTab === tab, tab.documentRevision == revision,
+                      let fields = alert?.textFields, fields.count == 2 else { completion(.cancelAuthenticationChallenge, nil); return }
+                completion(.useCredential, URLCredential(user: fields[0].text ?? "", password: fields[1].text ?? "", persistence: .forSession))
+            }
+        }, otherwise: { completion(.cancelAuthenticationChallenge, nil) })
     }
     private func dialog(_ message: String, frame: WKFrameInfo) -> UIAlertController {
         UIAlertController(title: frame.securityOrigin.host.isEmpty ? "Website message" : frame.securityOrigin.host,
@@ -276,7 +311,7 @@ import Observation
         recovery[id] = state
         update(id) { $0.isActive = true; $0.canRetry = false; $0.bytesReceived = 0; $0.totalBytes = 0; $0.status = "Retrying…" }
         view.startDownload(using: request) { [weak self] download in
-            guard let self, self.entries.first(where: { $0.id == id })?.isActive == true else { download.cancel { _ in }; return }
+            guard let self, self.entries.first(where: { $0.id == id })?.isActive == true else { return }  // Left unclaimed, WebKit declines it.
             self.track(download, id: id, destination: nil)
         }
     }

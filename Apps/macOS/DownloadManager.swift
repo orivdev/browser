@@ -111,7 +111,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     }
 
     func begin(_ download: WKDownload) {
-        guard !isShutDown else { download.cancel { _ in }; return }
+        guard !isShutDown else { return }  // Left unclaimed, WebKit declines it.
         let item = DownloadItem()
         item.sourceView = download.webView
         item.isPrivate = download.webView?.configuration.websiteDataStore.isPersistent == false
@@ -248,7 +248,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         item.isFailed = false; item.isFinished = false; item.bytesReceived = 0; item.totalBytes = 0
         item.status = "Retrying…"
         view.startDownload(using: request) { [weak self] download in
-            guard let self, !item.isFinished else { download.cancel { _ in }; return }
+            guard let self, !item.isFinished else { return }  // Left unclaimed, WebKit declines it.
             self.attach(download, to: item)
         }
     }

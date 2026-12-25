@@ -652,9 +652,21 @@ extension MobileGestureIntegrationTests {
         XCTAssertEqual(replies, [false])
         XCTAssertNil(presenter.presentedViewController)
         controller.sheet = nil
+        // A menu that is still closing delays the dialog instead of refusing it.
+        let menu = UIViewController()
+        presenter.present(menu, animated: false)
+        try await wait { presenter.presentedViewController === menu && !menu.isBeingPresented }
         adapter.webView(web, runJavaScriptConfirmPanelWithMessage: "Continue?", initiatedByFrame: frame) { replies.append($0) }
+        XCTAssertEqual(replies, [false])
+        menu.dismiss(animated: true)
         try await wait { presenter.presentedViewController is UIAlertController }
         XCTAssertEqual(replies, [false])
+        adapter.cancelDialog()
+        XCTAssertEqual(replies, [false, false])
+        try await wait { presenter.presentedViewController == nil }
+        adapter.webView(web, runJavaScriptConfirmPanelWithMessage: "Continue?", initiatedByFrame: frame) { replies.append($0) }
+        try await wait { presenter.presentedViewController is UIAlertController }
+        XCTAssertEqual(replies, [false, false])
         var prompts = 0
         adapter.webView(web, runJavaScriptTextInputPanelWithPrompt: "Name", defaultText: nil, initiatedByFrame: frame) {
             XCTAssertNil($0); prompts += 1
@@ -662,7 +674,7 @@ extension MobileGestureIntegrationTests {
         XCTAssertEqual(prompts, 1)
         controller.session.closeTab(tab.id)
         adapter.invalidate()
-        XCTAssertEqual(replies, [false, false])
+        XCTAssertEqual(replies, [false, false, false])
         try await wait { presenter.presentedViewController == nil }
     }
 

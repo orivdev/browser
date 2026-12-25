@@ -355,7 +355,8 @@ final class BrowserController {
         }
         session.handleDownload = { [weak self] download in
             let page = self?.session.windowPages.first { $0.webViewIfLoaded === download.webView }
-            guard let self, self.session.isRunning(page) else { download.cancel { _ in }; return }
+            // Left unclaimed, WebKit declines the download itself.
+            guard let self, self.session.isRunning(page) else { return }
             self.downloads.begin(download)
         }
         session.extensions?.openPage = { [weak session] item, url, configuration in

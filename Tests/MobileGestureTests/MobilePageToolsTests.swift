@@ -171,6 +171,22 @@ import BrowserCore
         XCTAssertNil(host.presentedViewController)
     }
 
+    func testSharingWaitsForTheMenuThatIsStillClosing() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let host = UIViewController(), menu = UIViewController()
+        let detach = try mountFixtureController(host)
+        defer { host.dismiss(animated: false); detach() }
+        host.present(menu, animated: false)
+        try await wait("the menu opens") { host.presentedViewController === menu && !menu.isBeingPresented }
+        var cleanups = 0
+        controller.share([try XCTUnwrap(URL(string: "https://example.test"))]) { cleanups += 1 }
+        XCTAssertTrue(host.presentedViewController === menu)
+        menu.dismiss(animated: true)
+        try await wait("sharing opens") { host.presentedViewController is UIActivityViewController }
+        XCTAssertEqual(cleanups, 0)
+    }
+
     func testPageSourceDoesNotReplaceANewerSheet() async throws {
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }

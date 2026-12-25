@@ -65,7 +65,19 @@ extension MobileController {
         }
     }
     func share(_ items: [Any], sourceView: UIView? = nil, finished: (() -> Void)? = nil) {
-        guard session.isProfileActive, sheet == nil, let presenter = MobileWebDelegate.idlePresenter else { finished?(); return }
+        guard session.isProfileActive, sheet == nil else { finished?(); return }
+        if let presenter = MobileWebDelegate.idlePresenter { share(items, from: presenter, sourceView: sourceView, finished: finished); return }
+        // The menu that asked for this may still be closing.
+        Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, session.isProfileActive, sheet == nil else { break }
+                if let presenter = MobileWebDelegate.idlePresenter { share(items, from: presenter, sourceView: sourceView, finished: finished); return }
+            }
+            finished?()
+        }
+    }
+    private func share(_ items: [Any], from presenter: UIViewController, sourceView: UIView?, finished: (() -> Void)?) {
         let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
         // Cancelling a chosen action returns to the sheet, which hasn't finished yet.
         activity.completionWithItemsHandler = { action, completed, _, _ in if completed || action == nil { finished?() } }

@@ -2228,7 +2228,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         decisionHandler(downloads ? .download : .allow)
     }
     public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        guard !isClosed, backingWebView === webView else { download.cancel { _ in }; return }
+        // WebKit declines a download nobody claims. Cancelling it this early can make WebKit
+        // report a failure to a receiver it has already removed.
+        guard !isClosed, backingWebView === webView else { return }
         didStartDownload = true
         onDownload?(download)
         #if os(macOS)
@@ -2236,7 +2238,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
     }
     public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        guard !isClosed, backingWebView === webView else { download.cancel { _ in }; return }
+        // WebKit declines a download nobody claims. Cancelling it this early can make WebKit
+        // report a failure to a receiver it has already removed.
+        guard !isClosed, backingWebView === webView else { return }
         didStartDownload = true
         onDownload?(download)
         #if os(macOS)
