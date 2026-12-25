@@ -80,17 +80,21 @@ struct PasswordsImportSheet: View {
     }
 
     private func review(_ plan: VaultImportPlan, source: PasswordImportSource) -> some View {
-        let total = plan.new.count + plan.alreadySaved + plan.conflicts.count
-        let saving = plan.new.count + (conflictChoice == .useImported ? plan.conflicts.count : 0)
+        let changes = plan.changes(replacingConflicts: conflictChoice == .useImported)
+        let saving = changes.total
         return OrivSheet(title: "Review Import", subtitle: source.subtitle(plan.file), error: error) {
             VStack(alignment: .leading, spacing: OrivSpacing.medium) {
-                Text("Found \(PasswordImportText.count(total, "item", "items"))").font(OrivType.headline).foregroundStyle(theme.text)
+                Text("Import summary").font(OrivType.headline).foregroundStyle(theme.text)
                 SettingsRowDivider()
                 VStack(spacing: OrivSpacing.small) {
-                    countRow("New", plan.new.count, ink: theme.text)
-                    countRow("Already saved", plan.alreadySaved, ink: theme.textSecondary)
-                    if !plan.conflicts.isEmpty {
-                        countRow("Different from your saved password", plan.conflicts.count, ink: theme.warning)
+                    ForEach(PasswordImportText.rows(changes), id: \.label) { row in
+                        countRow(row.label, row.value, ink: theme.text)
+                    }
+                    if plan.alreadySaved > 0 {
+                        countRow("Already saved", plan.alreadySaved, ink: theme.textSecondary)
+                    }
+                    if !plan.conflicts.isEmpty && changes.updated == 0 {
+                        countRow("Keeping saved passwords", plan.conflicts.count, ink: theme.warning)
                     }
                 }
             }
@@ -124,7 +128,7 @@ struct PasswordsImportSheet: View {
                     }
                 }
             }
-            if saving == 0 {
+            if saving == 0 && plan.conflicts.isEmpty {
                 Text("Everything here is already in Oriv Passwords.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }

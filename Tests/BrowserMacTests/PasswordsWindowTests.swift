@@ -245,6 +245,34 @@ private final class TestClock: @unchecked Sendable {
         XCTAssertEqual(passwords.vault.entry(saved.id)?.hasOneTimeCode, true)
     }
 
+    func testMixedImportCountsEachChangeOnce() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        try passwords.vault.add(VaultEdit(sites: ["demo.example"], username: "sam", password: "old"))
+        let sender = Vault(storage: MemoryVaultStorage())
+        try sender.unlock(with: .generate())
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        _ = try sender.createPasskey(relyingParty: "demo.example", userName: "sam", userHandle: Data([1]), requester: person)
+        let csv = """
+        url,username,password,totp
+        demo.example,sam,new,JBSWY3DPEHPK3PXP
+        mail.example,kim,other,KRSXG5CTMVRXEZLU
+        """
+        var file = try passwords.importPlan(for: Data(csv.utf8)).file
+        file.passkeys = try VaultExchange.file(from: sender.exchangeExport(for: person)).passkeys
+        let plan = try passwords.importPlan(for: file)
+        XCTAssertEqual(plan.changes(replacingConflicts: false).total, 3)
+        let changes = plan.changes(replacingConflicts: true)
+        XCTAssertEqual(changes.total, 4)
+        XCTAssertEqual(PasswordImportText.rows(changes).map(\.value), [1, 1, 1, 1])
+        let result = try XCTUnwrap(passwords.apply(plan, replacingConflicts: true))
+        XCTAssertEqual(result, changes)
+        let summary = PasswordImportText.summary(result)
+        for part in ["1 item", "1 verification code", "1 passkey", "1 password"] {
+            XCTAssertTrue(summary.contains(part))
+        }
+    }
+
     func testReviewCanImportOnlyAPasskey() async throws {
         let passwords = try await makePasswords(CountingPresence(clock: clock))
         _ = await passwords.unlockWindow()

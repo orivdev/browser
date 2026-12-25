@@ -765,19 +765,23 @@ struct MobilePasswordsImport: View {
     }
 
     private func review(_ plan: VaultImportPlan, source: PasswordImportSource) -> some View {
-        let total = plan.new.count + plan.alreadySaved + plan.conflicts.count
-        let saving = plan.new.count + (useImported ? plan.conflicts.count : 0)
+        let changes = plan.changes(replacingConflicts: useImported)
+        let saving = changes.total
         let one = plan.conflicts.count == 1
         return Form {
             if error != nil { errorSection() }
             Section {
-                countRow("New", plan.new.count, ink: theme.text)
-                countRow("Already saved", plan.alreadySaved, ink: theme.textSecondary)
-                if !plan.conflicts.isEmpty {
-                    countRow("Different from your saved password", plan.conflicts.count, ink: theme.warning)
+                ForEach(PasswordImportText.rows(changes), id: \.label) { row in
+                    countRow(row.label, row.value, ink: theme.text)
+                }
+                if plan.alreadySaved > 0 {
+                    countRow("Already saved", plan.alreadySaved, ink: theme.textSecondary)
+                }
+                if !plan.conflicts.isEmpty && changes.updated == 0 {
+                    countRow("Keeping saved passwords", plan.conflicts.count, ink: theme.warning)
                 }
             } header: {
-                Text("Found \(PasswordImportText.count(total, "item", "items"))")
+                Text("Import summary")
             }
             .listRowBackground(theme.surfaceRaised)
             if !plan.conflicts.isEmpty {
@@ -801,7 +805,7 @@ struct MobilePasswordsImport: View {
                 }
                 .listRowBackground(theme.surfaceRaised)
             }
-            if saving == 0 {
+            if saving == 0 && plan.conflicts.isEmpty {
                 Section {} footer: { Text("Everything here is already in Oriv Passwords.") }
             }
         }

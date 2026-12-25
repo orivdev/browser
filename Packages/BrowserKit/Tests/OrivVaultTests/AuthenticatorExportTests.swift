@@ -111,6 +111,16 @@ final class AuthenticatorExportTests: XCTestCase {
         XCTAssertEqual(collection.setups.count, 1)
     }
 
+    func testCameraCountsEachUnsupportedSetupOnlyOnce() {
+        var collection = OneTimeCodeCollection()
+        let first = "otpauth://hotp/Mail:kim?secret=KRSXG5CTMVRXEZLU&counter=1"
+        XCTAssertEqual(collection.add(first), .unsupported)
+        XCTAssertEqual(collection.add("otpauth://hotp/Bank:sam?secret=JBSWY3DPEHPK3PXP&counter=1"), .unsupported)
+        XCTAssertEqual(collection.add(first), .repeated)
+        XCTAssertEqual(collection.unsupported, 2)
+        XCTAssertTrue(collection.setups.isEmpty)
+    }
+
     func testReviewCountsUnsupportedCodesAlongsideSupportedOnes() {
         var collection = OneTimeCodeCollection()
         XCTAssertEqual(collection.add("otpauth://totp/Demo:sam?secret=JBSWY3DPEHPK3PXP"), .added)

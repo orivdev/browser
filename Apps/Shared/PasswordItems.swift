@@ -121,13 +121,24 @@ enum PasswordImportText {
 
     static func count(_ value: Int, _ one: String, _ many: String) -> String { "\(value) \(value == 1 ? one : many)" }
 
+    static func rows(_ changes: VaultImportResult) -> [(label: String, value: Int)] {
+        [("New logins and notes", changes.newItems),
+         ("Passwords to replace", changes.updated),
+         ("Verification codes for saved logins", changes.codes),
+         ("New passkeys", changes.passkeys)].filter { $0.1 > 0 }
+    }
+
     static func summary(_ result: VaultImportResult) -> String {
-        switch (result.added, result.updated) {
-        case (0, 0): "Nothing needed to change."
-        case (let added, 0): "Added \(count(added, "item", "items")) to Oriv Passwords."
-        case (0, let updated): "Updated \(count(updated, "password", "passwords")). The previous ones moved to history."
-        case (let added, let updated): "Added \(count(added, "item", "items")) and updated \(count(updated, "password", "passwords"))."
+        var additions: [String] = []
+        if result.newItems > 0 { additions.append(count(result.newItems, "item", "items")) }
+        if result.codes > 0 { additions.append(count(result.codes, "verification code", "verification codes")) }
+        if result.passkeys > 0 { additions.append(count(result.passkeys, "passkey", "passkeys")) }
+        let updated = count(result.updated, "password", "passwords")
+        if additions.isEmpty {
+            return result.updated == 0 ? "Nothing needed to change." : "Updated \(updated). Previous passwords moved to history."
         }
+        let added = additions.formatted(.list(type: .and))
+        return result.updated == 0 ? "Added \(added) to Oriv Passwords." : "Added \(added) and updated \(updated)."
     }
 
     static func skippedLines(_ file: VaultImportFile) -> [String] {

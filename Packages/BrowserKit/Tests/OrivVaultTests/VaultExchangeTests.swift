@@ -94,6 +94,24 @@ import Testing
         #expect(try target.importPlan(for: file).newPasskeys.isEmpty, "importing again adds nothing")
     }
 
+    @Test func importingAnotherPasskeyForTheSameAccountKeepsBoth() throws {
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        let target = try vault()
+        let source = try vault()
+        let saved = try target.createPasskey(relyingParty: "example.com", userName: "sam", userHandle: Data([1]), requester: person)
+        let other = try source.createPasskey(relyingParty: "example.com", userName: "sam", userHandle: Data([1]), requester: person)
+        let file = try VaultExchange.file(from: source.exchangeExport(for: person))
+        let plan = try target.importPlan(for: file)
+        #expect(try target.apply(plan, replacingConflicts: true) == plan.changes(replacingConflicts: true))
+        #expect(target.entry(saved.itemID)?.passkey?.credentialID == saved.credentialID)
+        #expect(target.entries.count == 2)
+        #expect(target.entries.contains { $0.id != saved.itemID && $0.passkey?.credentialID == other.credentialID })
+        let repeated = try target.importPlan(for: file)
+        #expect(repeated.newPasskeys.isEmpty)
+        #expect(repeated.alreadySaved == 1)
+        #expect(repeated.changes(replacingConflicts: true).total == 0)
+    }
+
     @Test func anEmptyExportIsRefused() {
         #expect(throws: VaultImportError.empty) { try VaultExchange.file(from: export([])) }
     }
