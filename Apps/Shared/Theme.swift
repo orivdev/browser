@@ -4037,3 +4037,10 @@ enum OrivPageMark {
     static let labelText = NSColor.white
 }
 #endif
+
+#if os(macOS)
+extension Theme {
+    static let chatGPTForeground = hex(0xFFFFFF)
+    static let chatGPTBackground = hex(0x000000)
+}
+#endif

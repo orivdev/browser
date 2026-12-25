@@ -47,7 +47,7 @@ public struct AssistantEngine: AssistantAnswering {
                     case .onDevice: try await device.answer(conversation, output: output)
                     case .anthropic, .openAI:
                         let request = try AssistantRequest.make(conversation, model: model, credential: credential(model.service))
-                        try await send(request, service: model.service, output: output)
+                        try await AssistantTransport.send(request, service: model.service, output: output, protocolClass: protocolClass)
                     }
                     await output.finish()
                 } catch {

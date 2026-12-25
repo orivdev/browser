@@ -73,6 +73,12 @@ The [assistant](assistant-panel.md) is off until you turn it on in Settings → 
 
 Oriv keeps your API keys in this Mac’s Keychain without syncing them. Anthropic and OpenAI bill you and keep data under their own terms. [Anthropic generally requires 30 days of retention for Claude Opus 5.6](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements), with exceptions for organizations eligible for zero data retention. Oriv asks OpenAI not to store responses. That doesn’t guarantee zero retention.
 
+**Continue with ChatGPT** opens the system sign-in window at auth.openai.com. Oriv requests a separate, temporary browser session. Safari honors this request. Other default browsers can handle it differently. The sign-in page stays out of Oriv’s tabs and profiles. While you sign in, Oriv accepts a single matching reply on this Mac’s loopback address. It stops listening when you finish, cancel, close the window or after ten minutes.
+
+Oriv sends OpenAI a random installation identifier and the app name when registering. OpenAI returns account details and permission to use your plan or credits if you agree. This doesn’t give Oriv your ChatGPT conversations. Oriv checks the available models with OpenAI when connecting or restoring your account. No page text goes with that check. The selected account is available to regular profiles on this Mac. Private tabs can’t use the assistant.
+
+Oriv keeps account details and renewable access in this Mac’s Keychain, accessible only while unlocked and without syncing. Disconnect asks OpenAI to revoke the session and clears its tokens locally. Oriv remembers the account label, account and registration identifiers and installation identifier for next time. If Oriv can’t confirm revocation, disconnect it in ChatGPT settings.
+
 Oriv never saves conversations to disk. Starting a new conversation, closing the tab or quitting Oriv clears the conversation from memory. It doesn’t delete data a service has already received.
 
 ## Extensions on Mac

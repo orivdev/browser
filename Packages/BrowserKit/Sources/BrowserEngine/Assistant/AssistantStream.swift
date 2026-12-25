@@ -38,6 +38,7 @@ struct AssistantSSE {
 struct AssistantStream {
     let service: AssistantService
     let retryAfter: TimeInterval?
+    var plan = false
     private var stop: String?
     private var thinking = false
 
@@ -51,7 +52,7 @@ struct AssistantStream {
     mutating func read(_ data: Data) throws -> Step {
         guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = event["type"] as? String else { throw AssistantProblem.failed(status: nil) }
-        if type == "error" { throw Self.problem(event, retryAfter: retryAfter) }
+        if type == "error" { throw Self.problem(event, retryAfter: retryAfter, plan: plan) }
         if service == .anthropic {
             let delta = event["delta"] as? [String: Any]
             switch type {
@@ -93,7 +94,7 @@ struct AssistantStream {
             case "response.output_item.added":
                 if let item = event["item"] as? [String: Any], item["type"] as? String == "reasoning" { return .emit(.thinking) }
             case "response.refusal.delta", "response.refusal.done": throw AssistantProblem.declined
-            case "response.failed": throw Self.problem(response, retryAfter: retryAfter)
+            case "response.failed": throw Self.problem(response, retryAfter: retryAfter, plan: plan)
             case "response.incomplete":
                 let details = response?["incomplete_details"] as? [String: Any]
                 if details?["reason"] as? String == "content_filter" { throw AssistantProblem.declined }
@@ -109,8 +110,29 @@ struct AssistantStream {
         return .skip
     }
 
-    static func problem(_ body: [String: Any]?, status: Int? = nil, retryAfter: TimeInterval? = nil) -> AssistantProblem {
+    static func problem(_ body: [String: Any]?, status: Int? = nil, retryAfter: TimeInterval? = nil, plan: Bool = false) -> AssistantProblem {
         let error = body?["error"] as? [String: Any] ?? body
+        if plan {
+            let code = error?["code"] as? String ?? body?["error"] as? String
+            switch code {
+            case "subscription_sharing_usage_limit_exceeded": return .planLimit
+            case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable":
+                return .busy(retryAfter: retryAfter)
+            case "subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported": return .planUnsupported
+            case "subscription_sharing_user_not_eligible", "chatpass_v2_scope_not_authorized",
+                 "chatpass_v2_invalid_authorization_context": return .planRestricted
+            case "subscription_sharing_invalid_user", "invalid_token", "invalid_authentication",
+                 "authentication_error", "invalid_api_key": return .planExpired
+            case "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated",
+                 "refresh_token_reused", "token_revoked", "access_token_revoked": return .planRevoked
+            case "invalid_client": return .planRegistration
+            case "invalid_grant": return .planRetry
+            default: break
+            }
+            if status == 401 { return .planExpired }
+            if status == 403 { return .planRestricted }
+            if status == 503 { return .busy(retryAfter: retryAfter) }
+        }
         let details = error?["details"] as? [String: Any]
         for case let code as String in [details?["error_code"], error?["code"], error?["type"]] {
             switch code {

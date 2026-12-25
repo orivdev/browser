@@ -3,7 +3,7 @@ import Synchronization
 import XCTest
 @testable import BrowserEngine
 
-private final class AssistantStub: URLProtocol, @unchecked Sendable {
+final class AssistantStub: URLProtocol, @unchecked Sendable {
     struct Reply: Sendable {
         var status = 200
         var headers: [String: String] = [:]

@@ -456,6 +456,44 @@ import XCTest
         XCTAssertTrue(result.runs.allSatisfy { $0.imageURL == nil })
     }
 
+    func testChatGPTCallbackInTheMacSandbox() async throws {
+        let attempt = ChatGPTAttempt(host: "local", client: "issued", consent: false)
+        let listener = ChatGPTLoopback(attempt)
+        let callback = try await listener.wait(timeout: .seconds(3)) { url in
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            guard let uri = items?.first(where: { $0.name == "redirect_uri" })?.value,
+                  let local = URL(string: uri + "?code=example&state=" + attempt.state),
+                  local.host == "127.0.0.1", local.scheme == "http", local.path == "/auth/callback" else {
+                throw AssistantProblem.planRegistration
+            }
+            Task {
+                let session = URLSession(configuration: .ephemeral)
+                defer { session.invalidateAndCancel() }
+                _ = try? await session.data(from: local)
+            }
+        }
+        XCTAssertTrue(callback.client == "issued" && callback.code == "example")
+    }
+
+    func testPlanAndKeyDefaultsStaySeparate() throws {
+        let service = Service()
+        let suite = "AssistantTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let services = AssistantServices(answering: service, keeping: service, availability: { .ready })
+        defaults.set("gpt-6.2-sol", forKey: "assistantModel")
+        let preferences = AssistantPreferences(services: services, defaults: defaults)
+        try preferences.save("fixture", for: .openAI)
+        XCTAssertEqual(preferences.defaultModel, AssistantEngine.defaultModel(for: .openAI))
+        let choice = AssistantModel(service: .openAI, id: "chatgpt:fixture:gpt-6.2-sol", name: "Sol · ChatGPT")
+        preferences.model = choice
+        let reopened = AssistantPreferences(services: services, defaults: defaults)
+        XCTAssertEqual(reopened.defaultModel?.id, choice.id)
+        XCTAssertTrue(reopened.saved.contains(.openAI))
+        XCTAssertFalse(reopened.usable.contains(choice))
+        XCTAssertNil(reopened.services.plan)
+    }
+
     func testSettingsAndCommandAreOffByDefault() throws {
         let controller = BrowserController(testing: true), service = Service()
         defer { controller.shutdown(); SettingsNavigation.main.show(.general) }
