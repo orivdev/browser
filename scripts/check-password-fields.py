@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Guard the isolated password focus script and its revalidation call."""
+"""Scan password scripts for specific API names, message patterns and private-tab capture guards.
+This source check does not run WebKit or verify frame origins.
+"""
 from pathlib import Path
 import re
 
