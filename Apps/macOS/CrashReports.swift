@@ -24,15 +24,17 @@ final class RunMarker: @unchecked Sendable {
         return bytes.withUnsafeBufferPointer { UUID(uuidString: String(cString: $0.baseAddress!)) }
     }
 
-    func start(in directory: URL, now: Date = .now, boot: @escaping @Sendable () -> UUID? = RunMarker.bootIdentity,
+    /// `updating` keeps the version an update replaced quiet. The new version is
+    /// still reported, because a crash right after an update matters most.
+    func start(in directory: URL, now: Date = .now, updating: Bool = false, boot: @escaping @Sendable () -> UUID? = RunMarker.bootIdentity,
                completed: @escaping @MainActor @Sendable (Bool) -> Void) {
         queue.async {
-            let unexpected = self.claim(in: directory, now: now, boot: boot())
+            let unexpected = self.claim(in: directory, now: now, updating: updating, boot: boot())
             DispatchQueue.main.async { completed(unexpected) }
         }
     }
 
-    private func claim(in directory: URL, now: Date, boot: UUID?) -> Bool {
+    private func claim(in directory: URL, now: Date, updating: Bool, boot: UUID?) -> Bool {
         guard held == nil, let boot else { return false }
         let url = directory.appendingPathComponent("running.json")
         do {
@@ -48,7 +50,8 @@ final class RunMarker: @unchecked Sendable {
             try file.truncate(atOffset: 0)
             try file.seek(toOffset: 0)
             try file.write(contentsOf: JSONEncoder().encode(run))
-            return previous?.boot == boot
+            guard let previous, previous.boot == boot else { return false }
+            return !updating || previous.build == run.build
         } catch {
             clear()
             return false
@@ -101,8 +104,8 @@ final class RunMarker: @unchecked Sendable {
               !ProcessInfo.processInfo.arguments.contains("--oriv-sync-timing") else { return }
         started = true
         let updating = UpdateRelaunch.isRecent(defaults)
-        marker.start(in: URL.cachesDirectory.appendingPathComponent("Oriv")) { [weak self] unexpected in
-            guard let self, unexpected, !updating, asks, !openedReport else { return }
+        marker.start(in: URL.cachesDirectory.appendingPathComponent("Oriv"), updating: updating) { [weak self] unexpected in
+            guard let self, unexpected, asks, !openedReport else { return }
             notice = true
         }
         #endif

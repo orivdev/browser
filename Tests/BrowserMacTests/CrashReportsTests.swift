@@ -7,9 +7,9 @@ import XCTest
     private let boot = UUID()
     private var directory: URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
-    private func start(_ marker: RunMarker, _ folder: URL, boot: UUID?, time: Date = .now) async -> Bool {
+    private func start(_ marker: RunMarker, _ folder: URL, boot: UUID?, time: Date = .now, updating: Bool = false) async -> Bool {
         await withCheckedContinuation { continuation in
-            marker.start(in: folder, now: time, boot: { boot }) { continuation.resume(returning: $0) }
+            marker.start(in: folder, now: time, updating: updating, boot: { boot }) { continuation.resume(returning: $0) }
         }
     }
 
@@ -50,9 +50,22 @@ import XCTest
         marker.finish()
     }
 
-    private func seed(_ dir: URL, boot: UUID) throws {
+    func testUpdateKeepsTheReplacedVersionQuietButReportsTheNewOne() async throws {
+        let dir = directory
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let current = try XCTUnwrap(Bundle.main.infoDictionary?["CFBundleVersion"] as? String)
+        for (build, expected) in [("108", false), (current, true)] {
+            let marker = RunMarker()
+            try seed(dir, boot: boot, build: build)
+            let result = await start(marker, dir, boot: boot, updating: true)
+            XCTAssertEqual(result, expected, build)
+            marker.finish()
+        }
+    }
+
+    private func seed(_ dir: URL, boot: UUID, build: String = "108") throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let run = RunMarker.Run(version: "1.7", build: "108", started: .now, boot: boot)
+        let run = RunMarker.Run(version: "1.7", build: build, started: .now, boot: boot)
         try JSONEncoder().encode(run).write(to: dir.appendingPathComponent("running.json"))
     }
 
