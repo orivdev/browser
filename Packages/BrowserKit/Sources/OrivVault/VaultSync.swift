@@ -84,7 +84,8 @@ struct VaultSyncState: Codable, Equatable {
             try saveState()
             unreadable = try await pull(keyID, &report)
         }
-        _ = try vault.purgeExpiredIDs()
+        // A purge that can't be noted down waits; it mustn't stop everything else from syncing.
+        _ = try? vault.purgeExpiredIDs()
         try await push(keyID, &report, excluding: unreadable)
         // Items removed for good here, by Delete Now or after 30 days in Recently Deleted.
         let removed = vault.removedSinceSync.subtracting(vault.itemIDs)

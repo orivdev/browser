@@ -591,6 +591,22 @@ private final class Clock: Sendable {
         XCTAssertEqual(try Data(contentsOf: url), damaged)
     }
 
+    func testUnreadableRemovalListDoesNotStopOtherItemsWhenSomethingExpires() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let old = try mac.vault.add(VaultEdit(title: "old"))
+        try mac.vault.moveToRecentlyDeleted(old.id)
+        try await mac.sync.sync()
+        let url = mac.directory.appendingPathComponent("Items").appendingPathComponent(DirectoryVaultStorage.removalsFile)
+        try Data("damaged".utf8).write(to: url)
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        clock.advance(31 * 24 * 60 * 60)
+        let new = try reopened.vault.add(VaultEdit(title: "new"))
+        try await reopened.sync.sync()
+        XCTAssertNotNil(server.records[new.id])
+        XCTAssertNotNil(server.records[old.id])
+    }
+
     func testAnotherAccountNeverReceivesTheKey() async throws {
         let keychain = MemoryVaultKeychain()
         guard case .ready(let key, _) = try await VaultKeyManager(keychain: keychain, cloud: FakeVaultTransport(server)).prepare() else { return XCTFail() }

@@ -253,7 +253,6 @@ enum PasswordDevice {
     var syncsWithICloud: Bool {
         guard hasCloud else { return false }
         if case .paused = syncStatus { return false }
-        if case .partial = syncStatus { return false }
         return true
     }
     var isReady: Bool { isEnabled && status == .ready }
@@ -339,6 +338,7 @@ enum PasswordDevice {
                 self.syncSoon(delay: 0)
             }
         }
+        timer?.tolerance = 60
         maintainVault()
         status = .ready
         restoreAgentLog()
