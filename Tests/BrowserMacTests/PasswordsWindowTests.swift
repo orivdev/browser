@@ -37,6 +37,61 @@ private final class TestClock: @unchecked Sendable {
         return passwords
     }
 
+    func testPendingSignInsExpireWithoutAnotherSubmission() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let site = URL(string: "https://example.com")!
+        let tab = UUID()
+        passwords.submitted(.init(kind: .login, username: "sam", password: "pw", origin: site), tabID: tab)
+        let prompt = try XCTUnwrap(passwords.prompt(for: tab))
+        clock.now += 600
+        try await eventually("the scheduled task removes the submission") { passwords.prompts.isEmpty }
+        XCTAssertNil(passwords.nextSubmissionExpiry)
+        passwords.accept(prompt)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+
+        passwords.submitted(.init(kind: .username, username: "sam", password: "", origin: site), tabID: tab)
+        XCTAssertEqual(passwords.nextSubmissionExpiry, clock.now.addingTimeInterval(300))
+        clock.now += 300
+        try await eventually("the remembered user name expires") { passwords.nextSubmissionExpiry == nil }
+    }
+
+    func testReplacementPromptHasItsOwnDeadlineAndRejectsLateActions() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let site = URL(string: "https://example.com")!
+        let tab = UUID()
+        passwords.submitted(.init(kind: .login, username: "sam", password: "one", origin: site), tabID: tab)
+        let first = try XCTUnwrap(passwords.prompt(for: tab))
+        clock.now += 100
+        passwords.submitted(.init(kind: .login, username: "sam", password: "two", origin: site), tabID: tab)
+        let second = try XCTUnwrap(passwords.prompt(for: tab))
+        clock.now += 500
+        passwords.expireSubmissions()
+        passwords.accept(first)
+        XCTAssertEqual(passwords.prompt(for: tab)?.id, second.id)
+        XCTAssertEqual(passwords.nextSubmissionExpiry, clock.now.addingTimeInterval(100))
+        clock.now += 100
+        passwords.accept(second)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+        XCTAssertTrue(passwords.prompts.isEmpty)
+        XCTAssertNil(passwords.nextSubmissionExpiry)
+    }
+
+    func testClosingATabDropsItsPromptAndRememberedUserName() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let site = URL(string: "https://example.com")!
+        let tab = UUID(), other = UUID()
+        let login = PasswordFormSubmission(kind: .login, username: "sam", password: "pw", origin: site)
+        passwords.submitted(login, tabID: tab)
+        passwords.submitted(login, tabID: other)
+        passwords.submitted(.init(kind: .username, username: "sam", password: "", origin: site), tabID: tab)
+        passwords.tabClosed(tab)
+        XCTAssertNil(passwords.prompts[tab])
+        XCTAssertNotNil(passwords.prompts[other])
+        XCTAssertEqual(passwords.nextSubmissionExpiry, clock.now.addingTimeInterval(600))
+        passwords.tabClosed(other)
+        XCTAssertNil(passwords.nextSubmissionExpiry)
+    }
+
     func testTheWindowShowsNothingUntilTouchIDAndLocksAgain() async throws {
         let presence = CountingPresence(clock: clock)
         let passwords = try await makePasswords(presence)
@@ -370,6 +425,22 @@ private final class TestClock: @unchecked Sendable {
         }
         XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(90))
         XCTAssertEqual(replaced.string(forType: .string), "second")
+    }
+
+    func testQuittingClearsOnlyTheLastUnchangedExpiringCopy() {
+        let board = NSPasteboard(name: .init("oriv-test-\(UUID())"))
+        defer { board.releaseGlobally() }
+        SecretPasteboard.copy("first", secret: true, pasteboard: board)
+        SecretPasteboard.copy("second", secret: true, pasteboard: board)
+        SecretPasteboard.clearOnQuit()
+        XCTAssertNil(board.string(forType: .string))
+
+        SecretPasteboard.copy("sample", secret: true, pasteboard: board)
+        board.prepareForNewContents(with: .currentHostOnly)
+        board.setString("sample", forType: .string)
+        board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        SecretPasteboard.clearOnQuit()
+        XCTAssertEqual(board.string(forType: .string), "sample", "Even identical text from a newer copy stays put")
     }
 
     func testCopiedPasswordsAreConcealedFromClipboardManagers() {

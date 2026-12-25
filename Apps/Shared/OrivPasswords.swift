@@ -196,6 +196,7 @@ enum PasswordDevice {
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var proof: PresenceProof?
+    @ObservationIgnored private var expiryTask: Task<Void, Never>?
     @ObservationIgnored private var usernames: [UUID: (origin: URL, username: String, at: Date)] = [:]
 
     init(_ configuration: Configuration) {
@@ -268,6 +269,7 @@ enum PasswordDevice {
         vault.lock()
         sync = nil
         cloudPrepared = false
+        expiryTask?.cancel(); expiryTask = nil
         prompts = [:]
         usernames = [:]
         proof = nil
@@ -741,9 +743,7 @@ enum PasswordDevice {
     func submitted(_ form: PasswordFormSubmission, tabID: UUID) {
         guard isReady else { return }
         let now = configuration.now()
-        // Nothing sent stays in memory longer than it's useful.
-        prompts = prompts.filter { now.timeIntervalSince($0.value.createdAt) < Self.promptLifetime }
-        usernames = usernames.filter { now.timeIntervalSince($0.value.at) < Self.usernameLifetime }
+        defer { scheduleExpiry() }
         if form.kind == .username {
             usernames[tabID] = (form.origin, form.username, now)
             return
@@ -768,22 +768,59 @@ enum PasswordDevice {
         }
     }
 
+    var nextSubmissionExpiry: Date? {
+        let prompt = prompts.values.map(\.createdAt).min()?.addingTimeInterval(Self.promptLifetime)
+        let username = usernames.values.map(\.at).min()?.addingTimeInterval(Self.usernameLifetime)
+        return [prompt, username].compactMap { $0 }.min()
+    }
+
+    /// One wake-up for all tabs. The task holds only the deadline and clock while it sleeps.
+    private func scheduleExpiry() {
+        expiryTask?.cancel()
+        guard let deadline = nextSubmissionExpiry else { expiryTask = nil; return }
+        expiryTask = Task { [weak self, now = configuration.now] in
+            let delay = deadline.timeIntervalSince(now())
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled else { return }
+            self?.expireSubmissions()
+        }
+    }
+
+    func expireSubmissions() {
+        let now = configuration.now()
+        prompts = prompts.filter { now.timeIntervalSince($0.value.createdAt) < Self.promptLifetime }
+        usernames = usernames.filter { now.timeIntervalSince($0.value.at) < Self.usernameLifetime }
+        scheduleExpiry()
+    }
+
+    func tabClosed(_ tabID: UUID) {
+        guard prompts[tabID] != nil || usernames[tabID] != nil else { return }
+        prompts[tabID] = nil
+        usernames[tabID] = nil
+        scheduleExpiry()
+    }
+
     func prompt(for tabID: UUID) -> SavePrompt? {
         guard let prompt = prompts[tabID], isReady else { return nil }
         return configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime ? prompt : nil
     }
 
-    func accept(_ prompt: SavePrompt) {
+    /// A button on an old card must not act on a newer sign-in in the same tab.
+    @discardableResult
+    func dismiss(_ prompt: SavePrompt) -> Bool {
+        guard prompts[prompt.tabID]?.id == prompt.id else { return false }
         prompts[prompt.tabID] = nil
-        guard isReady, (try? vault.save(prompt.submission, as: prompt.plan)) != nil else { return }
+        scheduleExpiry()
+        return isReady && configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime
+    }
+
+    func accept(_ prompt: SavePrompt) {
+        guard dismiss(prompt), (try? vault.save(prompt.submission, as: prompt.plan)) != nil else { return }
         syncSoon()
     }
 
-    func dismiss(_ prompt: SavePrompt) { prompts[prompt.tabID] = nil }
-
     func neverSave(for prompt: SavePrompt) {
-        prompts[prompt.tabID] = nil
-        guard let origin = VaultSite.origin(of: prompt.submission.page), !neverSave.contains(origin) else { return }
+        guard dismiss(prompt), let origin = VaultSite.origin(of: prompt.submission.page), !neverSave.contains(origin) else { return }
         neverSave.append(origin)
         neverSave.sort()
         defaults?.set(neverSave, forKey: Self.neverSaveKey)
