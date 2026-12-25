@@ -8,8 +8,8 @@ import XCTest
 @MainActor final class BrowserChromeTests: BackgroundUITestCase {
     func testEmptyChromeFollowsWindowAppearanceAcrossWebViewAttachment() throws {
         let chrome = PageChrome()
-        let light = PageChrome.resolveCanvas(Theme.graphite.page, scheme: .light)
-        let dark = PageChrome.resolveCanvas(Theme.graphite.page, scheme: .dark)
+        let light = PageChrome.resolveCanvas(Theme.graphite.canvas, scheme: .light)
+        let dark = PageChrome.resolveCanvas(Theme.graphite.canvas, scheme: .dark)
         let web = makeWebView()
         chrome.setEmptyPageColor(light)
         chrome.observe(web)
@@ -21,7 +21,7 @@ import XCTest
         XCTAssertTrue(chrome.isDark)
         XCTAssertEqual(chrome.luminance, dark.luminance, accuracy: 0.001)
         XCTAssertEqual(dark.red, 28.0 / 255, accuracy: 0.002)
-        chrome.setEmptyPageColor(PageChrome.resolveCanvas(Theme.t3Code.page, scheme: .dark))
+        chrome.setEmptyPageColor(PageChrome.resolveCanvas(Theme.t3Code.canvas, scheme: .dark))
         XCTAssertEqual(chrome.luminance, 0, accuracy: 0.001)
     }
 
