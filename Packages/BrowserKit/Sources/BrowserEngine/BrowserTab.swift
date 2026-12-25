@@ -213,7 +213,13 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var configuration: WKWebViewConfiguration?
-    var websiteDataStore: WKWebsiteDataStore? { configuration?.websiteDataStore }
+    /// Where a tab whose page hasn't been needed yet will keep its website data.
+    @ObservationIgnored private var unusedDataStore: WKWebsiteDataStore?
+    var websiteDataStore: WKWebsiteDataStore? { configuration?.websiteDataStore ?? unusedDataStore }
+    #if DEBUG
+    /// Web configurations made so far, for tests.
+    static var configurationCount = 0
+    #endif
     @ObservationIgnored private let adBlocker: AdBlocker?
     @ObservationIgnored let settings: BrowserSettings?
     public internal(set) var cookieBannerResult: String?
@@ -257,17 +263,35 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         self.isPrivate = isPrivate
         self.settings = settings
         pageZoom = settings?.zoom(for: record.url, isPrivate: isPrivate) ?? settings?.defaultZoom ?? 1
-        let suppliedConfiguration = configuration != nil
-        let configuration = configuration ?? WKWebViewConfiguration()
-        self.configuration = configuration
         #if os(macOS) && ORIV_BENCH
         self.adBlocker = BenchmarkOptions.disabled.contains("content-blocker") ? nil : adBlocker
         #else
         self.adBlocker = adBlocker
         #endif
-        if !suppliedConfiguration {
-            configuration.websiteDataStore = isPrivate && dataStore.isPersistent ? .nonPersistent() : dataStore
-        }
+        if configuration == nil { unusedDataStore = isPrivate && dataStore.isPersistent ? .nonPersistent() : dataStore }
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(developerToolsChanged),
+                                               name: DeveloperTools.didChange, object: developerTools)
+        // WebKit shows a page's own window with exactly the configuration it supplied, at once.
+        if let configuration { prepare(configuration) }
+    }
+
+    /// Most restored tabs stay asleep, so a tab sets up its scripts and handlers with its first page.
+    private func readyConfiguration() -> WKWebViewConfiguration? {
+        if let configuration { return configuration }
+        guard !isClosed, let unusedDataStore else { return nil }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = unusedDataStore
+        prepare(configuration)
+        return configuration
+    }
+
+    private func prepare(_ configuration: WKWebViewConfiguration) {
+        #if DEBUG
+        Self.configurationCount += 1
+        #endif
+        self.configuration = configuration
+        unusedDataStore = nil
         // WebKit popups can share their opener's controller. Give each tab its
         // own filtering state so a site's exception cannot disable another tab.
         // Oriv installs its own adapters after creation; preserve supplied scripts.
@@ -275,9 +299,6 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         configuration.userContentController.userScripts.forEach { contentController.addUserScript($0) }
         configuration.userContentController = contentController
         BrowserWebConfiguration.apply(to: configuration)
-        super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(developerToolsChanged),
-                                               name: DeveloperTools.didChange, object: developerTools)
         #if os(macOS)
         passwordFields.install(in: contentController)
         #endif
@@ -425,7 +446,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     public var webView: WKWebView {
         if let backingWebView { return backingWebView }
-        guard let configuration else {
+        guard let configuration = readyConfiguration() else {
             // A view request during UI teardown cannot recreate the closed tab.
             let empty = WKWebViewConfiguration()
             empty.websiteDataStore = .nonPersistent()
@@ -1649,7 +1670,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         if let controller = configuration?.userContentController { passwordFields.uninstall(from: controller) }
         #endif
         if let controller = configuration?.userContentController { passwordForms.uninstall(from: controller) }
-        configuration = nil
+        configuration = nil; unusedDataStore = nil
     }
 
     private func releaseWebView(_ view: WKWebView) {
