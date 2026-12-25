@@ -191,8 +191,6 @@ final class BrowserController {
     func dismissCommandBar(restoreFocus: Bool = true) {
         guard commandBarPresented else { return }
         commandBarPresented = false
-        // Rows hold command closures that can retain this controller and its profile.
-        commandBar.reset()
         if restoreFocus, let responder = commandBarReturnFocus, let window = responder as? NSWindow ?? (responder as? NSView)?.window {
             window.makeFirstResponder(responder)
         }
@@ -201,6 +199,9 @@ final class BrowserController {
     func dismissKeyboardPanels() {
         tabSwitcher.cancel()
         dismissCommandBar(restoreFocus: false)
+        // Rows hold command closures that can retain this controller and its profile. An ordinary
+        // close keeps them, so the bar doesn't empty while it fades.
+        commandBar.reset()
     }
     /// Opens a command bar result in a new tab, or behind the current one.
     func openFromCommandBar(_ url: URL, background: Bool, typed: Bool) {
