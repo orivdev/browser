@@ -132,8 +132,7 @@ struct BrowserWindow: View {
         return ceil(buttons + dividers + gaps + 2 * OrivMacV3.ToolbarLayout.groupPadding)
     }
     private var showsAddressSuggestions: Bool {
-        addressFocused && controller.addressProblem == nil
-            && !ui.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        addressFocused && controller.addressProblem == nil && ui.hasAddressText
     }
     private var addressWidth: CGFloat {
         let cardWidth = max(0, pageCardWidth)
@@ -176,9 +175,7 @@ struct BrowserWindow: View {
     private var windowLifecycle: some View {
         sceneContent.typeBoundary()
             .onAppear(perform: prepareWindow)
-            .task(id: controller.scoped("\(ui.address)-\(addressFocused)-\(session.selectedTabID?.uuidString ?? "")-\(session.forgottenSiteRevision)")) {
-                await ui.addressMatches.update(addressFocused ? ui.address : "", session: session, isPrivate: tab?.isPrivate == true)
-            }
+            .background { AddressSuggestionUpdates(controller: controller, isEditing: addressFocused) }
             .onChange(of: controller.sidebarDragID) { _, _ in
                 addressFocused = false
                 findFocused = false
@@ -242,11 +239,17 @@ struct BrowserWindow: View {
                 ui.editingAddress = focused
                 if !focused { inlineCompletionActive = false; controller.addressProblem = nil }
             }
-            // Correcting the address clears the message about it.
-            .onChange(of: ui.address) { _, _ in controller.addressProblem = nil }
     }
 
+    #if DEBUG
+    /// How often any window's whole body ran, for tests.
+    static var bodyRuns = 0
+    #endif
+
     var body: some View {
+        #if DEBUG
+        let _ = Self.bodyRuns += 1
+        #endif
         windowLifecycle.typeBoundary()
             .onChange(of: controller.scoped(controller.findRequest)) { old, new in
                 guard old.owner == new.owner else { return }
@@ -877,7 +880,6 @@ struct BrowserWindow: View {
     }
 
     private func addressCapsule(isBigField: Bool, width: CGFloat, height: CGFloat) -> some View {
-        @Bindable var ui = self.ui
         let mode = effectiveAddressMode
         let placeholder = isPrivateTab ? OrivStrings.privateSearch : OrivStrings.addressPlaceholder
         let recipe: OrivMacV3.GlassRecipe = isBigField
@@ -913,33 +915,11 @@ struct BrowserWindow: View {
             : (addressFocused ? OrivMacV3.Address.focusShadow(mode) : OrivMacV3.Address.restShadow(mode))
         return AddressBarLayout(centered: !isBigField && !addressFocused && compactAddress != nil, spacing: layoutSpacing) {
             addressLeadingControls(isBigField: isBigField, mode: mode)
-            AddressField(text: $ui.address, isEditing: $addressFocused,
-                         placeholder: placeholder, displayText: isBigField ? nil : compactAddress,
-                         foreground: explicitInk, isBigField: isBigField, showsNativePlaceholder: false,
-                         focusRequest: controller.activeAddressFocusRequest,
-                         profileEpoch: controller.sidebarDragID,
-                         focusStillValid: { controller.session.isProfileActive && controller.activeAddressFocusRequest > 0 }, submit: {
-                if ui.addressMatches.query == ui.address, let index = ui.addressMatches.selected, suggestions.indices.contains(index) {
-                    chooseSuggestion(suggestions[index])
-                    return true
-                }
-                controller.navigate(ui.address)
-                return controller.addressProblem == nil
-            }, cancel: { syncAddress() }, completion: ui.addressMatches.completion,
-                         hasSelectedSuggestion: ui.addressMatches.selected != nil && ui.addressMatches.query == ui.address,
-                         moveSelection: { ui.addressMatches.move($0) },
-                         onInlineCompletionChange: { inlineCompletionActive = $0 })
-                .frame(idealWidth: isBigField ? nil : compactAddressWidth, maxWidth: isBigField ? .infinity : (compactAddressWidth ?? .infinity))
-                .frame(height: fieldHeight)
-                .overlay(alignment: .leading) {
-                    if ui.address.isEmpty && (addressFocused || isBigField || compactAddress == nil) {
-                        Text(placeholder).font(placeholderFont).foregroundStyle(placeholderInk)
-                            .lineLimit(1).truncationMode(.tail)
-                            .browserGeometryMarker("browserAddressPlaceholderGeometry")
-                            .padding(.leading, OrivSpacing.xxs)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
+            AddressEditor(controller: controller, isEditing: $addressFocused, placeholder: placeholder,
+                          placeholderFont: placeholderFont, placeholderInk: placeholderInk, compactAddress: compactAddress,
+                          compactWidth: compactAddressWidth, height: fieldHeight, foreground: explicitInk, isBigField: isBigField,
+                          choose: chooseSuggestion, cancel: syncAddress,
+                          onInlineCompletionChange: { inlineCompletionActive = $0 })
             addressTrailingControls(isBigField: isBigField, mode: mode)
         }
         .padding(.leading, leadingPadding)
@@ -1071,23 +1051,12 @@ struct BrowserWindow: View {
                         .accessibilityHidden(true)
                         .browserGeometryMarker("browserAddressTabHintGeometry")
                 }
-                if !ui.address.isEmpty {
-                    Button {
-                        ui.address = ""
-                        inlineCompletionActive = false
-                        controller.focusAddress()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").font(OrivIcon.toolbarFont)
-                            .foregroundStyle(OrivMacV3.Address.clearIconInk(mode, increasedContrast: increasedContrast))
-                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(ToolbarButtonStyle())
-                    .accessibilityLabel("Clear address")
-                    .help("Clear address")
-                    .browserGeometryMarker("browserAddressClearGeometry")
-                } else if isBigField {
-                    startPageEngineChip(mode: mode)
+                AddressClearButton(ui: ui, ink: OrivMacV3.Address.clearIconInk(mode, increasedContrast: increasedContrast)) {
+                    ui.address = ""
+                    inlineCompletionActive = false
+                    controller.focusAddress()
+                } whenEmpty: {
+                    if isBigField { startPageEngineChip(mode: mode) }
                 }
             } else if isBigField {
                 startPageEngineChip(mode: mode)
@@ -1693,12 +1662,11 @@ struct BrowserWindow: View {
         }
     }
 
-    private var suggestions: [BrowserSuggestion] { ui.addressMatches.rows }
     private var addressSuggestions: some View {
-        AddressSuggestionList(suggestions: suggestions, selectedIndex: ui.addressMatches.selected, address: ui.address,
-                              engine: session.settings.searchEngine, isPrivate: tab?.isPrivate == true,
-                              choose: chooseSuggestion,
-                              submit: { controller.navigate(ui.address); if controller.addressProblem == nil { addressFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) } })
+        AddressSuggestionsPanel(controller: controller, choose: chooseSuggestion) {
+            controller.navigate(ui.address)
+            if controller.addressProblem == nil { addressFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) }
+        }
     }
     private func chooseSuggestion(_ match: BrowserSuggestion) {
         addressFocused = false
@@ -1709,6 +1677,113 @@ struct BrowserWindow: View {
     private func syncAddress() { ui.setAddress(of: tab) }
 
 
+}
+
+// The views below read the address and its suggestions, so typing runs them and not the whole window.
+
+/// Finds suggestions for what is typed, and clears the message about an address once it is corrected.
+private struct AddressSuggestionUpdates: View {
+    let controller: BrowserController
+    let isEditing: Bool
+
+    var body: some View {
+        let ui = controller.profileUI, session = controller.session
+        Color.clear
+            .frame(width: .zero, height: .zero)
+            .accessibilityHidden(true)
+            .task(id: controller.scoped("\(ui.address)-\(isEditing)-\(session.selectedTabID?.uuidString ?? "")-\(session.forgottenSiteRevision)")) {
+                await ui.addressMatches.update(isEditing ? ui.address : "", session: session,
+                                               isPrivate: session.selectedTab?.isPrivate == true)
+            }
+            .onChange(of: ui.address) { _, _ in
+                if controller.addressProblem != nil { controller.addressProblem = nil }
+            }
+    }
+}
+
+private struct AddressEditor: View {
+    let controller: BrowserController
+    @Binding var isEditing: Bool
+    let placeholder: String
+    let placeholderFont: Font
+    let placeholderInk: Color
+    let compactAddress: String?
+    let compactWidth: CGFloat?
+    let height: CGFloat
+    let foreground: Color?
+    let isBigField: Bool
+    let choose: (BrowserSuggestion) -> Void
+    let cancel: () -> Void
+    let onInlineCompletionChange: (Bool) -> Void
+
+    var body: some View {
+        @Bindable var ui = controller.profileUI
+        let matches = ui.addressMatches
+        AddressField(text: $ui.address, isEditing: $isEditing,
+                     placeholder: placeholder, displayText: isBigField ? nil : compactAddress,
+                     foreground: foreground, isBigField: isBigField, showsNativePlaceholder: false,
+                     focusRequest: controller.activeAddressFocusRequest,
+                     profileEpoch: controller.sidebarDragID,
+                     focusStillValid: { controller.session.isProfileActive && controller.activeAddressFocusRequest > 0 }, submit: {
+            if matches.query == ui.address, let index = matches.selected, matches.rows.indices.contains(index) {
+                choose(matches.rows[index])
+                return true
+            }
+            controller.navigate(ui.address)
+            return controller.addressProblem == nil
+        }, cancel: cancel, completion: matches.completion,
+                     hasSelectedSuggestion: matches.selected != nil && matches.query == ui.address,
+                     moveSelection: { matches.move($0) },
+                     onInlineCompletionChange: onInlineCompletionChange)
+            .frame(idealWidth: isBigField ? nil : compactWidth, maxWidth: isBigField ? .infinity : (compactWidth ?? .infinity))
+            .frame(height: height)
+            .overlay(alignment: .leading) {
+                if ui.address.isEmpty && (isEditing || isBigField || compactAddress == nil) {
+                    Text(placeholder).font(placeholderFont).foregroundStyle(placeholderInk)
+                        .lineLimit(1).truncationMode(.tail)
+                        .browserGeometryMarker("browserAddressPlaceholderGeometry")
+                        .padding(.leading, OrivSpacing.xxs)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+private struct AddressClearButton<Empty: View>: View {
+    let ui: BrowserProfileUI
+    let ink: Color
+    let clear: () -> Void
+    @ViewBuilder let whenEmpty: () -> Empty
+
+    var body: some View {
+        if ui.address.isEmpty {
+            whenEmpty()
+        } else {
+            Button(action: clear) {
+                Image(systemName: "xmark.circle.fill").font(OrivIcon.toolbarFont)
+                    .foregroundStyle(ink)
+                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(ToolbarButtonStyle())
+            .accessibilityLabel("Clear address")
+            .help("Clear address")
+            .browserGeometryMarker("browserAddressClearGeometry")
+        }
+    }
+}
+
+private struct AddressSuggestionsPanel: View {
+    let controller: BrowserController
+    let choose: (BrowserSuggestion) -> Void
+    let submit: () -> Void
+
+    var body: some View {
+        let ui = controller.profileUI, session = controller.session
+        AddressSuggestionList(suggestions: ui.addressMatches.rows, selectedIndex: ui.addressMatches.selected, address: ui.address,
+                              engine: session.settings.searchEngine, isPrivate: session.selectedTab?.isPrivate == true,
+                              choose: choose, submit: submit)
+    }
 }
 
 private struct MacAddressBounds: PreferenceKey {
