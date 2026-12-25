@@ -21,13 +21,16 @@ import WebKit
     var source: any LocationSource { didSet { connect() } }
     /// WebKit's location managers now waiting for positions. There is one for each group of pages.
     private var waiting: Set<Manager> = []
-    private var attached: Set<Manager> = []
-    private var latest: CLLocation?
+    private(set) var latest: CLLocation?
+    #if DEBUG
+    private(set) var providersSet = 0
+    #endif
 
     init(source: any LocationSource) { self.source = source; connect() }
     private func connect() {
         source.onPosition = { [weak self] position in
-            guard let self else { return }
+            // Core Location can deliver one more after it is told to stop.
+            guard let self, !waiting.isEmpty else { return }
             latest = position
             waiting.forEach { WebKitLocation.send(position, to: $0) }
         }
@@ -37,9 +40,13 @@ import WebKit
     /// Makes this the web view's source of positions. False when this WebKit no longer allows it.
     func attach(to webView: WKWebView) -> Bool {
         guard let manager = WebKitLocation.manager(of: webView) else { return false }
-        if attached.contains(manager) { return true }
+        // Set it every time: a new manager can have the address of one WebKit has freed. One that is
+        // waiting is in use, and keeps the provider that will be told when it stops.
+        if waiting.contains(manager) { return true }
         guard WebKitLocation.setProvider(on: manager) else { return false }
-        attached.insert(manager)
+        #if DEBUG
+        providersSet += 1
+        #endif
         return true
     }
 
@@ -59,15 +66,19 @@ import WebKit
 }
 
 /// Positions from macOS, which asks once whether Oriv may use them.
-@MainActor private final class SystemLocation: NSObject, LocationSource, CLLocationManagerDelegate {
+@MainActor final class SystemLocation: NSObject, LocationSource, CLLocationManagerDelegate {
     var onPosition: ((CLLocation) -> Void)?
     var onFailure: (() -> Void)?
+    private let makeManager: () -> CLLocationManager
     private lazy var manager: CLLocationManager = {
-        let manager = CLLocationManager()
+        let manager = makeManager()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
         return manager
     }()
+
+    /// Tests supply a manager that never reaches macOS.
+    init(makeManager: @escaping () -> CLLocationManager = { CLLocationManager() }) { self.makeManager = makeManager }
 
     var isRefused: Bool { [.denied, .restricted].contains(manager.authorizationStatus) }
     func start() {

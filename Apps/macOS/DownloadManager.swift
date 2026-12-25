@@ -4,6 +4,7 @@ import BrowserEngine
 import Darwin
 import Network
 import Observation
+import Synchronization
 import WebKit
 
 @MainActor @Observable
@@ -50,6 +51,51 @@ final class DownloadItem: Identifiable {
     @ObservationIgnored weak var destinationPanel: NSSavePanel?
     @ObservationIgnored var observations: [NSKeyValueObservation] = []
     @ObservationIgnored var scopedAccess = false
+}
+
+/// Passes on a download's progress at most once per `interval`, and always the last of it. WebKit reports
+/// progress on any thread, far more often than anything can show it.
+final class DownloadProgressRelay: Sendable {
+    struct Progress: Equatable, Sendable {
+        var received: Int64
+        var total: Int64
+    }
+    private struct State {
+        var latest: Progress?
+        var isDelivering = false
+    }
+    private let state = Mutex(State())
+    private let interval: Duration
+    private let deliver: @MainActor @Sendable (Progress) -> Void
+
+    init(interval: Duration = .milliseconds(125), deliver: @escaping @MainActor @Sendable (Progress) -> Void) {
+        self.interval = interval
+        self.deliver = deliver
+    }
+
+    func send(_ progress: Progress) {
+        let starts = state.withLock { state in
+            state.latest = progress
+            defer { state.isDelivering = true }
+            return !state.isDelivering
+        }
+        guard starts else { return }
+        Task { @MainActor in
+            while let progress = next() {
+                deliver(progress)
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    /// The newest progress not yet passed on, or nil, which ends the delivery until there is more.
+    private func next() -> Progress? {
+        state.withLock { state in
+            defer { state.latest = nil }
+            if state.latest == nil { state.isDelivering = false }
+            return state.latest
+        }
+    }
 }
 
 /// What the downloads icon shows. Progress changes in whole percents, so the icon
@@ -129,20 +175,16 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         endCompletion()
         notifyActivity(for: item)
         let identity = ObjectIdentifier(download)
-        let progress = download.progress
-        item.observations = [progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak self, weak item] value, _ in
-            let received = value.completedUnitCount, total = value.totalUnitCount
-            Task { @MainActor in
-                guard let item, self?.active[identity] === item else { return }
-                item.bytesReceived = received; item.totalBytes = total; self?.refreshProgress()
-            }
-        }, progress.observe(\.totalUnitCount, options: [.initial, .new]) { [weak self, weak item] value, _ in
-            let total = value.totalUnitCount
-            Task { @MainActor in
-                guard let item, self?.active[identity] === item else { return }
-                item.totalBytes = total; self?.refreshProgress()
-            }
-        }]
+        let relay = DownloadProgressRelay { [weak self, weak item] progress in
+            guard let self, let item, active[identity] === item else { return }
+            item.bytesReceived = progress.received; item.totalBytes = progress.total
+            refreshProgress()
+        }
+        let report: @Sendable (Progress) -> Void = { relay.send(.init(received: $0.completedUnitCount, total: $0.totalUnitCount)) }
+        item.observations = [
+            download.progress.observe(\.completedUnitCount, options: .initial) { progress, _ in report(progress) },
+            download.progress.observe(\.totalUnitCount) { progress, _ in report(progress) }
+        ]
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
@@ -401,6 +443,9 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         item.destinationReply = nil
         if reply != nil { item.destinationPanel?.cancel(nil) }
         item.observations = []; item.download = nil
+        // The last progress may still be waiting its turn.
+        item.bytesReceived = max(item.bytesReceived, download.progress.completedUnitCount)
+        item.totalBytes = max(item.totalBytes, download.progress.totalUnitCount)
         reply?(nil)
         if !preservingPartial { cleanup(item) }
         persist()

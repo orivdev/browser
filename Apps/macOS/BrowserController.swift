@@ -5,7 +5,14 @@ import Observation
 import WebKit
 
 @MainActor @Observable final class BrowserProfileUI {
-    var address = ""
+    var address = "" {
+        didSet {
+            let hasText = !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasAddressText != hasText { hasAddressText = hasText }
+        }
+    }
+    /// Whether `address` holds more than spaces. The window reads this instead, so it doesn't run for every key.
+    private(set) var hasAddressText = false
     /// The tab `address` was last set for, and whether someone is typing in the field.
     @ObservationIgnored private var addressTab: UUID?
     @ObservationIgnored var editingAddress = false

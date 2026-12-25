@@ -35,6 +35,8 @@ public final class BrowserSession {
     #endif
     public private(set) var bookmarks: [Bookmark] = [] { didSet { suggestionRevision += 1 } }
     public private(set) var historyRevision = 0
+    /// Rises when history is deleted, here or on another device, but not when pages are added or renamed.
+    public private(set) var historyRemovals = 0
     public var historyCount: Int { _ = historyRevision; return (try? historyStore?.count) ?? 0 }
     public var history: [HistoryEntry] { historyPage(limit: VisitHistoryStore.maximumVisits) }
     public func historyPage(search: String = "", offset: Int = 0, limit: Int = 100) -> [HistoryEntry] {
@@ -1285,7 +1287,7 @@ public final class BrowserSession {
             Task(priority: .utility) { await index.refreshHistory(from: historyStore) }
             livePages.forEach { $0.cancelPendingHistory() }; previewVisits = []
             refreshSharedHistory()
-            historyRevision += 1
+            historyRevision += 1; historyRemovals += 1
             recentlyClosed = []
             archivedTabs = []
             didForgetClosedTabs?()
@@ -1299,7 +1301,7 @@ public final class BrowserSession {
         do {
             if let url = try historyStore?.remove(id) { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
             refreshSharedHistory()
-            historyRevision += 1
+            historyRevision += 1; historyRemovals += 1
             onContinuityHistoryRemoved?(id)
             saveNow(discardPrevious: true)
         } catch { persistenceNotice = error.localizedDescription }
@@ -1325,7 +1327,7 @@ public final class BrowserSession {
 
         siteHistoryDeletions = try historyStore.forget(site)
         refreshSharedHistory()
-        historyRevision += 1
+        historyRevision += 1; historyRemovals += 1
         forgottenSiteRevision += 1
         recentlyClosed.removeAll { $0.url.map(site.contains) == true }
         archivedTabs.removeAll { $0.record.url.map(site.contains) == true }
@@ -1581,6 +1583,7 @@ public final class BrowserSession {
             }
             refreshSharedHistory()
             historyRevision += 1
+            if !removedIDs.isEmpty || !clearRanges.isEmpty || !siteDeletions.isEmpty { historyRemovals += 1 }
             if store != nil { completeWrites(); keepTabsOfEarlierDay(); lastSavedSnapshot = current; lastQueuedSnapshot = current; lastSavedAt = now() }
         } catch { self.bookmarks = oldBookmarks; throw error }
     }

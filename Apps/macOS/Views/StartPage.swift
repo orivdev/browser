@@ -35,6 +35,7 @@ struct StartPage: View {
     /// fit/scroll layout switch on short or narrow windows without reloading.
     private var frequentQuery: StartFrequentQuery {
         StartFrequentQuery(session: ObjectIdentifier(session), revision: session.historyRevision,
+                           removals: session.historyRemovals,
                            bookmarkURLs: Set(session.bookmarks.prefix(OrivMacV3.StartLayout.bookmarkColumns).map(\.url)))
     }
 
@@ -84,7 +85,8 @@ struct StartPage: View {
             guard !isPrivate else { return }
             let query = frequentQuery
             let entries = await session.frequentHistory(excluding: query.bookmarkURLs, isPrivate: false)
-            guard !Task.isCancelled else { return }
+            // The session answers a query that history has overtaken with nothing. The next one is on its way.
+            guard !Task.isCancelled, query == frequentQuery else { return }
             frequent = entries
             loadedFrequentQuery = query
         }
@@ -120,7 +122,7 @@ struct StartPage: View {
             } else {
                 MacStartPageSites(
                     session: session,
-                    frequent: loadedFrequentQuery == frequentQuery ? frequent : [],
+                    frequent: loadedFrequentQuery?.canStandIn(for: frequentQuery) == true ? frequent : [],
                     mode: mode,
                     cardWidth: cardWidth,
                     columnWidth: columnWidth,
@@ -313,7 +315,14 @@ struct StartPage: View {
 struct StartFrequentQuery: Equatable {
     let session: ObjectIdentifier
     let revision: Int
+    let removals: Int
     let bookmarkURLs: Set<URL>
+
+    /// Whether this query's sites may stay on screen while `newer` loads: only when no history was
+    /// deleted, and they belong to the same session and bookmarks.
+    func canStandIn(for newer: Self) -> Bool {
+        session == newer.session && removals == newer.removals && bookmarkURLs == newer.bookmarkURLs
+    }
 }
 
 /// Mac-only Fable bookmarks row + Frequently Visited card (iPhone keeps `StartPageSites` untouched).

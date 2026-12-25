@@ -68,10 +68,15 @@ import Observation
     var autoArchive: AutoArchivePolicy {
         didSet {
             linkDefaults?.set(autoArchive.rawValue, forKey: AutoArchivePolicy.key)
-            if autoArchive != oldValue { archiveIdleTabs() }
+            guard autoArchive != oldValue else { return }
+            archiveIdleTabs()
+            updateArchiveSweep()
         }
     }
     @ObservationIgnored private var archiveSweep: Task<Void, Never>?
+    var isSweepingArchive: Bool { archiveSweep != nil }
+    /// Off in tests, which archive by hand.
+    @ObservationIgnored var sweepsArchive = false { didSet { updateArchiveSweep() } }
     var active: BrowserProfile { registry.profiles.first { $0.id == registry.activeID } ?? .personal }
     var available: [BrowserProfile] { registry.profiles.filter { $0.archivedAt == nil && !continuity.state.isProfileDeleted($0.id) } }
     var archived: [BrowserProfile] { registry.profiles.filter { $0.archivedAt != nil && !continuity.state.isProfileDeleted($0.id) } }
@@ -135,14 +140,22 @@ import Observation
             }
         }
         finishDeletedProfiles()
-        if !isTesting {
-            // Shortly after launch, then every few minutes, so tabs left idle while Oriv was closed are archived too.
-            archiveSweep = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(30))
-                while !Task.isCancelled {
-                    self?.archiveIdleTabs()
-                    try? await Task.sleep(for: .seconds(300))
-                }
+        if !isTesting { sweepsArchive = true; updateArchiveSweep() }
+    }
+
+    /// Shortly after launch, then every few minutes, so tabs left idle while Oriv was closed are archived too.
+    /// Nothing wakes while archiving is off.
+    private func updateArchiveSweep() {
+        guard sweepsArchive, autoArchive.interval != nil else {
+            archiveSweep?.cancel(); archiveSweep = nil
+            return
+        }
+        guard archiveSweep == nil else { return }
+        archiveSweep = Task { @MainActor [weak self] in
+            var pause = Duration.seconds(30)
+            while (try? await Task.sleep(for: pause)) != nil, let self {
+                archiveIdleTabs()
+                pause = .seconds(300)
             }
         }
     }
@@ -434,7 +447,7 @@ import Observation
         allControllers.forEach { $0.saveSession(terminating: terminating) }
     }
     func shutdown() {
-        archiveSweep?.cancel(); archiveSweep = nil
+        sweepsArchive = false
         flushSelection()
         continuity.shutdown()
         smallWindows.closeAll()
