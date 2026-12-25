@@ -4,6 +4,18 @@ Oriv uses the same privacy engine on Mac and iPhone. Settings → Privacy applie
 
 Open **Site Privacy** from the Mac page menu or **Site Privacy & Settings** from the iPhone page menu. Each layer shows its effective setting, the blocker mode, and the bundled list version. Turn off one layer for the current exact hostname, or choose **Site broken? Turn protections off for this site**. Changes offer a reload; choosing Later preserves the current form. Reset Site Protections removes overrides. Off in profile settings takes priority over a site's switch. Scheme/port changes share an exception, while subdomains have separate exceptions. Private exceptions remain memory-only and are erased with the last private tab. The external-private context remains profile-less.
 
+## Crash reports
+
+**On Mac**, Oriv sends nothing automatically. After the first window opens, Oriv keeps a small local marker with its version, build, start time and a value that changes when the Mac restarts. A normal quit removes it. If it's still there and your Mac hasn't restarted, you may see a notice in a regular window. Force Quit can leave the same marker as a crash. Turn the notice off in Settings → Privacy → Crash reports.
+
+You can always choose **Help → Report a Crash…**. Oriv can read only the file you choose in the Mac file picker. Look for the newest Oriv file ending in `.ips` that matches the crash. If there's no file, there's nothing to send. Oriv checks that the report has the same bundle identifier as this copy of Oriv. It keeps no copy of the file or permission to reopen it.
+
+The sheet shows a report made on your Mac. It can include the Oriv and macOS versions, build number, Mac model, processor type, error codes and stack frames from known Oriv and Apple binaries. It leaves out web addresses, page titles, file paths, account names, device identifiers, exception messages and text you typed. **Copy** and **Save** give you the complete filtered report. Closing the sheet forgets the report.
+
+**Open Issue on GitHub** sends the title and the exact GitHub preview to GitHub in a regular tab. A long report is shortened to the first frames of the crashed thread. Oriv keeps this draft address out of saved tabs, History and Handoff. GitHub receives it when the page opens, even if you decide against posting. You need a GitHub account and the issue becomes public when you submit it. Never attach the original crash file.
+
+**On iPhone**, Oriv has no crash reporting screen and sends no crash reports itself. For App Store downloads, [Apple's analytics sharing setting](https://support.apple.com/en-us/108971) controls whether Apple shares crash reports with developers. See Settings → Privacy & Security → Analytics & Improvements → Share With App Developers. For beta builds, [TestFlight automatically shares crash logs and usage information](https://www.apple.com/legal/privacy/data/en/test-flight/) with the developer regardless of that setting.
+
 ## Private tab isolation
 
 **Isolate each private tab** is on by default on Mac and iPhone and applies to tabs opened after a setting change. The device-local setting applies to every profile and to external private browsing. New private tabs, duplicates and links explicitly opened in another tab by Oriv start with fresh, non-persistent cookies, local storage, IndexedDB, caches and service worker state.

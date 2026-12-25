@@ -98,7 +98,7 @@ internet,adblock,tracker,privacy,secure,bookmarks,profiles,sync,passkey,authenti
 
 Choose **Data Not Collected**. Apple counts data as collected when it leaves the device in a way the developer or a partner can read for longer than it takes to answer the request.
 
-- Oriv has no analytics, advertising, crash reporter or server.
+- Oriv has no analytics, advertising or server. It sends no crash reports by itself. Apple handles crash sharing for App Store and TestFlight builds.
 - Sync and passwords use the person's own private iCloud database, which the developer can't read.
 - Websites receive what any browser sends them. Apple excludes traffic from browsing the open web.
 - The optional leaked-password check sends the first 5 characters of a hash to Have I Been Pwned. It never sends a password.
