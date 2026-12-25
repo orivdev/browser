@@ -122,7 +122,11 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     var leakedHashes: Set<String> = []
     @ObservationIgnored var checkedLeakHashes: Set<String> = []
     /// Items removed for good on this device that iCloud still has. Sync deletes them there.
-    @ObservationIgnored var removedSinceSync: Set<UUID> = []
+    @ObservationIgnored private(set) var removedSinceSync: Set<UUID> = []
+    /// Only vaults with a sync engine queue new deletions.
+    @ObservationIgnored var tracksRemovals = false
+    private var removalStorage: (any VaultRemovalStorage)? { storage as? any VaultRemovalStorage }
+    @ObservationIgnored private var removalsReadable = true
     /// What the person allowed agents to do, and what agents did. Grants live only while the
     /// vault is open; the log is kept by the app, sealed with the vault key.
     public internal(set) var agentGrantList: [VaultAgentGrant] = []
@@ -133,7 +137,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         self.now = now
     }
 
-    public func unlock(with key: VaultKey) throws {
+    public func unlock(with key: VaultKey, readOnly: Bool = false) throws {
         var opened: [UUID: VaultItem] = [:]
         var skipped = 0
         var otherKey = 0
@@ -143,6 +147,22 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
             catch { skipped += 1 }
         }
         if opened.isEmpty && otherKey > 0 { throw VaultError.wrongKey }
+        // A crash can leave both a pending removal and the old file. Only finish removing
+        // readable items still in Recently Deleted. A restored active item wins.
+        if !readOnly, let removalStorage {
+            let pending = try? removalStorage.pendingRemovals()
+            removalsReadable = pending != nil
+            removedSinceSync = pending ?? []
+            for id in removedSinceSync {
+                guard let item = opened[id] else { continue }
+                if item.isDeleted {
+                    try storage.remove(id: id)
+                    opened[id] = nil
+                } else {
+                    try cancelRemovals([id])
+                }
+            }
+        }
         self.key = key
         items = opened
         unreadableCount = skipped + otherKey
@@ -217,22 +237,21 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         var item = try existing(id)
         item.setDeleted(false, at: now())
         try persist(item)
+        try cancelRemovals([id])
     }
 
     /// Removes an item for good. Only items already in Recently Deleted can go.
     public func deletePermanently(_ id: UUID) throws {
         let item = try existing(id)
         guard item.isDeleted else { return }
-        try storage.remove(id: id)
-        items[id] = nil
-        removedSinceSync.insert(id)
+        try removePermanently([id])
     }
 
     /// Removes everything in Recently Deleted for good. Returns how many went.
     @discardableResult
     public func emptyRecentlyDeleted() throws -> Int {
-        let deleted = recentlyDeleted
-        for entry in deleted { try deletePermanently(entry.id) }
+        let deleted = recentlyDeleted.map(\.id)
+        try removePermanently(deleted)
         return deleted.count
     }
 
@@ -242,9 +261,28 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     func purgeExpiredIDs() throws -> [UUID] {
         try requireUnlocked()
-        let expired = items.values.filter(isExpired)
-        for item in expired { try deletePermanently(item.id) }
-        return expired.map(\.id)
+        let expired = items.values.filter(isExpired).map(\.id)
+        try removePermanently(expired)
+        return expired
+    }
+
+    private func removePermanently(_ ids: [UUID]) throws {
+        guard !ids.isEmpty else { return }
+        if tracksRemovals {
+            guard removalsReadable else { throw CocoaError(.fileReadCorruptFile) }
+            let pending = removedSinceSync.union(ids)
+            try removalStorage?.savePendingRemovals(pending)
+            removedSinceSync = pending
+        }
+        for id in ids { try removeLocally(id) }
+    }
+
+    /// Only a confirmed iCloud deletion or a deliberate restore cancels a removal.
+    func cancelRemovals(_ ids: Set<UUID>) throws {
+        guard !removedSinceSync.isDisjoint(with: ids) else { return }
+        let pending = removedSinceSync.subtracting(ids)
+        try removalStorage?.savePendingRemovals(pending)
+        removedSinceSync = pending
     }
 
     func isExpired(_ item: VaultItem) -> Bool {

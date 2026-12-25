@@ -104,8 +104,13 @@ import Foundation
             let batch = ids[start..<min(start + 100, ids.count)].map { CKRecord.ID(recordName: $0.uuidString, zoneID: itemsZone) }
             do {
                 let result = try await database.modifyRecords(saving: [], deleting: batch, savePolicy: .ifServerRecordUnchanged, atomically: false)
-                for case .failure(let error as CKError) in result.deleteResults.values where error.code != .unknownItem {
-                    throw translate(error)
+                for id in batch {
+                    switch result.deleteResults[id] {
+                    case .success: continue
+                    case .failure(let error as CKError) where error.code == .unknownItem: continue
+                    case .failure(let error): throw error
+                    case nil: throw VaultSyncError.invalidData
+                    }
                 }
             } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
                 return

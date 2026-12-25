@@ -79,6 +79,15 @@ public enum VaultRelocation {
         let sourceIsDirectory = (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
         if sourceIsDirectory && isDirectory.boolValue {
             moveContents(of: source, into: target, fileManager: fileManager, report: &report)
+        } else if source.lastPathComponent == DirectoryVaultStorage.removalsFile {
+            // A move interrupted while both vaults were in use may have removals on either side.
+            let old = DirectoryVaultStorage(directory: source.deletingLastPathComponent())
+            let shared = DirectoryVaultStorage(directory: target.deletingLastPathComponent())
+            do {
+                let ids = try old.pendingRemovals().union(shared.pendingRemovals())
+                try shared.savePendingRemovals(ids)
+                try fileManager.removeItem(at: source)
+            } catch { report.failures.append("\(source.lastPathComponent): \(error)") }
         } else {
             // The shared copy is newer or the same; drop the old one.
             try? fileManager.removeItem(at: source)

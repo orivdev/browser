@@ -13,6 +13,7 @@ import XCTest
     var key: VaultKey?
     var recovery: WrappedVaultKey?
     var account = "account-a"
+    var failDeletes = false
     var expireTokens = false
     var resetPending = false
     var pushes = 0
@@ -72,6 +73,7 @@ import XCTest
     }
 
     func delete(_ ids: [UUID]) async throws {
+        if server.failDeletes { throw VaultSyncError.noAccount }
         for id in ids where server.records.removeValue(forKey: id) != nil { server.record(id, deleted: true) }
     }
 
@@ -330,6 +332,78 @@ private final class Clock: Sendable {
         XCTAssertEqual(server.records[foreign.id]?.sealed, foreign)
     }
 
+    func testDeleteNowSurvivesRelaunchBeforeNextSync() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(title: "fixture"))
+        try await mac.sync.sync()
+        try mac.vault.moveToRecentlyDeleted(entry.id)
+        try await mac.sync.sync()
+        try mac.vault.deletePermanently(entry.id)
+        XCTAssertNil(mac.vault.entry(entry.id))
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        try await reopened.sync.sync()
+        XCTAssertFalse(server.records.keys.contains(entry.id), "The next sync should finish the cloud deletion")
+        XCTAssertNil(reopened.vault.entry(entry.id), "The previous upload should stay out of Recently Deleted")
+    }
+
+    func testDeleteNowSurvivesAQuitBeforeSync() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let vault = mac.vault, sync = mac.sync
+        let entry = try vault.add(VaultEdit(sites: ["example.com"], password: "gone"))
+        try vault.moveToRecentlyDeleted(entry.id)
+        try await sync.sync()
+        try vault.deletePermanently(entry.id)
+        let again = try makeDevice(key: key, directory: mac.directory).sync
+        try await again.sync()
+        XCTAssertNil(server.records[entry.id], "iCloud still has the deleted password")
+    }
+
+    func testDeleteAllAndPurgeSurviveLockFailedDeleteAndRestart() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let expired = try mac.vault.add(VaultEdit(title: "expired"))
+        try mac.vault.moveToRecentlyDeleted(expired.id)
+        let other = try mac.vault.add(VaultEdit(title: "other"))
+        try await mac.sync.sync()
+        clock.advance(Vault.recentlyDeletedLifetime)
+        XCTAssertEqual(try mac.vault.purgeExpired(), 1)
+        try mac.vault.moveToRecentlyDeleted(other.id)
+        XCTAssertEqual(try mac.vault.emptyRecentlyDeleted(), 1)
+        mac.vault.lock()
+        try mac.vault.unlock(with: key)
+        server.failDeletes = true
+        do { try await mac.sync.sync(); XCTFail("expected failed deletion") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .noAccount) }
+        XCTAssertEqual(server.records.count, 2)
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        XCTAssertEqual(reopened.vault.removedSinceSync, [expired.id, other.id])
+        server.failDeletes = false
+        let report = try await reopened.sync.sync()
+        XCTAssertEqual(report.removed, 2)
+        XCTAssertTrue(server.records.isEmpty)
+        let confirmed = try makeDevice(key: key, directory: mac.directory)
+        XCTAssertTrue(confirmed.vault.removedSinceSync.isEmpty)
+    }
+
+    func testUnreadableRemovalListDoesNotDeleteOrOverwriteAnything() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(title: "keep"))
+        try mac.vault.moveToRecentlyDeleted(entry.id)
+        try await mac.sync.sync()
+        let url = mac.directory.appendingPathComponent("Items").appendingPathComponent(DirectoryVaultStorage.removalsFile)
+        let damaged = Data("[\"\(entry.id)\",\"invalid\"]".utf8)
+        try damaged.write(to: url)
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        try await reopened.sync.sync()
+        XCTAssertNotNil(reopened.vault.entry(entry.id))
+        XCTAssertNotNil(server.records[entry.id])
+        XCTAssertThrowsError(try reopened.vault.deletePermanently(entry.id))
+        XCTAssertEqual(try Data(contentsOf: url), damaged)
+    }
+
     func testLockingDuringSyncStopsIt() async throws {
         let mac = try makeDevice(key: .generate())
         try mac.vault.add(VaultEdit(sites: ["example.com"], password: "x"))
@@ -444,5 +518,25 @@ private final class Clock: Sendable {
         XCTAssertEqual(try vault.restoreMissingItems(from: XCTUnwrap(snapshots.first)), 1)
         XCTAssertEqual(try vault.reveal(entry.id, for: .person(PresenceProof(verifiedAt: .now))), "keep me")
         XCTAssertEqual(try vault.restoreMissingItems(from: XCTUnwrap(snapshots.first)), 0, "items still present stay as they are")
+    }
+
+    func testMissingFileRepairDoesNotBringBackWhatWasDeletedForGood() async throws {
+        let key = VaultKey.generate(), place = FileManager.default.temporaryDirectory.appendingPathComponent("Backup-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: place) }
+        let items = place.appendingPathComponent("Items"), backups = place.appendingPathComponent("Backups")
+        let vault = Vault(storage: DirectoryVaultStorage(directory: items))
+        let sync = VaultSync(vault: vault, transport: FakeVaultTransport(FakeVaultServer()), stateURL: nil)
+        try vault.unlock(with: key)
+        let entry = try vault.add(VaultEdit(sites: ["example.com"], password: "gone"))
+        let snapshot = try XCTUnwrap(VaultBackup.snapshotIfNeeded(items: items, backups: backups))
+        try vault.moveToRecentlyDeleted(entry.id)
+        try vault.deletePermanently(entry.id)
+        XCTAssertEqual(try vault.restoreMissingItems(from: snapshot, includingPendingRemovals: false), 0)
+        XCTAssertTrue(vault.removedSinceSync.contains(entry.id))
+        XCTAssertEqual(try vault.restoreMissingItems(from: snapshot), 1)
+        XCTAssertTrue(vault.removedSinceSync.isEmpty)
+        let report = try await sync.sync()
+        XCTAssertEqual(report.removed, 0)
+        XCTAssertEqual(report.uploaded, 1)
     }
 }

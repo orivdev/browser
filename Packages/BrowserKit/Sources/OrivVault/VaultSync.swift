@@ -34,6 +34,7 @@ struct VaultSyncState: Codable, Equatable {
     /// `stateURL` keeps sync progress between launches; nil keeps it in memory.
     public init(vault: Vault, transport: any VaultCloudTransport, stateURL: URL?) {
         self.vault = vault
+        vault.tracksRemovals = true
         self.transport = transport
         self.stateURL = stateURL
         state = stateURL.flatMap { try? Data(contentsOf: $0) }
@@ -73,14 +74,14 @@ struct VaultSyncState: Codable, Equatable {
         _ = try vault.purgeExpiredIDs()
         try await push(keyID, &report)
         // Items removed for good here, by Delete Now or after 30 days in Recently Deleted.
-        let removed = vault.removedSinceSync
+        let removed = vault.removedSinceSync.subtracting(vault.itemIDs)
         if !removed.isEmpty {
             try await transport.delete(removed.sorted { $0.uuidString < $1.uuidString })
             try requireKey(keyID)
-            vault.removedSinceSync.subtract(removed)
             for id in removed { state.tags[id] = nil; state.uploaded[id] = nil }
             report.removed += removed.count
             try saveState()
+            try vault.cancelRemovals(removed)
         }
         return report
     }
