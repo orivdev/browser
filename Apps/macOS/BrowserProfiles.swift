@@ -158,6 +158,7 @@ import Observation
     private func finishDeletedProfiles() {
         if continuity.state.isProfileDeleted(active.id) {
             let old = controller
+            sidebarSwitch.interruptForProfileChange()
             old.leaveProfile()
             registry.activeID = BrowserProfile.personalID
             if let personal = try? obtain(BrowserProfile.personalID) {
@@ -356,6 +357,7 @@ import Observation
             // Keep model-driven selection on the current profile if its
             // metadata write fails.
             try commit(next)
+            sidebarSwitch.interruptForProfileChange()
         }
         controller.leaveProfile()
         let persistence = ProfileSidebarSwitch.signposter.beginInterval("DeactivateAndEnqueue")
