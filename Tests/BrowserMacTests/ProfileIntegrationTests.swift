@@ -35,6 +35,52 @@ import SwiftUI
         XCTAssertTrue(regular.isProfileActive)
         XCTAssertFalse(workPrivate.isProfileActive)
     }
+    func testPageSourceAndCacheResultsStayOffAProfileOrPageThatMovedOn() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let tab = try XCTUnwrap(session.selectedTab)
+        func open(_ body: String) async throws {
+            let title = UUID().uuidString
+            tab.webView.loadHTMLString("<title>\(title)</title>\(body)", baseURL: URL(string: "https://source.example.test/"))
+            try await eventually("page loads", timeout: 15) { tab.title == title && !tab.isLoading }
+        }
+
+        // The error path: an empty tab has no source.
+        let failing = try XCTUnwrap(controller.showPageSource())
+        session.setProfileActive(false)
+        await failing.value
+        XCTAssertNil(controller.browserError, "A hidden profile must not hold an error for later")
+        session.setProfileActive(true)
+        await controller.showPageSource()?.value
+        XCTAssertNotNil(controller.browserError, "The page still in front is told")
+        controller.browserError = nil
+
+        try await open("<p>One")
+        let late = try XCTUnwrap(controller.showPageSource())
+        session.setProfileActive(false)
+        await late.value
+        XCTAssertNil(controller.pageSource); XCTAssertNil(controller.browserError)
+        XCTAssertFalse(controller.isPreparingSource)
+        session.setProfileActive(true)
+
+        // Leaving the page while its source is read.
+        let leaving = try XCTUnwrap(controller.showPageSource())
+        tab.navigate(to: try XCTUnwrap(URL(string: "http://127.0.0.1:9/unreachable")))
+        await leaving.value
+        XCTAssertNil(controller.pageSource); XCTAssertNil(controller.browserError)
+        try await open("<p>Two")
+        await controller.showPageSource()?.value
+        XCTAssertEqual(controller.pageSource?.markup.contains("<p>Two"), true)
+
+        let emptied = controller.emptyCaches()
+        session.setProfileActive(false)
+        await emptied.value
+        XCTAssertNil(controller.browserNotice)
+        session.setProfileActive(true)
+        await controller.emptyCaches().value
+        XCTAssertNotNil(controller.browserNotice)
+    }
+
     func testProfilePersistenceMigrationAndRecoverableArchive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
