@@ -4,6 +4,7 @@
 # BROWSER_TESTING state; never touches installed apps or their data.
 #
 # usage: scripts/capture-mac-visuals.sh [--glass] [--key] [output-directory]
+#   ORIV_BATCH_VISUALS=crash captures the Mac crash notice, sheets and Privacy setting.
 #   ORIV_BATCH_VISUALS=assistant captures the assistant and its Settings pane.
 #   --glass    capture loaded-page fixtures. Background mode writes labelled page
 #              snapshots and opaque layout fallbacks, skipping compositor/glass.
@@ -158,6 +159,9 @@ expected = {
     *["mac-10-library-" + pane for pane in ("bookmarks", "history", "devices")],
     *["mac-11-settings-" + pane for pane in ("general", "profiles", "continuity", "appearance", "privacy", "passwords", "extensions", "assistant", "agents", "about")],
 }
+if os.environ.get("ORIV_BATCH_VISUALS") == "crash":
+    expected = {f"crash-{mode}-{scene}" for mode in ("light", "dark")
+                for scene in ("notice", "choose", "report", "complete", "settings")}
 if os.environ.get("ORIV_BATCH_VISUALS") == "assistant":
     expected = {f"assistant-{mode}-{scene}" for mode in ("light", "dark")
                 for scene in ("menu", "empty", "answering", "long", "failure", "narrow", "settings", "unavailable")}

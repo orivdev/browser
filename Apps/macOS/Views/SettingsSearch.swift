@@ -99,6 +99,9 @@ enum SettingsSearch {
             (PrivacyLayer.globalPrivacyControl.title, "gpc do not track sell"),
             ("Cookie banners", "consent popups reject hide gdpr notice"),
         ])
+        if available.profiles {
+            add(.privacy, "Crash reports", [(CrashReports.setting, "unexpected quit notice diagnostic github")])
+        }
         add(.privacy, "Ad and tracker blocking", [
             ("Ad blocking", "ads adblock trackers strict standard allowed sites exceptions"),
             ("Allow ads on streaming services", "video music sites compatibility"),

@@ -2,6 +2,10 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.1 (2026-12-25)
+
+- **Report a crash on Mac.** If Oriv didn’t close normally, you can choose the report your Mac saved and see exactly what would go to GitHub. Nothing is sent automatically. Turn the notice off in Settings → Privacy, or use Help → Report a Crash… at any time.
+
 ## 1.7 (2026-12-24)
 
 - **Ask about this page, on Mac.** Press ⌃⌘A or choose Ask about This Page in the page menu. The assistant opens beside the page. It’s off until you turn it on in Settings → Assistant.
