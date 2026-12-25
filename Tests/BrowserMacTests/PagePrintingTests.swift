@@ -271,6 +271,14 @@ import XCTest
         XCTAssertFalse(web.subviews.contains { String(describing: type(of: $0)).contains("StillPage") })
     }
 
+    func testAPageThatChangesItsAddressAsItScrollsStillPrints() async throws {
+        let tab = try await open("<div style='height:6000px'>Print preview</div><script>addEventListener('scroll', () => { location.hash = 'y' + Math.round(scrollY) })</script>")
+        let before = tab.webView.url
+        let data = try await PagePrinter.layOut(tab.webView, info: NSPrintInfo(), backgrounds: false)
+        XCTAssertNotNil(PDFDocument(data: data))
+        XCTAssertNotEqual(tab.webView.url, before, "The page didn't change its address, so this proves nothing")
+    }
+
     func testCaptureRejectsEmptyAndOffPageSelections() async throws {
         let tab = try await open("<body></body>")
         for area in [CGRect.zero, CGRect(x: -100, y: -100, width: 10, height: 10)] {

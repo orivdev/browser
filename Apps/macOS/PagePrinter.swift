@@ -17,11 +17,11 @@ import WebKit
     static func layOut(_ webView: WKWebView, info: NSPrintInfo, backgrounds: Bool) async throws -> Data {
         guard let window = webView.window, !webView.bounds.isEmpty else { throw PageShot.Failure.unreadable }
         let parent = window.attachedSheet ?? window
-        let url = webView.url
         let staging = try await PageStaging.prepare(webView, wrapsCode: true)
-        // Preparing a long page can outlast its tab or the preview sheet.
+        // Preparing a long page can outlast its tab or the preview sheet. Its address may change
+        // meanwhile: many pages update it as they scroll.
         guard !Task.isCancelled, webView.window === window, (window.attachedSheet ?? window) === parent,
-              !webView.bounds.isEmpty, webView.url == url, !webView.isLoading else {
+              !webView.bounds.isEmpty, !webView.isLoading else {
             await staging.finish()
             throw PageShot.Failure.unreadable
         }

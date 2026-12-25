@@ -39,8 +39,9 @@ public struct PageShot: Sendable {
 
     /// The whole page, including what is scrolled out of view.
     @MainActor public static func whole(_ webView: WKWebView, progress: (Double) -> Void = { _ in }) async throws -> PageShot {
-        // Keep compressed screens within half the memory of the largest output bitmap.
-        try await whole(webView, tileByteLimit: Int(pixelLimit) * 2, progress: progress)
+        // Twice the memory of the largest picture. The longest page of text fits; only a very long page
+        // full of photos reaches it, and is then cut short instead of using up the memory.
+        try await whole(webView, tileByteLimit: Int(pixelLimit) * 8, progress: progress)
     }
 
     @MainActor static func whole(_ webView: WKWebView, tileByteLimit: Int, progress: (Double) -> Void = { _ in }) async throws -> PageShot {
