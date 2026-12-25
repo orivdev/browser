@@ -79,6 +79,19 @@ final class AssistantTransportTests: XCTestCase, @unchecked Sendable {
         return events
     }
 
+    func testIndividualEventsCannotBuildAnUnboundedAnswer() throws {
+        let chunk = String(repeating: "a", count: 512 * 1024)
+        for service in [AssistantService.openAI, .anthropic] {
+            var stream = AssistantStream(service: service, retryAfter: nil)
+            let event = service == .openAI
+                ? #"{"type":"response.output_text.delta","delta":"\#(chunk)"}"#
+                : #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"\#(chunk)"}}"#
+            let bytes = Data(event.utf8)
+            for _ in 0..<16 { XCTAssertEqual(try stream.read(bytes), .emit(.text(chunk))) }
+            XCTAssertEqual(try stream.read(bytes), .cutShort)
+        }
+    }
+
     func testRequestsAndCachedPrefixAcrossTurns() async throws {
         let config = AssistantTransport.configuration(nil)
         XCTAssertNil(config.urlCache)

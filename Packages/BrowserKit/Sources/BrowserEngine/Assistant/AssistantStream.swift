@@ -40,6 +40,8 @@ struct AssistantStream {
     let retryAfter: TimeInterval?
     private var stop: String?
     private var thinking = false
+    // The event limit alone can't bound a stream that ignores the requested token limit.
+    private var remaining = 8 * 1024 * 1024
 
     init(service: AssistantService, retryAfter: TimeInterval?) {
         self.service = service
@@ -47,6 +49,12 @@ struct AssistantStream {
     }
 
     enum Step: Equatable { case skip, emit(AssistantEvent), end, cutShort }
+
+    private mutating func textDelta(_ text: String) -> Step {
+        guard text.utf8.count <= remaining else { return .cutShort }
+        remaining -= text.utf8.count
+        return .emit(.text(text))
+    }
 
     mutating func read(_ data: Data) throws -> Step {
         guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -60,14 +68,14 @@ struct AssistantStream {
                 let kind = block?["type"] as? String
                 thinking = kind == "thinking" || kind == "redacted_thinking"
                 if thinking { return .emit(.thinking) }
-                if kind == "text", let value = block?["text"] as? String, !value.isEmpty { return .emit(.text(value)) }
+                if kind == "text", let value = block?["text"] as? String, !value.isEmpty { return textDelta(value) }
             case "content_block_stop": thinking = false
             case "content_block_delta":
                 switch delta?["type"] as? String {
                 case "thinking_delta": return .emit(.thinking)
                 case "text_delta" where !thinking:
                     guard let text = delta?["text"] as? String else { throw AssistantProblem.failed(status: nil) }
-                    return .emit(.text(text))
+                    return textDelta(text)
                 default: break
                 }
             case "message_delta":
@@ -89,7 +97,7 @@ struct AssistantStream {
             switch type {
             case "response.output_text.delta":
                 guard let text = event["delta"] as? String else { throw AssistantProblem.failed(status: nil) }
-                return .emit(.text(text))
+                return textDelta(text)
             case "response.output_item.added":
                 if let item = event["item"] as? [String: Any], item["type"] as? String == "reasoning" { return .emit(.thinking) }
             case "response.refusal.delta", "response.refusal.done": throw AssistantProblem.declined

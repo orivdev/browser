@@ -413,6 +413,47 @@ import XCTest
         XCTAssertTrue(service.calls.isEmpty)
     }
 
+    func testRetryPreservesUnsentDraft() async throws {
+        let controller = BrowserController(testing: true), service = Service()
+        defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        let conversation = AssistantConversation(tab: tab, session: controller.session, preferences: preferences(service))
+        conversation.remove(tab.id)
+        conversation.draft = "First question"
+        conversation.send()
+        try await eventually("first request") { service.calls.count == 1 }
+        conversation.draft = "Unsent follow-up"
+        service.last?.finish(throwing: AssistantProblem.offline)
+        try await eventually("failed") { !conversation.state.busy }
+        conversation.retry()
+        try await eventually("retry") { service.calls.count == 2 }
+        XCTAssertEqual(service.calls.last?.last?.text, "First question")
+        XCTAssertEqual(conversation.draft, "Unsent follow-up")
+        service.last?.finish()
+        conversation.stop()
+    }
+
+    func testSeededMarkdownStream() {
+        let seed: UInt64 = 0x51A7
+        var state = seed
+        let fragments = ["\n", "\r\n", "```", "*", "[](", "![a]", "👋", "\u{301}", "a|b\n", "-|-\n",
+                         "1. ", "\u{202e}", " # ", "[]()", "🛶", "\t", " ", "https://example.test/", "**a**"]
+        var streamed = AssistantMarkdown(), raw = ""
+        for step in 0..<400 {
+            state = state &* 6364136223846793005 &+ 1
+            if state % 23 == 0 { streamed = AssistantMarkdown(); raw = "" }
+            let fragment = fragments[Int(state % UInt64(fragments.count))]
+            raw += fragment
+            streamed.append(fragment)
+            let whole = AssistantMarkdown()
+            whole.append(raw)
+            XCTAssertEqual(streamed.text, AssistantMarkdown.clean(raw), "seed \(seed), step \(step)")
+            XCTAssertEqual(streamed.blocks, whole.blocks, "seed \(seed), step \(step)")
+            let line = streamed.inline(raw)
+            XCTAssertTrue(line.runs.allSatisfy { $0.link == nil && $0.imageURL == nil }, "seed \(seed), step \(step)")
+        }
+    }
+
     func testStreamingEverySplitAndSafeLinks() {
         let page = AssistantPage(title: "Page", url: URL(string: "https://example.test/"), text: "Read https://example.test/a?q=1 here", isPartial: false)
         let sources = [AssistantMessage(role: .person, text: "See https://other.test/guide", pages: [page]),
