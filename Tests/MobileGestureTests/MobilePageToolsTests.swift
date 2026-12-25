@@ -185,6 +185,10 @@ import BrowserCore
         menu.dismiss(animated: true)
         try await wait("sharing opens") { host.presentedViewController is UIActivityViewController }
         XCTAssertEqual(cleanups, 0)
+        // The shared file must outlast the wait for a sheet that never opened.
+        try await Task.sleep(for: .seconds(3.5))
+        XCTAssertTrue(host.presentedViewController is UIActivityViewController)
+        XCTAssertEqual(cleanups, 0)
     }
 
     func testPageSourceDoesNotReplaceANewerSheet() async throws {

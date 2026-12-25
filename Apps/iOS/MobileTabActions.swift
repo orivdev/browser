@@ -79,14 +79,20 @@ extension MobileController {
     }
     private func share(_ items: [Any], from presenter: UIViewController, sourceView: UIView?, finished: (() -> Void)?) {
         let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        var pending = finished
+        let finish = { let callback = pending; pending = nil; callback?() }
         // Cancelling a chosen action returns to the sheet, which hasn't finished yet.
-        activity.completionWithItemsHandler = { action, completed, _, _ in if completed || action == nil { finished?() } }
+        activity.completionWithItemsHandler = { action, completed, _, _ in if completed || action == nil { finish() } }
         activity.popoverPresentationController?.sourceView = sourceView ?? presenter.view
         activity.popoverPresentationController?.sourceRect = sourceView?.bounds ?? CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
         presenter.present(activity, animated: !UIAccessibility.isReduceMotionEnabled)
-        if activity.presentingViewController == nil {
-            activity.completionWithItemsHandler = nil
-            finished?()
+        // UIKit opens this sheet a moment later, so only one that never opened is given up.
+        Task { @MainActor [weak activity] in
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if activity?.presentingViewController != nil { return }
+            }
+            finish()
         }
     }
     func move(_ tab: BrowserTab, to profile: BrowserProfile) {
