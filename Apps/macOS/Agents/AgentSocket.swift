@@ -45,6 +45,7 @@ final class AgentSocket: @unchecked Sendable {
     let path: String
     private let queue = DispatchQueue(label: "dev.oriv.agents")
     private var listener: DispatchSourceRead?
+    private var boundNode: Node?
     private var connections: [Int: Connection] = [:]
     /// Connections are numbered, never reused, because the system reuses file descriptors.
     private static let lastConnection = Mutex(0)
@@ -60,6 +61,23 @@ final class AgentSocket: @unchecked Sendable {
 
     enum Failure: Error { case refused, pathTooLong, socket(Int32) }
 
+    private struct Node: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init?(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
+
+    private func unlinkBoundNode() {
+        if let boundNode, Node(path) == boundNode { unlink(path) }
+        boundNode = nil
+    }
+
     func start() throws {
         try queue.sync {
             guard listener == nil else { return }
@@ -68,24 +86,35 @@ final class AgentSocket: @unchecked Sendable {
             let bytes = Array(path.utf8)
             guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { throw Failure.pathTooLong }
             try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            unlink(path)
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            guard fd >= 0 else { throw Failure.socket(errno) }
             withUnsafeMutableBytes(of: &address.sun_path) { buffer in
                 buffer.copyBytes(from: bytes)
                 buffer[bytes.count] = 0
             }
             let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+            // Only a socket left by an interrupted run may be removed. A live listener
+            // (or a full listen queue) belongs to a different copy of the app.
+            if let old = Node(path) {
+                let probe = socket(AF_UNIX, SOCK_STREAM, 0)
+                guard probe >= 0 else { throw Failure.socket(errno) }
+                defer { close(probe) }
+                let stale = fcntl(probe, F_SETFL, O_NONBLOCK) == 0 && withUnsafePointer(to: &address) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probe, $0, length) == -1 && errno == ECONNREFUSED }
+                }
+                guard stale, Node(path) == old, unlink(path) == 0 else { throw Failure.refused }
+            }
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw Failure.socket(errno) }
             let bound = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
             }
-            guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
+            guard bound == 0 else { let error = errno; close(fd); throw Failure.socket(error) }
+            boundNode = Node(path)
+            guard boundNode != nil, fcntl(fd, F_SETFL, O_NONBLOCK) == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
                 let error = errno
                 close(fd)
-                unlink(path)
+                unlinkBoundNode()
                 throw Failure.socket(error)
             }
-            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             source.setEventHandler { [weak self] in self?.accept(on: fd) }
             // `stop()` removes the socket file itself, so a late cancel can't remove a newer one.
@@ -97,7 +126,7 @@ final class AgentSocket: @unchecked Sendable {
 
     func stop() {
         queue.sync {
-            if listener != nil { unlink(path) }
+            unlinkBoundNode()
             listener?.cancel()
             listener = nil
             for connection in connections.values { connection.close() }
@@ -111,9 +140,9 @@ final class AgentSocket: @unchecked Sendable {
         var uid: uid_t = 0, gid: gid_t = 0
         guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { Darwin.close(client); return }
         var noSigPipe: Int32 = 1
-        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         // Nothing waits for a slow agent: what it hasn't read yet is kept and sent as it reads.
-        _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
+        guard setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0,
+              fcntl(client, F_SETFL, O_NONBLOCK) == 0 else { Darwin.close(client); return }
         let id = Self.lastConnection.withLock { $0 += 1; return $0 }
         let connection = Connection(id: id, fd: client, queue: queue, handle: handle) { [weak self] in
             self?.connections[id] = nil

@@ -3,6 +3,7 @@ import BrowserEngine
 import Darwin
 import OrivVault
 import SwiftUI
+import Synchronization
 import WebKit
 import XCTest
 @testable import PersonalBrowser
@@ -198,6 +199,98 @@ import XCTest
         XCTAssertEqual(passwords.agentLog.last?.agent, "Raw Reader (not confirmed)")
         server.isEnabled = false
         XCTAssertTrue(passwords.agentGrants.isEmpty, "turning agent access off ends every grant")
+    }
+
+    func testSocketOnlyReplacesAStaleSocket() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("s-\(UUID().uuidString.prefix(8)).sock")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func listener() -> AgentSocket {
+            AgentSocket(path: url.path, handle: { _, _, _ in }, closed: { _ in })
+        }
+        let first = listener(), second = listener()
+        defer { first.stop(); second.stop() }
+        let original = Data("keep".utf8)
+        try original.write(to: url)
+        XCTAssertThrowsError(try first.start())
+        first.stop()
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        try? FileManager.default.removeItem(at: url)
+
+        try first.start()
+        XCTAssertThrowsError(try second.start())
+        second.stop()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        first.stop()
+
+        // A quit without stop leaves a socket node with no listener.
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return XCTFail("socket") }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        guard url.path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { close(fd); return XCTFail("path") }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(url.path.utf8)) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        close(fd)
+        XCTAssertEqual(bound, 0)
+        try second.start()
+        XCTAssertEqual(unlink(url.path), 0)
+        try original.write(to: url)
+        second.stop()
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
+    func testConcurrentPartialFramesMalformedInputAndStop() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("s-\(UUID().uuidString.prefix(8)).sock").path
+        let ended = Mutex<[Int]>([])
+        var frames: [String] = [], cancelled = false
+        let server = AgentSocket(path: path, handle: { message, reply, _ in
+            guard case .mcp(let text, _) = message else { return XCTFail("Unexpected command") }
+            frames.append(text)
+            if text == "wait" {
+                do { try await Task.sleep(for: .seconds(60)) } catch { cancelled = true }
+            }
+            reply("ok")
+        }, closed: { id in ended.withLock { $0.append(id) } })
+        try server.start()
+        var clients: [Int32] = []
+        defer { server.stop(); for fd in clients { close(fd) } }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        for _ in 0..<12 {
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else { return XCTFail("socket") }
+            clients.append(fd)
+            var yes: Int32 = 1
+            XCTAssertEqual(setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)), 0)
+            let result = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard result == 0 else { return XCTFail("connect") }
+            XCTAssertEqual(write(fd, "w", 1), 1)
+        }
+        XCTAssertEqual(write(clients[0], "ait\n", 4), 4)
+        var bad: [UInt8] = [0xff, 10]
+        XCTAssertEqual(write(clients[1], &bad, 2), 2)
+        let large = Data(repeating: 65, count: AgentSocket.messageLimit)
+        try await Task.detached { [fd = clients[2]] in
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+            try file.write(contentsOf: large)
+        }.value
+        try await eventually("both invalid peers disconnected") { ended.withLock { $0.count } == 2 }
+        XCTAssertEqual(write(clients[3], "ork\n", 4), 4)
+        try await eventually("valid clients remain usable") { frames.sorted() == ["wait", "work"] }
+        close(clients.removeLast())
+        try await eventually("peer closed mid-frame") { ended.withLock { $0.count } == 3 }
+        server.stop()
+        try await eventually("stop cancels the request") { cancelled }
+        let closed = ended.withLock { $0 }
+        XCTAssertEqual(closed.count, 12)
+        XCTAssertEqual(Set(closed).count, 12)
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
 
     func testTheSocketSpeaksNewlineDelimitedJSON() async throws {
