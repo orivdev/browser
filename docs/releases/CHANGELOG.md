@@ -2,6 +2,32 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.3 (2026-12-25)
+
+No new features. We went through every part of Oriv on Mac and iPhone looking for anything that could crash it, freeze it or lose your work, and fixed what we found.
+
+**Tabs and windows**
+
+- **Tabs come back even if the saved list is damaged.** Oriv keeps the unreadable file instead of replacing it, and a problem with history no longer stops your tabs from opening.
+- **Closing or switching at an awkward moment is safe.** Dragging a tab while another closes, changing profile in the middle of a swipe, or answering a question for a tab that has gone could crash Oriv or act on the wrong tab.
+- **Website questions and sign-ins always get an answer,** on Mac and iPhone. A site’s message could stay open after its tab closed, which could crash Oriv or leave the page stuck.
+
+**Pages and downloads**
+
+- **Downloads.** Tapping Cancel just as a download finished could delete the file on iPhone. A download refused at the wrong moment could interrupt other pages that were loading. A damaged downloads list no longer blocks new downloads.
+- **Printing and pictures of a page** no longer stay turned off if you close the tab part way, and very long pages use less memory.
+- **Summaries, translation, the assistant and page source** ignore answers that arrive after you’ve moved on. The assistant keeps your question if it can’t answer.
+
+**Oriv Passwords**
+
+- **A password is never dropped quietly.** If a password can’t be saved, including a strong one Oriv suggested, you now see that and can try again.
+- **Imports can be tried again** after a problem without adding anything twice. Codes with unusual or missing settings are checked before they’re saved.
+
+**iPhone and AI agents**
+
+- **Your list of profiles is protected.** If it can’t be read, Oriv keeps it and tells you, instead of starting a new one.
+- **AI agents on Mac** can connect again if Oriv didn’t close normally last time, even when several ask at once.
+
 ## 1.7.2 (2026-12-25)
 
 A check of Oriv Passwords found no way for a website, app or AI agent to read a saved password. It did find these problems, all fixed here. Update every device you use Oriv Passwords on.
