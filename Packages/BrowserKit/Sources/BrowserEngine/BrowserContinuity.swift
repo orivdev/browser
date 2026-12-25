@@ -24,9 +24,22 @@ import Observation
     @ObservationIgnored public var didOpenRequest: ((UUID, UUID) -> Void)?
     @ObservationIgnored private let store: (any ContinuityReplicaStore)?
     @ObservationIgnored private let writer = OrderedFileWriter()
-    @ObservationIgnored private var persistenceTask: Task<Void, Never>?
+    /// Changes that keep coming, like a page renaming itself every second, can't hold these back for long.
+    @ObservationIgnored private(set) lazy var persistenceDelay = ChangeDelay(pause: .seconds(2), limit: .seconds(10)) { [weak self] in
+        guard let self else { return }
+        if self.state.enabled { self.requestSync() }
+        else { self.perform { try self.persist() } }
+    }
+    @ObservationIgnored private(set) lazy var syncDelay = ChangeDelay(pause: .seconds(2), limit: .seconds(10)) { [weak self] in
+        self?.startSync()
+    }
+    @ObservationIgnored var retryTimer = DelayTimer.system
+    @ObservationIgnored private var stopRetry: (@MainActor () -> Void)?
+    @ObservationIgnored private var failedUploads = 0
     @ObservationIgnored private var replicaTouched = false
     @ObservationIgnored private var cyclePersisted = false
+    /// The file on disk may still hold received records marked as not applied yet. A relaunch replays them.
+    @ObservationIgnored private var unfinishedJournal = false
     @ObservationIgnored private var pendingProfiles: Set<UUID> = []
     @ObservationIgnored private var captured: [UUID: BrowserSnapshot] = [:]
     @ObservationIgnored private var capturedPreferences: [UUID: [String: String]] = [:]
@@ -69,7 +82,7 @@ import Observation
         self.activityType = activityType ?? Self.declaredActivityType
         self.transportFactory = transportFactory ?? { ContinuityCloudTransport(containerIdentifier: identifier) }
         var initial = ContinuityReplica(deviceName: deviceName)
-        do { if let saved = try store?.load() { initial = saved; replicaTouched = true } }
+        do { if let saved = try store?.load() { initial = saved; replicaTouched = true; unfinishedJournal = saved.pendingApplication } }
         catch { canSave = false; status = error.localizedDescription }
         state = initial
         updateMaintenance()
@@ -80,7 +93,7 @@ import Observation
     }
     public func setEnabled(_ enabled: Bool) {
         guard canSave, !enabled || isConfigured else { return }
-        generation += 1; task?.cancel(); task = nil; scheduledImmediate = false
+        generation += 1; cancelScheduledSync()
         state.enabled = enabled
         if !enabled {
             accountVerified = false; transport?.cancel(); transport = nil
@@ -153,7 +166,7 @@ import Observation
             self.finishPushes([id], result: .failed)
             if !self.foreground {
                 // Invalidate responses after the bounded background opportunity expires.
-                self.generation += 1; self.task?.cancel(); self.task = nil; self.scheduledImmediate = false
+                self.generation += 1; self.cancelScheduledSync()
                 self.needsSync = false; self.immediateSyncNeeded = false
                 self.transport?.cancel(); self.transport = nil
                 self.accountVerified = false; self.pendingPushProof = nil
@@ -196,14 +209,27 @@ import Observation
         guard state.enabled, canSave, isConfigured else { return }
         if isSyncing { needsSync = true; immediateSyncNeeded = immediateSyncNeeded || immediate; return }
         if scheduledImmediate { return }
-        task?.cancel()
-        scheduledImmediate = immediate
+        if immediate { cancelScheduledSync(); startSync() } else { syncDelay.schedule() }
+    }
+    private func startSync() {
+        scheduledImmediate = true
         task = Task { [weak self] in
-            if !immediate { do { try await Task.sleep(for: .seconds(2)) } catch { return } }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.task = nil; self.scheduledImmediate = false
             await self.syncNow()
         }
+    }
+    private func cancelScheduledSync() {
+        task?.cancel(); task = nil; scheduledImmediate = false
+        syncDelay.cancel(); stopRetry?(); stopRetry = nil
+    }
+    /// iCloud can refuse uploads for hours, as when its storage is full. Trying every two seconds
+    /// would keep the device awake for nothing. A new change, or a poll, still tries sooner.
+    private func retryUploadLater() {
+        failedUploads += 1
+        let wait = min(300, 2 << min(failedUploads, 8))
+        stopRetry?()
+        stopRetry = retryTimer.after(.seconds(wait)) { [weak self] in self?.requestSync(immediate: true) }
     }
     public func deleteProfile(_ id: UUID) throws {
         guard canSave else { throw ContinuityError.invalidData }
@@ -337,7 +363,7 @@ import Observation
     func pollNow() async { await syncNow(polling: true) }
     private func syncNow(polling: Bool) async {
         guard state.enabled, canSave, isConfigured, !isSyncing else { return }
-        task?.cancel(); task = nil; scheduledImmediate = false
+        cancelScheduledSync()
         let pushBatch = Set(pushCompletions.keys)
         let pushProof = pendingPushProof; pendingPushProof = nil
         var pushResult = ContinuityPushFetchResult.failed
@@ -353,15 +379,16 @@ import Observation
         }
         let epoch = generation
         cyclePersisted = false
+        var receivedChanges = false
         status = "Syncing with iCloud…"
         do {
-            persistenceTask?.cancel(); persistenceTask = nil
+            persistenceDelay.cancel()
             if !sourcesPrepared { try prepareSources(); for profile in getProfiles() { try capture(profile) } }
             if transport == nil {
                 let created = transportFactory()
                 created.watchAccountChanges { [weak self] in
                     guard let self else { return }
-                    self.accountVerified = false; self.generation += 1; self.task?.cancel(); self.task = nil; self.scheduledImmediate = false
+                    self.accountVerified = false; self.generation += 1; self.cancelScheduledSync()
                     self.pushHealth.bind(nil); self.pendingPushProof = nil; self.transport?.invalidatePushSubscription()
                     self.finishPushes(Set(self.pushCompletions.keys), result: .failed); self.scheduleForegroundPoll()
                     self.transport?.cancel(); self.transport = nil
@@ -375,6 +402,8 @@ import Observation
             guard state.enabled, generation == epoch else { return }
             let bindingChanged = state.accountID == nil
             try state.bindAccount(account); accountVerified = true
+            // The first account this device syncs with. Never risk joining a second one after a crash.
+            receivedChanges = bindingChanged
             pushHealth.bind(account)
             if let pushProof, pushProof.account == account { pushHealth.receivedPush(account: account, at: pushProof.date) }
             let remote = try await transport.fetch(allowZoneCreation: state.lastSync == nil)
@@ -396,11 +425,14 @@ import Observation
                 let fetchedAccount = try await transport.accountIdentifier()
                 guard state.enabled, generation == epoch else { return }
                 try state.bindAccount(fetchedAccount)
+                // iCloud also returns this device's own uploads, which bring nothing new.
+                if remote.contains(where: { state.records[$0.id] != $0 }) { receivedChanges = true }
                 try state.merge(remote)
             }
             try captureHeartbeat(); try state.expireOpenRequests()
+            if state.pendingApplication || hasReadyOpenRequests { receivedChanges = true }
             var shouldApply = !remote.isEmpty || state.pendingApplication || hasReadyOpenRequests
-            state.pendingApplication = shouldApply
+            state.pendingApplication = shouldApply && receivedChanges
             let uploaded = state.dirtyRecords
             var uploadError: (any Error)?
             var conflicts: [ContinuityRecord] = []
@@ -418,24 +450,26 @@ import Observation
                 }
             }
             if !conflicts.isEmpty {
+                receivedChanges = true
                 try state.merge(conflicts); try state.expireOpenRequests(); shouldApply = true
             }
             if uploadError == nil, conflicts.isEmpty { state.seedKeys = []; state.lastSync = .now }
             // Keep this journal durable before any session application. It intentionally remains
             // pending on disk until the next write: replay is idempotent, including open receipts.
-            state.pendingApplication = shouldApply
-            try persistCycle()
+            state.pendingApplication = shouldApply && receivedChanges
+            try persistCycle(waiting: receivedChanges)
             guard state.enabled, generation == epoch else { return }
-            if shouldApply { try applyIncoming(allowOpenRequests: true) }
+            if shouldApply { state.pendingApplication = true; try applyIncoming(allowOpenRequests: true) }
             updateMaintenance()
+            if let uploadError { retryUploadLater(); throw uploadError }
+            failedUploads = 0
             if !state.dirtyKeys.isEmpty { needsSync = true }
-            if let uploadError { throw uploadError }
             status = conflicts.isEmpty ? (needsSync ? "Local changes waiting to sync…" : "Up to date") : "Changes merged. Finishing sync…"
             pushResult = changedRemote ? .newData : .noData
 
         } catch {
             guard generation == epoch else { return }
-            if !cyclePersisted { do { try persistCycle() } catch { status = error.localizedDescription; accountVerified = false; return } }
+            if !cyclePersisted { do { try persistCycle(waiting: receivedChanges) } catch { status = error.localizedDescription; accountVerified = false; return } }
             status = error.localizedDescription
             accountVerified = false
             if case ContinuityError.accountChanged = error {
@@ -495,41 +529,62 @@ import Observation
         replicaTouched = true
         guard let store else { return }
         let snapshot = state
+        if snapshot.pendingApplication { unfinishedJournal = true }
         writer.enqueue { try store.save(snapshot) }
     }
     private func schedulePersistence() {
         guard !isSyncing, !state.enabled else { return }
-        persistenceTask?.cancel()
-        persistenceTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            guard let self else { return }
-            if self.state.enabled { self.requestSync() }
-            else { self.perform { try self.persist() } }
-        }
+        persistenceDelay.schedule()
     }
     private func persistPrivacyChange() throws {
         // The session is about to erase its history. Journal the deletion first so a
         // crash during the debounce cannot restore the old cloud history on relaunch.
         replicaTouched = true
         guard let store else { return }
+        try writeAndWait(to: store)
+    }
+    /// Encoding and IO run on the worker, as do receipts.
+    private func writeAndWait(to store: any ContinuityReplicaStore) throws {
         let snapshot = state
         try writer.writeAndWait(replacingPrevious: true) { try store.save(snapshot) }
+        unfinishedJournal = snapshot.pendingApplication
     }
-    private func persistCycle() throws {
+    /// Received records are a transaction: they must be on disk before they reach a session, or a
+    /// crash in between could leave a page the session has and the replica doesn't know, or the
+    /// reverse, which reads as a deletion. So those cycles wait, and admit no local edits meanwhile.
+    /// The next write waits too, because until it lands a relaunch replays that journal, and the
+    /// replay would drop bookmarks added since.
+    ///
+    /// A cycle that received nothing new has nothing to order. If a crash loses its write, the older
+    /// replica still differs from the sessions in the same way and finds the same changes again. It
+    /// also downloads everything after a relaunch, because the change token is never stored. A crash
+    /// just before this write always had that result. Later writes stay behind it in the queue.
+    private func persistCycle(waiting: Bool) throws {
         replicaTouched = true
         cyclePersisted = true
         guard let store else { return }
+        if waiting || unfinishedJournal || state.pendingApplication { try writeAndWait(to: store); return }
         let snapshot = state
-        // Incoming application is a transaction: do not admit local edits between the
-        // durable journal and application. Encoding and IO run on the worker, as do receipts.
-        try writer.writeAndWait(replacingPrevious: true) { try store.save(snapshot) }
+        let epoch = generation
+        writer.enqueue { [weak self] in
+            do { try store.save(snapshot) }
+            catch {
+                Task { @MainActor in
+                    guard let self, self.generation == epoch else { return }
+                    self.status = error.localizedDescription; self.accountVerified = false
+                }
+                throw error
+            }
+        }
     }
+    /// Lets a test look at the file after a cycle that didn't wait for it.
+    func waitForWrites() throws { try writer.flush() }
     public func flushPersistence() {
         guard canSave, replicaTouched || state.enabled || state.accountID != nil else { return }
-        persistenceTask?.cancel(); persistenceTask = nil
+        persistenceDelay.cancel()
         perform {
             // Also commit post-application tombstones and the completed journal marker.
-            if let store { let snapshot = state; try writer.writeAndWait(replacingPrevious: true) { try store.save(snapshot) } }
+            if let store { try writeAndWait(to: store) }
             else { try writer.flush() }
         }
     }
@@ -538,7 +593,7 @@ import Observation
     }
     public func shutdown() {
         refreshLocal(); flushPersistence()
-        generation += 1; task?.cancel(); timer?.cancel(); noticeTask?.cancel(); task = nil; timer = nil; transport?.cancel(); transport = nil
+        generation += 1; cancelScheduledSync(); timer?.cancel(); noticeTask?.cancel(); timer = nil; transport?.cancel(); transport = nil
         pushHealth.bind(nil); pendingPushProof = nil; finishPushes(Set(pushCompletions.keys), result: .failed)
         for source in sources.values {
             source.session.onContinuitySnapshotChange = nil; source.session.onContinuityChange = nil; source.session.onContinuityHistoryRemoved = nil; source.session.onContinuityHistoryCleared = nil
