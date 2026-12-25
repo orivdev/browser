@@ -72,7 +72,7 @@ import XCTest
         signed.identifier = "example.reader"
         signed.validSignature = true
         signed.signer = "Example"
-        XCTAssertEqual(AgentServer.identity(signed), AgentIdentity(name: "Example", detail: "Signed by Example.", isVerified: true, recipient: .program))
+        XCTAssertEqual(AgentServer.identity(signed), AgentIdentity(name: "Example", detail: "Signed by Example.", isVerified: true, recipient: .program, signInSigner: "Example"))
         let line = String(decoding: try AgentHello(caller: caller, command: nil).line().dropLast(), as: UTF8.self)
         var raw = AgentSocket.Handshake()
         XCTAssertThrowsError(try raw.receive(line, verified: false))
@@ -197,6 +197,24 @@ import XCTest
         XCTAssertEqual(fake.process.pid, 9)
         XCTAssertFalse(fake.isSession)
         XCTAssertFalse(AgentServer.identity(fake).isVerified)
+    }
+
+    func testSignInIdentifiesTheSignerOfOtherVerifiedPrograms() {
+        let process = AgentCaller.Process(pid: 2, start: 42)
+        var tool = AgentCaller(process: process, name: "Tool", identifier: "codex", validSignature: true, signer: "Example Inc.")
+        let name = AgentServer.identity(tool, claimed: "Codex", mcp: true).signInName
+        XCTAssertEqual(name, "Tool (signed by Example Inc.)")
+        tool.terminal = "Terminal"
+        XCTAssertEqual(AgentServer.identity(tool, claimed: "Another name", mcp: true).signInName, name)
+        tool.signer = "OpenAI OpCo, LLC"
+        XCTAssertEqual(AgentServer.identity(tool).signInName, "Codex")
+        tool.isSession = true
+        XCTAssertEqual(AgentServer.identity(tool).signInName, "Terminal session")
+        let long = String(repeating: "x", count: 100)
+        let other = AgentCaller(process: process, name: long, identifier: "tool", validSignature: true, signer: long)
+        let label = AgentServer.identity(other).signInName
+        XCTAssertLessThanOrEqual(label.count, 64)
+        XCTAssertTrue(label.contains("(signed by x"))
     }
 
     func testConfirmedAndClaimedNames() throws {

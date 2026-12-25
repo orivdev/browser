@@ -53,6 +53,23 @@ public enum VaultSite {
         sites.compactMap { match($0, page: page) }.max()
     }
 
+    /// Treat www as equivalent for display only. Agent permissions still require an exact host.
+    static func suggestion(_ sites: [String], page: URL) -> (match: Match, otherHost: String?)? {
+        func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        guard let host = page.host?.lowercased() else { return nil }
+        var first: String?
+        var sameName = false
+        for site in sites {
+            guard let match = match(site, page: page) else { continue }
+            if match == .sameHost { return (.sameHost, nil) }
+            guard let saved = URL(string: site)?.host else { continue }
+            if bare(saved) == bare(host) { sameName = true }
+            if first == nil { first = saved }
+        }
+        guard let first else { return nil }
+        return (.sameSite, sameName ? nil : first)
+    }
+
     private static func port(_ url: URL) -> Int? { url.port ?? url.scheme.flatMap(defaultPort) }
     private static func defaultPort(_ scheme: String) -> Int? {
         switch scheme { case "https": 443; case "http": 80; default: nil }

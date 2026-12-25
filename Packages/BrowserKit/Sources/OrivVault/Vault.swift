@@ -45,6 +45,8 @@ public struct VaultEntry: Identifiable, Equatable, Sendable {
     public let title: String
     public let username: String
     public let sites: [String]
+    /// For a suggestion on another host of the same site, the host the login was saved for.
+    public internal(set) var otherHost: String?
     public let hasPassword: Bool
     public let createdAt: Date
     public let modifiedAt: Date
@@ -172,9 +174,13 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public func entries(for page: URL) -> [VaultEntry] {
         items.values
             .filter { $0.kind == .login && !$0.isDeleted }
-            .compactMap { item in VaultSite.bestMatch(item.sites, page: page).map { (item, $0) } }
-            .sorted { ($0.1, $0.0.modifiedAt) > ($1.1, $1.0.modifiedAt) }
-            .map { VaultEntry($0.0) }
+            .compactMap { item in VaultSite.suggestion(item.sites, page: page).map { (item, $0) } }
+            .sorted { ($0.1.match, $0.0.modifiedAt) > ($1.1.match, $1.0.modifiedAt) }
+            .map { item, match in
+                var entry = VaultEntry(item)
+                entry.otherHost = match.otherHost
+                return entry
+            }
     }
 
     // MARK: Changes

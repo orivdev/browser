@@ -75,6 +75,21 @@ private final class TestClock: Sendable {
         XCTAssertThrowsError(try vault.reveal(entry.id, for: .agent(id: "agent"))) { XCTAssertEqual($0 as? VaultAccessError, .agentsCannotReadSecrets) }
     }
 
+    func testSuggestionsIdentifyTheSavedHostOnlyForAnotherHostOnTheSite() throws {
+        let vault = try makeVault()
+        try vault.add(VaultEdit(title: "Mail", sites: ["unrelated.test", "accounts.example.com"], password: "pw"))
+        let page = URL(string: "https://mail.example.com")!
+        XCTAssertEqual(vault.entries(for: page).first?.otherHost, "accounts.example.com")
+        XCTAssertNil(vault.entries.first?.otherHost)
+        for host in ["accounts.example.com", "www.accounts.example.com"] {
+            XCTAssertNil(try XCTUnwrap(vault.entries(for: URL(string: "https://\(host)")!).first).otherHost)
+        }
+        try vault.add(VaultEdit(sites: ["other.example.com", "www.mail.example.com"], password: "other"))
+        let entries = vault.entries(for: page)
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries.compactMap(\.otherHost), ["accounts.example.com"])
+    }
+
     func testCredentialsAreReleasedOnlyForPagesOnTheLoginsSite() throws {
         let vault = try makeVault()
         let entry = try vault.add(VaultEdit(sites: ["github.com"], username: "octo", password: "s3cret"))
