@@ -446,6 +446,9 @@ struct MobilePasswordsSyncBar: View {
             case .synced(let date):
                 Image(systemName: "icloud").accessibilityHidden(true)
                 Text("Synced \(date.recency)")
+            case .partial(let warning):
+                Image(systemName: "exclamationmark.icloud").foregroundStyle(theme.warning).accessibilityHidden(true)
+                Text(warning).fixedSize(horizontal: false, vertical: true)
             case .waiting:
                 Image(systemName: "icloud").accessibilityHidden(true)
                 Text("Waiting to sync")

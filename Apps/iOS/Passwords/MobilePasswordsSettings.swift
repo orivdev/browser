@@ -110,6 +110,7 @@ struct MobilePasswordsSettings: View {
         case .waiting: "Waiting"
         case .syncing: "Syncing…"
         case .synced(let date): "Synced \(date.recency)"
+        case .partial: "Incomplete"
         case .paused: "Paused"
         }
     }
@@ -117,7 +118,7 @@ struct MobilePasswordsSettings: View {
     private var syncDetail: String? {
         switch passwords.syncStatus {
         case .thisDeviceOnly: "This build of Oriv doesn’t use iCloud, so passwords stay on this iPhone."
-        case .paused(let message): message
+        case .partial(let message), .paused(let message): message
         default: nil
         }
     }
