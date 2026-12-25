@@ -198,6 +198,25 @@ import XCTest
         XCTAssertGreaterThan(bottom.blueComponent, 0.9); XCTAssertLessThan(bottom.redComponent, 0.2)
     }
 
+    func testCaptureBudgetOnlyKeepsCompleteRows() async throws {
+        let html = "<!doctype html><style>*{margin:0}div{height:1500px;width:1100px;background:#0a0}</style><div></div>"
+        let tab = try await open(settings: BrowserSettings(defaults: defaults), html: html)
+        let full = try await PageShot.whole(tab.webView)
+        XCTAssertEqual(full.tiles.count, 6)
+        let bytes = full.tiles.prefix(3).reduce(0) { $0 + $1.png.count }
+        let shot = try await PageShot.whole(tab.webView, tileByteLimit: bytes)
+        XCTAssertTrue(shot.isCutShort)
+        XCTAssertEqual(shot.size, CGSize(width: 1100, height: 500))
+        XCTAssertEqual(shot.tiles.count, 2)
+        XCTAssertFalse(try shot.pdf(paper: nil, margin: 0, title: "Test").isEmpty)
+        do {
+            _ = try await PageShot.whole(tab.webView, tileByteLimit: 1)
+            XCTFail("A partial first row cannot be exported")
+        } catch PageShot.Failure.unreadable {}
+        let y = try await tab.webView.evaluateJavaScript("scrollY") as? Double
+        XCTAssertEqual(y, 0)
+    }
+
     func testAVeryLongPictureIsCutShortInsteadOfBecomingUnreadable() async throws {
         let html = "<!doctype html><style>*{margin:0}div{height:36000px;background:#0a0}</style><div></div>"
         let tab = try await open(settings: BrowserSettings(defaults: defaults), html: html)
