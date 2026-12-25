@@ -639,8 +639,9 @@ extension MobileGestureIntegrationTests {
         let probe = DialogFrame()
         defer { web.configuration.userContentController.removeScriptMessageHandler(forName: "dialogFrame") }
         web.configuration.userContentController.add(probe, name: "dialogFrame")
-        web.loadHTMLString("<script>window.webkit.messageHandlers.dialogFrame.postMessage(1)</script>",
-                           baseURL: URL(string: "https://example.test"))
+        // Use the initial document so the dialog does not depend on a navigation or content rule compilation.
+        _ = try await web.callAsyncJavaScript("window.webkit.messageHandlers.dialogFrame.postMessage(1)",
+                                              arguments: [:], in: nil, contentWorld: .page)
         try await wait { probe.frame != nil }
         let frame = try XCTUnwrap(probe.frame)
         let presenter = try XCTUnwrap(MobileWebDelegate.presenter)

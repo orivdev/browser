@@ -175,6 +175,7 @@ import BrowserCore
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
         let tab = try XCTUnwrap(controller.session.selectedTab)
+        try await controller.session.adBlocker.prepare()
         let detach = try mountWebFixture(tab)
         defer { detach() }
         tab.webView.loadHTMLString(Self.page, baseURL: URL(string: "https://example.test/news"))
