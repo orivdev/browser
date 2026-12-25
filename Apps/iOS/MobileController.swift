@@ -109,7 +109,9 @@ import WebKit
         }
         session.didResetSiteTab = { [weak self] id in self?.tabPresentation.remove(id) }
         session.handleDownload = { [weak self] download in
-            guard let self, session.isProfileActive else { download.cancel { _ in }; return }
+            // Before a destination is chosen, WebKit declines an unclaimed download.
+            // Explicit cancellation here can remove its IPC receiver before DidFail arrives.
+            guard let self, session.isProfileActive else { return }
             downloads.begin(download)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
