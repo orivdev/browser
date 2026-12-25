@@ -11,8 +11,46 @@ import XCTest
 
     private func read(_ text: String) throws -> VaultImportFile { try VaultImporter.read(Data(text.utf8)) }
 
-    func testCSVQuotingCommasAndLineBreaks() {
-        let rows = CSV.rows("a,\"b,c\",\"say \"\"hi\"\"\"\r\n\"multi\nline\",,x\n")
+    func testCSVPreservesLastPasswordAndRejectsTruncatedQuotes() throws {
+        let csv = "username,password\nexample,  with spaces  "
+        XCTAssertEqual(try read(csv).records.first?.password, "  with spaces  ")
+        XCTAssertEqual(try VaultImporter.read(XCTUnwrap(csv.data(using: .utf16))).records.first?.password, "  with spaces  ")
+        XCTAssertThrowsError(try read("username,password\nexample,\"unfinished\nother,second"))
+    }
+
+    func testFileReadStopsAtLimitAndRejectsExcessiveCSVStructure() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("username,password\nexample,first".utf8).write(to: url)
+        XCTAssertEqual(try VaultImporter.read(from: url).records.first?.password, "first")
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: UInt64(VaultImporter.maximumSize) + 1)
+        try file.close()
+        XCTAssertThrowsError(try VaultImporter.read(from: url)) {
+            XCTAssertEqual($0 as? VaultImportError, .tooLarge)
+        }
+        let excessive = VaultImporter.maximumSize / MemoryLayout<String>.stride + 1
+        XCTAssertThrowsError(try read("username,password\n" + String(repeating: ",", count: excessive))) {
+            XCTAssertEqual($0 as? VaultImportError, .tooLarge)
+        }
+    }
+
+    func testLargeReviewPreservesOverlapAndDistinctAccounts() throws {
+        let vault = try makeVault()
+        let records = (0..<3000).map { VaultImportRecord(sites: ["site\($0).example.test"], username: "user", password: "same") }
+        let duplicate = VaultImportRecord(sites: ["example.com", "site20.example.test"], username: "USER", password: "same")
+        let file = VaultImportFile(format: .csv, records: records + [duplicate], withoutPassword: 0, verificationCodes: 0, unsupported: 0)
+        let plan = try vault.importPlan(for: file)
+        XCTAssertEqual(plan.new.count, records.count)
+        XCTAssertEqual(plan.alreadySaved, 1)
+        try vault.apply(plan, replacingConflicts: false)
+        let repeated = try vault.importPlan(for: file)
+        XCTAssertTrue(repeated.new.isEmpty && repeated.conflicts.isEmpty)
+        XCTAssertEqual(repeated.alreadySaved, records.count + 1)
+    }
+
+    func testCSVQuotingCommasAndLineBreaks() throws {
+        let rows = try CSV.rows("a,\"b,c\",\"say \"\"hi\"\"\"\r\n\"multi\nline\",,x\n")
         XCTAssertEqual(rows, [["a", "b,c", "say \"hi\""], ["multi\nline", "", "x"]])
     }
 

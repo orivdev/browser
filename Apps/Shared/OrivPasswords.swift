@@ -712,6 +712,19 @@ enum PasswordDevice {
         return try vault.importPlan(for: VaultImporter.read(data))
     }
 
+    /// Read and decode outside the UI actor. Dismissing the sheet cancels its review.
+    func importPlan(from url: URL) async throws -> VaultImportPlan {
+        try Task.checkCancellation()
+        guard windowRequester != nil else { throw VaultError.locked }
+        let file = try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try VaultImporter.read(from: url)
+        }.value
+        try Task.checkCancellation()
+        return try importPlan(for: file)
+    }
+
     /// Reads what another app sent with Credential Exchange.
     func importPlan(for file: VaultImportFile) throws -> VaultImportPlan {
         guard windowRequester != nil else { throw VaultError.locked }
