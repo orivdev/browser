@@ -14,7 +14,7 @@ extension MobileController {
     private func closeRisk(_ ids: [UUID]) -> CloseRisk? {
         session.closeRisk(session.tabs.filter { $0.isPrivate && ids.contains($0.id) }.map(\.id))
     }
-    func close(_ ids: [UUID], confirmAll: Bool = false, completion: (() -> Void)? = nil,
+    func close(_ ids: [UUID], confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
         var seen = Set<UUID>()
         let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
@@ -24,7 +24,7 @@ extension MobileController {
         let operation = { [weak self] in
             guard let self else { return }
             let finish = { [weak self] in
-                guard let self else { return }
+                guard let self, ifStillValid?() != false else { cancelled?(); return }
                 ids.forEach { self.session.closeTab($0); self.tabPresentation.remove($0) }
                 completion?()
             }
@@ -53,7 +53,8 @@ extension MobileController {
     }
     func closeAllTabs() { close(session.tabsInSelectedMode.map(\.id), confirmAll: true) }
     func closeOtherTabs(_ tab: BrowserTab) {
-        close(session.orderedTabs.filter { $0.id != tab.id && $0.isPrivate == tab.isPrivate && !$0.isPinned }.map(\.id))
+        guard session.tabs.contains(where: { $0 === tab }) else { return }
+        close(session.otherTabIDs(tab.id))
     }
     func pasteAddress(search: Bool = false) {
         // No pasteboard contents are read while constructing a menu.
@@ -64,18 +65,26 @@ extension MobileController {
         }
     }
     func share(_ items: [Any], sourceView: UIView? = nil, finished: (() -> Void)? = nil) {
+        guard session.isProfileActive, sheet == nil, let presenter = MobileWebDelegate.idlePresenter else { finished?(); return }
         let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        guard let presenter = MobileWebDelegate.presenter else { finished?(); return }
         // Cancelling a chosen action returns to the sheet, which hasn't finished yet.
         activity.completionWithItemsHandler = { action, completed, _, _ in if completed || action == nil { finished?() } }
         activity.popoverPresentationController?.sourceView = sourceView ?? presenter.view
         activity.popoverPresentationController?.sourceRect = sourceView?.bounds ?? CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
         presenter.present(activity, animated: !UIAccessibility.isReduceMotionEnabled)
+        if activity.presentingViewController == nil {
+            activity.completionWithItemsHandler = nil
+            finished?()
+        }
     }
     func move(_ tab: BrowserTab, to profile: BrowserProfile) {
-        guard let profiles else { return }
+        guard let profiles, profiles.canMove(tab, from: self, to: profile) else { return }
         if tab.isPrivate {
-            close([tab.id],completion:{ [weak self,weak profiles] in
+            let url = tab.url
+            close([tab.id], ifStillValid: { [weak self, weak profiles] in
+                guard let self, let profiles else { return false }
+                return tab.url == url && profiles.canMove(tab, from: self, to: profile)
+            }, completion: { [weak self,weak profiles] in
                 guard let self else { return }
                 profiles?.move(tab,from:self,to:profile)
             })
@@ -141,14 +150,16 @@ extension MobileController {
         let revision = tab.documentRevision, title = tab.displayTitle
         isMakingPicture = true
         Task { @MainActor [weak self, weak tab] in
-            guard let self, let tab else { return }
+            guard let self else { return }
             defer { isMakingPicture = false }
+            guard let tab, session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive else { return }
             do {
                 let shot = try await PageShot.whole(tab.webView), paper = Self.paper
                 let data = try await Task.detached(priority: .userInitiated) {
                     copy == .picture ? try shot.picture().png : try shot.pdf(paper: paper, margin: 28, title: title)
                 }.value
-                guard session.selectedTabID == tab.id, tab.documentRevision == revision, session.isProfileActive, sheet == nil else { return }
+                guard session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil,
+                      MobileWebDelegate.idlePresenter != nil else { return }
                 if copy == .print { printPage(data, title: title); return }
                 let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
                 try? FileManager.default.removeItem(at: folder)
@@ -157,7 +168,9 @@ extension MobileController {
                 try data.write(to: file, options: [.atomic, .completeFileProtection])
                 // Nothing of the page stays behind once the sheet closes.
                 share([file]) { try? FileManager.default.removeItem(at: folder) }
-            } catch { message = error.localizedDescription }
+            } catch {
+                if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive { message = error.localizedDescription }
+            }
         }
     }
     /// The sheets are already laid out, so iOS shows and prints them as they are.
@@ -180,16 +193,19 @@ extension MobileController {
     }
 
     /// View Page Source: the selected page's current markup, read on this iPhone and kept in memory.
-    func showPageSource() {
-        guard let tab = session.selectedTab else { return }
-        Task { @MainActor [weak self, weak tab] in
-            guard let self, let tab else { return }
+    @discardableResult func showPageSource() -> Task<Void, Never>? {
+        guard let tab = session.selectedTab else { return nil }
+        let revision = tab.documentRevision
+        return Task { @MainActor [weak self, weak tab] in
+            guard let self, let tab, session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive else { return }
             do {
                 let source = try await PageSourceService.source(of: tab)
-                guard session.selectedTabID == tab.id, session.isProfileActive else { return }
+                guard session.selectedTab === tab, session.isProfileActive, tab.documentRevision == revision, sheet == nil else { return }
                 pageSource = source
                 sheet = .source
-            } catch { message = error.localizedDescription }
+            } catch {
+                if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil { message = error.localizedDescription }
+            }
         }
     }
 

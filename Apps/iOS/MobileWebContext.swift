@@ -61,6 +61,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
     func invalidate() {
+        cancelDialog()
         if let tab, tab.isInstantiated {
             let view = tab.webView
             view.configuration.userContentController.removeScriptMessageHandler(forName:"orivContext",contentWorld:.world(name:"OrivContext"))

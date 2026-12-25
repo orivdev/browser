@@ -89,3 +89,17 @@ import WebKit
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.appendingPathComponent(id.uuidString).path))
     }
 }
+
+extension MobileDownloadRecoveryTests {
+    func testLateCancelCannotDeleteACompletedDownload() async throws {
+        let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        downloads.autoResumeDelay = { _ in .milliseconds(50) }
+        let id = try await start(dropping(resumable: true), in: downloads, from: view)
+        try await wait("Download finished", downloads, id) { $0.status == self.ready }
+        let file = try XCTUnwrap(entry(downloads, id)?.url)
+        // An action from the last rendered progress row may arrive after WebKit's finish callback.
+        downloads.cancel(id)
+        XCTAssertEqual(entry(downloads, id)?.status, ready)
+        XCTAssertEqual(try Data(contentsOf: file), Data(repeating: 68, count: 1024 * 1024))
+    }
+}
