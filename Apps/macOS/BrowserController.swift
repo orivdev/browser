@@ -95,6 +95,8 @@ final class BrowserController {
     func leaveProfile() {
         // Resign the old field editor while its bindings still target this profile.
         sidebarWindow?.makeFirstResponder(nil)
+        // Once the session is inactive it can no longer accept the landed move.
+        sidebarWithPendingDrop?.detach()
         forgetUndo()
         sidebarWindow = nil
         sidebar.cancel()
