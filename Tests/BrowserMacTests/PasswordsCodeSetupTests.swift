@@ -42,6 +42,17 @@ import XCTest
         return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
+    func testOnePageCanHoldSeveralPartsOfAnExport() throws {
+        let collector = PasswordsCodeCollector()
+        let url = try XCTUnwrap(URL(string: "https://example.com/setup"))
+        collector.readPageCodes(Self.parts, url: url)
+        XCTAssertTrue(collector.isComplete)
+        XCTAssertEqual(collector.collection.setups.count, 3)
+        collector.readPageCodes(Self.parts, url: url)
+        XCTAssertEqual(collector.note?.text, PasswordsCodeSetupText.repeated)
+        XCTAssertEqual(collector.page, url)
+    }
+
     func testAnExportFromPicturesIsReviewedThenSaved() async throws {
         let passwords = try await makePasswords()
         let github = try passwords.vault.add(VaultEdit(sites: ["https://github.com"], username: "octo", password: "pw"))

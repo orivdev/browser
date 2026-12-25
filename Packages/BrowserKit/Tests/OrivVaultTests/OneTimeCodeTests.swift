@@ -7,6 +7,16 @@ final class OneTimeCodeTests: XCTestCase {
         OneTimeCodeSetup(secret: Data(ascii.utf8), algorithm: algorithm, digits: 8)!
     }
 
+    func testInvalidNumericParametersDoNotSilentlyChangeTheSetup() {
+        let link = "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP"
+        for name in ["period", "digits"] {
+            for value in ["not-a-number", "1.5", "18446744073709551616"] {
+                XCTAssertNil(OneTimeCodeSetup("\(link)&\(name)=\(value)"))
+            }
+        }
+        XCTAssertNotNil(OneTimeCodeSetup(link))
+    }
+
     func testCodesAboutToRunOutWaitForTheNextOne() {
         let code = VaultOneTimeCode(code: "123456", expiresAt: Date(timeIntervalSince1970: 60), period: 30)
         XCTAssertNil(code.fillDelay(at: Date(timeIntervalSince1970: 31)))
@@ -30,6 +40,14 @@ final class OneTimeCodeTests: XCTestCase {
         XCTAssertNil(OneTimeCodeSetup(secret: Data(count: 9)))
         for digits in [5, 9] { XCTAssertNil(OneTimeCodeSetup(secret: secret, digits: digits)) }
         for period in [9, 121] { XCTAssertNil(OneTimeCodeSetup(secret: secret, period: period)) }
+    }
+
+    func testUnrepresentableCounterProducesNoCode() {
+        let setup = setup("12345678901234567890", .sha1)
+        for seconds in [Double.infinity, .nan, .greatestFiniteMagnitude] {
+            XCTAssertTrue(setup.code(at: Date(timeIntervalSince1970: seconds)).isEmpty)
+        }
+        XCTAssertEqual(setup.code(at: Date(timeIntervalSince1970: 1e20)).count, 8)
     }
 
     func testRFC6238Vectors() {

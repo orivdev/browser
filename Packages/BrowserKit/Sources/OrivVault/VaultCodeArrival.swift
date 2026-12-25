@@ -80,6 +80,14 @@ public extension Vault {
     @discardableResult
     func save(_ arrivals: [VaultCodeArrival], page: URL? = nil) throws -> VaultCodeSaveResult {
         guard !isLocked else { throw VaultError.locked }
+        // A login can disappear during review, or be chosen twice. Check the whole batch
+        // before adding anything so a retry won't duplicate the earlier rows.
+        var destinations = Set<UUID>()
+        for arrival in arrivals {
+            guard case .login(let id) = arrival.destination else { continue }
+            guard let login = item(id), !login.isDeleted, login.kind == .login else { throw VaultError.notFound }
+            guard destinations.insert(id).inserted else { throw VaultError.invalidCode }
+        }
         var logins: [UUID] = []
         for arrival in arrivals {
             switch arrival.destination {
