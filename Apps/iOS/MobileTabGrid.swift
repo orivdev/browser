@@ -89,6 +89,10 @@ struct MobileTabGrid: UIViewControllerRepresentable {
             let oldSections = previous.compactMap { $0.first?.isPrivate }
             let newSections = updated.compactMap { $0.first?.isPrivate }
             let switchedMode = oldSections.count == 1 && newSections.count == 1 && oldSections != newSections
+            if reordering && oldIDs != newIDs {
+                reordering = false
+                dragGeneration += 1
+            }
             let removedSections = IndexSet(oldSections.indices.filter { !newSections.contains(oldSections[$0]) })
             let deletions = previous.enumerated().flatMap { section, tabs in
                 tabs.enumerated().compactMap { item, tab in
@@ -285,13 +289,31 @@ struct MobileTabGrid: UIViewControllerRepresentable {
         label.textColor = .secondaryLabel; label.accessibilityTraits = .header
         view.addSubview(label); return view
     }
+    private func tab(at path: IndexPath) -> BrowserTab? {
+        guard sections.indices.contains(path.section), sections[path.section].indices.contains(path.item) else { return nil }
+        return sections[path.section][path.item]
+    }
+
+    // UIKit still has the drag's paths while SwiftUI may have a session update in flight.
+    // A move-only batch is valid only for the exact cards and order we are displaying.
+    func dropTarget(for id: UUID, from source: IndexPath, to destination: IndexPath) -> BrowserTab? {
+        guard let dragged = tab(at: source), dragged.id == id, let target = tab(at: destination),
+              dragged.isPrivate == target.isPrivate, dragged.isPinned == target.isPinned else { return nil }
+        let visible = Set(model.tabs.map(\.id))
+        let live = model.controller.session.orderedTabs.filter { visible.contains($0.id) }
+        guard live.elementsEqual(model.tabs, by: { $0 === $1 }) else { return nil }
+        return target
+    }
+
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard let cell = collectionView.cellForItem(at:indexPath) as? MobileTabCell,
+        guard let tab = tab(at: indexPath), model.controller.session.tabs.contains(where: { $0 === tab }),
+              let cell = collectionView.cellForItem(at:indexPath) as? MobileTabCell, cell.representedTabID == tab.id,
               cell.canInteract(), !cell.swiping, !cell.pinching, !cell.closing else { return }
-        model.open(sections[indexPath.section][indexPath.item])
+        model.open(tab)
     }
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        let tab = sections[indexPath.section][indexPath.item], controller = model.controller, profiles = model.profiles
+        guard let tab = tab(at: indexPath), model.controller.session.tabs.contains(where: { $0 === tab }) else { return nil }
+        let controller = model.controller, profiles = model.profiles
         func action(_ title: String, _ image: String, destructive: Bool = false, _ operation: @escaping () -> Void) -> UIAction {
             UIAction(title: title, image: UIImage(systemName: image), attributes: destructive ? .destructive : []) { _ in operation() }
         }
@@ -330,7 +352,7 @@ struct MobileTabGrid: UIViewControllerRepresentable {
         #endif
         guard model.presented, !pulling, model.controller.closeConfirmation == nil,
               !collectionView.visibleCells.contains(where: { ($0 as? MobileTabCell).map { $0.swiping || $0.pinching } ?? false }) else { return [] }
-        let tab = sections[indexPath.section][indexPath.item]
+        guard let tab = tab(at: indexPath), model.controller.session.tabs.contains(where: { $0 === tab }) else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider(object: tab.id.uuidString as NSString)); item.localObject = tab.id
         reordering = true
         session.localContext = dragGeneration
@@ -357,25 +379,22 @@ struct MobileTabGrid: UIViewControllerRepresentable {
         guard reordering, let item = coordinator.items.first, let id = item.dragItem.localObject as? UUID,
               let source = item.sourceIndexPath,
               coordinator.session.localDragSession?.localContext as? Int == dragGeneration,
-              let destination = coordinator.destinationIndexPath, sections.indices.contains(destination.section), sections[destination.section].indices.contains(destination.item),
-              let sourceTab = model.controller.session.tabs.first(where: { $0.id == id }),
-              sourceTab.isPrivate == sections[destination.section][destination.item].isPrivate,
-              sourceTab.isPinned == sections[destination.section][destination.item].isPinned else { return }
-        model.controller.session.moveTab(id, to: sections[destination.section][destination.item].id)
+              let destination = coordinator.destinationIndexPath,
+              let target = dropTarget(for: id, from: source, to: destination) else { return }
+        model.controller.session.moveTab(id, to: target.id)
         #if DEBUG
-        MobileTransitionMetrics.note("grid-drop-model", ["order":model.controller.session.orderedTabs.map(\.displayTitle),"source":id.uuidString,"target":sections[destination.section][destination.item].id.uuidString])
+        MobileTransitionMetrics.note("grid-drop-model", ["order":model.controller.session.orderedTabs.map(\.displayTitle),"source":id.uuidString,"target":target.id.uuidString])
         #endif
         // UIKit needs the reordered data immediately. The representable's old
         // array still has the pre-drop order until SwiftUI evaluates it again.
         let visibleIDs = Set(model.tabs.map(\.id))
         var reordered = model
         reordered.tabs = model.controller.session.orderedTabs.filter { visibleIDs.contains($0.id) }
-        model = reordered
-        sections = [reordered.tabs.filter { !$0.isPrivate }, reordered.tabs.filter(\.isPrivate)].filter { !$0.isEmpty }
-        cardContent = reordered.tabs.map(CardContent.init)
-        // Reloading during an active UIKit drop restores its old cell layout.
-        // Commit the matching collection move with the updated data source.
+        // Publish the data source in the same batch as the matching UIKit move.
         collectionView.performBatchUpdates {
+            self.model = reordered
+            self.sections = [reordered.tabs.filter { !$0.isPrivate }, reordered.tabs.filter(\.isPrivate)].filter { !$0.isEmpty }
+            self.cardContent = reordered.tabs.map(CardContent.init)
             if source != destination { self.collectionView.moveItem(at:source,to:destination) }
         } completion: { [weak self] _ in self?.publishFrames() }
         coordinator.drop(item.dragItem, toItemAt: destination)

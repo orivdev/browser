@@ -53,7 +53,8 @@ extension MobileController {
     }
     func closeAllTabs() { close(session.tabsInSelectedMode.map(\.id), confirmAll: true) }
     func closeOtherTabs(_ tab: BrowserTab) {
-        close(session.orderedTabs.filter { $0.id != tab.id && $0.isPrivate == tab.isPrivate && !$0.isPinned }.map(\.id))
+        guard session.tabs.contains(where: { $0 === tab }) else { return }
+        close(session.otherTabIDs(tab.id))
     }
     func pasteAddress(search: Bool = false) {
         // No pasteboard contents are read while constructing a menu.
