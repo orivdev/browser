@@ -290,6 +290,7 @@ struct BrowserWindow: View {
             .onChange(of: controller.scoped(emptyPageColor), initial: true) { _, color in pageChrome.setEmptyPageColor(color.value) }
             .onChange(of: colorScheme) { _, _ in pageChrome.requestSample() }
             .onDisappear {
+                controller.dismissKeyboardPanels()
                 addressMorphFadeTask?.cancel()
                 addressMorphFadeTask = nil
                 pageChrome.observe(nil)

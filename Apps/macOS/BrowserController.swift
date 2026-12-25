@@ -97,6 +97,7 @@ final class BrowserController {
         sidebarWindow?.makeFirstResponder(nil)
         // Once the session is inactive it can no longer accept the landed move.
         sidebarWithPendingDrop?.detach()
+        dismissKeyboardPanels()
         forgetUndo()
         sidebarWindow = nil
         sidebar.cancel()
@@ -187,10 +188,16 @@ final class BrowserController {
     func dismissCommandBar(restoreFocus: Bool = true) {
         guard commandBarPresented else { return }
         commandBarPresented = false
+        // Rows hold command closures that can retain this controller and its profile.
+        commandBar.reset()
         if restoreFocus, let responder = commandBarReturnFocus, let window = responder as? NSWindow ?? (responder as? NSView)?.window {
             window.makeFirstResponder(responder)
         }
         commandBarReturnFocus = nil
+    }
+    func dismissKeyboardPanels() {
+        tabSwitcher.cancel()
+        dismissCommandBar(restoreFocus: false)
     }
     /// Opens a command bar result in a new tab, or behind the current one.
     func openFromCommandBar(_ url: URL, background: Bool, typed: Bool) {
@@ -369,6 +376,7 @@ final class BrowserController {
     }
 
     func shutdown() {
+        dismissKeyboardPanels()
         closeAssistant()
         conversations.removeAll()
         forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); ExtensionPageWindow.closeAll(of: session); session.shutdown(); downloads.shutdown()

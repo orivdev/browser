@@ -37,6 +37,75 @@ import XCTest
     /// Control (key code 59) let go.
     private func releaseControl(_ window: NSWindow) throws { try send(.flagsChanged, 59, flags: [], to: window) }
 
+    func testLeavingAProfileCancelsKeyboardPanels() throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let home = profiles.controller
+        let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        home.session.addTab(select: false, load: false)
+        XCTAssertTrue(home.beginTabSwitch(backward: false))
+        home.tabSwitcher.move(1)
+        try profiles.select(work.id)
+        XCTAssertFalse(home.tabSwitcher.isActive)
+        XCTAssertFalse(home.tabSwitcher.isPresented)
+        profiles.controller.showCommandBar()
+        try profiles.select(BrowserProfile.personalID)
+        XCTAssertFalse(try XCTUnwrap(profiles.loadedController(work.id)).commandBarPresented)
+    }
+
+    func testSeededTabChangesAcrossProfiles() throws {
+        let seed: UInt64 = 0x51DE_BA12
+        var state = seed
+        func draw(_ count: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int(state >> 32) % count
+        }
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        for step in 0..<320 {
+            let context = "seed \(seed), step \(step)"
+            let c = profiles.controller, session = c.session
+            let tabs = session.orderedTabs
+            guard !tabs.isEmpty else { return XCTFail(context) }
+            let tab = tabs[draw(tabs.count)]
+            switch draw(10) {
+            case 0, 1: session.addTab(isPrivate: draw(2) == 0, select: draw(2) == 0, load: false)
+            case 2: session.selectTab(tab.id)
+            case 3: c.togglePinned(tab.id)
+            case 4: c.requestCloseTab(tab.id)
+            case 5:
+                let transfer = SidebarTabTransfer(id: tab.id, owner: c.sidebarDragID)
+                let target = tabs[draw(tabs.count)]
+                let moved = SidebarTabs.drop([transfer], on: .between(target.id, after: draw(2) == 0), controller: c)
+                XCTAssertEqual(moved, tab !== target && tab.isPrivate == target.isPrivate, context)
+            case 6:
+                if session.visibleSplit != nil { c.separateSplit() } else { c.openInSplit(tab.id) }
+            case 7:
+                if c.beginTabSwitch(backward: draw(2) == 0) {
+                    c.tabSwitcher.move(draw(2) == 0 ? 1 : -1)
+                    if draw(2) == 0 { c.tabSwitcher.cancel() } else { c.tabSwitcher.commit(in: session) }
+                }
+            case 8: c.toggleSidebar()
+            default:
+                if draw(2) == 0 { c.showCommandBar() } else { c.beginTabSwitch(backward: false) }
+                try profiles.select(profiles.active.id == work.id ? BrowserProfile.personalID : work.id)
+                XCTAssertFalse(c.commandBarPresented || c.tabSwitcher.isActive, context)
+                XCTAssertFalse(session.isProfileActive, context)
+            }
+            let current = profiles.controller.session
+            XCTAssertTrue(current.isProfileActive, context)
+            let ids = Set(current.tabs.map(\.id))
+            XCTAssertEqual(ids.count, current.tabs.count, context)
+            XCTAssertEqual(Set(current.orderedTabs.map(\.id)), ids, context)
+            XCTAssertTrue(current.selectedTabID.map(ids.contains) == true, context)
+            let paired = current.splits.flatMap(\.tabIDs)
+            XCTAssertEqual(Set(paired).count, paired.count, context)
+            XCTAssertTrue(Set(paired).isSubset(of: ids), context)
+            for split in current.splits {
+                XCTAssertEqual(Set(current.tabs.filter { split.contains($0.id) }.map(\.isPrivate)).count, 1, context)
+            }
+        }
+    }
+
     func testRecentOrderPutsTheCurrentTabFirstThenMostRecentThenUnvisitedInSidebarOrder() {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let session = controller.session

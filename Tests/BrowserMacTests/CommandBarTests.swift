@@ -26,6 +26,35 @@ import XCTest
         await fulfillment(of: [done], timeout: 2)
     }
 
+    func testClosingAPrivateWindowReleasesCommandActions() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let id = profiles.createPrivateWindow()
+        weak var closed: BrowserController?
+        do {
+            let controller = try XCTUnwrap(profiles.privateWindows[id])
+            closed = controller
+            controller.showCommandBar()
+            await update(controller.commandBar, controller, query: "")
+            XCTAssertFalse(controller.commandBar.rows.isEmpty)
+            profiles.endPrivateWindow(id)
+        }
+        await drainMain()
+        XCTAssertNil(closed)
+    }
+
+    func testDeferredNewTabDoesNotRunInTheProfileJustLeft() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let home = profiles.controller
+        let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        home.showCommandBar()
+        await update(home.commandBar, home, query: "")
+        let row = try XCTUnwrap(home.commandBar.rows.first { $0.id == "command-new-private-tab" })
+        home.runCommandBarRow(row, background: false)
+        try profiles.select(work.id)
+        await drainMain()
+        XCTAssertFalse(home.session.tabs.contains(where: \.isPrivate))
+    }
+
     func testEscapeClosesTheBarWithoutMakingATab() {
         let controller = BrowserController(testing: true)
         let count = controller.session.tabs.count

@@ -77,6 +77,7 @@ struct CommandBarPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(isPrivate ? "Private command bar" : "Command bar")
         .task(id: UpdateKey(query: model.query, scope: model.scope?.id, isPrivate: isPrivate)) {
+            guard controller.commandBarPresented, !Task.isCancelled else { return }
             await model.update(session: controller.session, commands: commands, isPrivate: isPrivate)
         }
     }
