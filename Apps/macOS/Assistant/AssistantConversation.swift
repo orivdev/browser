@@ -122,17 +122,18 @@ import Observation
 
     func retry() {
         guard case .failed = state, let last = turns.last else { return }
-        draft = last.question
-        editing = true
-        send()
+        // The person may already be writing a follow-up when the previous request fails.
+        send(last.question, retrying: true)
     }
 
-    func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    func send() { send(draft, retrying: false) }
+
+    private func send(_ question: String, retrying: Bool) {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !state.busy, !text.isEmpty, let model, preferences.usable.contains(model), preferences.enabled,
               session?.selectedTabID == owner, available.contains(where: { $0.id == owner }) else { return }
-        if editing { turns.removeLast(); editing = false }
-        draft = ""
+        if editing || retrying { turns.removeLast() }
+        if !retrying { editing = false; draft = "" }
         let turn = Turn(question: text, model: model, attachments: attached)
         turns.append(turn)
         // Freeze every attachment before the first suspension. A later tab could navigate

@@ -18,6 +18,7 @@ import UniformTypeIdentifiers
     private(set) var sheet: NSWindow?
     /// A long picture takes a moment to draw.
     private(set) var isDrawing = false
+    @ObservationIgnored private var drawing: Task<PageShot.Picture, any Error>?
 
     /// Returns false when the window already has a sheet.
     @discardableResult static func show(_ preview: PagePreview, source: URL?, on window: NSWindow, appearance: BrowserAppearance, closed: @escaping () -> Void = {}) -> Bool {
@@ -39,7 +40,10 @@ import UniformTypeIdentifiers
         sheet.appearance = window.appearance
         sheet.contentViewController = host
         self.sheet = sheet
+        NotificationCenter.default.addObserver(self, selector: #selector(parentClosed), name: NSWindow.willCloseNotification, object: window)
         window.beginSheet(sheet) { [self] _ in
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+            drawing?.cancel()
             preview.stop()
             Self.open[ObjectIdentifier(window)] = nil
             self.sheet = nil
@@ -48,8 +52,13 @@ import UniformTypeIdentifiers
         preview.render()
     }
 
+    @objc private nonisolated func parentClosed(_ notification: Notification) {
+        Task { @MainActor [weak self] in self?.close() }
+    }
+
     func close() {
         guard let sheet else { return }
+        drawing?.cancel()
         window.endSheet(sheet)
     }
 
@@ -83,9 +92,17 @@ import UniformTypeIdentifiers
         }
     }
     private func picture(_ shot: PageShot) async -> PageShot.Picture? {
-        guard !isDrawing else { return nil }
-        isDrawing = true; defer { isDrawing = false }
-        do { return try await Task.detached(priority: .userInitiated) { try shot.picture() }.value } catch { report(error); return nil }
+        guard !isDrawing, sheet?.sheetParent === window else { return nil }
+        let job = Task.detached(priority: .userInitiated) { try shot.picture() }
+        drawing = job
+        isDrawing = true; defer { isDrawing = false; drawing = nil }
+        do {
+            let picture = try await job.value
+            return job.isCancelled ? nil : picture
+        } catch {
+            if !job.isCancelled { report(error) }
+            return nil
+        }
     }
 
     private func save(_ data: Data, as type: UTType, _ ending: String, _ title: String, message: String? = nil) {

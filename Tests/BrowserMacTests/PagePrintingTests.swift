@@ -238,6 +238,70 @@ import XCTest
         try await eventually("the page goes on after printing", timeout: 10) { tab.title == "Printed" }
     }
 
+    func testCancelledCaptureDoesNotLeavePreviewBusy() async throws {
+        try prepare()
+        var attempts = 0
+        let preview = PagePreview(title: "Test", purpose: .capture) { _ in
+            attempts += 1
+            if attempts == 1 { throw CancellationError() }
+            throw PageShot.Failure.unreadable
+        }
+        preview.render()
+        try await eventually("capture cancellation is reported", timeout: 2) { preview.failure != nil }
+        XCTAssertNil(preview.progress)
+        preview.render()
+        try await eventually("a fresh attempt finishes") { attempts == 2 && preview.failure != nil }
+        XCTAssertNil(preview.progress)
+    }
+
+    func testLayoutDoesNotPrintAfterThePageLeavesItsWindow() async throws {
+        let tab = try await open("<div style='height:3000px'>Print preview</div>")
+        let web = tab.webView
+        let job = Task { try await PagePrinter.layOut(web, info: NSPrintInfo(), backgrounds: false) }
+        defer { job.cancel() }
+        try await eventually("the page is being prepared") {
+            web.subviews.contains { String(describing: type(of: $0)).contains("StillPage") }
+        }
+        window.contentViewController = nil
+        XCTAssertNil(web.window)
+        do {
+            _ = try await job.value
+            XCTFail("A detached page must not start a print job on its old window")
+        } catch PageShot.Failure.unreadable {}
+        XCTAssertFalse(web.subviews.contains { String(describing: type(of: $0)).contains("StillPage") })
+    }
+
+    func testCaptureRejectsEmptyAndOffPageSelections() async throws {
+        let tab = try await open("<body></body>")
+        for area in [CGRect.zero, CGRect(x: -100, y: -100, width: 10, height: 10)] {
+            do {
+                _ = try await PageShot.showing(tab.webView, area: area)
+                XCTFail("Expected no picture")
+            } catch PageShot.Failure.unreadable {}
+        }
+    }
+
+    func testCancelledExportStopsBeforeDrawing() async throws {
+        let tab = try await open("<p>Cancel</p>")
+        let shot = try await PageShot.showing(tab.webView)
+        let job = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            XCTAssertThrowsError(try shot.pdf(paper: nil, margin: 0, title: "Test")) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertThrowsError(try shot.picture()) { XCTAssertTrue($0 is CancellationError) }
+        }
+        try await job.value
+    }
+
+    func testClosingParentWindowEndsPreview() async throws {
+        _ = try await open("<p>Print preview</p>")
+        controller.preview(for: .print)
+        XCTAssertTrue(controller.isExportingPage)
+        window.close()
+        try await eventually("closing the window releases the preview", timeout: 3) {
+            !self.controller.isExportingPage && !PagePreviewPresenter.isOpen(on: self.window)
+        }
+    }
+
     func testClosingThePreviewEarlyPutsThePageBack() async throws {
         let tab = try await open("<style>*{margin:0}div{height:30000px}</style><div></div>")
         controller.preview(for: .print)
