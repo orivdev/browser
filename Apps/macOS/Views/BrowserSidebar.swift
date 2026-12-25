@@ -83,13 +83,17 @@ struct SidebarSearchScope: View {
         case .newPrivate: controller.newTab(isPrivate: true)
         }
     }
-    static func duplicateTitles(in tabs: [BrowserTab]) -> Set<String> {
-        var seen = Set<String>()
-        var duplicates = Set<String>()
-        for tab in tabs where !seen.insert(tab.displayTitle).inserted {
-            duplicates.insert(tab.displayTitle)
+    /// The site to name under each tab that shares its title with another.
+    static func sitesOfSharedTitles(in tabs: [BrowserTab]) -> [UUID: String] {
+        var sites: [UUID: String] = [:]
+        for (title, tabs) in Dictionary(grouping: tabs, by: \.displayTitle) where tabs.count > 1 {
+            for tab in tabs {
+                // It only helps when it says something the title doesn't.
+                guard let site = tab.url.flatMap(URLDisplay.site), site.caseInsensitiveCompare(title) != .orderedSame else { continue }
+                sites[tab.id] = site
+            }
         }
-        return duplicates
+        return sites
     }
 
     static func muteLabel(_ tab: BrowserTab) -> String { tab.isAudioMuted ? "Unmute Tab" : "Mute Tab" }
@@ -240,7 +244,7 @@ struct BrowserSidebar: View {
             let listHeight = railLayout ? proxy.size.height : min(measured, availableList)
             VStack(spacing: .zero) {
                 NativeSidebarTabs(controller: controller, profiles: profiles, handle: tabList, tabs: tabs,
-                                  duplicateTitles: SidebarTabs.duplicateTitles(in: tabs), rail: compact, peek: peeking,
+                                  rail: compact, peek: peeking,
                                   expandedWidth: controller.sidebar.expandedWidth, overflowing: overflowing,
                                   searchRequest: request, style: chromaticStyle, splits: session.splits,
                                   splitPanesShown: controller.splitPanesShown) { id, right in

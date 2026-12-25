@@ -32,7 +32,6 @@ struct NativeSidebarTabs: NSViewRepresentable {
     var profiles: BrowserProfiles? = nil
     let handle: SidebarListHandle
     var tabs: [BrowserTab]
-    var duplicateTitles: Set<String>
     let rail: Bool
     let peek: Bool
     let expandedWidth: CGFloat
@@ -455,6 +454,10 @@ private struct SidebarSection {
     private var awaitingDropUpdate = false
     private var validatedPasteboard: (sequence: Int, version: Int, matches: Bool)?
     private var paths: [UUID: IndexPath] = [:]
+    /// The site named under each row that shares its title.
+    private var sharedTitleSites: [UUID: String] = [:]
+    private var titledTabs: Set<ObjectIdentifier> = []
+    private var titleWatch = 0
     private var deferredIconURLs: Set<URL> = []
     fileprivate var dragPath: IndexPath? { drag.flatMap { paths[$0.id] } }
     fileprivate var reduceMotion: Bool { environment.browserReduceMotion }
@@ -574,9 +577,11 @@ private struct SidebarSection {
             oldSections.map { $0.tabs.map(\.id) } != newSections.map { $0.tabs.map(\.id) }
         let newActive = value.controller.session.selectedTabID
         let changesActive = activeID != newActive
+        let oldSites = sharedTitleSites
         let isDropUpdate = dragUpdate == nil && awaitingDropUpdate
         if dragUpdate == nil { awaitingDropUpdate = false }
         configuration = value
+        if titledTabs != Set(value.tabs.map(ObjectIdentifier.init)) { watchTitles() }
         self.environment = environment
         var rowEnv = environment
         rowEnv.sidebarDefersIconHydration = { [weak self] url in self?.deferIconHydration(url) == true }
@@ -658,7 +663,7 @@ private struct SidebarSection {
         }
         let keepArtwork = dragUpdate != nil || ((drag != nil || isDropUpdate) && !needsLayout &&
             oldStyle == resolvedStyle && old?.searchRequest == value.searchRequest &&
-            old?.duplicateTitles == value.duplicateTitles)
+            oldSites == sharedTitleSites)
         if isDropUpdate && keepArtwork && !changesActive { return }
         if case .move(let id) = dragUpdate, landedTabs != nil, !changesActive {
             // The batch preserves item identity. Only the moved tab can have
@@ -676,6 +681,35 @@ private struct SidebarSection {
                 configure(header, section: path.section, keepArtwork: keepArtwork)
             }
         }
+    }
+
+    /// Each row draws its own title. Following the titles here, rather than passing them in from the
+    /// sidebar, keeps one changing title from redrawing every row.
+    private func watchTitles() {
+        guard let tabs = configuration?.tabs else { return }
+        titledTabs = Set(tabs.map(ObjectIdentifier.init))
+        titleWatch += 1
+        let watch = titleWatch
+        sharedTitleSites = withObservationTracking { SidebarTabs.sitesOfSharedTitles(in: tabs) } onChange: { [weak self] in
+            // This runs before the title changes, so read it on the next turn.
+            Task { @MainActor in self?.titleChanged(watch) }
+        }
+    }
+
+    private func titleChanged(_ watch: Int) {
+        guard watch == titleWatch, let list else { return }
+        let old = sharedTitleSites
+        watchTitles()
+        for case let item as SidebarCollectionItem in list.visibleItems() {
+            guard let path = list.indexPath(for: item), let tab = tab(at: path) else { continue }
+            if old[tab.id] != sharedTitleSites[tab.id] { configure(item, at: path) }
+            else { updateToolTip(of: item, at: path) }
+        }
+    }
+
+    private func updateToolTip(of item: SidebarCollectionItem, at path: IndexPath) {
+        let tooltip = sections[path.section].grid ? tab(at: path)?.displayTitle : nil
+        if item.view.toolTip != tooltip { item.view.toolTip = tooltip }
     }
 
     func detach() {
@@ -838,9 +872,8 @@ private struct SidebarSection {
         let grid = sections[path.section].grid
         let active = activeID == tab.id
         let icons = configuration.rail || configuration.peek
-        let tooltip = grid ? tab.displayTitle : nil
         let split = SidebarSplitRole(tab, in: configuration.controller.session, panesShown: configuration.splitPanesShown)
-        if item.view.toolTip != tooltip { item.view.toolTip = tooltip }
+        updateToolTip(of: item, at: path)
         if keepArtwork, item.tab === tab, item.active == active, item.isPinTile == grid, item.iconOnly == icons, item.split == split { return }
         item.tab = tab
         item.active = active
@@ -878,9 +911,7 @@ private struct SidebarSection {
 
     private func artwork(for tab: BrowserTab, in configuration: NativeSidebarTabs, grid: Bool,
                          hovered: Bool, accessory: SidebarRowAccessory?) -> (Bool, Bool) -> AnyView {
-        // A host subtitle only helps when it says something the title doesn't.
-        let subtitle = configuration.duplicateTitles.contains(tab.displayTitle)
-            ? tab.url.flatMap(URLDisplay.site).flatMap { $0.caseInsensitiveCompare(tab.displayTitle) == .orderedSame ? nil : $0 } : nil
+        let subtitle = sharedTitleSites[tab.id]
         let capturedEnvironment = self.rowEnvironment
         let active = activeID == tab.id
         let icons = configuration.rail || configuration.peek
@@ -908,7 +939,7 @@ private struct SidebarSection {
                     content.previewIcons?[key] = icon
                 }
             }
-            if grid && !preview { return AnyView(content.help(tab.displayTitle).environment(\.self, environment)) }
+            if grid && !preview { return AnyView(SidebarTileHelp(tab: tab, content: content).environment(\.self, environment)) }
             return AnyView(content.environment(\.self, environment))
         }
     }
@@ -1201,7 +1232,6 @@ private struct SidebarSection {
             list.recordDragWork("dropModel", started: started)
             let collectionStarted = list.dragWorkStart
             value.tabs = value.searchRequest.map(value.controller.tabSearchResults) ?? value.controller.session.orderedTabs
-            value.duplicateTitles = SidebarTabs.duplicateTitles(in: value.tabs)
             list.animateDropSections {
                 update(value, environment: environment, dragUpdate: .move(drag.id))
             }
@@ -1248,12 +1278,15 @@ final class SidebarTabCollection: NSCollectionView {
     #if DEBUG
     private(set) var dragRelayoutCount = 0
     private(set) var dragArtworkRefreshCount = 0
+    /// Every row redrawn from the list, dragging or not.
+    private(set) var rowRefreshCount = 0
     private(set) var dragImageRenderCount = 0
     private var framePacing: SidebarDragFramePacing?
     var dragFramePacingTestOutput: URL?
     var dragLandingFrame: CGRect? { landingImage?.layer?.presentation()?.frame ?? landingImage?.frame }
 
     fileprivate func didRefreshDragArtwork() {
+        rowRefreshCount += 1
         if sidebar?.isDragging == true { dragArtworkRefreshCount += 1 }
     }
     #endif
@@ -1956,6 +1989,13 @@ private struct SidebarDragImages {
     let scale: CGFloat
     let source: NSDraggingImageComponent
     let alternate: NSDraggingImageComponent?
+}
+
+/// Reads the title in a body of its own, so the help follows the page.
+private struct SidebarTileHelp: View {
+    let tab: BrowserTab
+    let content: SidebarTabArtwork
+    var body: some View { content.help(tab.displayTitle) }
 }
 
 private final class SidebarDragLandingView: NSView {
