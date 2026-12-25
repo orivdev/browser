@@ -66,9 +66,17 @@ import SwiftUI
             note = Note(text: PasswordsCodeSetupText.notOnPage(site), isProblem: true)
             return
         }
-        // Codes from elsewhere may already be waiting; then the page can't speak for all of them.
-        if collection.isEmpty { page = url } else { page = nil }
-        if !codes.contains(where: { read($0) != .repeated }) {
+        readPageCodes(codes, url: url)
+    }
+
+    func readPageCodes(_ codes: [String], url: URL) {
+        let empty = collection.isEmpty
+        let outcomes = codes.map { read($0) }
+        if outcomes.contains(.added) {
+            // A page can only speak for codes from that page.
+            if empty { page = url } else if page != url { page = nil }
+        }
+        if outcomes.allSatisfy({ $0 == .repeated }) {
             note = Note(text: PasswordsCodeSetupText.repeated, isProblem: false)
         }
     }

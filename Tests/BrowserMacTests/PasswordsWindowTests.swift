@@ -7,11 +7,13 @@ import XCTest
 
 @MainActor private final class CountingPresence: PasswordPresence {
     var approves = true
+    var duringVerification: (() -> Void)?
     private(set) var requests: [String] = []
     let clock: TestClock
     init(clock: TestClock) { self.clock = clock }
     func verify(reason: String) async -> PresenceProof? {
         requests.append(reason)
+        duringVerification?()
         return approves ? PresenceProof(verifiedAt: clock.now) : nil
     }
 }
@@ -35,6 +37,99 @@ private final class TestClock: @unchecked Sendable {
         passwords.isEnabled = true
         try await eventually("vault opens") { passwords.isReady }
         return passwords
+    }
+
+    func testLockDuringVerificationDiscardsLateReply() async throws {
+        let presence = CountingPresence(clock: clock)
+        let passwords = try await makePasswords(presence)
+        presence.duringVerification = { [weak passwords] in passwords?.lockWindow() }
+        let unlocked = await passwords.unlockWindow()
+        XCTAssertFalse(unlocked)
+        XCTAssertFalse(passwords.isWindowUnlocked)
+        XCTAssertFalse(passwords.isVerifying)
+        presence.duringVerification = nil
+        _ = await passwords.unlockWindow()
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(password: "first"), kind: .login))
+        clock.now += 70
+        presence.duringVerification = { [weak passwords] in passwords?.lockWindow() }
+        let late = await passwords.reveal(entry)
+        XCTAssertNil(late)
+        XCTAssertFalse(passwords.isWindowUnlocked)
+        XCTAssertFalse(passwords.update(entry, with: VaultEdit(title: "late edit")))
+    }
+
+    func testCancelledRepeatCheckCanBeRetriedWithoutClosingWindow() async throws {
+        let presence = CountingPresence(clock: clock)
+        let passwords = try await makePasswords(presence)
+        _ = await passwords.unlockWindow()
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(password: "first", notes: "note"), kind: .login))
+        clock.now += 70
+        presence.approves = false
+        let failed = await passwords.reveal(entry)
+        XCTAssertNil(failed)
+        XCTAssertEqual(passwords.details(entry.id)?.notes, "note")
+        presence.approves = true
+        let retried = await passwords.reveal(entry)
+        XCTAssertEqual(retried, "first")
+        XCTAssertEqual(presence.requests.count, 3)
+    }
+
+    func testSavingDraftKeepsConcurrentChangesAndRejectsDeletedLogin() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(title: "First", password: "first", notes: "note"), kind: .login))
+        var draft = PasswordDraft(entry: entry, password: "first", notes: "note")
+        draft.title = "Renamed"
+        try passwords.vault.update(entry.id, with: VaultEdit(password: "second", notes: "new note"))
+        XCTAssertTrue(passwords.update(entry, with: draft.edit))
+        XCTAssertEqual(passwords.vault.entry(entry.id)?.title, "Renamed")
+        let current = await passwords.reveal(entry)
+        XCTAssertEqual(current, "second")
+        XCTAssertEqual(passwords.details(entry.id)?.notes, "new note")
+        try passwords.vault.moveToRecentlyDeleted(entry.id)
+        draft.title = "Stale"
+        XCTAssertFalse(passwords.update(entry, with: draft.edit))
+        XCTAssertEqual(passwords.vault.recentlyDeleted.first?.title, "Renamed")
+    }
+
+    func testCancelledImportCannotStartAReview() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("username,password\nuser,first".utf8).write(to: url)
+        let read = Task { try await passwords.importPlan(from: url) }
+        read.cancel()
+        do {
+            _ = try await read.value
+            XCTFail("cancelled sheet opened a review")
+        } catch is CancellationError {}
+        let plan = try await passwords.importPlan(from: url)
+        XCTAssertEqual(plan.new.count, 1)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+    }
+
+    func testVerificationTimeoutIgnoresLateAnswer() async throws {
+        let verification = PasswordVerification<Bool>()
+        var answer: CheckedContinuation<Bool?, Never>?
+        let task = Task {
+            await verification.run(timeout: .milliseconds(100)) {
+                await withCheckedContinuation { answer = $0 }
+            }
+        }
+        try await eventually("verification starts") { answer != nil }
+        let result = await task.value
+        XCTAssertNil(result)
+        answer?.resume(returning: true)
+    }
+
+    func testLockDuringExchangeDoesNotExport() async throws {
+        let presence = CountingPresence(clock: clock)
+        let passwords = try await makePasswords(presence)
+        _ = await passwords.unlockWindow()
+        presence.duringVerification = { [weak passwords] in passwords?.lockWindow() }
+        let result = await passwords.exchangeExport(version: .v1)
+        XCTAssertNil(result)
     }
 
     func testPendingSignInsExpireWithoutAnotherSubmission() async throws {
@@ -616,6 +711,32 @@ extension PasswordsWindowTests {
         try await eventually("deleted") { passwords.vault.recentlyDeleted.count == 1 && window.field(.title) == nil }
         XCTAssertEqual(passwords.vault.recentlyDeleted.first?.id, id)
         XCTAssertTrue(passwords.vault.entries.isEmpty)
+    }
+
+    func testIncomingExchangeWaitsForDraftAndCurrentSheet() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let exchange = PasswordsExchange.shared
+        defer { _ = exchange.take() }
+        try window.type("Example", in: .title)
+        exchange.receiveError = "Import failed."
+        window.layoutEditor()
+        XCTAssertTrue(exchange.hasPending)
+        XCTAssertNil(window.attachedSheet)
+        try window.save()
+        try await eventually("exchange after save") { !exchange.hasPending && window.attachedSheet != nil }
+        XCTAssertEqual(presenter.passwords.vault.entries.first?.title, "Example")
+        let setup = PasswordsCodeSetup.shared
+        let previous = setup.present
+        setup.present = {}
+        defer { setup.present = previous; _ = setup.take() }
+        XCTAssertTrue(setup.receive(try XCTUnwrap(URL(string: "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP"))))
+        window.layoutEditor()
+        XCTAssertNotNil(setup.pending)
+        try window.cancel()
+        try await eventually("code review after import") { setup.pending == nil && window.attachedSheet != nil }
+        try window.cancel()
+        try await eventually("review dismissed") { window.attachedSheet == nil }
     }
 
     func testSetupLinkWaitsForSaveAndImportClosesEditor() async throws {

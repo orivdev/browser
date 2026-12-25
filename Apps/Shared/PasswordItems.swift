@@ -40,7 +40,7 @@ struct PasswordDraft: Equatable {
     var oneTimeCode: String
     /// Set when the person chose Remove Passkey; saving removes it from every device.
     var removesPasskey = false
-    private var original: [String] = []
+    private var original: VaultEdit?
 
     init(kind: VaultItem.Kind) {
         entry = nil
@@ -59,14 +59,20 @@ struct PasswordDraft: Equatable {
         sites = entry.sites.map(Self.display)
         if sites.isEmpty, kind == .login { sites = [""] }
         self.notes = notes
-        original = snapshot
+        original = fields
     }
 
-    private var snapshot: [String] { [title, username, password, notes, oneTimeCode, removesPasskey ? "1" : ""] + sites }
+    private var fields: VaultEdit {
+        VaultEdit(title: title, sites: sites, username: username, password: password, notes: notes,
+                  oneTimeCode: oneTimeCode, removesPasskey: removesPasskey)
+    }
     /// The login has a passkey that stays when saved.
     var keepsPasskey: Bool { entry?.passkey != nil && !removesPasskey }
     var isNew: Bool { entry == nil }
-    var isDirty: Bool { isNew ? snapshot.contains { !$0.isEmpty } : snapshot != original }
+    var isDirty: Bool {
+        if let original { return fields != original }
+        return [title, username, password, notes, oneTimeCode].contains { !$0.isEmpty } || sites.contains { !$0.isEmpty }
+    }
     var canSave: Bool {
         kind == .note ? !(title.isBlank && notes.isBlank)
             : !(title.isBlank && username.isBlank && password.isEmpty && oneTimeCode.isBlank && sites.allSatisfy(\.isBlank))
@@ -81,12 +87,16 @@ struct PasswordDraft: Equatable {
 
     var edit: VaultEdit {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return kind == .note
-            ? VaultEdit(title: trimmedTitle, notes: notes)
-            : VaultEdit(title: trimmedTitle, sites: sites.filter { !$0.isBlank },
-                        username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password, notes: notes,
-                        oneTimeCode: oneTimeCode.trimmingCharacters(in: .whitespacesAndNewlines),
-                        removesPasskey: removesPasskey ? true : nil)
+        // Other devices can change a login while this draft is open.
+        var edit = VaultEdit(title: title == original?.title ? nil : trimmedTitle,
+                             notes: notes == original?.notes ? nil : notes)
+        guard kind == .login else { return edit }
+        if sites != original?.sites { edit.sites = sites.filter { !$0.isBlank } }
+        if username != original?.username { edit.username = username.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if password != original?.password { edit.password = password }
+        if oneTimeCode != original?.oneTimeCode { edit.oneTimeCode = oneTimeCode.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if removesPasskey { edit.removesPasskey = true }
+        return edit
     }
 
     /// An origin as people type it: no `https://`.

@@ -38,8 +38,10 @@ public struct OneTimeCodeSetup: Equatable, Sendable {
             let account = parts.last ?? ""
             let algorithm = query["algorithm"].flatMap { Algorithm(rawValue: $0.uppercased()) } ?? .sha1
             if let raw = query["algorithm"], !raw.isEmpty, Algorithm(rawValue: raw.uppercased()) == nil { return nil }
-            self.init(secret: secret, algorithm: algorithm, digits: query["digits"].flatMap { Int($0) } ?? 6,
-                      period: query["period"].flatMap { Int($0) } ?? 30, issuer: issuer, account: account)
+            let digits = query["digits"] ?? ""
+            let period = query["period"] ?? ""
+            guard let digits = Int(digits.isEmpty ? "6" : digits), let period = Int(period.isEmpty ? "30" : period) else { return nil }
+            self.init(secret: secret, algorithm: algorithm, digits: digits, period: period, issuer: issuer, account: account)
         } else {
             guard let secret = Base32.decode(trimmed) else { return nil }
             self.init(secret: secret)
@@ -63,7 +65,9 @@ public struct OneTimeCodeSetup: Equatable, Sendable {
     }
 
     public func code(at date: Date) -> String {
-        let counter = UInt64(max(0, date.timeIntervalSince1970) / Double(period)).bigEndian
+        let seconds = date.timeIntervalSince1970
+        guard seconds.isFinite, let step = UInt64(exactly: floor(max(0, seconds) / Double(period))) else { return "" }
+        let counter = step.bigEndian
         let message = withUnsafeBytes(of: counter) { Data($0) }
         let key = SymmetricKey(data: secret)
         let hash: [UInt8] = switch algorithm {

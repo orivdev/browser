@@ -83,6 +83,137 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertFalse(PasswordForms.isEnabled)
     }
 
+    func testUpdatePromptRechecksAfterTheLoginWasDeleted() async throws {
+        let passwords = try await makePasswords()
+        let entry = try passwords.vault.add(VaultEdit(sites: ["example.test"], username: "user", password: "first"))
+        let tab = UUID()
+        passwords.submitted(login("user", "second", origin: URL(string: "https://example.test")), tabID: tab)
+        let update = try XCTUnwrap(passwords.prompt(for: tab))
+        XCTAssertTrue(update.isUpdate)
+        try passwords.vault.moveToRecentlyDeleted(entry.id)
+        XCTAssertFalse(passwords.accept(update))
+        let replacement = try XCTUnwrap(passwords.prompt(for: tab))
+        XCTAssertFalse(replacement.isUpdate)
+        XCTAssertNotEqual(update.id, replacement.id)
+        XCTAssertFalse(passwords.accept(update))
+        XCTAssertTrue(passwords.accept(replacement))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        XCTAssertNotEqual(passwords.vault.entries.first?.id, entry.id)
+        XCTAssertEqual(passwords.vault.recentlyDeleted.first?.id, entry.id)
+    }
+
+    func testGeneratedPasswordWriteFailureKeepsOneRetryCardThroughSubmission() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        defer { passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let items = root.appendingPathComponent("Items")
+        try FileManager.default.removeItem(at: items)
+        try Data().write(to: items)
+        let tab = UUID()
+        let origin = try XCTUnwrap(URL(string: "https://example.test"))
+        XCTAssertFalse(passwords.saveGenerated("generated", username: "", origin: origin, tabID: tab))
+        let card = try XCTUnwrap(passwords.prompt(for: tab))
+        XCTAssertTrue(card.saveFailed)
+        XCTAssertEqual(card.submission.page, origin)
+        XCTAssertFalse(passwords.accept(card))
+        let form = login("user", "generated", kind: .signup, origin: origin)
+        passwords.submitted(form, tabID: tab)
+        XCTAssertEqual(passwords.prompt(for: tab)?.id, card.id)
+        XCTAssertTrue(passwords.prompt(for: tab)?.saveFailed == true)
+        try FileManager.default.removeItem(at: items)
+        XCTAssertTrue(passwords.accept(card))
+        XCTAssertEqual(passwords.vault.entries.first?.username, "user")
+        passwords.submitted(form, tabID: tab)
+        XCTAssertNil(passwords.prompt(for: tab))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        XCTAssertTrue(passwords.saveGenerated("another", username: "other", origin: origin, tabID: tab))
+        XCTAssertNil(passwords.prompt(for: tab))
+    }
+
+    func testGeneratedPasswordCanBeRetriedWhenVaultFinishesOpening() async throws {
+        restoreFormsAfterTest()
+        let passwords = OrivPasswords(.testing(presence: ApprovingPresence()))
+        let tab = UUID()
+        let origin = try XCTUnwrap(URL(string: "https://example.test"))
+        passwords.isEnabled = true
+        XCTAssertFalse(passwords.saveGenerated("generated", username: "user", origin: origin, tabID: tab))
+        let card = try XCTUnwrap(passwords.prompt(for: tab))
+        XCTAssertTrue(card.saveFailed)
+        XCTAssertFalse(passwords.accept(card))
+        try await eventually("vault opens") { passwords.isReady }
+        XCTAssertTrue(passwords.accept(card))
+        XCTAssertNil(passwords.prompt(for: tab))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+    }
+
+    func testSavePromptSurvivesWriteFailureAndCanRetry() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        defer { passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let items = root.appendingPathComponent("Items")
+        try FileManager.default.removeItem(at: items)
+        try Data().write(to: items)
+        let tab = UUID()
+        passwords.submitted(login("user", "first", origin: URL(string: "https://example.test")), tabID: tab)
+        let prompt = try XCTUnwrap(passwords.prompt(for: tab))
+        XCTAssertFalse(passwords.accept(prompt))
+        XCTAssertEqual(passwords.prompt(for: tab)?.id, prompt.id)
+        XCTAssertTrue(passwords.prompt(for: tab)?.saveFailed == true)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+        try FileManager.default.removeItem(at: items)
+        XCTAssertTrue(passwords.accept(prompt))
+        XCTAssertNil(passwords.prompt(for: tab))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+    }
+
+    func testRecoveryFinishingAfterTurningOffCannotReopenVault() async throws {
+        restoreFormsAfterTest()
+        let cloud = MemoryCloud()
+        let recovery = RecoveryKey.generate()
+        cloud.recovery = try recovery.wrap(.generate())
+        let passwords = OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence()))
+        passwords.isEnabled = true
+        try await eventually("waiting for recovery") { passwords.status == .needsRecoveryKey }
+        cloud.onRecovery = { [weak passwords] in passwords?.isEnabled = false }
+        _ = await passwords.recover(with: recovery.displayString)
+        XCTAssertEqual(passwords.status, .off)
+        XCTAssertTrue(passwords.vault.isLocked)
+        XCTAssertFalse(passwords.isWindowUnlocked)
+    }
+
+    func testFailedDailyBackupRetriesAfterFolderBecomesWritable() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = VaultKey.generate()
+        let disk = DirectoryVaultStorage(directory: root.appendingPathComponent("Items"))
+        try disk.save(SealedItem.seal(VaultItem(title: "fixture"), with: key))
+        let backups = root.appendingPathComponent("Backups")
+        try Data().write(to: backups)
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        config.keychain = MemoryVaultKeychain(key)
+        let passwords = OrivPasswords(config)
+        defer { passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("opens despite backup failure") { passwords.isReady }
+        try FileManager.default.removeItem(at: backups)
+        passwords.appDidBecomeActive()
+        XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 1)
+    }
+
     func testSavePromptSavesUpdatesAndStaysQuietForKnownLogins() async throws {
         let passwords = try await makePasswords()
         let tab = UUID()
@@ -828,6 +959,20 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertNil(cardRecorder.focus, "a card's security code isn't a verification code")
     }
 
+    func testHiddenSuggestionPanelRetiresItsSelection() async throws {
+        let passwords = try await makePasswords()
+        let assistant = PasswordAssistant(passwords: passwords)
+        let model = assistant.panel.model
+        model.items = [.strongPassword("sample")]
+        model.selected = 0
+        model.hovered = 0
+        XCTAssertFalse(assistant.panel.isVisible)
+        assistant.hide()
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertNil(model.selected)
+        XCTAssertNil(model.hovered)
+    }
+
     func testSuggestionsLineUpWithTheFieldUnderTheToolbarAndAtAnyZoom() async throws {
         let (controller, tab, window, recorder) = try await open("/login", title: "AutoFill check")
         defer { tab.close(); window.close(); controller.shutdown() }
@@ -907,7 +1052,8 @@ private final class LeakRequests: @unchecked Sendable {
         self.key = key
         return key
     }
-    func fetchRecovery() async throws -> WrappedVaultKey? { keyReads += 1; return recovery }
+    var onRecovery: (() -> Void)?
+    func fetchRecovery() async throws -> WrappedVaultKey? { keyReads += 1; onRecovery?(); return recovery }
     func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
         if let recovery { return recovery }
         recovery = wrapped

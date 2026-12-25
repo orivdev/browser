@@ -206,7 +206,7 @@ struct PasswordsAddCodesSheet: View {
 
     private func row(_ arrival: VaultCodeArrival) -> some View {
         let entry = destinationEntry(arrival)
-        let suggested = arrival.suggestions.compactMap(passwords.vault.entry)
+        let suggested = arrival.suggestions.compactMap(passwords.vault.entry).filter { $0.deletedAt == nil }
         let others = passwords.vault.entries.filter { $0.kind == .login && !arrival.suggestions.contains($0.id) }
         return HStack(alignment: .firstTextBaseline, spacing: OrivSpacing.medium) {
             VStack(alignment: .leading, spacing: OrivSpacing.xxs) {

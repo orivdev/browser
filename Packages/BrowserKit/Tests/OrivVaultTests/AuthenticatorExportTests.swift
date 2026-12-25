@@ -191,6 +191,21 @@ final class AuthenticatorExportTests: XCTestCase {
         XCTAssertEqual(vault.item(entry.id)?.password, "saved")
     }
 
+    func testReviewChecksEveryDestinationBeforeWriting() throws {
+        let vault = try makeVault()
+        let login = try vault.add(VaultEdit(title: "Example", username: "user"))
+        var arrivals = try vault.codeArrivals(for: [setup("Other", "user"), setup("Example", "user", 2)])
+        XCTAssertEqual(arrivals.map(\.destination), [.newLogin, .login(login.id)])
+        arrivals[0].destination = .login(login.id)
+        XCTAssertThrowsError(try vault.save(arrivals))
+        XCTAssertEqual(vault.entry(login.id)?.hasOneTimeCode, false)
+        arrivals[0].destination = .newLogin
+        try vault.moveToRecentlyDeleted(login.id)
+        XCTAssertThrowsError(try vault.save(arrivals))
+        XCTAssertTrue(vault.entries.isEmpty, "a stale review must not partially save the batch")
+        XCTAssertEqual(vault.entry(login.id)?.hasOneTimeCode, false)
+    }
+
     func testTwoCodesNeverTakeTheSameLogin() throws {
         let vault = try makeVault()
         let login = try vault.add(VaultEdit(sites: ["https://github.com"], username: "octo", password: "a"))

@@ -21,6 +21,7 @@ struct PasswordsImportSheet: View {
     let addCodes: () -> Void
     @State private var step: Step
     @State private var choosing = false
+    @State private var reading: URL?
     @State private var error: String?
     @State private var conflictChoice = ConflictChoice.keepSaved
     @State private var trashed = false
@@ -42,7 +43,10 @@ struct PasswordsImportSheet: View {
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .json, .plainText]) { result in
-            if case .success(let url) = result { read(url) }
+            if case .success(let url) = result { reading = url }
+        }
+        .task(id: reading) {
+            if let reading { await read(reading) }
         }
     }
 
@@ -72,7 +76,8 @@ struct PasswordsImportSheet: View {
         } actions: {
             OrivSheetCancel { dismiss() }
             Button("Choose File…") { choosing = true }
-                .orivButton(.primary)
+                .orivButton(.primary, busy: reading != nil)
+                .disabled(reading != nil)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityLabel("Choose export file")
                 .accessibilityIdentifier("passwordsImportChooseButton")
@@ -191,16 +196,15 @@ struct PasswordsImportSheet: View {
 
     // MARK: Actions
 
-    private func read(_ url: URL) {
+    private func read(_ url: URL) async {
         error = nil
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        defer { reading = nil }
         do {
-            let data = try Data(contentsOf: url, options: .uncached)
-            let plan = try passwords.importPlan(for: data)
+            let plan = try await passwords.importPlan(from: url)
             conflictChoice = .keepSaved
             step = .review(plan, source: .file(url))
         } catch {
+            guard !Task.isCancelled else { return }
             self.error = PasswordImportText.message(for: error)
         }
     }

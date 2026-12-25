@@ -233,3 +233,71 @@ private extension AutoFillModel.Credential {
     var password: String? { if case .password(let login) = self { login.password } else { nil } }
     var code: String? { if case .code(let code) = self { code.code } else { nil } }
 }
+
+/// Reuse and cancellation with a disposable directory and no device keychain.
+@MainActor final class AutoFillLifetimeTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let suite = "autofill-lifetime-\(UUID())"
+    private let keychain = MemoryVaultKeychain()
+    private var location: PasswordsLocation {
+        PasswordsLocation(directory: root, keychain: keychain, isShared: true, sharedDefaults: UserDefaults(suiteName: suite))
+    }
+
+    override func tearDown() async throws {
+        location.sharedDefaults?.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func prepare() throws -> VaultEntry {
+        let key = VaultKey.generate()
+        try keychain.save(key)
+        location.sharedDefaults?.set(true, forKey: PasswordsLocation.enabledKey)
+        let vault = Vault(storage: DirectoryVaultStorage(directory: location.items))
+        try vault.unlock(with: key)
+        return try vault.add(VaultEdit(sites: ["example.com"], username: "user", password: "first"))
+    }
+
+    func testFailedReopenDropsOldRowsAndMismatch() async throws {
+        let entry = try prepare()
+        let model = AutoFillModel(location: location) { _ in true }
+        model.open(for: [.init(identifier: "example.test", type: .domain)])
+        _ = await model.choose(entry)
+        let mismatch = try XCTUnwrap(model.mismatch)
+        try keychain.delete()
+        model.open(for: [])
+        guard case .unavailable = model.state else { return XCTFail("missing key") }
+        XCTAssertTrue(model.all.isEmpty && model.suggested.isEmpty)
+        XCTAssertNil(model.mismatch)
+        let stale = await model.useAnyway(mismatch)
+        XCTAssertNil(stale)
+
+        try keychain.save(.generate())
+        model.open(for: [])
+        guard case .unavailable = model.state else { return XCTFail("wrong key") }
+        XCTAssertTrue(model.all.isEmpty)
+    }
+
+    func testClosingOrReplacingARequestDuringAuthenticationDiscardsTheAnswer() async throws {
+        let entry = try prepare()
+        var duringCheck: (() -> Void)?
+        let model = AutoFillModel(location: location) { _ in duringCheck?(); return true }
+        model.open(for: [])
+        duringCheck = { [weak model] in model?.cancel() }
+        let cancelled = await model.choose(entry)
+        XCTAssertNil(cancelled)
+        XCTAssertFalse(model.isFilling)
+
+        model.open(for: [])
+        duringCheck = { [weak model] in model?.open(for: []) }
+        let replaced = await model.choose(entry)
+        XCTAssertNil(replaced)
+        XCTAssertFalse(model.isFilling)
+
+        duringCheck = nil
+        let retried = await model.choose(entry)
+        XCTAssertEqual(retried?.password, "first")
+        duringCheck = { [weak self] in self?.location.sharedDefaults?.set(false, forKey: PasswordsLocation.enabledKey) }
+        let disabled = await model.choose(entry)
+        XCTAssertNil(disabled)
+    }
+}

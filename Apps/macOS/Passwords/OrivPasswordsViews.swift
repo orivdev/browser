@@ -23,6 +23,9 @@ struct PasswordSavePromptView: View {
                         .font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
                     Text(account).font(OrivType.detail).foregroundStyle(theme.text)
                         .lineLimit(2).truncationMode(.middle)
+                    if prompt.saveFailed {
+                        Text("Oriv couldn’t save this password. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
+                    }
                     Text(prompt.isUpdate ? "The old password moves to this login’s history."
                          : passwords.hasCloud ? "Encrypted and kept in your iCloud." : "Encrypted and kept on this Mac.")
                         .font(OrivType.caption).foregroundStyle(theme.textTertiary)

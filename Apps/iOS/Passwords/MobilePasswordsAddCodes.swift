@@ -281,7 +281,7 @@ struct MobileCodeDestination: View {
     }
 
     var body: some View {
-        let suggested = arrival.suggestions.compactMap(passwords.vault.entry)
+        let suggested = arrival.suggestions.compactMap(passwords.vault.entry).filter { $0.deletedAt == nil }
         let logins = passwords.vault.entries.filter { $0.kind == .login && $0.matches(search) }
             .sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
         List {

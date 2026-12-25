@@ -42,13 +42,8 @@ enum PasswordDevice {
 /// Touch ID or Face ID, or the device password when biometrics aren't available.
 @MainActor struct DevicePasswordPresence: PasswordPresence {
     func verify(reason: String) async -> PresenceProof? {
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return nil }
-        do {
-            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { return nil }
-            return PresenceProof(verifiedAt: .now)
-        } catch { return nil }
+        guard await PasswordDeviceCheck().evaluate(reason) else { return nil }
+        return PresenceProof(verifiedAt: .now)
     }
 }
 
@@ -78,9 +73,10 @@ enum PasswordDevice {
     struct SavePrompt: Identifiable, Equatable {
         let id = UUID()
         let tabID: UUID
-        let submission: VaultSubmission
+        var submission: VaultSubmission
         let plan: VaultSubmissionPlan
         let createdAt: Date
+        var saveFailed = false
         var site: String { submission.page.host(percentEncoded: false).map(Self.displayHost) ?? "this website" }
         var isUpdate: Bool { if case .updatePassword = plan { true } else { false } }
 
@@ -194,6 +190,7 @@ enum PasswordDevice {
     @ObservationIgnored private var cloudPrepared = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var syncAgain = false
+    @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var maintenanceDay: String?
@@ -269,6 +266,7 @@ enum PasswordDevice {
     static let enabledDidChange = Notification.Name("OrivPasswordsEnabledDidChange")
 
     private func stop() {
+        session = UUID()
         startTask?.cancel(); startTask = nil
         syncTask?.cancel(); syncTask = nil
         timer?.invalidate(); timer = nil
@@ -278,8 +276,7 @@ enum PasswordDevice {
         expiryTask?.cancel(); expiryTask = nil
         prompts = [:]
         usernames = [:]
-        proof = nil
-        isWindowUnlocked = false
+        lockWindow()
         leakTask?.cancel(); leakTask = nil
         leakCheck = .idle
         newRecoveryKey = nil
@@ -357,9 +354,14 @@ enum PasswordDevice {
         guard maintenanceDay != day else { return false }
         if !cloudPrepared { _ = try? vault.purgeExpired() }
         if let directory = configuration.directory {
-            _ = try? VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
-                                                  backups: directory.appendingPathComponent("Backups", isDirectory: true),
-                                                  now: now)
+            do {
+                try VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
+                                                backups: directory.appendingPathComponent("Backups", isDirectory: true),
+                                                now: now)
+            } catch {
+                // Retry on the next maintenance pass instead of waiting until tomorrow.
+                return false
+            }
         }
         maintenanceDay = day
         return true
@@ -380,8 +382,10 @@ enum PasswordDevice {
             return "That isn’t a recovery key. Check for a missing or mistyped character."
         }
         guard let sync else { return "\(PasswordDevice.This) isn’t connected to iCloud." }
+        let session = self.session
         do {
             let key = try await sync.checkedKeyManager(keychain: configuration.keychain).recover(with: recoveryKey)
+            guard isEnabled, self.session == session, !Task.isCancelled else { return nil }
             cloudPrepared = true
             try unlock(with: key)
             return nil
@@ -526,7 +530,7 @@ enum PasswordDevice {
         guard let code = read() else { return nil }
         guard let delay = code.fillDelay(at: configuration.now()) else { return code }
         try? await Task.sleep(for: .seconds(delay))
-        return isReady ? read() : nil
+        return isReady && !Task.isCancelled ? read() : nil
     }
 
     // MARK: Agents
@@ -536,7 +540,7 @@ enum PasswordDevice {
     func grantAgent(_ agent: String, page: URL, for duration: TimeInterval = Vault.defaultAgentGrant) async -> VaultAgentGrant? {
         guard isReady, let host = page.host(percentEncoded: false).map(SavePrompt.displayHost) else { return nil }
         let span = Duration.seconds(duration).formatted(.units(allowed: [.hours, .minutes], width: .wide))
-        guard let proof = await configuration.presence.verify(reason: "let “\(agent)” sign in on \(host) for \(span)") else { return nil }
+        guard let proof = await verify(reason: "let “\(agent)” sign in on \(host) for \(span)") else { return nil }
         defer { saveAgentLog() }
         return try? vault.grantAgent(agent, site: page, for: duration, requester: .person(proof))
     }
@@ -596,14 +600,28 @@ enum PasswordDevice {
         vault.restoreAgentLog(data)
     }
 
-    /// A Touch ID check from the last minute, or a new one.
-    private func freshProof(reason: String) async -> PresenceProof? {
-        if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
-            isVerifying = true
-            defer { isVerifying = false }
-            proof = await configuration.presence.verify(reason: reason)
+    private var verification: PasswordVerification<PresenceProof>?
+
+    private func verify(reason: String) async -> PresenceProof? {
+        guard isReady, verification == nil else { return nil }
+        let request = PasswordVerification<PresenceProof>()
+        verification = request
+        let result = await request.run { [presence = configuration.presence] in
+            await presence.verify(reason: reason)
         }
-        return proof
+        guard verification === request else { return nil }
+        verification = nil
+        return Task.isCancelled ? nil : result
+    }
+
+    /// A cancelled repeat check must leave the unlocked window able to ask again.
+    private func freshProof(reason: String) async -> PresenceProof? {
+        if let proof, (-5...(Vault.presenceLifetime - 5)).contains(configuration.now().timeIntervalSince(proof.verifiedAt)) {
+            return proof
+        }
+        guard let verified = await verify(reason: reason) else { return nil }
+        proof = verified
+        return verified
     }
 
     // MARK: Passwords window
@@ -612,7 +630,7 @@ enum PasswordDevice {
     /// the screen locks, or Oriv has been in the background for a while.
     private(set) var isWindowUnlocked = false
     /// The Touch ID or Face ID question is on screen.
-    private(set) var isVerifying = false
+    var isVerifying: Bool { verification != nil }
 
     func unlockWindow() async -> Bool {
         guard isReady else { return false }
@@ -625,6 +643,8 @@ enum PasswordDevice {
     }
 
     func lockWindow() {
+        verification?.cancel()
+        verification = nil
         isWindowUnlocked = false
         proof = nil
     }
@@ -700,7 +720,8 @@ enum PasswordDevice {
 
     @discardableResult
     func update(_ entry: VaultEntry, with edit: VaultEdit) -> Bool {
-        guard windowRequester != nil, (try? vault.update(entry.id, with: edit)) != nil else { return false }
+        guard windowRequester != nil, let current = vault.entry(entry.id), current.deletedAt == nil,
+              (try? vault.update(entry.id, with: edit)) != nil else { return false }
         syncSoon()
         checkForLeaks()
         return true
@@ -710,6 +731,19 @@ enum PasswordDevice {
     func importPlan(for data: Data) throws -> VaultImportPlan {
         guard windowRequester != nil else { throw VaultError.locked }
         return try vault.importPlan(for: VaultImporter.read(data))
+    }
+
+    /// Read and decode outside the UI actor. Dismissing the sheet cancels its review.
+    func importPlan(from url: URL) async throws -> VaultImportPlan {
+        try Task.checkCancellation()
+        guard windowRequester != nil else { throw VaultError.locked }
+        let file = try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try VaultImporter.read(from: url)
+        }.value
+        try Task.checkCancellation()
+        return try importPlan(for: file)
     }
 
     /// Reads what another app sent with Credential Exchange.
@@ -734,7 +768,7 @@ enum PasswordDevice {
     /// sheet. Always asks for Touch ID or Face ID again, even with the Passwords screen open.
     func exchangeExport(version: ASExportedCredentialData.FormatVersion) async -> ASExportedCredentialData? {
         guard windowRequester != nil,
-              let proof = await configuration.presence.verify(reason: "export all your passwords to another app") else { return nil }
+              let proof = await verify(reason: "export all your passwords to another app") else { return nil }
         return try? vault.exchangeExport(for: .person(proof), version: version)
     }
 
@@ -747,10 +781,24 @@ enum PasswordDevice {
 
     /// Keeps a strong password the moment it goes into a form, so it's never lost if the page
     /// fails after sending it: as a new login, or next to the saved password it may replace.
-    func saveGenerated(_ password: String, username: String, origin: URL) {
-        guard isReady else { return }
+    @discardableResult
+    func saveGenerated(_ password: String, username: String, origin: URL, tabID: UUID? = nil) -> Bool {
+        guard isEnabled, !password.isEmpty, VaultSite.origin(of: origin) != nil else { return false }
         let submission = VaultSubmission(page: origin, username: username, password: password)
-        if (try? vault.keepGenerated(submission)) != nil { syncSoon() }
+        if isReady, !vault.isLocked, (try? vault.keepGenerated(submission)) != nil {
+            if let tabID, let card = prompt(for: tabID), card.saveFailed, card.submission == submission {
+                dismiss(card)
+            }
+            syncSoon()
+            return true
+        }
+        if let tabID {
+            // While the vault opens we don't know the target yet. Save checks it again.
+            prompts[tabID] = SavePrompt(tabID: tabID, submission: submission, plan: vault.plan(for: submission) ?? .new,
+                                        createdAt: configuration.now(), saveFailed: true)
+            scheduleExpiry()
+        }
+        return false
     }
 
     func revealPending(_ entry: VaultEntry) async -> String? {
@@ -791,6 +839,13 @@ enum PasswordDevice {
             if (try? vault.save(submission, as: plan)) != nil { syncSoon() }
             return
         case .new, .updatePassword:
+            // A generated password may already have a retry card before the form is sent.
+            if let card = prompt(for: tabID), card.saveFailed, card.plan == plan,
+               card.submission.page == submission.page, card.submission.password == submission.password,
+               card.submission.username.isEmpty || card.submission.username == submission.username {
+                prompts[tabID]?.submission = submission
+                return
+            }
             guard !isNeverSaved(form.origin) else { return }
             prompts[tabID] = SavePrompt(tabID: tabID, submission: submission, plan: plan, createdAt: now)
         }
@@ -829,7 +884,7 @@ enum PasswordDevice {
     }
 
     func prompt(for tabID: UUID) -> SavePrompt? {
-        guard let prompt = prompts[tabID], isReady else { return nil }
+        guard let prompt = prompts[tabID], isEnabled, isReady || prompt.saveFailed else { return nil }
         return configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime ? prompt : nil
     }
 
@@ -842,9 +897,28 @@ enum PasswordDevice {
         return isReady && configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime
     }
 
-    func accept(_ prompt: SavePrompt) {
-        guard dismiss(prompt), (try? vault.save(prompt.submission, as: prompt.plan)) != nil else { return }
+    @discardableResult
+    func accept(_ card: SavePrompt) -> Bool {
+        guard let prompt = self.prompt(for: card.tabID), prompt.id == card.id else {
+            dismiss(card)
+            return false
+        }
+        // Another window or sync may have removed the login since the card appeared.
+        guard isReady, let plan = vault.plan(for: prompt.submission) else { return false }
+        if plan != prompt.plan {
+            if case .unchanged = plan { return dismiss(prompt) }
+            prompts[prompt.tabID] = SavePrompt(tabID: prompt.tabID, submission: prompt.submission, plan: plan, createdAt: prompt.createdAt)
+            return false
+        }
+        do {
+            try vault.save(prompt.submission, as: plan)
+        } catch {
+            prompts[prompt.tabID]?.saveFailed = true
+            return false
+        }
+        dismiss(prompt)
         syncSoon()
+        return true
     }
 
     func neverSave(for prompt: SavePrompt) {

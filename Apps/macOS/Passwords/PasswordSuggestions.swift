@@ -164,8 +164,12 @@ private struct ThemedList: View {
     }
 
     func hide() {
-        guard let panel, panel.isVisible else { return }
-        parent?.removeChildWindow(panel)
+        // AppKit can hide a child before its parent closes or the watcher runs.
+        model.items = []
+        model.selected = nil
+        model.hovered = nil
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
         parent = nil
         panel.orderOut(nil)
     }
@@ -232,13 +236,16 @@ private struct ThemedList: View {
         }
         let sameField = self.tab === tab && self.focus?.kind == focus.kind && self.focus?.origin == focus.origin
         if !sameField {
+            if self.tab !== tab { hide() }
             dismissed = false
             strongPassword = nil
         }
         self.tab = tab
         self.focus = focus
         if dismissed { return }
-        if sameField && panel.isVisible { position() } else { present(automatic: true) }
+        if sameField && panel.isVisible {
+            if !position() { hide() }
+        } else { present(automatic: true) }
     }
 
     func passwordForms(_ forms: PasswordForms, in tab: BrowserTab, didSubmit submission: PasswordFormSubmission) {
@@ -269,6 +276,7 @@ private struct ThemedList: View {
     /// has nothing for this field, so Apple Passwords can take over.
     func requestSuggestions(in tab: BrowserTab) -> Bool {
         guard passwords.isReady, let focus = tab.passwordForms.focus else { return false }
+        if self.tab !== tab { clear() }
         self.tab = tab
         self.focus = focus
         dismissed = false
@@ -337,9 +345,9 @@ private struct ThemedList: View {
     private func startWatching() {
         guard watcher == nil else { return }
         // The page doesn't say when its tab is switched away or its window loses focus.
-        watcher = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        watcher = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
             MainActor.assumeIsolated {
-                guard let self else { return }
                 guard self.panel.isVisible, let webView = self.tab?.webViewIfLoaded, let window = webView.window,
                       window.isKeyWindow, NSApp.isActive, !webView.isHiddenOrHasHiddenAncestor,
                       let responder = window.firstResponder as? NSView,
@@ -349,9 +357,9 @@ private struct ThemedList: View {
     }
 
     func hide() {
+        if watcher != nil { tab?.passwordForms.setSuggestionsOpen(false) }
         watcher?.invalidate()
         watcher = nil
-        if panel.isVisible { tab?.passwordForms.setSuggestionsOpen(false) }
         panel.hide()
     }
 
@@ -383,7 +391,7 @@ private struct ThemedList: View {
             Task { @MainActor in
                 guard let username = await forms.fillNewPassword(password, origin: focus.origin) else { return }
                 lastFill = PasswordFillMemory(tab: tab, origin: focus.origin, filled: .password)
-                passwords.saveGenerated(password, username: username, origin: focus.origin)
+                passwords.saveGenerated(password, username: username, origin: focus.origin, tabID: tab.id)
             }
         case .code(let entry):
             Task { @MainActor in
