@@ -214,10 +214,21 @@ struct ProfileHeaderArtwork: View {
 }
 
 struct ProfilesView: View {
+    private struct Draft: Equatable {
+        let name: String
+        let color: ProfileColor
+        let icon: ProfileIcon
+        let chrome: ProfileChrome
+    }
+    /// What leaves the editor, and waits for an answer when that would lose edits.
+    private enum Step { case add, choose(BrowserProfile), open(UUID) }
+
     @Environment(\.browserTheme) private var theme
     let profiles: BrowserProfiles
     var canSwitch = true
     var inSettings = false
+    /// Tells the sheet around the editor whether closing it would lose edits.
+    var hasUnsavedEdits: Binding<Bool> = .constant(false)
     @State private var selectedID: UUID?
     @State private var creating = false
     @State private var name = ""
@@ -225,6 +236,9 @@ struct ProfilesView: View {
     @State private var icon = ProfileIcon(.person)
     @State private var chrome = ProfileChrome(appearance: .system, look: SidebarLook())
     @State private var savedChrome: ProfileChrome?
+    /// The editor as it opened or was last saved.
+    @State private var original: Draft?
+    @State private var pendingStep: Step?
     @State private var message: String?
     @State private var archiveID: UUID?
     @State private var deleting: BrowserProfile?
@@ -235,6 +249,12 @@ struct ProfilesView: View {
         return name.trimmingCharacters(in: .whitespacesAndNewlines) != selected.name || color != selected.color
             || icon != selected.displayIcon || chrome != savedChrome
     }
+    private var draft: Draft {
+        Draft(name: name.trimmingCharacters(in: .whitespacesAndNewlines), color: color, icon: icon, chrome: chrome)
+    }
+    /// Compared with what the editor opened with, so an untouched new profile, or one renamed on another
+    /// device meanwhile, has nothing to lose.
+    private var hasEdits: Bool { original.map { $0 != draft } ?? false }
     var body: some View {
         HStack(spacing: OrivSpacing.medium) {
             if inSettings {
@@ -252,6 +272,12 @@ struct ProfilesView: View {
             }
         }
         .onAppear { if selectedID == nil && !creating { choose(profiles.active) } }
+        .onChange(of: hasEdits, initial: true) { _, edited in hasUnsavedEdits.wrappedValue = edited }
+        .confirmationDialog("Discard your changes?", isPresented: Binding(get: { pendingStep != nil }, set: { if !$0 { pendingStep = nil } }),
+                            presenting: pendingStep) { step in
+            Button("Discard Changes", role: .destructive) { take(step) }
+            Button("Keep Editing", role: .cancel) {}
+        }
         .sheet(item: $deleting) { profile in
             DeleteProfileConfirmation(profile: profile) {
                 Task { @MainActor in
@@ -277,12 +303,8 @@ struct ProfilesView: View {
                     }
                 }
             }
-            Button("Add Profile", systemImage: "plus") {
-                selectedID = nil; creating = true; name = ""; color = .ocean; message = nil
-                icon = ProfileIcon.unusedSuggestion(avoiding: (profiles.available + profiles.archived).map(\.displayIcon))
-                chrome = ProfileChrome(appearance: profiles.controller.appearance, look: SidebarLook(color: .profile))
-                savedChrome = nil
-            }.orivButton(.secondary).disabled(!profiles.canModify)
+            Button("Add Profile", systemImage: "plus") { leaveEditor(for: .add) }.orivButton(.secondary).disabled(!profiles.canModify)
+                .browserGeometryMarker("addProfileButton")
         }
         .frame(width: 175)
     }
@@ -323,9 +345,7 @@ struct ProfilesView: View {
                 } else {
                     if canSwitch {
                         Button("Switch to Profile") {
-                            // Close the manager before checking for other open editors.
-                            profiles.pendingSelection = selected.id
-                            profiles.showManager = false
+                            leaveEditor(for: .open(selected.id))
                         }.orivButton(.secondary)
                     }
                     if !selected.isPersonal {
@@ -363,13 +383,37 @@ struct ProfilesView: View {
             } else if let selected {
                 try profiles.update(selected.id, name: name, color: color, icon: icon)
                 profiles.setChrome(chrome, for: selected)
-                savedChrome = chrome
+                savedChrome = chrome; original = draft
             }
         }
     }
 
+    private func leaveEditor(for step: Step) {
+        if hasEdits { pendingStep = step } else { take(step) }
+    }
+    private func take(_ step: Step) {
+        switch step {
+        case .add: startNewProfile()
+        case .choose(let profile): choose(profile)
+        case .open(let id):
+            // Close the manager before checking for other open editors.
+            profiles.pendingSelection = id
+            profiles.showManager = false
+        }
+    }
+    private func startNewProfile() {
+        selectedID = nil; creating = true; savedChrome = nil
+        edit(Draft(name: "", color: .ocean,
+                   icon: ProfileIcon.unusedSuggestion(avoiding: (profiles.available + profiles.archived).map(\.displayIcon)),
+                   chrome: ProfileChrome(appearance: profiles.controller.appearance, look: SidebarLook(color: .profile))))
+    }
+    private func edit(_ draft: Draft) {
+        name = draft.name; color = draft.color; icon = draft.icon; chrome = draft.chrome
+        original = draft; message = nil
+    }
+
     private func profileRow(_ profile: BrowserProfile) -> some View {
-        Button { choose(profile) } label: {
+        Button { leaveEditor(for: .choose(profile)) } label: {
             HStack(spacing: OrivSpacing.small) {
                 ProfileIconView(icon: profile.displayIcon)
                     .foregroundStyle(inSettings && profile.color == .mulberry
@@ -386,12 +430,15 @@ struct ProfilesView: View {
             }.padding(OrivSpacing.medium).frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(ListSelection(selected: selectedID == profile.id))
         }.orivButton(.quiet)
+            .browserGeometryMarker("profileRow-\(profile.id)")
             .accessibilityLabel(profile.name + (profile.id == profiles.active.id ? ", current profile" : ""))
             .accessibilityAddTraits(selectedID == profile.id ? [.isSelected] : [])
     }
     private func choose(_ profile: BrowserProfile) {
-        selectedID = profile.id; creating = false; name = profile.name; color = profile.color; icon = profile.displayIcon; message = nil
-        chrome = profiles.savedChrome(for: profile); savedChrome = chrome
+        let saved = profiles.savedChrome(for: profile)
+        selectedID = profile.id; creating = false; savedChrome = saved
+        edit(Draft(name: profile.name.trimmingCharacters(in: .whitespacesAndNewlines), color: profile.color,
+                   icon: profile.displayIcon, chrome: saved))
     }
     private func perform(_ body: () throws -> Void) { do { try body(); message = nil } catch { message = error.localizedDescription } }
 }
@@ -400,11 +447,18 @@ struct ProfilesSheet: View {
     @Environment(\.browserTheme) private var theme
     let profiles: BrowserProfiles
     @Environment(\.dismiss) private var dismiss
+    @State private var hasUnsavedEdits = false
+    @State private var confirmDiscard = false
     var body: some View {
         OrivSheet(title: "Your browsing profiles", size: .large, height: OrivMacV3.LookEditor.profilesSheetHeight) {
-            ProfilesView(profiles: profiles)
+            ProfilesView(profiles: profiles, hasUnsavedEdits: $hasUnsavedEdits)
         } actions: {
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Done") { if hasUnsavedEdits { confirmDiscard = true } else { dismiss() } }.keyboardShortcut(.cancelAction)
+                .browserGeometryMarker("profilesDoneButton")
+        }
+        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard) {
+            Button("Discard Changes", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
         }
     }
 }

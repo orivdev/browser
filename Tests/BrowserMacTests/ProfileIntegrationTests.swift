@@ -81,6 +81,80 @@ import SwiftUI
         XCTAssertNotNil(controller.browserNotice)
     }
 
+    // MARK: Unsaved profile edits
+
+    private func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    private func nameField(in window: NSWindow) -> NSTextField? {
+        window.contentView.flatMap { views($0).compactMap { $0 as? NSTextField }.first(where: \.isEditable) }
+    }
+    private func type(_ name: String, in window: NSWindow) throws {
+        let field = try XCTUnwrap(nameField(in: window))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText(name, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+    }
+    private func press(_ marker: String, in window: NSWindow) throws {
+        let content = try XCTUnwrap(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let target = try XCTUnwrap(views(content).first { $0.identifier?.rawValue == marker }, marker)
+        let point = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+        }
+    }
+    private func answerDiscard(_ title: String, in window: NSWindow) async throws {
+        func button() -> NSButton? {
+            window.attachedSheet?.contentView.flatMap { views($0).compactMap { $0 as? NSButton }.first { $0.title == title } }
+        }
+        try await eventually("the question offers \(title)") { button() != nil }
+        XCTAssertTrue(views(try XCTUnwrap(window.attachedSheet?.contentView)).contains { ($0 as? NSTextField)?.stringValue == "Discard your changes?" })
+        try XCTUnwrap(button()).performClick(nil)
+        try await eventually("the question goes") { window.attachedSheet == nil }
+    }
+
+    func testUnsavedProfileEditsAskBeforeTheyAreDiscarded() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: ProfilesSheet(profiles: profiles).browserAppearance(.light))
+        BackgroundUIMode.show(window, key: true)
+        try await eventually("the editor opens") { self.nameField(in: window)?.stringValue == "Personal" }
+
+        // Nothing typed: choosing another profile doesn't ask.
+        try press("profileRow-\(work.id)", in: window)
+        try await eventually("Work is shown") { self.nameField(in: window)?.stringValue == "Work" }
+        XCTAssertNil(window.attachedSheet)
+
+        try type("Studio", in: window)
+        try press("profileRow-\(BrowserProfile.personalID)", in: window)
+        try await answerDiscard("Keep Editing", in: window)
+        XCTAssertEqual(nameField(in: window)?.stringValue, "Studio")
+        try press("addProfileButton", in: window)
+        try await answerDiscard("Keep Editing", in: window)
+        XCTAssertEqual(nameField(in: window)?.stringValue, "Studio")
+        try press("profileRow-\(BrowserProfile.personalID)", in: window)
+        try await answerDiscard("Discard Changes", in: window)
+        try await eventually("Personal is shown") { self.nameField(in: window)?.stringValue == "Personal" }
+        XCTAssertEqual(profiles.available.map(\.name), ["Personal", "Work"])
+
+        // An untouched new profile has nothing to lose; a typed name has.
+        try press("addProfileButton", in: window)
+        try await eventually("a new profile") { self.nameField(in: window)?.stringValue == "" }
+        try press("profileRow-\(work.id)", in: window)
+        try await eventually("Work is shown again") { self.nameField(in: window)?.stringValue == "Work" }
+        XCTAssertNil(window.attachedSheet)
+        try press("addProfileButton", in: window)
+        try await eventually("another new profile") { self.nameField(in: window)?.stringValue == "" }
+        try type("Travel", in: window)
+        try press("profilesDoneButton", in: window)
+        try await answerDiscard("Keep Editing", in: window)
+        XCTAssertEqual(nameField(in: window)?.stringValue, "Travel")
+    }
+
     func testProfilePersistenceMigrationAndRecoverableArchive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
