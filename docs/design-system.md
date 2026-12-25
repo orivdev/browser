@@ -20,7 +20,7 @@ Use the shared tokens in `Theme.swift` for new UI. Document local platform geome
 | `OrivRadius` | `badge` 6, `control` 8, `tile` 10, `panel` 12, `card` 14, `thumbnail` 18 pt, and `capsule` |
 | `OrivType` on Mac | `windowTitle` 17 semibold, `title` 15 semibold, `headline` 13 semibold, `body` 13, `bodyEmphasized` 13 medium, `detail` 12, `caption` 11, `sectionLabel` 11 semibold, `badge` 10 medium |
 | `OrivType` on iPhone | System Dynamic Type styles from title 3 through caption 2 |
-| Layout and targets | `OrivLayout` supplies row, control and content dimensions. Give a Mac control at least 28 × 28 pt to press (`OrivTarget.macMinimum`) and an iPhone control 44 × 44 pt (`touch`). `macCompact` is the 24 pt of room a small Mac control takes in a row or bar. The quiet and toolbar button styles widen where it can be pressed with `MinimumTarget`, so the row doesn’t grow |
+| Layout and targets | `OrivLayout` supplies row, control and content dimensions. Give a Mac control at least 28 × 28 pt to press (`OrivTarget.macMinimum`) and an iPhone control 44 × 44 pt (`touch`). `macCompact` is the 24 pt of room a small Mac control takes in a row or bar. `.orivButton(.quiet)` makes the button itself 28 pt and lays it out by what it draws, so the row doesn’t grow. A larger `contentShape` alone does nothing on a Mac: SwiftUI only presses a button inside its own frame |
 | Icons and motion | `OrivIcon` sizes SF Symbols. `OrivMotion` (from OrivKit, shared with Oriv Pulse) supplies quick and standard fades, and a navigation spring. With Reduce Motion, movement becomes one 0.12 s cross-fade, `OrivMotion.fade` in `Theme.swift` |
 | Elevation | `OrivElevation` supplies flat, overlay and drawer recipes |
 

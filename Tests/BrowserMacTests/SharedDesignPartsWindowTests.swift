@@ -51,10 +51,6 @@ private struct NoticePage: View {
 
     func testASmallQuietButtonAnswersToTwentyEightPointsWithoutGrowing() async throws {
         XCTAssertEqual(OrivTarget.macMinimum, CGSize(width: 28, height: 28))
-        XCTAssertEqual(MinimumTarget().path(in: CGRect(x: 0, y: 0, width: 24, height: 20)).boundingRect,
-                       CGRect(x: -2, y: -4, width: 28, height: 28))
-        XCTAssertEqual(MinimumTarget().path(in: CGRect(x: 0, y: 0, width: 90, height: 32)).boundingRect,
-                       CGRect(x: 0, y: 0, width: 90, height: 32))
 
         final class Presses { var count = 0; var size = CGSize.zero }
         let presses = Presses()

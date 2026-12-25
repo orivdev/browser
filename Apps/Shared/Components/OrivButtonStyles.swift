@@ -32,7 +32,12 @@ private struct OrivButtonAppearance: ViewModifier {
         switch role {
         case .primary: content.buttonStyle(.borderedProminent).tint(theme.accent)
         case .secondary: content.buttonStyle(.bordered)
-        case .quiet: content.buttonStyle(OrivQuietButtonStyle())
+        case .quiet:
+            #if os(macOS)
+            DrawnSize { content.buttonStyle(OrivQuietButtonStyle()) }
+            #else
+            content.buttonStyle(OrivQuietButtonStyle())
+            #endif
         case .destructive: content.buttonStyle(.bordered).tint(theme.danger).foregroundStyle(theme.danger)
         case .link:
             if stacksActions {
@@ -48,13 +53,46 @@ private struct OrivButtonAppearance: ViewModifier {
 }
 
 #if os(macOS)
-/// Where a small control answers to the pointer: what it draws, or 28 × 28 pt around it when that
-/// is larger. The row or bar it sits in doesn't grow.
-struct MinimumTarget: Shape {
-    var size = OrivTarget.macMinimum
+/// Gives a button drawn smaller than 28 × 28 pt that much room to press. SwiftUI only presses a
+/// button inside its own frame, so a larger `contentShape` alone does nothing: the button itself
+/// has to be larger. Use it at the end of a button style, with the button inside `DrawnSize`.
+struct MinimumTarget: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .alignmentGuide(DrawnSize.left) { _ in 0 }.alignmentGuide(DrawnSize.right) { $0.width }
+            .alignmentGuide(DrawnSize.top) { _ in 0 }.alignmentGuide(DrawnSize.bottom) { $0.height }
+            .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
+            .contentShape(Rectangle())
+    }
+}
 
-    func path(in rect: CGRect) -> Path {
-        Path(rect.insetBy(dx: min(0, (rect.width - size.width) / 2), dy: min(0, (rect.height - size.height) / 2)))
+/// Lays a button out by what it draws, so the room `MinimumTarget` adds never makes its row or
+/// bar grow. The extra room lies over what is beside it.
+struct DrawnSize: Layout {
+    private enum Left: AlignmentID { static func defaultValue(in button: ViewDimensions) -> CGFloat { 0 } }
+    private enum Right: AlignmentID { static func defaultValue(in button: ViewDimensions) -> CGFloat { button.width } }
+    private enum Top: AlignmentID { static func defaultValue(in button: ViewDimensions) -> CGFloat { 0 } }
+    private enum Bottom: AlignmentID { static func defaultValue(in button: ViewDimensions) -> CGFloat { button.height } }
+    static let left = HorizontalAlignment(Left.self), right = HorizontalAlignment(Right.self)
+    static let top = VerticalAlignment(Top.self), bottom = VerticalAlignment(Bottom.self)
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let button = subviews.first?.dimensions(in: proposal) else { return .zero }
+        return CGSize(width: button[Self.right] - button[Self.left], height: button[Self.bottom] - button[Self.top])
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        let button = view.dimensions(in: proposal)
+        view.place(at: CGPoint(x: bounds.minX - button[Self.left], y: bounds.minY - button[Self.top]), proposal: proposal)
+    }
+
+    /// Keeps text baselines lined up with the rest of the row.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide != Self.top, guide != Self.bottom, let button = subviews.first?.dimensions(in: proposal),
+              let value = button[explicit: guide] else { return nil }
+        return bounds.minY + value - button[Self.top]
     }
 }
 #endif
@@ -86,7 +124,7 @@ struct OrivQuietButtonStyle: ButtonStyle {
                     }
                 }
                 #if os(macOS)
-                .contentShape(MinimumTarget())
+                .modifier(MinimumTarget())
                 #else
                 .contentShape(shape)
                 #endif
