@@ -321,6 +321,72 @@ import XCTest
         XCTAssertEqual(other.backgroundColor, otherColor)
     }
 
+    private func chromeWindow() -> (NSWindow, BrowserWindowChrome.WindowChromeView) {
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let bridge = BrowserWindowChrome.WindowChromeView()
+        bridge.notificationCenter = NotificationCenter()
+        window.contentView!.addSubview(bridge)
+        bridge.configure()
+        return (window, bridge)
+    }
+
+    /// Only notifications: a test never enters full screen or changes a display.
+    func testAFullscreenEntryThatNeverFinishesGivesTheTitlebarBack() async throws {
+        let (window, bridge) = chromeWindow(); defer { window.close() }
+        bridge.fullscreenEntryLimit = .milliseconds(50)
+        let center = bridge.notificationCenter
+        center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+        XCTAssertFalse(window.titlebarAppearsTransparent, "The titlebar is opaque on the way in")
+        try await eventually("a failed entry ends", timeout: 2) { window.titlebarAppearsTransparent }
+
+        // An entry cancelled by an exit leaves no timer to end the next one early.
+        bridge.fullscreenEntryLimit = .milliseconds(300)
+        center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+        try await Task.sleep(for: .milliseconds(200))
+        center.post(name: NSWindow.didExitFullScreenNotification, object: window)
+        center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(window.titlebarAppearsTransparent)
+        try await eventually("the second entry ends", timeout: 2) { window.titlebarAppearsTransparent }
+    }
+
+    func testWindowButtonsReturnAfterScreenChangesAndUnminimising() throws {
+        let (window, bridge) = chromeWindow(); defer { window.close() }
+        let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+        let home = close.frame.origin
+        let events: [(Notification.Name, Any)] = [
+            (NSWindow.didChangeScreenNotification, window), (NSWindow.didDeminiaturizeNotification, window),
+            (NSApplication.didChangeScreenParametersNotification, NSApplication.shared)]
+        for (name, sender) in events {
+            close.setFrameOrigin(NSPoint(x: home.x + 40, y: home.y - 3))
+            bridge.notificationCenter.post(name: name, object: sender)
+            XCTAssertEqual(close.frame.origin, home, name.rawValue)
+        }
+        // A window that has let go of its chrome is left alone.
+        bridge.removeFromSuperview()
+        close.setFrameOrigin(NSPoint(x: home.x + 40, y: home.y))
+        for (name, sender) in events { bridge.notificationCenter.post(name: name, object: sender) }
+        XCTAssertEqual(close.frame.origin.x, home.x + 40)
+    }
+
+    func testAccessibilityOrderIsWrittenOnlyWhenItChanges() throws {
+        let (window, bridge) = chromeWindow(); defer { window.close() }
+        let writes = bridge.accessibilityOrderWrites
+        for _ in 0..<20 { bridge.configure() }
+        XCTAssertEqual(bridge.accessibilityOrderWrites, writes, "An unchanged window needs no new order")
+        let order = try XCTUnwrap(window.accessibilityChildrenInNavigationOrder())
+        XCTAssertTrue(order.first as AnyObject === window.accessibilityCloseButton() as AnyObject)
+        bridge.simulatesFullscreenLayout = true
+        bridge.configure()
+        XCTAssertEqual(bridge.accessibilityOrderWrites, writes + 1)
+        bridge.simulatesFullscreenLayout = false
+        bridge.configure()
+        XCTAssertEqual(bridge.accessibilityOrderWrites, writes + 2)
+        XCTAssertEqual(window.accessibilityChildrenInNavigationOrder()?.count, order.count)
+    }
+
     func testWebKitExtendsUnderToolbarWithMeasuredInsets() {
         let web = makeWebView()
         let host = WebViewHost(webView: web)
