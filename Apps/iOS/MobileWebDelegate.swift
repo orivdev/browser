@@ -163,7 +163,7 @@ import Observation
     }
     func downloadDidFinish(_ download: WKDownload) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        observations[entry.1] = nil; recovery[entry.1]?.host = nil
+        observations[entry.1] = nil; recovery[entry.1] = nil
         update(entry.1) { $0.url = entry.2; $0.status = "Ready to save to Files or share"; $0.isActive = false; $0.canRetry = false }
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
@@ -251,11 +251,13 @@ import Observation
         return view
     }
     func cancel(_ id: UUID) {
-        recovery[id]?.autoResume?.cancel()
+        // A Cancel tap may have left the progress row just as WebKit finished.
+        guard let state = recovery.removeValue(forKey: id) else { return }
+        state.autoResume?.cancel()
         if let pair = active.first(where: { $0.value.1 == id }) {
             pair.value.0.cancel { _ in }; active.removeValue(forKey: pair.key); observations[id] = nil
         }
-        recovery[id] = nil; removePartial(id)
+        removePartial(id)
         update(id) { $0.status = "Cancelled"; $0.isActive = false; $0.canResume = false; $0.canRetry = false }
     }
     private func removePartial(_ id: UUID) {
