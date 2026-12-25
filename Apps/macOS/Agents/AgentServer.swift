@@ -11,7 +11,13 @@ struct AgentIdentity: Equatable {
     var isVerified = false
     var recipient = Recipient.agent
 
-    var signInName: String { isVerified ? name : "\(name) (not confirmed)" }
+    var signInSigner: String?
+
+    var signInName: String {
+        guard isVerified else { return "\(name) (not confirmed)" }
+        guard let signInSigner else { return name }
+        return "\(name.prefix(24)) (signed by \(signInSigner.prefix(27)))"
+    }
 }
 
 /// A small MCP server for AI agents on this Mac. It offers two separate things, each off until the
@@ -275,15 +281,17 @@ struct AgentIdentity: Equatable {
         }
         let recipient: AgentIdentity.Recipient = mcp ? .agent : .program
         if caller.validSignature, let signer = caller.signer, let identifier = caller.identifier {
-            let short: String
+            let recognized: String?
             switch (identifier, signer) {
-            case ("com.anthropic.claude-code", "Anthropic PBC"): short = "Claude Code"
-            case ("codex", "OpenAI OpCo, LLC"): short = "Codex"
-            default: short = name
+            case ("com.anthropic.claude-code", "Anthropic PBC"): recognized = "Claude Code"
+            case ("codex", "OpenAI OpCo, LLC"): recognized = "Codex"
+            default: recognized = nil
             }
             let location = terminal.map { ", running in \($0)" } ?? ""
-            let detail = "Signed by \(agentName(signer))\(location)."
-            return AgentIdentity(name: short, detail: detail, isVerified: true, recipient: recipient)
+            let signedBy = agentName(signer)
+            let detail = "Signed by \(signedBy)\(location)."
+            return AgentIdentity(name: recognized ?? name, detail: detail, isVerified: true, recipient: recipient,
+                                 signInSigner: recognized == nil ? signedBy : nil)
         }
         let started = claimed == nil ? "" : " It was started by \(name)."
         return AgentIdentity(name: claimed ?? name, detail: "Oriv can’t confirm this name." + started, recipient: recipient)

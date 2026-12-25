@@ -86,7 +86,7 @@ internet,adblock,tracker,privacy,secure,bookmarks,profiles,sync,passkey,authenti
 | Support URL | `https://oriv.dev/support/` |
 | Marketing URL | `https://oriv.dev/` |
 | Copyright | **You:** `2026` and the name on your developer account |
-| Version | `1.7.1` |
+| Version | `1.7.2` |
 
 ## Screenshots
 
@@ -164,7 +164,7 @@ The source code is public: https://github.com/orivdev/browser
 
 ## Before submitting
 
-- [ ] Use 1.7.1 (110) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
+- [ ] Use 1.7.2 (111) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
 - [ ] oriv.dev/support/ no longer says the iPhone app is coming soon.
 - [ ] Under **Version Release**, choose **Manually release this version** to pick the day.
 

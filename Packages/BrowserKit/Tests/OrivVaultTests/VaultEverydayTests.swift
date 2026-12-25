@@ -98,6 +98,27 @@ import XCTest
         XCTAssertEqual(try receiver.plan(for: arrived), .alreadySaved(saved))
     }
 
+    func testSharedCopyIsIndependentAndContainsNoPasskeyOrNotes() throws {
+        let sender = try makeVault(), receiver = try makeVault()
+        let id = try sender.createPasskey(relyingParty: "demo.example", userName: "sam",
+                                          userHandle: Data([1]), requester: person).itemID
+        try sender.update(id, with: VaultEdit(password: "first", notes: "private", oneTimeCode: Self.code))
+        XCTAssertNotNil(sender.entry(id)?.passkey)
+        let text = try XCTUnwrap(sender.sharedLogin(id, includesCode: false, for: person).text)
+        let prefix = "ORIV-LOGIN:1:"
+        XCTAssertTrue(text.hasPrefix(prefix))
+        let data = try XCTUnwrap(Data(base64Encoded: String(text.dropFirst(prefix.count))))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(payload.keys), ["t", "s", "u", "p"])
+        let login = try XCTUnwrap(VaultSharedLogin(text))
+        XCTAssertEqual(try receiver.plan(for: login), .new)
+        XCTAssertTrue(receiver.entries.isEmpty)
+        let copy = try receiver.save(login)
+        try sender.update(id, with: VaultEdit(password: "second"))
+        XCTAssertNil(copy.passkey)
+        XCTAssertEqual(try receiver.reveal(copy.id, for: person), "first")
+    }
+
     func testASharedLoginUpdatesTheSavedOneAndKeepsItsOldPassword() throws {
         let vault = try makeVault()
         let entry = try vault.add(VaultEdit(title: "My name for it", sites: ["https://example.com"], username: "Me@example.com", password: "old", oneTimeCode: Self.code))

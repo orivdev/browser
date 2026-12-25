@@ -15,6 +15,23 @@ final class OneTimeCodeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(code.fillDelay(at: Date(timeIntervalSince1970: 61))), 0.05, accuracy: 0.001)
     }
 
+    func testDocumentedCodeLengthsAndPeriodsRoundTrip() throws {
+        let secret = Data("0123456789".utf8)
+        let date = Date(timeIntervalSince1970: 239)
+        for digits in 6...8 {
+            for period in [10, 120] {
+                let setup = try XCTUnwrap(OneTimeCodeSetup(secret: secret, digits: digits, period: period))
+                let restored = try XCTUnwrap(OneTimeCodeSetup(setup.link))
+                XCTAssertEqual(restored, setup)
+                XCTAssertEqual(restored.code(at: date).count, digits)
+                XCTAssertEqual(restored.expiry(after: date), Date(timeIntervalSince1970: 240))
+            }
+        }
+        XCTAssertNil(OneTimeCodeSetup(secret: Data(count: 9)))
+        for digits in [5, 9] { XCTAssertNil(OneTimeCodeSetup(secret: secret, digits: digits)) }
+        for period in [9, 121] { XCTAssertNil(OneTimeCodeSetup(secret: secret, period: period)) }
+    }
+
     func testRFC6238Vectors() {
         let sha1 = setup("12345678901234567890", .sha1)
         let sha256 = setup("12345678901234567890123456789012", .sha256)
@@ -22,8 +39,10 @@ final class OneTimeCodeTests: XCTestCase {
         let vectors: [(TimeInterval, String, String, String)] = [
             (59, "94287082", "46119246", "90693936"),
             (1111111109, "07081804", "68084774", "25091201"),
+            (1111111111, "14050471", "67062674", "99943326"),
             (1234567890, "89005924", "91819424", "93441116"),
             (2000000000, "69279037", "90698825", "38618901"),
+            (20000000000, "65353130", "77737706", "47863826"),
         ]
         for (time, a, b, c) in vectors {
             let date = Date(timeIntervalSince1970: time)
@@ -32,6 +51,21 @@ final class OneTimeCodeTests: XCTestCase {
             XCTAssertEqual(sha512.code(at: date), c)
         }
         XCTAssertEqual(sha1.expiry(after: Date(timeIntervalSince1970: 59)), Date(timeIntervalSince1970: 60))
+    }
+
+    func testSupportedCodeLengthsPeriodsAndMinimumKeySize() throws {
+        let secret = Data(repeating: 1, count: 10)
+        for digits in 6...8 {
+            for period in [10, 30, 120] {
+                let setup = try XCTUnwrap(OneTimeCodeSetup(secret: secret, digits: digits, period: period))
+                XCTAssertEqual(OneTimeCodeSetup(setup.link), setup)
+                XCTAssertEqual(setup.code(at: .init(timeIntervalSince1970: 5)).count, digits)
+                XCTAssertEqual(setup.expiry(after: .init(timeIntervalSince1970: 5)).timeIntervalSince1970, Double(period))
+            }
+        }
+        XCTAssertNil(OneTimeCodeSetup(secret: Data(repeating: 1, count: 9)))
+        for digits in [5, 9] { XCTAssertNil(OneTimeCodeSetup(secret: secret, digits: digits)) }
+        for period in [9, 121] { XCTAssertNil(OneTimeCodeSetup(secret: secret, period: period)) }
     }
 
     func testReadsLinksAndSetupKeysAndWritesACanonicalLink() throws {

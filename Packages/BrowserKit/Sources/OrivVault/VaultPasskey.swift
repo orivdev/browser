@@ -235,7 +235,8 @@ extension Vault {
     /// Saves a passkey from an import: into the login it belongs to, or as a new login.
     func adopt(_ passkey: VaultPasskey) throws {
         let date = now()
-        if var match = home(for: passkey) {
+        // Only a fresh registration from the inbox can replace an existing passkey.
+        if var match = home(for: passkey), match.passkey == nil {
             match.setPasskey(passkey, at: date)
             try persist(match)
             return

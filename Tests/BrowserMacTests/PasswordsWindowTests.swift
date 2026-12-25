@@ -37,6 +37,61 @@ private final class TestClock: @unchecked Sendable {
         return passwords
     }
 
+    func testPendingSignInsExpireWithoutAnotherSubmission() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let site = URL(string: "https://example.com")!
+        let tab = UUID()
+        passwords.submitted(.init(kind: .login, username: "sam", password: "pw", origin: site), tabID: tab)
+        let prompt = try XCTUnwrap(passwords.prompt(for: tab))
+        clock.now += 600
+        try await eventually("the scheduled task removes the submission") { passwords.prompts.isEmpty }
+        XCTAssertNil(passwords.nextSubmissionExpiry)
+        passwords.accept(prompt)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+
+        passwords.submitted(.init(kind: .username, username: "sam", password: "", origin: site), tabID: tab)
+        XCTAssertEqual(passwords.nextSubmissionExpiry, clock.now.addingTimeInterval(300))
+        clock.now += 300
+        try await eventually("the remembered user name expires") { passwords.nextSubmissionExpiry == nil }
+    }
+
+    func testReplacementPromptHasItsOwnDeadlineAndRejectsLateActions() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let site = URL(string: "https://example.com")!
+        let tab = UUID()
+        passwords.submitted(.init(kind: .login, username: "sam", password: "one", origin: site), tabID: tab)
+        let first = try XCTUnwrap(passwords.prompt(for: tab))
+        clock.now += 100
+        passwords.submitted(.init(kind: .login, username: "sam", password: "two", origin: site), tabID: tab)
+        let second = try XCTUnwrap(passwords.prompt(for: tab))
+        clock.now += 500
+        passwords.expireSubmissions()
+        passwords.accept(first)
+        XCTAssertEqual(passwords.prompt(for: tab)?.id, second.id)
+        XCTAssertEqual(passwords.nextSubmissionExpiry, clock.now.addingTimeInterval(100))
+        clock.now += 100
+        passwords.accept(second)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+        XCTAssertTrue(passwords.prompts.isEmpty)
+        XCTAssertNil(passwords.nextSubmissionExpiry)
+    }
+
+    func testClosingATabDropsItsPromptAndRememberedUserName() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let site = URL(string: "https://example.com")!
+        let tab = UUID(), other = UUID()
+        let login = PasswordFormSubmission(kind: .login, username: "sam", password: "pw", origin: site)
+        passwords.submitted(login, tabID: tab)
+        passwords.submitted(login, tabID: other)
+        passwords.submitted(.init(kind: .username, username: "sam", password: "", origin: site), tabID: tab)
+        passwords.tabClosed(tab)
+        XCTAssertNil(passwords.prompts[tab])
+        XCTAssertNotNil(passwords.prompts[other])
+        XCTAssertEqual(passwords.nextSubmissionExpiry, clock.now.addingTimeInterval(600))
+        passwords.tabClosed(other)
+        XCTAssertNil(passwords.nextSubmissionExpiry)
+    }
+
     func testTheWindowShowsNothingUntilTouchIDAndLocksAgain() async throws {
         let presence = CountingPresence(clock: clock)
         let passwords = try await makePasswords(presence)
@@ -156,6 +211,138 @@ private final class TestClock: @unchecked Sendable {
         }
     }
 
+    func testCodeOnlyDraftShowsItsCodeAndRemainingTimeUntilLocked() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        var draft = PasswordDraft(kind: .login)
+        draft.title = "Demo"
+        draft.oneTimeCode = "jbsw y3dp-ehpk 3pxp"
+        XCTAssertTrue(draft.canSave)
+        let entry = try XCTUnwrap(passwords.add(draft.edit, kind: .login))
+        let setup = try XCTUnwrap(OneTimeCodeSetup(draft.oneTimeCode))
+        let link = await passwords.oneTimeCodeLink(entry)
+        XCTAssertEqual(link, setup.link)
+        let code = try XCTUnwrap(passwords.oneTimeCode(entry))
+        XCTAssertEqual(code.code, setup.code(at: clock.now))
+        XCTAssertEqual(code.expiresAt, setup.expiry(after: clock.now))
+        XCTAssertEqual(OneTimeCodeView.grouped("012345"), "012 345")
+        XCTAssertEqual(OneTimeCodeView.grouped("01234567"), "0123 4567")
+        passwords.lockWindow()
+        XCTAssertNil(passwords.oneTimeCode(entry))
+    }
+
+    func testSecurityWarningProvidesTheWebsiteChangePasswordURL() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let entry = try passwords.vault.add(VaultEdit(sites: ["https://demo.example/login"], password: "short"))
+        let warning = try XCTUnwrap(passwords.securityIssues[entry.id])
+        XCTAssertEqual(warning.title, "Weak Password")
+        XCTAssertFalse(warning.explanation.isEmpty)
+        XCTAssertEqual(entry.changePasswordURL?.absoluteString, "https://demo.example/.well-known/change-password")
+    }
+
+    func testImportErrorsExplainMalformedAndOversizedFilesWithoutSaving() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let cases: [(Data, VaultImportError, String)] = [
+            (Data("{\"items\":[".utf8), .unrecognized, "couldn’t read"),
+            (Data("name,url\nDemo,https://demo.example".utf8), .unrecognized, "couldn’t read"),
+            (Data(count: VaultImporter.maximumSize + 1), .tooLarge, "too large")
+        ]
+        for (data, expected, message) in cases {
+            XCTAssertThrowsError(try passwords.importPlan(for: data)) {
+                XCTAssertEqual($0 as? VaultImportError, expected)
+                XCTAssertTrue(PasswordImportText.message(for: $0).contains(message))
+            }
+        }
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+    }
+
+    private func confirmImport(_ plan: VaultImportPlan, source: PasswordImportSource, passwords: OrivPasswords) async throws {
+        let host = NSHostingView(rootView: PasswordsImportSheet(passwords: passwords, step: .review(plan, source: source))
+            .fixedSize().browserAppearance(.light))
+        let window = BackgroundUIMode.Window(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        BackgroundUIMode.show(window, key: true)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        window.layoutEditor()
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        XCTAssertTrue(window.performKeyEquivalent(with: event))
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    func testImportReviewDefaultsToKeepingSavedPasswords() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let saved = try passwords.vault.add(VaultEdit(sites: ["demo.example"], username: "sam", password: "old"))
+        let csv = "url,username,password\ndemo.example,sam,new\nmail.example,kim,other"
+        let plan = try passwords.importPlan(for: Data(csv.utf8))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        try await confirmImport(plan, source: .file(URL(filePath: "/synthetic.csv")), passwords: passwords)
+        XCTAssertEqual(passwords.vault.entries.count, 2)
+        let kept = await passwords.reveal(saved)
+        XCTAssertEqual(kept, "old")
+    }
+
+    func testReviewCanImportOnlyAMissingVerificationCode() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let saved = try passwords.vault.add(VaultEdit(sites: ["demo.example"], username: "sam", password: "same"))
+        let csv = "url,username,password,totp\ndemo.example,sam,same,JBSWY3DPEHPK3PXP"
+        let plan = try passwords.importPlan(for: Data(csv.utf8))
+        XCTAssertEqual(plan.newCodes.map(\.existing), [saved.id])
+        try await confirmImport(plan, source: .file(URL(filePath: "/synthetic.csv")), passwords: passwords)
+        XCTAssertEqual(passwords.vault.entry(saved.id)?.hasOneTimeCode, true)
+    }
+
+    func testMixedImportCountsEachChangeOnce() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        try passwords.vault.add(VaultEdit(sites: ["demo.example"], username: "sam", password: "old"))
+        let sender = Vault(storage: MemoryVaultStorage())
+        try sender.unlock(with: .generate())
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        _ = try sender.createPasskey(relyingParty: "demo.example", userName: "sam", userHandle: Data([1]), requester: person)
+        let csv = """
+        url,username,password,totp
+        demo.example,sam,new,JBSWY3DPEHPK3PXP
+        mail.example,kim,other,KRSXG5CTMVRXEZLU
+        """
+        var file = try passwords.importPlan(for: Data(csv.utf8)).file
+        file.passkeys = try VaultExchange.file(from: sender.exchangeExport(for: person)).passkeys
+        let plan = try passwords.importPlan(for: file)
+        XCTAssertEqual(plan.changes(replacingConflicts: false).total, 3)
+        let changes = plan.changes(replacingConflicts: true)
+        XCTAssertEqual(changes.total, 4)
+        XCTAssertEqual(PasswordImportText.rows(changes).map(\.value), [1, 1, 1, 1])
+        let result = try XCTUnwrap(passwords.apply(plan, replacingConflicts: true))
+        XCTAssertEqual(result, changes)
+        let summary = PasswordImportText.summary(result)
+        for part in ["1 item", "1 verification code", "1 passkey", "1 password"] {
+            XCTAssertTrue(summary.contains(part))
+        }
+    }
+
+    func testReviewCanImportOnlyAPasskey() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let sender = Vault(storage: MemoryVaultStorage())
+        try sender.unlock(with: .generate())
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        let key = try sender.createPasskey(relyingParty: "demo.example", userName: "sam", userHandle: Data([1]), requester: person)
+        let file = try VaultExchange.file(from: sender.exchangeExport(for: person))
+        let plan = try passwords.importPlan(for: file)
+        XCTAssertEqual(plan.newPasskeys.count, 1)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+        try await confirmImport(plan, source: .app(file.sourceName), passwords: passwords)
+        XCTAssertTrue(passwords.vault.holdsPasskey([key.credentialID]))
+    }
+
     func testThePresenterLocksAfterALongTimeInTheBackground() async throws {
         let passwords = try await makePasswords(CountingPresence(clock: clock))
         let presenter = PasswordsWindowPresenter(passwords: passwords)
@@ -184,6 +371,23 @@ private final class TestClock: @unchecked Sendable {
         XCTAssertTrue(passwords.isWindowUnlocked, "coming back in time cancels the lock")
     }
 
+    func testLosingFocusMasksAndClosingLocksTheWindow() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let presenter = PasswordsWindowPresenter(passwords: passwords)
+        XCTAssertEqual(PasswordsWindowPresenter.backgroundLockDelay, 300)
+        _ = await passwords.unlockWindow()
+        XCTAssertTrue(passwords.isWindowUnlocked)
+        let generation = presenter.state.maskGeneration
+        presenter.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        XCTAssertGreaterThan(presenter.state.maskGeneration, generation)
+        XCTAssertTrue(passwords.isWindowUnlocked)
+
+        presenter.state.beginEditing(PasswordDraft(kind: .login))
+        presenter.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        XCTAssertNil(presenter.state.editID)
+        XCTAssertFalse(passwords.isWindowUnlocked)
+    }
+
     func testTurningOffLocksTheWindow() async throws {
         let passwords = try await makePasswords(CountingPresence(clock: clock))
         _ = await passwords.unlockWindow()
@@ -203,6 +407,40 @@ private final class TestClock: @unchecked Sendable {
         let note = try vault.add(VaultEdit(notes: "x"), kind: .note)
         XCTAssertEqual(note.displayTitle, "Untitled Note")
         XCTAssertEqual(note.subtitle, "Secure note")
+    }
+
+    func testCopiedSecretExpiresAfterNinetySecondsWithoutClearingANewerCopy() async throws {
+        let original = NSPasteboard(name: .init("oriv-test-\(UUID())"))
+        let replaced = NSPasteboard(name: .init("oriv-test-\(UUID())"))
+        defer { original.releaseGlobally(); replaced.releaseGlobally() }
+        XCTAssertEqual(SecretPasteboard.lifetime, .seconds(90))
+        let start = ContinuousClock.now
+        SecretPasteboard.copy("first", secret: true, pasteboard: replaced)
+        SecretPasteboard.copy("second", secret: false, pasteboard: replaced)
+        SecretPasteboard.copy("sample", secret: true, pasteboard: original)
+        XCTAssertEqual(original.string(forType: .string), "sample")
+        // The production timer uses real time. Only these two named test boards participate.
+        try await eventually("the copied secret expires", timeout: 100, poll: .milliseconds(500)) {
+            original.string(forType: .string) == nil
+        }
+        XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(90))
+        XCTAssertEqual(replaced.string(forType: .string), "second")
+    }
+
+    func testQuittingClearsOnlyTheLastUnchangedExpiringCopy() {
+        let board = NSPasteboard(name: .init("oriv-test-\(UUID())"))
+        defer { board.releaseGlobally() }
+        SecretPasteboard.copy("first", secret: true, pasteboard: board)
+        SecretPasteboard.copy("second", secret: true, pasteboard: board)
+        SecretPasteboard.clearOnQuit()
+        XCTAssertNil(board.string(forType: .string))
+
+        SecretPasteboard.copy("sample", secret: true, pasteboard: board)
+        board.prepareForNewContents(with: .currentHostOnly)
+        board.setString("sample", forType: .string)
+        board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        SecretPasteboard.clearOnQuit()
+        XCTAssertEqual(board.string(forType: .string), "sample", "Even identical text from a newer copy stays put")
     }
 
     func testCopiedPasswordsAreConcealedFromClipboardManagers() {

@@ -116,7 +116,7 @@ struct PasswordSuggestionList: View {
 
     private func detail(_ item: PasswordSuggestion) -> String {
         switch item {
-        case .login(let entry): entry.title
+        case .login(let entry): entry.otherHost ?? entry.displayTitle
         case .strongPassword(let password): password
         case .code(let entry): entry.username.isEmpty ? entry.displayTitle : "\(entry.displayTitle) · \(entry.username)"
         }

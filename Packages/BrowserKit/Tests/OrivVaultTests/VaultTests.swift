@@ -75,6 +75,21 @@ private final class TestClock: Sendable {
         XCTAssertThrowsError(try vault.reveal(entry.id, for: .agent(id: "agent"))) { XCTAssertEqual($0 as? VaultAccessError, .agentsCannotReadSecrets) }
     }
 
+    func testSuggestionsIdentifyTheSavedHostOnlyForAnotherHostOnTheSite() throws {
+        let vault = try makeVault()
+        try vault.add(VaultEdit(title: "Mail", sites: ["unrelated.test", "accounts.example.com"], password: "pw"))
+        let page = URL(string: "https://mail.example.com")!
+        XCTAssertEqual(vault.entries(for: page).first?.otherHost, "accounts.example.com")
+        XCTAssertNil(vault.entries.first?.otherHost)
+        for host in ["accounts.example.com", "www.accounts.example.com"] {
+            XCTAssertNil(try XCTUnwrap(vault.entries(for: URL(string: "https://\(host)")!).first).otherHost)
+        }
+        try vault.add(VaultEdit(sites: ["other.example.com", "www.mail.example.com"], password: "other"))
+        let entries = vault.entries(for: page)
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries.compactMap(\.otherHost), ["accounts.example.com"])
+    }
+
     func testCredentialsAreReleasedOnlyForPagesOnTheLoginsSite() throws {
         let vault = try makeVault()
         let entry = try vault.add(VaultEdit(sites: ["github.com"], username: "octo", password: "s3cret"))
@@ -98,6 +113,32 @@ private final class TestClock: Sendable {
         }
         let note = try vault.add(VaultEdit(title: "n", sites: ["github.com"], notes: "x"), kind: .note)
         XCTAssertThrowsError(try vault.credential(note.id, for: github, requester: fresh)) { XCTAssertEqual($0 as? VaultAccessError, .notALogin) }
+    }
+
+    func testCodeOnlyLoginKeepsItsSetupAndUsesThePageAndClock() throws {
+        let vault = try makeVault()
+        let page = try XCTUnwrap(URL(string: "https://example.com/verify"))
+        let setup = try XCTUnwrap(OneTimeCodeSetup("jbsw y3dp-ehpk 3pxp"))
+        let login = try vault.add(VaultEdit(sites: ["example.com"], username: "ann", oneTimeCode: "jbsw y3dp-ehpk 3pxp"))
+        XCTAssertEqual(try vault.open(vault.sealed(login.id)).oneTimeCode, setup.link)
+        XCTAssertFalse(login.hasPassword)
+        XCTAssertEqual(vault.codeEntries(for: page).map(\.id), [login.id])
+        for address in ["http://example.com/verify", "https://example.org/verify"] {
+            let other = try XCTUnwrap(URL(string: address))
+            XCTAssertTrue(vault.codeEntries(for: other).isEmpty)
+            XCTAssertThrowsError(try vault.oneTimeCode(login.id, for: other, requester: fresh)) {
+                XCTAssertEqual($0 as? VaultAccessError, .siteMismatch)
+            }
+        }
+        let person = fresh
+        let code = try vault.oneTimeCode(login.id, for: page, requester: person)
+        XCTAssertEqual(code.code, setup.code(at: clock.now))
+        XCTAssertEqual(code.expiresAt, setup.expiry(after: clock.now))
+        clock.advance(Vault.presenceLifetime + 1)
+        XCTAssertThrowsError(try vault.oneTimeCode(login.id, for: page, requester: person)) {
+            XCTAssertEqual($0 as? VaultAccessError, .presenceRequired)
+        }
+        XCTAssertEqual(try vault.oneTimeCode(login.id, for: page, requester: fresh).code, setup.code(at: clock.now))
     }
 
     func testEditsKeepOldPasswordsInHistory() throws {

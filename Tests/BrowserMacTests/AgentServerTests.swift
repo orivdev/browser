@@ -39,6 +39,41 @@ import XCTest
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    func testStopEndsTheSelectedSignInPermissionAndStopAllEndsTheRest() async throws {
+        let server = try await makeServer()
+        XCTAssertFalse(server.isEnabled)
+        XCTAssertFalse(server.pages.isEnabled)
+        let site = try XCTUnwrap(URL(string: "https://example.test"))
+        let first = await server.passwords.grantAgent("First", page: site)
+        let second = await server.passwords.grantAgent("Second", page: site)
+        let remaining = try XCTUnwrap(second)
+        XCTAssertEqual(server.passwords.agentGrants.count, 2)
+        server.stopSigningIn(try XCTUnwrap(first))
+        XCTAssertEqual(server.passwords.agentGrants, [remaining])
+        XCTAssertTrue(server.hasWorkingAgents)
+        server.stopAllAgents()
+        XCTAssertTrue(server.passwords.agentGrants.isEmpty)
+        XCTAssertFalse(server.hasWorkingAgents)
+    }
+
+    func testQuestionPausesDoubleToTenMinutesAndResetAfterApproval() {
+        let asking = AgentAsking()
+        XCTAssertNil(asking.begin(1))
+        XCTAssertNotNil(asking.begin(2))
+        XCTAssertTrue(asking.end())
+        for seconds: TimeInterval in [60, 120, 240, 480, 600, 600] {
+            let before = Date.now
+            asking.declined()
+            XCTAssertGreaterThanOrEqual(asking.quietUntil, before + seconds)
+            XCTAssertLessThanOrEqual(asking.quietUntil, Date.now + seconds)
+            XCTAssertNotNil(asking.begin(2))
+            asking.quietUntil = .distantPast
+        }
+        asking.allowed()
+        asking.declined()
+        XCTAssertLessThanOrEqual(asking.quietUntil, Date.now + 60)
+    }
+
     func testMCPHandshakeListsToolsAndRemembersTheAgentsName() async throws {
         let server = try await makeServer()
         server.isEnabled = true
