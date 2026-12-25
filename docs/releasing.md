@@ -37,6 +37,19 @@ Oriv for Mac ships as a notarized DMG on GitHub Releases. Sparkle updates instal
 
 Publish the GitHub release before the appcast reaches oriv.dev, so the DMG link works when Sparkle first sees it.
 
+## Reading a Mac crash report
+
+Keep each released `.xcarchive` in permanent storage outside temporary folders, build cleanup directories and disposable worktrees. Keep the original archive for every build you ship. Rebuilding the same source can give the binary a different UUID.
+
+Save the text from the GitHub issue or the complete report exported by Oriv as a text file. Never ask someone to post the original macOS `.ips` file. On a Mac with Xcode, run
+
+```sh
+python3 scripts/symbolicate-crash-report.py --self-test
+python3 scripts/symbolicate-crash-report.py report.txt "/Volumes/Releases/Oriv 1.7.1 (110) Mac.xcarchive"
+```
+
+You can give several `.xcarchive` or `.dSYM` folders from your own builds. The script matches UUID and architecture with `dwarfdump`, then passes image offsets to `atos -offset`. It leaves unmatched frames as printed, including Apple frameworks for which you have no symbols. If no frames resolve, check that the report includes an Oriv frame and that the archive matches the exact build. A shortened issue may need the complete filtered report.
+
 ## Versions
 
 `docs/releases/history.json` maps every private build (0.5.0–0.29.0) to its commit, and each has a `v<version>` tag. The public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Versions before it were never distributed.
