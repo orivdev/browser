@@ -664,4 +664,23 @@ extension MobileGestureIntegrationTests {
         XCTAssertEqual(replies, [false, false])
         try await wait { presenter.presentedViewController == nil }
     }
+
+    func testSwipeStopsWhenDestinationClosesAndMorphStopsOnProfileExit() throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let source = try XCTUnwrap(controller.session.selectedTabID)
+        let target = controller.session.addTab(select: false, load: false)
+        let swipe = controller.tabSwipe
+        swipe.begin(source: source, destination: target.id, direction: 1, image: nil, reduceMotion: false)
+        let token = try XCTUnwrap(swipe.preparation)
+        controller.session.closeTab(target.id)
+        swipe.prepared(token, success: true)
+        XCTAssertFalse(swipe.isActive)
+        XCTAssertFalse(swipe.isPrepared)
+        let morph = controller.gridMorph
+        morph.animate(from: 0, to: 1, reduceMotion: false, tabID: source, update: { _ in }, completion: { XCTFail("Cancelled") })
+        controller.background(leavingProfile: true)
+        XCTAssertFalse(morph.isAnimating)
+        XCTAssertNil(morph.tabID)
+    }
 }

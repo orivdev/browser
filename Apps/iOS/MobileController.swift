@@ -101,6 +101,8 @@ import WebKit
         }
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
+            if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
+            self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()
             self?.tabPresentation.remove(id)
             self?.chromes.removeValue(forKey: id)?.observe(nil)
@@ -206,12 +208,17 @@ import WebKit
         guard AddressResolver.isWebURL(url) else { return }
         session.addTab(url: url); sheet = nil
     }
+    private func discardTransitions() {
+        tabSwipe.cancel()
+        gridMorph.cancel(to: sheet == .tabs ? 1 : 0)
+        tabPresentation.discard()
+    }
     func shutdown() {
         trimTask?.cancel()
         bookmarkMigration?.cancel()
         protectionWarmup?.cancel()
         memoryObserver = nil
-        tabPresentation.discard()
+        discardTransitions()
         session.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()
@@ -223,7 +230,7 @@ import WebKit
         downloads.resumeInterrupted()
     }
     func background(leavingProfile: Bool = false) {
-        tabPresentation.discard()
+        discardTransitions()
         session.saveNow()
         session.setProfileActive(false)
         if leavingProfile {

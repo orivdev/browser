@@ -621,7 +621,9 @@ struct MobileGridCard: View {
                 } else {
                     // Centred on the title's first line.
                     SiteIdentity(url: tab.url, size: iconSize, cachedOnly: true)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + iconSize * 0.28 }
+                        .alignmentGuide(.firstTextBaseline) { [iconSize] dimensions in
+                            dimensions[VerticalAlignment.center] + iconSize * 0.28
+                        }
                         .accessibilityHidden(true)
                 }
                 Text(tab.displayTitle).foregroundStyle(theme.text)
