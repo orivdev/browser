@@ -158,4 +158,29 @@ import XCTest
         await model.update(session: session, commands: commands, isPrivate: true)
         XCTAssertFalse(model.rows.contains { $0.group == .archived }, "A private bar doesn't show archived tabs")
     }
+
+    func testTheArchiveSweepRunsOnlyWhileAnIntervalIsChosen() {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        profiles.sweepsArchive = true
+        XCTAssertFalse(profiles.isSweepingArchive, "Nothing wakes while archiving is off")
+        profiles.autoArchive = .oneDay
+        XCTAssertTrue(profiles.isSweepingArchive)
+        profiles.autoArchive = .oneWeek
+        XCTAssertTrue(profiles.isSweepingArchive)
+        profiles.autoArchive = .never
+        XCTAssertFalse(profiles.isSweepingArchive)
+        profiles.autoArchive = .oneDay
+        profiles.shutdown()
+        XCTAssertFalse(profiles.isSweepingArchive)
+    }
+
+    func testArchivedTabSearchKeepsTheNewestMatchesInOrder() {
+        let archived = (0..<ArchivedTab.limit).map {
+            ArchivedTab(record: TabRecord(title: $0.isMultiple(of: 2) ? "Even \($0)" : "Odd \($0)",
+                                          url: URL(string: "https://page\($0).example/")), archivedAt: Date())
+        }
+        XCTAssertEqual(CommandBarModel.archivedRows(archived, matching: "odd").map(\.title), ["Odd 1", "Odd 3", "Odd 5"])
+        XCTAssertEqual(CommandBarModel.archivedRows(archived, matching: "PAGE199.").map(\.title), ["Odd 199"])
+        XCTAssertTrue(CommandBarModel.archivedRows(archived, matching: "absent").isEmpty)
+    }
 }
