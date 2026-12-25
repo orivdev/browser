@@ -28,6 +28,51 @@ import AppKit
         }.joined(separator: " ")
     }
 
+    func testReentrantCloseDoesNotRemoveTheNeighbour() throws {
+        let s = session(); defer { s.shutdown() }
+        let first = try XCTUnwrap(s.selectedTab)
+        let other = s.addTab(load: false)
+        _ = first.webView
+        first.onWebViewDiscarded = { s.closeTab(first.id) }
+        s.closeTab(first.id)
+        XCTAssertEqual(s.tabs.map(\.id), [other.id])
+        XCTAssertEqual(s.selectedTabID, other.id)
+    }
+
+    func testSeededTabEditsKeepSelectionAndPrivateStateConsistent() throws {
+        let s = session(); defer { s.shutdown() }
+        let seed: UInt64 = 0x5eed_197
+        var state = seed
+        func draw(_ count: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1
+            return Int(state >> 32) % count
+        }
+        for step in 0..<400 {
+            let context = "Seed \(seed), step \(step)"
+            let tab = s.tabs[draw(s.tabs.count)]
+            let other = s.tabs[draw(s.tabs.count)]
+            switch draw(10) {
+            case 0, 1: s.addTab(isPrivate: draw(2) == 0, load: false, from: tab)
+            case 2: s.closeTab(tab.id)
+            case 3: s.selectTab(tab.id)
+            case 4: s.reopenClosedTab()
+            case 5: s.moveTab(tab.id, to: other.id)
+            case 6: s.splitTab(tab.id, with: other.id)
+            case 7: s.sortTabs(by: .site, isPrivate: tab.isPrivate)
+            case 8: s.separateSplit(containing: tab.id)
+            default:
+                if let change = s.recordingChange("Pin", { s.togglePinned(tab.id) }) { s.revert(change) }
+            }
+            let ids = Set(s.tabs.map(\.id))
+            XCTAssertEqual(ids.count, s.tabs.count, context)
+            XCTAssertTrue(ids.contains(try XCTUnwrap(s.selectedTabID, context)), context)
+            let pairs = s.splits.flatMap(\.tabIDs)
+            XCTAssertTrue(Set(pairs).isSubset(of: ids), context)
+            XCTAssertEqual(Set(pairs).count, pairs.count, context)
+            XCTAssertEqual(s.snapshot().tabs.map(\.id), s.tabs.filter { !$0.isPrivate }.map(\.id), context)
+        }
+    }
+
     func testClosedTabReturnsToItsPlaceAndRedoClosesItAgain() throws {
         let s = session("abcd"); defer { s.shutdown() }
         s.selectTab(tab("b", in: s).id)

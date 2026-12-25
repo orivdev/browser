@@ -157,6 +157,20 @@ import AppKit
         XCTAssertEqual(list(s), "(a.test/)")
     }
 
+    func testForgettingAnArchivedSiteErasesTheSessionAndBackupBeforeReturning() async throws {
+        let store = SessionFileStore(fileURL: folder.appendingPathComponent("session.json"))
+        var snapshot = BrowserSnapshot(tabs: [TabRecord()])
+        snapshot.archivedTabs = [ArchivedTab(record: TabRecord(url: url("example.test")), archivedAt: .now)]
+        try store.save(snapshot)
+        snapshot.legacyBookmarksImported = true
+        try store.save(snapshot)
+        let s = session(saved: true)
+        try await s.forgetSite(XCTUnwrap(BrowserSite(host: "example.test")))
+        let restored = try XCTUnwrap(store.load().snapshot)
+        XCTAssertTrue(restored.archivedTabs?.isEmpty ?? true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.backupURL.path))
+    }
+
     func testClearingHistoryOrForgettingASiteErasesEarlierTabs() async throws {
         try save(["a.test", "www.b.test"], daysAgo: 1)
         let s = session(saved: true)

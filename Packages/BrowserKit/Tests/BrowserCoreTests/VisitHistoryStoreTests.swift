@@ -1,8 +1,65 @@
 import BrowserCore
 import Foundation
 import Testing
+import SQLite3
 
 @Suite struct VisitHistoryStoreTests {
+    private func withDatabase(_ test: (VisitHistoryStore, URL, OpaquePointer) throws -> Void) throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("history.sqlite")
+        let store = try VisitHistoryStore(fileURL: url)
+        var connection: OpaquePointer?
+        defer { sqlite3_close(connection) }
+        try #require(sqlite3_open(url.path, &connection) == SQLITE_OK)
+        try test(store, url, #require(connection))
+    }
+
+    @Test func lockedOrNewerDatabaseIsPreserved() throws {
+        try withDatabase { store, url, db in
+            let entry = HistoryEntry(title: "Keep", url: URL(string: "https://example.test/")!)
+            try store.record(entry, shared: true)
+            try #require(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
+            #expect(throws: (any Error).self) { try store.clear(since: .distantPast) }
+            try #require(sqlite3_exec(db, "ROLLBACK; PRAGMA user_version = 99", nil, nil, nil) == SQLITE_OK)
+            #expect(throws: (any Error).self) { try VisitHistoryStore(fileURL: url) }
+            #expect(try store.page() == [entry])
+        }
+    }
+
+    @Test func conflictingDeletionIDsDoNotSilentlyDropACutoff() throws {
+        try withDatabase { store, _, db in
+            let id = UUID().uuidString
+            let sql = "INSERT INTO site_history_deletions VALUES ('example.test','\(id)',1), ('example.com','\(id)',2)"
+            try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+            #expect(throws: (any Error).self) { try store.siteHistoryDeletions() }
+        }
+    }
+
+    @Test func equivalentVisitIDsRollBackTheMerge() throws {
+        try withDatabase { store, _, db in
+            let id = UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!
+            try store.record(HistoryEntry(id: id, title: "Example", url: URL(string: "https://example.test")!), shared: true)
+            let sql = "INSERT INTO visits SELECT lower(id), url, title, date, visits, typed, local, shared, search FROM visits"
+            try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+            #expect(throws: (any Error).self) {
+                try store.applyShared([], removedIDs: [], clearRanges: []) { Issue.record("Invalid merge committed") }
+            }
+            #expect(try store.sharedHistory().count == 2)
+        }
+    }
+
+    @Test func damagedVisitCountsCannotOverflowSuggestionTotals() throws {
+        try withDatabase { store, _, db in
+            let url = URL(string: "https://example.test")!
+            for _ in 0..<2 { try store.record(HistoryEntry(title: "Example", url: url), shared: false) }
+            try #require(sqlite3_exec(db, "UPDATE visits SET visits = 9223372036854775807, typed = -1", nil, nil, nil) == SQLITE_OK)
+            let entry = try #require(store.suggestionDelta().entries.first)
+            #expect(entry.visitCount == 1_000_000)
+            #expect(entry.typedCount == 0)
+        }
+    }
+
     @Test func registrableSitesMatchAtLabelBoundaries() throws {
         let site = try #require(BrowserSite(host: "WWW.News.Example.CO.UK."))
         #expect(site.domain == "example.co.uk")

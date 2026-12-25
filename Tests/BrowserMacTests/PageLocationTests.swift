@@ -81,6 +81,16 @@ import XCTest
         try await eventually("the question goes") { window.attachedSheet == nil }
     }
 
+    func testClosingTabDismissesPendingLocationQuestion() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let (tab, window) = try await open(controller); defer { window.close() }
+        try await locate(tab)
+        try await eventually("Oriv asks") { window.attachedSheet != nil }
+        controller.session.closeTab(tab.id)
+        try await eventually("Closing the tab dismisses its question") { window.attachedSheet == nil }
+        XCTAssertEqual(fake.starts, 0)
+    }
+
     func testAPageGetsThePositionOnlyOnceAllowed() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let (tab, window) = try await open(controller); defer { window.close() }

@@ -497,7 +497,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     /// Restored background tabs stay dormant until selected.
     public func activate() {
-        guard !isResettingSiteData else { return }
+        guard !isClosed, !isResettingSiteData else { return }
         if savedInteractionState != nil { _ = webView; return }
         recoverContentProcessIfPossible()
         guard !hasLoaded, let url else { return }
@@ -714,7 +714,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     private func loadAddress(_ destination: URL, typed: Bool, recordHistory: Bool = true,
                              cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy) {
-        guard !isResettingSiteData else { return }
+        guard !isClosed, !isResettingSiteData else { return }
         skipHistoryOnActivation = false
         isReloadingForgottenSite = !recordHistory
         invalidateSwitchSnapshot()
@@ -789,7 +789,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         if backingWebView?.url != nil { backingWebView?.reload() }
         else if let url { navigate(to: url) }
     }
-    public func stop() { requestedNavigation = nil; backingWebView?.stopLoading(); isLoading = false; finishScrollRestoration(); endRefreshing() }
+    public func stop() { policyGeneration += 1; requestedNavigation = nil; backingWebView?.stopLoading(); isLoading = false; finishScrollRestoration(); endRefreshing() }
     public func reloadFromOrigin() {
         personActed()
         if failedAddress == nil, restartFirstLoad() { return }
@@ -1423,7 +1423,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // The failed/replaced navigation never committed a history item. Reveal
         // the current document instead of traversing past it or replaying a form.
         if let current = backingWebView?.backForwardList.currentItem {
-            url = current.url; title = current.title ?? current.url.host ?? "Website"
+            url = current.url; title = current.title.map(Self.pageTitle) ?? current.url.host ?? "Website"
         } else { url = nil; title = "New tab"; content = .home; hasLoaded = false }
         onChange?()
     }
@@ -1629,6 +1629,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public func close() {
         guard !isClosed else { return }
         isClosed = true
+        isLoading = false
         invalidateSwitchSnapshot()
         snapshotCache = nil
         cancelPendingHistory()
@@ -1662,6 +1663,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         hoverLink(nil)
         #endif
         passwordForms.reset()
+        #if os(macOS)
+        (view.uiDelegate as? any SessionWebUIDelegate)?.cancelPendingPanel()
+        #endif
         // Unregister adapters while the outgoing view is still available.
         onWebViewDiscarded?()
         onAuthentication = nil
@@ -1715,6 +1719,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         observeHistory(from: view)
     }
 
+    /// A single character can contain an arbitrary number of combining marks.
+    private static func pageTitle(_ value: String) -> String {
+        String(String(value.unicodeScalars.prefix(16_000)).prefix(4_000))
+    }
+
     func refresh(from view: WKWebView) {
         guard !isClosed else { return }
         let previous = record
@@ -1724,7 +1733,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // Keep the address that the user can retry.
         if failedAddress == nil, let current = view.url,
            requestedNavigation == nil || current.absoluteString != "about:blank" { url = current }
-        if let currentTitle = view.title, !currentTitle.isEmpty { title = currentTitle }
+        if let currentTitle = view.title, !currentTitle.isEmpty { title = Self.pageTitle(currentTitle) }
         // WebKit may still report a provisional load while the failed page is shown.
         // Explicit loads and didStartProvisionalNavigation clear the error before retrying.
         isLoading = errorMessage == nil && view.isLoading
@@ -1752,8 +1761,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             historyCandidate = nil
             historyCandidateURL = nil
             if var visit = activeHistoryVisit, visit.url == current, let title = view.title,
-               !title.isEmpty, visit.title != title {
-                visit.title = String(title.prefix(4_000))
+               !title.isEmpty, visit.title != Self.pageTitle(title) {
+                visit.title = Self.pageTitle(title)
                 activeHistoryVisit = visit
                 correctHistoryTitle?(visit.id, current, visit.title)
             }
@@ -1785,7 +1794,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     private func saveHistoryVisit(_ url: URL, title: String?, typed: Bool, shared: Bool) {
         guard AddressResolver.isWebURL(url), let recordHistoryVisit else { return }
         let title = title.flatMap { $0.isEmpty ? nil : $0 } ?? url.host ?? "Website"
-        let visit = HistoryEntry(title: String(title.prefix(4_000)), url: url, typedCount: typed ? 1 : 0)
+        let visit = HistoryEntry(title: Self.pageTitle(title), url: url, typedCount: typed ? 1 : 0)
         historyDocumentURL = url
         activeHistoryVisit = visit
         recordHistoryVisit(visit, shared)
@@ -1982,6 +1991,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard !isClosed, backingWebView === webView else { return }
+        #if os(macOS)
+        (webView.uiDelegate as? any SessionWebUIDelegate)?.cancelPendingPanel()
+        #endif
+        policyGeneration += 1
         WebContentProcesses.shared.tabDidChange()
         hasRenderedContent = false
         endRefreshing()
@@ -2079,7 +2092,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                         preferences: WKWebpagePreferences,
                         decisionHandler preferencesHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void = { preferencesHandler($0, preferences) }
-        guard !isClosed else { decisionHandler(.cancel); return }
+        guard !isClosed, backingWebView === webView else { decisionHandler(.cancel); return }
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         let mainFrame = navigationAction.targetFrame?.isMainFrame == true
         #if os(macOS)
@@ -2197,6 +2210,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        guard !isClosed, backingWebView === webView else { decisionHandler(.cancel); return }
         let http = navigationResponse.response as? HTTPURLResponse
         let disposition = http?.value(forHTTPHeaderField: "Content-Disposition")?
             .split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased()
@@ -2214,6 +2228,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         decisionHandler(downloads ? .download : .allow)
     }
     public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        guard !isClosed, backingWebView === webView else { download.cancel { _ in }; return }
         didStartDownload = true
         onDownload?(download)
         #if os(macOS)
@@ -2221,6 +2236,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
     }
     public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        guard !isClosed, backingWebView === webView else { download.cancel { _ in }; return }
         didStartDownload = true
         onDownload?(download)
         #if os(macOS)
@@ -2229,6 +2245,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
     public func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                         completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard !isClosed, backingWebView === webView else { completionHandler(.cancelAuthenticationChallenge, nil); return }
         let method = challenge.protectionSpace.authenticationMethod
         guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodDefault].contains(method),
               let onAuthentication else { completionHandler(.performDefaultHandling, nil); return }
