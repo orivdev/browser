@@ -35,6 +35,22 @@ import XCTest
         XCTAssertEqual(session.visibleSplit?.id, split.id)
     }
 
+    func testDeferredDropCannotReplaceADifferentPage() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let dragged = session.addTab(select: false, load: false)
+        let other = session.addTab(select: false, load: false)
+        let drop = SplitDropHover(tab: dragged.id, leading: true)
+        controller.scheduleSplitDrop(drop)
+        session.selectTab(other.id)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertTrue(session.splits.isEmpty)
+        XCTAssertEqual(session.selectedTabID, other.id)
+        controller.scheduleSplitDrop(drop)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(session.visibleSplit?.tabIDs, [dragged.id, other.id])
+    }
+
     func testDroppingASidebarTabOnEitherHalfOfThePageSplitsBesideIt() throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let session = controller.session

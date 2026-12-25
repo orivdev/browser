@@ -435,6 +435,15 @@ final class BrowserController {
         guard let current = session.selectedTabID, session.canSplit(current, with: id) else { return }
         undoably("Open in Split View") { session.splitTab(current, with: id, focus: id) }
     }
+    /// Let AppKit finish dragging, but only split the pages that were under the pointer.
+    func scheduleSplitDrop(_ drop: SplitDropHover) {
+        let selected = session.selectedTabID, split = session.visibleSplit
+        DispatchQueue.main.async { [weak self] in
+            guard let self, session.isProfileActive, session.selectedTabID == selected,
+                  session.visibleSplit == split else { return }
+            undoably("Open in Split View") { session.dropTabInSplit(drop.tab, leading: drop.leading) }
+        }
+    }
     func separateSplit() { if let id = session.selectedTabID { separateSplit(containing: id) } }
     func separateSplit(containing id: UUID) { undoably("Separate Split View") { session.separateSplit(containing: id) } }
     func swapSplit() { if let id = session.selectedTabID { session.swapSplit(containing: id) } }
