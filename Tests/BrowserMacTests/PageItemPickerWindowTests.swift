@@ -94,6 +94,26 @@ import XCTest
         try await eventually("the bar goes") { self.marker("pageItemPickerBar", in: window) == nil }
     }
 
+    func testDetachedPickerCannotUndoOnAnotherSiteOrCloseItsPicker() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let (window, tab) = try await open(controller); defer { window.close() }
+        controller.hidePartOfPage()
+        let old = try XCTUnwrap(tab.itemPicker)
+        await old.choose(at: CGPoint(x: 200, y: 60 + tab.webView.obscuredContentInsets.top))
+        old.hide()
+        let rule = try XCTUnwrap(old.hidden.last)
+        let next = try XCTUnwrap(URL(string: "https://other.example.test/news"))
+        controller.session.settings.hide(rule, for: next, isPrivate: false)
+        tab.webView.loadHTMLString(Self.page, baseURL: next)
+        try await eventually("navigation ends the picker") { tab.url == next && !tab.isLoading && tab.itemPicker == nil }
+        tab.startHidingItems()
+        let current = try XCTUnwrap(tab.itemPicker)
+        old.undo()
+        old.finish()
+        XCTAssertEqual(controller.session.settings.hiddenItems(for: next, isPrivate: false), [rule])
+        XCTAssertTrue(tab.itemPicker === current)
+    }
+
     func testAnotherTabClosesItAndTheCommandBarBringsPartsBack() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let (window, tab) = try await open(controller); defer { window.close() }
