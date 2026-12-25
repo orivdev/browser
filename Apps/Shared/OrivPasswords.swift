@@ -42,13 +42,8 @@ enum PasswordDevice {
 /// Touch ID or Face ID, or the device password when biometrics aren't available.
 @MainActor struct DevicePasswordPresence: PasswordPresence {
     func verify(reason: String) async -> PresenceProof? {
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return nil }
-        do {
-            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { return nil }
-            return PresenceProof(verifiedAt: .now)
-        } catch { return nil }
+        guard await PasswordDeviceCheck().evaluate(reason) else { return nil }
+        return PresenceProof(verifiedAt: .now)
     }
 }
 
@@ -281,8 +276,7 @@ enum PasswordDevice {
         expiryTask?.cancel(); expiryTask = nil
         prompts = [:]
         usernames = [:]
-        proof = nil
-        isWindowUnlocked = false
+        lockWindow()
         leakTask?.cancel(); leakTask = nil
         leakCheck = .idle
         newRecoveryKey = nil
@@ -536,7 +530,7 @@ enum PasswordDevice {
         guard let code = read() else { return nil }
         guard let delay = code.fillDelay(at: configuration.now()) else { return code }
         try? await Task.sleep(for: .seconds(delay))
-        return isReady ? read() : nil
+        return isReady && !Task.isCancelled ? read() : nil
     }
 
     // MARK: Agents
@@ -546,7 +540,7 @@ enum PasswordDevice {
     func grantAgent(_ agent: String, page: URL, for duration: TimeInterval = Vault.defaultAgentGrant) async -> VaultAgentGrant? {
         guard isReady, let host = page.host(percentEncoded: false).map(SavePrompt.displayHost) else { return nil }
         let span = Duration.seconds(duration).formatted(.units(allowed: [.hours, .minutes], width: .wide))
-        guard let proof = await configuration.presence.verify(reason: "let “\(agent)” sign in on \(host) for \(span)") else { return nil }
+        guard let proof = await verify(reason: "let “\(agent)” sign in on \(host) for \(span)") else { return nil }
         defer { saveAgentLog() }
         return try? vault.grantAgent(agent, site: page, for: duration, requester: .person(proof))
     }
@@ -606,14 +600,28 @@ enum PasswordDevice {
         vault.restoreAgentLog(data)
     }
 
-    /// A Touch ID check from the last minute, or a new one.
-    private func freshProof(reason: String) async -> PresenceProof? {
-        if proof.map({ configuration.now().timeIntervalSince($0.verifiedAt) }) ?? .infinity > Vault.presenceLifetime - 5 {
-            isVerifying = true
-            defer { isVerifying = false }
-            proof = await configuration.presence.verify(reason: reason)
+    private var verification: PasswordVerification<PresenceProof>?
+
+    private func verify(reason: String) async -> PresenceProof? {
+        guard isReady, verification == nil else { return nil }
+        let request = PasswordVerification<PresenceProof>()
+        verification = request
+        let result = await request.run { [presence = configuration.presence] in
+            await presence.verify(reason: reason)
         }
-        return proof
+        guard verification === request else { return nil }
+        verification = nil
+        return Task.isCancelled ? nil : result
+    }
+
+    /// A cancelled repeat check must leave the unlocked window able to ask again.
+    private func freshProof(reason: String) async -> PresenceProof? {
+        if let proof, (-5...(Vault.presenceLifetime - 5)).contains(configuration.now().timeIntervalSince(proof.verifiedAt)) {
+            return proof
+        }
+        guard let verified = await verify(reason: reason) else { return nil }
+        proof = verified
+        return verified
     }
 
     // MARK: Passwords window
@@ -622,7 +630,7 @@ enum PasswordDevice {
     /// the screen locks, or Oriv has been in the background for a while.
     private(set) var isWindowUnlocked = false
     /// The Touch ID or Face ID question is on screen.
-    private(set) var isVerifying = false
+    var isVerifying: Bool { verification != nil }
 
     func unlockWindow() async -> Bool {
         guard isReady else { return false }
@@ -635,6 +643,8 @@ enum PasswordDevice {
     }
 
     func lockWindow() {
+        verification?.cancel()
+        verification = nil
         isWindowUnlocked = false
         proof = nil
     }
@@ -710,7 +720,8 @@ enum PasswordDevice {
 
     @discardableResult
     func update(_ entry: VaultEntry, with edit: VaultEdit) -> Bool {
-        guard windowRequester != nil, (try? vault.update(entry.id, with: edit)) != nil else { return false }
+        guard windowRequester != nil, let current = vault.entry(entry.id), current.deletedAt == nil,
+              (try? vault.update(entry.id, with: edit)) != nil else { return false }
         syncSoon()
         checkForLeaks()
         return true
@@ -757,7 +768,7 @@ enum PasswordDevice {
     /// sheet. Always asks for Touch ID or Face ID again, even with the Passwords screen open.
     func exchangeExport(version: ASExportedCredentialData.FormatVersion) async -> ASExportedCredentialData? {
         guard windowRequester != nil,
-              let proof = await configuration.presence.verify(reason: "export all your passwords to another app") else { return nil }
+              let proof = await verify(reason: "export all your passwords to another app") else { return nil }
         return try? vault.exchangeExport(for: .person(proof), version: version)
     }
 

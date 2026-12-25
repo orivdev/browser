@@ -93,6 +93,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
 
     private func cancel() {
+        model.cancel()
         extensionContext.cancelRequest(withError: Self.error(.userCanceled))
     }
 

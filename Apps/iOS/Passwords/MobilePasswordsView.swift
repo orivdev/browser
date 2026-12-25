@@ -110,7 +110,7 @@ struct MobilePasswordsView: View {
             }
         }
         .onChange(of: isOpen) { _, open in
-            if !open { editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; undo = nil }
+            if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; undo = nil }
         }
         .sensoryFeedback(.success, trigger: feedback.success)
         .sensoryFeedback(.warning, trigger: feedback.warning)
@@ -418,12 +418,12 @@ struct MobilePasswordsView: View {
             guard let link = await passwords.oneTimeCodeLink(entry) else { return nil }
             code = link
         }
-        guard passwords.isWindowUnlocked else { return nil }
+        guard passwords.isWindowUnlocked, let current = passwords.vault.entry(entry.id), current.deletedAt == nil else { return nil }
         return PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "", oneTimeCode: code)
     }
 
     private func delete(_ entry: VaultEntry) {
-        guard passwords.moveToRecentlyDeleted(entry) else { return }
+        guard isOpen, passwords.moveToRecentlyDeleted(entry) else { return }
         feedback.warning += 1
         toast = nil
         undo = entry
