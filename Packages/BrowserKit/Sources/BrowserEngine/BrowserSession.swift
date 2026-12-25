@@ -1376,6 +1376,9 @@ public final class BrowserSession {
     }
 
     private func historyAllows(_ url: URL) -> Bool {
+        #if os(macOS)
+        guard !CrashReport.containsDraft(url) else { return false }
+        #endif
         guard AddressResolver.isWebURL(url) else { return false }
         let fixture = [8768, 18768].contains(url.port ?? 0) && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(url.host ?? "")
         return recordsQAFixtureHistory || !fixture

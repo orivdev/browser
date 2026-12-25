@@ -55,6 +55,18 @@ public struct CrashReport: Sendable {
         throw Failure.invalid
     }
 
+    /// A regular GitHub tab may redirect through sign-in with the draft URL
+    /// nested inside return_to. Keep both forms out of saved tabs and visits.
+    public static func containsDraft(_ url: URL) -> Bool {
+        guard url.host == "github.com", let query = url.query, query.contains("Oriv") else { return false }
+        var decoded = query
+        for _ in 0..<3 {
+            decoded = (decoded.removingPercentEncoding ?? decoded).replacingOccurrences(of: "+", with: " ")
+            if decoded.contains("title=" + title) && decoded.contains("Oriv for Mac") { return true }
+        }
+        return false
+    }
+
     private static func issue(_ body: String) -> URL? {
         let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard let title = title.addingPercentEncoding(withAllowedCharacters: safe),

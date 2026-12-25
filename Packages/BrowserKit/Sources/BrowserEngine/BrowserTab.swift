@@ -350,7 +350,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
 
     public var record: TabRecord {
-        let restorableURL = url.flatMap { AddressResolver.isWebURL($0) ? $0 : nil }
+        let restorableURL = url.flatMap { url -> URL? in
+            #if os(macOS)
+            if CrashReport.containsDraft(url) { return nil }
+            #endif
+            return AddressResolver.isWebURL(url) ? url : nil
+        }
         return TabRecord(id: id, title: restorableURL == nil ? "New tab" : title,
                          url: restorableURL, isPinned: isPinned,
                          content: restorableURL == nil ? .home : .web)

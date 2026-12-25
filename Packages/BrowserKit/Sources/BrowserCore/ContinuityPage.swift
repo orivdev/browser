@@ -6,6 +6,9 @@ public struct ContinuityPage: Equatable, Sendable {
     public var profile: ContinuityProfile
     public init?(url: URL?, title: String, profile: BrowserProfile, isPrivate: Bool) {
         guard !isPrivate, let url, ContinuityRecord.safeURL(url), title.count <= 4_000 else { return nil }
+        #if os(macOS)
+        guard !CrashReport.containsDraft(url) else { return nil }
+        #endif
         self.url = URLCleaner.clean(url); self.title = title; self.profile = ContinuityProfile(profile)
     }
     public var userInfo: [String: String] {
