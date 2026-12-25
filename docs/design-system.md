@@ -20,18 +20,26 @@ Use the shared tokens in `Theme.swift` for new UI. Document local platform geome
 | `OrivRadius` | `badge` 6, `control` 8, `tile` 10, `panel` 12, `card` 14, `thumbnail` 18 pt, and `capsule` |
 | `OrivType` on Mac | `windowTitle` 17 semibold, `title` 15 semibold, `headline` 13 semibold, `body` 13, `bodyEmphasized` 13 medium, `detail` 12, `caption` 11, `sectionLabel` 11 semibold, `badge` 10 medium |
 | `OrivType` on iPhone | System Dynamic Type styles from title 3 through caption 2 |
-| Layout and targets | `OrivLayout` supplies row, control and content dimensions. `OrivTarget` defines Mac minimum, toolbar and rail targets and iPhone touch and bar targets |
-| Icons and motion | `OrivIcon` sizes SF Symbols. `OrivMotion` (from OrivKit, shared with Oriv Pulse) supplies quick and standard fades, a navigation spring and a reduced-motion cross-fade |
+| Layout and targets | `OrivLayout` supplies row, control and content dimensions. Give a Mac control at least 28 × 28 pt to press (`OrivTarget.macMinimum`) and an iPhone control 44 × 44 pt (`touch`). `macCompact` is the 24 pt of room a small Mac control takes in a row or bar. The quiet and toolbar button styles widen where it can be pressed with `MinimumTarget`, so the row doesn’t grow |
+| Icons and motion | `OrivIcon` sizes SF Symbols. `OrivMotion` (from OrivKit, shared with Oriv Pulse) supplies quick and standard fades, and a navigation spring. With Reduce Motion, movement becomes one 0.12 s cross-fade, `OrivMotion.fade` in `Theme.swift` |
 | Elevation | `OrivElevation` supplies flat, overlay and drawer recipes |
 
 Use `textTertiary` on `canvas`, `surface`, or `surfaceRaised`. Use `danger` for
 errors, recording and destructive buttons, `success` for confirmations, and
 `private` on `privateWash` for private status. `onAccent(for:)` calculates ink
-for an app-owned accent fill. Existing renamed roles forward to the v2 tokens.
+for an app-owned accent fill.
 
 `PageRowContent` shares the site favicon (with local monogram fallback), title, disambiguated address and optional “Already open” badge or selection checkmark. Mac keeps compact inline rows (title only in its tab sidebar); iPhone stacks the address and moves the accessory underneath at accessibility text sizes. Titles may use two lines at accessibility sizes; addresses always use one line with middle truncation so host, port and path tokens never split across lines. Pass each visible list’s `URLDisplay.Context`. Full URLs remain available as accessibility custom content named “Address”; Mac callers keep hover help. Buttons, List/Form selection, close targets, swipe actions and context menus belong to the platform container. Keep the existing 24 pt Mac and 44 pt iPhone minimum control targets.
 
-`BrowserEmptyState` shows one explanatory message and an optional native action. Use it for empty home, saved-page lists, downloads, website data, other-device states and searches with no matches. The message wraps at accessibility sizes; do not add a decorative icon, separate heading or second explanatory paragraph. Both platforms use `PageErrorState` with the attempted host, a diagnostic, and **Try Again**.
+An empty list or pane shows one of these, never a blank space or a bare spinner:
+
+- **Empty:** `BrowserEmptyState` with one sentence that ends in a period, and an optional action. No decorative icon, heading or second paragraph.
+- **No results:** `BrowserEmptyState(noResultsFor:)`, which always says **No results for “atlas”.**
+- **Loading:** `BrowserEmptyState(loading:)`, a spinner with what is loading.
+- **Couldn’t load:** `PageErrorState`, with the attempted host, a diagnostic and **Try Again**.
+- **First run:** `BrowserOnboardingState`, only for a brand-new empty Passwords vault, where the person has two ways to begin.
+
+An error inside a form or sheet is an `OrivErrorLabel`: at the top of a scrolling iPhone form, and right above the actions of a Mac sheet. `OrivSheet` places it for you.
 
 The four `OrivMaterial` roles are `navigation` for the Mac sidebar, `control` for
 interactive system glass, `overlay` for a solid floating surface with a border and
@@ -84,9 +92,11 @@ selected choice, with one column at accessibility text sizes.
 - Local address suggestions use the active profile only. Regular tabs can suggest regular tabs, bookmarks and history; private tabs suggest only open private tabs. Results deduplicate by URL and prefer an already open tab. Nothing is sent to a search provider until submission.
 - A saved link reuses an empty regular tab. Otherwise it opens a new regular tab, preserving a loaded page or private tab. An explicit Open in new tab always adds a tab.
 - Both apps confirm closing a page after trusted form input. This is an edited-field signal, not a promise that the website's data is unsaved or saved.
-- Removing a bookmark offers one-level Undo, restoring its metadata and position without creating duplicates. Other destructive actions state their scope and use confirmation where recovery is unavailable.
+- Removing a bookmark offers one-level Undo, restoring its metadata and position without creating duplicates. Offer Undo only where the item can really be put back. Otherwise the removal is immediate and says so, or asks first when making the item again takes work.
+- A Mac Library row is removed with a quiet `xmark` and a tooltip that names the action. Keep the trash symbol for menus, swipes and anything that deletes a file, password or profile.
+- An Undo banner stays for 6 seconds. A short confirmation stays for 2, or for 4 with an action. The time stops while the pointer or VoiceOver is on it, a new one replaces the old one, and closing it or leaving the screen ends it.
 - Download feedback reports actual activity, bytes, completion or failure. Mobile downloads are temporary until saved or shared; their list is not restored across launches.
-- Empty libraries and searches with no matches have distinct messages. Success messages do not use error titles.
+- Success messages do not use error titles.
 
 ## Native behavior and acceptance
 
@@ -192,7 +202,7 @@ while a download is active.
 | Search height, corner radius and horizontal padding | 30, 9 and 9 |
 | Section height | 22 |
 | Standard row height, corner radius and between-row gap | 34, 10 and 2 |
-| Close and audio visual / hit target | 20 / 24 × 24 |
+| Close and audio visual / hit target (inside a 34 pt row) | 20 / 24 × 24 |
 | Pin tile height, gap and corner radius (4 equal columns) | 40, 6 and 10 |
 | Pin favicon size | 18 |
 | Expanded footer height and button size | 40 and 32 × 32 |
@@ -287,7 +297,7 @@ glass level.
 
 ## Mac Settings
 
-Settings keeps the native seven-item preference toolbar. In System, Light and
+Settings keeps the native preference toolbar with ten panes: General, Profiles, Sync, Appearance, Privacy, Passwords, Extensions, Assistant, AI Agents and About. In System, Light and
 Dark, AppKit renders its full-opacity under-window material in the gutters.
 Each scrolling pane uses a soft scroll edge under the toolbar. Each group contains its heading, controls, scope and
 supporting text on opaque `surfaceRaised`, with a half-point inset hairline.
@@ -326,6 +336,14 @@ use 13 pt semibold.
 Use US English and sentence case for labels, headings and settings. Use title case
 for commands. Keep shared labels in `OrivStrings.swift`, including **Sync**,
 **Other devices**, **Search or enter address**, **Site Privacy**, and **Try Again**.
+
+- A command that asks something first ends in “…”. A message ends with a period.
+- A search field says what it searches: `OrivStrings.search("bookmarks")`.
+- An alert about a failure starts with **Couldn’t**: `OrivStrings.couldNot("save the report")`.
+- Counts use `OrivStrings.count(_:_:_:)`, so one item is never “1 items”.
+- Shortcuts use symbols (**⌘O**, **⌃Tab**) and **Esc**. A place in Settings uses arrows: **Settings → General → Tabs**.
+- **Open Apple Passwords…** opens Apple’s app and **Open Passwords…** opens Oriv’s.
+
 Protection list versions appear in About.
 
 `scripts/check-browser.sh` checks the per-file SwiftUI and AppKit raw-token and focus-state baseline and contrast.
@@ -347,7 +365,7 @@ Shared SwiftUI components live in `Apps/Shared/Components`. Platform controls li
 
 | Component | Use |
 | --- | --- |
-| `orivButton` | Primary, secondary, quiet, destructive and link roles. Native bordered styles supply keyboard and accessibility behavior. Quiet actions use hover and press fills. Busy actions expose an in-progress value and are disabled. The external-private handoff uses the contrast-resolved accent fill on iPhone. |
+| `orivButton` | Primary, secondary, quiet, destructive and link roles. Native bordered styles supply keyboard and accessibility behavior. Quiet actions use hover and press fills with an 8 pt radius. Busy actions expose an in-progress value and are disabled. The external-private handoff uses the contrast-resolved accent fill on iPhone. |
 | `ToolbarButton` | Page-adaptive ink and a shared Mac toolbar hit area. Inline address controls use the same style at the smaller target. Hover, press and active states use 7%, 12% and 16% capsule fills. The system tracks the Browser Actions menu and ShareLink. |
 | `BarButton` | iPhone control glass and 48 pt bar targets, with a 44 pt variant for Forward. Glyphs grow with Dynamic Type up to the icon cap. Native history and tab menus own their primary actions and long-press behavior. |
 | `PageRowContent` | Inline, stacked and title-only site rows with highlighted suggestion text, private and loading icons, and optional selected and already-open accessories. |
@@ -355,11 +373,16 @@ Shared SwiftUI components live in `Apps/Shared/Components`. Platform controls li
 | `SettingRow` | Native toggle, picker or action followed by optional inline helper text. This keeps each control and its explanation in one form row. Native controls retain disabled and focus behavior. |
 | `SectionHeader` | Sidebar title and count, content title with optional Show All, and suggestion group label. Forms use native section headings. |
 | `OrivPopover` | Native Mac popover content with a title, optional symbol and scrollable overflow at the height cap. BrowserPopover still routes Escape, Tab and responder restoration. |
-| `OrivSheet` | Native presentations with a shared title, optional subtitle, content and trailing actions. Mac widths are 420, 560 and 760 pt. Busy and error lines sit above or beside the actions. Cancel is the default for destructive confirmations. Library uses the same title style in its split layout. |
-| `OrivSearchField` | Mac sidebar and content fields with 32 pt chrome, magnifier, clear action and optional shortcut hint. Callers own focus and key commands. The sidebar fill becomes opaque with focus or accessibility settings. iPhone content searches use native searchable navigation. |
-| `OrivBanner` | Info, success, warning and private notices with optional action and dismiss. Minimum height is 32 pt on Mac and 44 pt on iPhone. At accessibility sizes the text wraps above the actions. The external-private destination picker shares the banner label and colors. |
+| `OrivSheet` | Native presentations with a shared title, optional subtitle, content and trailing actions. Mac widths are 420, 560 and 760 pt. An error sits right above the actions and a spinner beside them. Cancel is the default for destructive confirmations. Library uses the same title style in its split layout. |
+| `OrivSearchField` | Mac content fields (32 pt) and sidebar tab search (30 pt) with a magnifier, a clear button and an optional shortcut hint, which leaves while the field is focused or has text. Pass `focus` and clearing puts the cursor back. A focused field has a 1.5 pt accent ring; with Increase Contrast every field has a border, 2 pt when focused. Callers own key commands. The sidebar fill becomes opaque with focus or accessibility settings. iPhone content searches use native searchable navigation. |
+| `OrivBanner` | One notice in five tones: info, success, warning (needs a look or a decision), danger (something failed) and private. Docked across an edge, or floating as a pill of at most 360 pt. Minimum height is 32 pt on Mac and 44 pt on iPhone, with a stronger border under Increase Contrast. `timing: .undo(id)` takes it away after 6 seconds. At accessibility sizes the message stands above full-width actions. |
+| `orivNotice(_:)` | Shows an `OrivNotice` for something with no button of its own to change, such as Copy Link in a menu: a floating pill on Mac, a docked banner on iPhone. It announces itself to VoiceOver and leaves by itself. |
+| `OrivCopyButton` | Copies and says **Copied** in place for 2 seconds, only after the copy worked. It never changes width, announces what was copied, and gives a light haptic on iPhone. Its closure returns whether the copy worked; secrets go through `SecretPasteboard`, which keeps them on this device and clears them. |
+| `PageToolBar` (Mac), `PageOverlayCard` (iPhone) | The one container for controls over a page: Find, Translate, Hide Part and Summary. The Mac has rows up to 520 pt and cards up to 380 pt, on glass that turns solid in Black, Reduce Transparency and Increase Contrast. Both close with a trailing ×, except Hide Part, which ends with **Done**. `PageCardHeader` is the shared title line. |
+| `PasswordsRow`, `PasswordsRowLayout` | A login in Oriv’s lists. AutoFill draws the same layout with its own icon and system inks, because it can’t include the browser’s theme. |
+| `DestructiveRow` | A destructive action in an iPhone grouped list: red words across the row. Use `.orivButton(.destructive)` outside lists. |
 | `Badge` | Neutral Already open, private and count labels. Counts may use an unfilled variant. |
-| `BrowserEmptyState`, `PageErrorState` | Shared empty and retry presentation. Retain the caller’s container, full attempted host and optional recovery action. |
+| `BrowserEmptyState`, `BrowserOnboardingState`, `PageErrorState`, `OrivErrorLabel` | Shared empty, loading, first-run and error presentation, described above. Retain the caller’s container, full attempted host and optional recovery action. |
 | `Tile` | Start-page and pinned surfaces, appearance choices and sidebar swatches. Tiles share their radius and card selection treatment while the platform retains input handling. |
 
-The debug design-system scene captures foundations, controls, rows, notices and presentations in Light, Dark and Black with standard, reduced-transparency and increased-contrast settings. The iPhone inventory includes accessibility-sized text. Offscreen captures show the fallback material on Mac. Check live menu tracking, glass compositing, keyboard traversal and VoiceOver on an authorized foreground or physical-device pass.
+The debug design-system scene captures foundations, controls, rows, notices, states, Passwords rows, page bars and presentations in Light, Dark and Black with standard, reduced-transparency and increased-contrast settings. The iPhone inventory includes accessibility-sized text. Offscreen captures show the fallback material on Mac. Check live menu tracking, glass compositing, keyboard traversal and VoiceOver on an authorized foreground or physical-device pass.
