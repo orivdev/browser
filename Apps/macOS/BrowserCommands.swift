@@ -15,6 +15,12 @@ struct BrowserCommands: Commands {
     private var front: BrowserTab? { small?.tab ?? controller.session.frontTab }
 
     var body: some Commands {
+        CommandGroup(after: .help) {
+            Button("Report a Crash…") {
+                openWindow(id: "browser")
+                profiles?.crashReports.show()
+            }.disabled(profiles == nil)
+        }
         CommandGroup(replacing: .newItem) {
             // ⌘T opens the command bar; a tab is made only when a result opens.
             Button("New Tab") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.showCommandBar() }.keyboardShortcut("t")

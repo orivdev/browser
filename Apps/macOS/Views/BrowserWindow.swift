@@ -90,8 +90,12 @@ struct BrowserWindow: View {
     private var webpageFullscreen: Bool { controller.sidebar.webpageFullscreen }
     private var cardInset: CGFloat { webpageFullscreen ? OrivMacV3.Frame.webpageFullscreenInset : MacBrowserLayout.windowInset }
     private static let pageCardSpace = "browserPageCard"
+    private var showsCrashNotice: Bool {
+        !webpageFullscreen && profiles?.crashReports.showsNotice(in: controller) == true
+    }
     private var hasPageTopBars: Bool {
         showsExternalPrivateBar
+            || showsCrashNotice
             || session.canUndoBookmarkRemoval
             || profiles?.continuity.notice != nil
             || controller.browserNotice != nil
@@ -1331,6 +1335,7 @@ struct BrowserWindow: View {
                             move: { profiles.perform { try profiles.moveExternalTab() } }, dismiss: { profiles.externalBannerVisible = false })
                             .transition(.opacity)
                     }
+                    if showsCrashNotice, let profiles { CrashNotice(reports: profiles.crashReports) }
                     if session.canUndoBookmarkRemoval {
                         OrivBanner(message: "Bookmark removed", dismiss: { session.dismissBookmarkUndo() }) {
                             Button("Undo") { session.undoBookmarkRemoval() }.orivButton(.link)

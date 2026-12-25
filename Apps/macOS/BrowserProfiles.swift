@@ -7,6 +7,7 @@ import Observation
 /// Keeping opened profiles alive preserves form state and in-progress downloads.
 @MainActor @Observable final class BrowserProfiles {
     let continuity: BrowserContinuity
+    let crashReports: CrashReports
     private let privateTabIsolation: PrivateTabIsolation
     private(set) var registry = ProfileRegistry()
     private(set) var canModify = true
@@ -84,6 +85,7 @@ import Observation
         self.testing = isTesting
         privateTabIsolation = PrivateTabIsolation(defaults: isTesting ? nil : .standard)
         linkDefaults = isTesting ? nil : .standard
+        crashReports = CrashReports(defaults: linkDefaults)
         profileSwipePreference = linkDefaults?.string(forKey: ProfileSwipePreference.key)
             .flatMap(ProfileSwipePreference.init(rawValue:)) ?? .system
         controlTabOrder = linkDefaults?.string(forKey: ControlTabOrder.key).flatMap(ControlTabOrder.init(rawValue:)) ?? .recent

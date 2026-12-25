@@ -16,6 +16,18 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
         timing_probe = (path.relative_to(root).as_posix() == 'Apps/Shared/SyncTimingProbe.swift'
                         and text.startswith('#if DEBUG\n') and text.rstrip().endswith('#endif'))
         relative_path = path.relative_to(root).as_posix()
+        # Only a user-selected file can supply a crash report. The command-line
+        # client already ignores broken pipes and restores the default interrupt.
+        handlers = text
+        if relative_path == 'Apps/Command/main.swift':
+            handlers = re.sub(r'^signal\((?:SIGPIPE, SIG_IGN|SIGINT, SIG_DFL)\)$', '', text, flags=re.M)
+        if re.search(r'\b(?:MetricKit|MXMetricManager|MXCrashDiagnostic)\b|\b(?:signal|sigaction|sigaltstack|'
+                     r'NSSetUncaughtExceptionHandler|(?:task|thread|host)_(?:set|swap)_exception_ports|'
+                     r'mach_exc_server|exc_server)\s*\(', handlers):
+            failures.append(f'{relative_path} adds automatic crash collection or an exception handler')
+        if path.name.startswith(('CrashReport', 'CrashFile')) and re.search(
+                r'\b(?:URLSession\w*|URLRequest|NSURLConnection|NWConnection|NWListener|socket|connect|import\s+(?:WebKit|Network))\b', text):
+            failures.append(f'{relative_path} adds networking to crash reporting')
         # Oriv Passwords: the vault's own iCloud zones and this device's copy of its key.
         vault_cloud = relative_path == 'Packages/BrowserKit/Sources/OrivVault/VaultCloudKitTransport.swift'
         vault_keychain = relative_path == 'Packages/BrowserKit/Sources/OrivVault/VaultKeychain.swift'
@@ -80,6 +92,9 @@ continuity_environments = {
 for path in (root / 'Apps').rglob('*.entitlements'):
     values = plistlib.loads(path.read_bytes())
     relative_entitlements = path.relative_to(root).as_posix()
+    if any('diagnosticreports' in str(value).lower() for value in values.values()) or any(
+            'temporary-exception.files' in key or 'diagnosticreports' in key.lower() for key in values):
+        failures.append(f'{relative_entitlements} grants access outside the crash report picker')
     environment = continuity_environments.get(relative_entitlements)
     if relative_entitlements.startswith('Apps/AutoFill/'):
         # Oriv's AutoFill extension: the AutoFill capability and Oriv Passwords' own groups, nothing else.

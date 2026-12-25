@@ -332,6 +332,13 @@ struct AppearanceSettings: View {
             SettingsGroup("Privacy controls", scope: profileScope) {
                 PrivacySettingsControls(session: controller.session)
             }
+            if let reports = profiles?.crashReports {
+                SettingsGroup("Crash reports", scope: "This Mac") {
+                    SettingRow(detail: "Nothing is sent automatically. You can always report a crash from the Help menu.") {
+                        Toggle(CrashReports.setting, isOn: Bindable(reports).asks)
+                    }
+                }
+            }
             SettingsGroup("Ad and tracker blocking", scope: syncedScope,
                           detail: "Applies to normal and private tabs. Reload open pages to apply changes fully. Private site exceptions are forgotten when the last private tab closes.") {
                 SettingRow(detail: adBlocker.mode.detail) {

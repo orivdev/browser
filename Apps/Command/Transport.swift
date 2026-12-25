@@ -42,7 +42,7 @@ enum Transport {
             if !opened {
                 let open = Process()
                 open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                open.arguments = ["-g", app.path]
+                open.arguments = ["-g", "--env", "ORIV_AUTOMATION_LAUNCH=1", app.path]
                 open.standardError = FileHandle.nullDevice
                 try open.run()
                 opened = true

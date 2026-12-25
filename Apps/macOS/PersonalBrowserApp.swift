@@ -59,6 +59,14 @@ struct PersonalBrowserApp: App {
                 .frame(minWidth: 760, minHeight: 520)
                 .browserAppearance(appearance)
                 .overlay { ProfileSidebarOverlayHost(profiles: profiles) }
+                .onAppear {
+                    DispatchQueue.main.async { profiles.crashReports.windowOpened() }
+                }
+                .sheet(isPresented: Bindable(profiles.crashReports).presented) {
+                    CrashReportSheet { url in
+                        profiles.controller.session.addTab(url: url, isPrivate: false)
+                    }.browserAppearance(appearance)
+                }
         }
         .defaultLaunchBehavior(BackgroundUIMode.isEnabled ? .suppressed : .presented)
         .restorationBehavior(BackgroundUIMode.isEnabled ? .disabled : .automatic)
@@ -280,6 +288,7 @@ struct PersonalBrowserApp: App {
         return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) {
+        profiles?.crashReports.finish()
         PulseSiteSharing.shared.stop()
         if let profiles { profiles.saveAll(terminating: true); profiles.shutdown() }
         else { controller?.saveSession(terminating: true); controller?.downloads.shutdown() }
