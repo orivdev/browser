@@ -70,6 +70,7 @@ enum PasswordDevice {
         case waiting
         case syncing
         case synced(Date)
+        case partial(String)
         case paused(String)
     }
 
@@ -189,13 +190,15 @@ enum PasswordDevice {
     @ObservationIgnored private let configuration: Configuration
     @ObservationIgnored private var leakTask: Task<Void, Never>?
     @ObservationIgnored private var defaults: UserDefaults? { configuration.defaults }
-    @ObservationIgnored private var sync: VaultSync?
+    private let sync: VaultSync?
     @ObservationIgnored private var cloudPrepared = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var syncAgain = false
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var maintenanceDay: String?
     @ObservationIgnored private var proof: PresenceProof?
+    @ObservationIgnored private var expiryTask: Task<Void, Never>?
     @ObservationIgnored private var usernames: [UUID: (origin: URL, username: String, at: Date)] = [:]
 
     init(_ configuration: Configuration) {
@@ -203,7 +206,11 @@ enum PasswordDevice {
         let storage: any VaultStorage = configuration.directory.map {
             DirectoryVaultStorage(directory: $0.appendingPathComponent("Items", isDirectory: true))
         } ?? MemoryVaultStorage()
-        vault = Vault(storage: storage, now: configuration.now)
+        let vault = Vault(storage: storage, now: configuration.now)
+        self.vault = vault
+        sync = configuration.cloud.map {
+            VaultSync(vault: vault, transport: $0, stateURL: configuration.directory?.appendingPathComponent("sync-state.json"))
+        }
         syncStatus = configuration.cloud == nil ? .thisDeviceOnly : .waiting
         neverSave = configuration.defaults?.stringArray(forKey: Self.neverSaveKey) ?? []
         isEnabled = configuration.defaults?.bool(forKey: Self.enabledKey) ?? false
@@ -265,9 +272,10 @@ enum PasswordDevice {
         startTask?.cancel(); startTask = nil
         syncTask?.cancel(); syncTask = nil
         timer?.invalidate(); timer = nil
+        maintenanceDay = nil
         vault.lock()
-        sync = nil
         cloudPrepared = false
+        expiryTask?.cancel(); expiryTask = nil
         prompts = [:]
         usernames = [:]
         proof = nil
@@ -289,9 +297,9 @@ enum PasswordDevice {
     private func open() async {
         do {
             let setup: VaultKeySetup
-            if let cloud = configuration.cloud {
+            if let sync {
                 do {
-                    setup = try await VaultKeyManager(keychain: configuration.keychain, cloud: cloud).prepare()
+                    setup = try await sync.checkedKeyManager(keychain: configuration.keychain).prepare()
                     cloudPrepared = true
                 } catch {
                     // iCloud can't be reached or isn't signed in. A key already on this Mac still
@@ -324,23 +332,37 @@ enum PasswordDevice {
 
     private func unlock(with key: VaultKey) throws {
         try vault.unlock(with: key)
-        if let directory = configuration.directory {
-            _ = try? VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
-                                                  backups: directory.appendingPathComponent("Backups", isDirectory: true))
-        }
-        if let cloud = configuration.cloud {
-            sync = VaultSync(vault: vault, transport: cloud,
-                             stateURL: configuration.directory?.appendingPathComponent("sync-state.json"))
-            timer?.invalidate()
-            timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.syncSoon(delay: 0) }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            MainActor.assumeIsolated {
+                self.maintainVault()
+                self.syncSoon(delay: 0)
             }
         }
+        timer?.tolerance = 60
+        maintainVault()
         status = .ready
         restoreAgentLog()
         absorbInbox()
         trackEntriesForAutoFill()
         syncSoon(delay: 0)
+    }
+
+    /// The backup day is UTC. With iCloud, pull first so a recent restore can beat expiry.
+    @discardableResult
+    private func maintainVault() -> Bool {
+        let now = configuration.now()
+        let day = VaultBackup.folderName(for: now)
+        guard maintenanceDay != day else { return false }
+        if !cloudPrepared { _ = try? vault.purgeExpired() }
+        if let directory = configuration.directory {
+            _ = try? VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
+                                                  backups: directory.appendingPathComponent("Backups", isDirectory: true),
+                                                  now: now)
+        }
+        maintenanceDay = day
+        return true
     }
 
     /// Sends the system AutoFill list now and after every change to the vault's logins.
@@ -357,9 +379,9 @@ enum PasswordDevice {
         guard let recoveryKey = RecoveryKey(text) else {
             return "That isn’t a recovery key. Check for a missing or mistyped character."
         }
-        guard let cloud = configuration.cloud else { return "\(PasswordDevice.This) isn’t connected to iCloud." }
+        guard let sync else { return "\(PasswordDevice.This) isn’t connected to iCloud." }
         do {
-            let key = try await VaultKeyManager(keychain: configuration.keychain, cloud: cloud).recover(with: recoveryKey)
+            let key = try await sync.checkedKeyManager(keychain: configuration.keychain).recover(with: recoveryKey)
             cloudPrepared = true
             try unlock(with: key)
             return nil
@@ -394,20 +416,22 @@ enum PasswordDevice {
         guard let sync, status == .ready, !Task.isCancelled else { return }
         syncStatus = .syncing
         do {
-            if !cloudPrepared, let cloud = configuration.cloud {
+            if !cloudPrepared {
                 // A Mac that opened its vault offline finishes iCloud setup now: it puts its key
                 // where other devices find it, and gets a recovery key if none exists yet.
-                switch try await VaultKeyManager(keychain: configuration.keychain, cloud: cloud).prepare() {
+                switch try await sync.checkedKeyManager(keychain: configuration.keychain).prepare() {
                 case .ready(_, let recovery): if let recovery { newRecoveryKey = recovery }
                 case .needsRecoveryKey: throw VaultSyncError.keyMismatch
                 }
                 cloudPrepared = true
             }
-            _ = try await sync.sync()
-            syncStatus = .synced(configuration.now())
+            let report = try await sync.sync()
+            syncStatus = report.tooLarge > 0 ? .partial(Self.sizeWarning(report.tooLarge)) : .synced(configuration.now())
         } catch is CancellationError {
             syncStatus = .waiting
         } catch {
+            // An offline pull mustn't keep expired items indefinitely.
+            _ = try? vault.purgeExpired()
             syncStatus = .paused(Self.message(for: error))
         }
     }
@@ -416,8 +440,9 @@ enum PasswordDevice {
     func appDidBecomeActive() {
         // Oriv may just have been turned on in Settings → General → AutoFill & Passwords.
         absorbInbox()
-        if status == .ready { configuration.autoFill?.refresh(vault.entries) }
-        if case .synced(let date) = syncStatus, configuration.now().timeIntervalSince(date) < 5 * 60 { return }
+        guard isReady else { return }
+        configuration.autoFill?.refresh(vault.entries)
+        if !maintainVault(), case .synced(let date) = syncStatus, configuration.now().timeIntervalSince(date) < 5 * 60 { return }
         syncSoon(delay: 0)
     }
 
@@ -428,6 +453,11 @@ enum PasswordDevice {
         let error = error as NSError
         // CKError: badContainer, missingEntitlement, invalidArguments, serverRejectedRequest.
         return error.domain == "CKErrorDomain" && [5, 8, 12, 15].contains(error.code)
+    }
+
+    static func sizeWarning(_ count: Int) -> String {
+        count == 1 ? "1 item is too large for iCloud and stays on \(PasswordDevice.this)."
+            : "\(count) items are too large for iCloud and stay on \(PasswordDevice.this)."
     }
 
     static func message(for error: any Error) -> String {
@@ -741,9 +771,7 @@ enum PasswordDevice {
     func submitted(_ form: PasswordFormSubmission, tabID: UUID) {
         guard isReady else { return }
         let now = configuration.now()
-        // Nothing sent stays in memory longer than it's useful.
-        prompts = prompts.filter { now.timeIntervalSince($0.value.createdAt) < Self.promptLifetime }
-        usernames = usernames.filter { now.timeIntervalSince($0.value.at) < Self.usernameLifetime }
+        defer { scheduleExpiry() }
         if form.kind == .username {
             usernames[tabID] = (form.origin, form.username, now)
             return
@@ -768,22 +796,59 @@ enum PasswordDevice {
         }
     }
 
+    var nextSubmissionExpiry: Date? {
+        let prompt = prompts.values.map(\.createdAt).min()?.addingTimeInterval(Self.promptLifetime)
+        let username = usernames.values.map(\.at).min()?.addingTimeInterval(Self.usernameLifetime)
+        return [prompt, username].compactMap { $0 }.min()
+    }
+
+    /// One wake-up for all tabs. The task holds only the deadline and clock while it sleeps.
+    private func scheduleExpiry() {
+        expiryTask?.cancel()
+        guard let deadline = nextSubmissionExpiry else { expiryTask = nil; return }
+        expiryTask = Task { [weak self, now = configuration.now] in
+            let delay = deadline.timeIntervalSince(now())
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled else { return }
+            self?.expireSubmissions()
+        }
+    }
+
+    func expireSubmissions() {
+        let now = configuration.now()
+        prompts = prompts.filter { now.timeIntervalSince($0.value.createdAt) < Self.promptLifetime }
+        usernames = usernames.filter { now.timeIntervalSince($0.value.at) < Self.usernameLifetime }
+        scheduleExpiry()
+    }
+
+    func tabClosed(_ tabID: UUID) {
+        guard prompts[tabID] != nil || usernames[tabID] != nil else { return }
+        prompts[tabID] = nil
+        usernames[tabID] = nil
+        scheduleExpiry()
+    }
+
     func prompt(for tabID: UUID) -> SavePrompt? {
         guard let prompt = prompts[tabID], isReady else { return nil }
         return configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime ? prompt : nil
     }
 
-    func accept(_ prompt: SavePrompt) {
+    /// A button on an old card must not act on a newer sign-in in the same tab.
+    @discardableResult
+    func dismiss(_ prompt: SavePrompt) -> Bool {
+        guard prompts[prompt.tabID]?.id == prompt.id else { return false }
         prompts[prompt.tabID] = nil
-        guard isReady, (try? vault.save(prompt.submission, as: prompt.plan)) != nil else { return }
+        scheduleExpiry()
+        return isReady && configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime
+    }
+
+    func accept(_ prompt: SavePrompt) {
+        guard dismiss(prompt), (try? vault.save(prompt.submission, as: prompt.plan)) != nil else { return }
         syncSoon()
     }
 
-    func dismiss(_ prompt: SavePrompt) { prompts[prompt.tabID] = nil }
-
     func neverSave(for prompt: SavePrompt) {
-        prompts[prompt.tabID] = nil
-        guard let origin = VaultSite.origin(of: prompt.submission.page), !neverSave.contains(origin) else { return }
+        guard dismiss(prompt), let origin = VaultSite.origin(of: prompt.submission.page), !neverSave.contains(origin) else { return }
         neverSave.append(origin)
         neverSave.sort()
         defaults?.set(neverSave, forKey: Self.neverSaveKey)

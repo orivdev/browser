@@ -125,7 +125,7 @@ import OrivVault
                 return nil
             }
             let vault = Vault(storage: DirectoryVaultStorage(directory: location.items))
-            try vault.unlock(with: key)
+            try vault.unlock(with: key, readOnly: true)
             let inbox = Vault(storage: DirectoryVaultStorage(directory: location.inbox))
             try inbox.unlock(with: key)
             self.inbox = inbox

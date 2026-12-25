@@ -26,6 +26,36 @@ import XCTest
         XCTAssertEqual([CommandExit.ok, .usage, .unavailable, .denied, .failed, .waiting].map(\.rawValue), [0, 1, 2, 3, 4, 5])
     }
 
+    func testTabSelectionWaitAndLocalCommands() throws {
+        XCTAssertEqual(try Options(["open", "example.test", "--new"]).page,
+                       PageCommand(tool: "open_page", newTab: true, url: "example.test"))
+        XCTAssertEqual(try Options(["tabs"]).page, PageCommand(tool: "list_pages"))
+        XCTAssertEqual(try Options(["close", "3"]).page, PageCommand(tool: "close_page", tab: 3))
+        XCTAssertEqual(try Options(["front"]).page, PageCommand(tool: "ask_to_read_front_tab"))
+        XCTAssertEqual(try Options(["status"]).page, PageCommand(tool: "status"))
+        XCTAssertEqual(try Options(["wait", "--seconds", "1"]).page, PageCommand(tool: "wait_for_page", seconds: 1))
+        XCTAssertThrowsError(try Options(["wait", "--seconds", "0"]))
+        XCTAssertEqual(try Options(["install", "--to", "bin"]).path, "bin")
+        XCTAssertTrue(try Options(["help", "read"]).help.hasPrefix("oriv read [N] [--part P]"))
+        for args in [["help"], ["--version"], ["install"], ["skill"], ["skill", "install"], ["mcp"]] {
+            XCTAssertNil(try Options(args).page)
+        }
+    }
+
+    func testPictureReplacesAnExistingRegularFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("picture.jpg")
+        let old = Data("previous image".utf8), replacement = Data("new image".utf8)
+        try old.write(to: target)
+        let reader = try FileHandle(forReadingFrom: target)
+        defer { try? reader.close() }
+        XCTAssertEqual(try CommandFiles.picture(replacement, output: target.path), target.path)
+        XCTAssertEqual(try Data(contentsOf: target), replacement)
+        XCTAssertEqual(try reader.readToEnd(), old)
+    }
+
     func testTerminalControlsAndBidiAreRemoved() {
         XCTAssertEqual(terminalText("\u{1b}[1;32mgreen\u{1b}[0m\u{1b}]0;title\u{7}"), "green")
         XCTAssertEqual(terminalText("a\u{1b}\u{0}\u{7}\r\u{7f}\u{9b}\u{202e}\u{2069}b\t\n東京"), "ab\t\n東京")
@@ -42,7 +72,7 @@ import XCTest
         signed.identifier = "example.reader"
         signed.validSignature = true
         signed.signer = "Example"
-        XCTAssertEqual(AgentServer.identity(signed), AgentIdentity(name: "Example", detail: "Signed by Example.", isVerified: true, recipient: .program))
+        XCTAssertEqual(AgentServer.identity(signed), AgentIdentity(name: "Example", detail: "Signed by Example.", isVerified: true, recipient: .program, signInSigner: "Example"))
         let line = String(decoding: try AgentHello(caller: caller, command: nil).line().dropLast(), as: UTF8.self)
         var raw = AgentSocket.Handshake()
         XCTAssertThrowsError(try raw.receive(line, verified: false))
@@ -167,6 +197,24 @@ import XCTest
         XCTAssertEqual(fake.process.pid, 9)
         XCTAssertFalse(fake.isSession)
         XCTAssertFalse(AgentServer.identity(fake).isVerified)
+    }
+
+    func testSignInIdentifiesTheSignerOfOtherVerifiedPrograms() {
+        let process = AgentCaller.Process(pid: 2, start: 42)
+        var tool = AgentCaller(process: process, name: "Tool", identifier: "codex", validSignature: true, signer: "Example Inc.")
+        let name = AgentServer.identity(tool, claimed: "Codex", mcp: true).signInName
+        XCTAssertEqual(name, "Tool (signed by Example Inc.)")
+        tool.terminal = "Terminal"
+        XCTAssertEqual(AgentServer.identity(tool, claimed: "Another name", mcp: true).signInName, name)
+        tool.signer = "OpenAI OpCo, LLC"
+        XCTAssertEqual(AgentServer.identity(tool).signInName, "Codex")
+        tool.isSession = true
+        XCTAssertEqual(AgentServer.identity(tool).signInName, "Terminal session")
+        let long = String(repeating: "x", count: 100)
+        let other = AgentCaller(process: process, name: long, identifier: "tool", validSignature: true, signer: long)
+        let label = AgentServer.identity(other).signInName
+        XCTAssertLessThanOrEqual(label.count, 64)
+        XCTAssertTrue(label.contains("(signed by x"))
     }
 
     func testConfirmedAndClaimedNames() throws {

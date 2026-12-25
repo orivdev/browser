@@ -38,7 +38,7 @@ public enum VaultBackup {
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
-    static func folderName(for date: Date) -> String {
+    public static func folderName(for date: Date) -> String {
         let components = Calendar(identifier: .gregorian).dateComponents(in: TimeZone(identifier: "UTC")!, from: date)
         return String(format: "%04d-%02d-%02d", components.year!, components.month!, components.day!)
     }
@@ -52,14 +52,16 @@ public enum VaultBackup {
 
 public extension Vault {
     /// Brings back items from a backup that this vault no longer has. Items it still has stay
-    /// as they are. Returns how many came back.
+    /// as they are. For missing-file repair, exclude items waiting for deletion in iCloud.
     @discardableResult
-    func restoreMissingItems(from backup: URL) throws -> Int {
+    func restoreMissingItems(from backup: URL, includingPendingRemovals: Bool = true) throws -> Int {
         guard !isLocked else { throw VaultError.locked }
         var restored = 0
         for sealed in try DirectoryVaultStorage(directory: backup).loadAll() where item(sealed.id) == nil {
-            guard (try? open(sealed)) != nil else { continue }
+            guard includingPendingRemovals || !removedSinceSync.contains(sealed.id),
+                  (try? open(sealed)) != nil else { continue }
             try receive(sealed)
+            try cancelRemovals([sealed.id])
             restored += 1
         }
         return restored

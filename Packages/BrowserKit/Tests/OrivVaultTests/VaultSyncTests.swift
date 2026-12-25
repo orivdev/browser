@@ -13,9 +13,14 @@ import XCTest
     var key: VaultKey?
     var recovery: WrappedVaultKey?
     var account = "account-a"
+    var unreadableRecordIDs: Set<UUID> = []
+    var failDeletes = false
     var expireTokens = false
     var resetPending = false
     var pushes = 0
+    var uploadAttempts: [UUID: Int] = [:]
+    var keySavedByPeerDuringSetup: VaultKey?
+    var beforeNextPush: (() throws -> Void)?
 
     func record(_ id: UUID, deleted: Bool) {
         sequence += 1
@@ -49,15 +54,27 @@ import XCTest
             deleted.removeAll { $0 == entry.id }
             if entry.deleted { deleted.append(entry.id) } else { changed.append(entry.id) }
         }
-        return VaultCloudChanges(changed: changed.compactMap { id in server.records[id].map { cloud($0) } },
-                                 deleted: deleted, token: Data(String(server.sequence).utf8))
+        var changes = VaultCloudChanges(changed: changed.compactMap { id in server.records[id].map { cloud($0) } },
+                                        deleted: deleted, token: Data(String(server.sequence).utf8))
+        changes.unreadable = server.unreadableRecordIDs.count
+        changes.unreadableIDs = server.unreadableRecordIDs
+        return changes
     }
 
     func push(_ items: [VaultCloudItem]) async throws -> [UUID: VaultPushOutcome] {
+        for item in items {
+            guard try JSONEncoder().encode(item.sealed).count < VaultCloudKitTransport.maximumFieldSize else {
+                throw VaultSyncError.invalidData
+            }
+        }
+        let beforePush = server.beforeNextPush
+        server.beforeNextPush = nil
+        try beforePush?()
         server.pushes += 1
         var outcomes: [UUID: VaultPushOutcome] = [:]
         for item in items {
             let id = item.sealed.id
+            server.uploadAttempts[id, default: 0] += 1
             let tagVersion = item.tag.flatMap { Int(String(decoding: $0, as: UTF8.self)) }
             if let current = server.records[id], tagVersion != current.version {
                 outcomes[id] = .conflict(cloud(current))
@@ -72,11 +89,16 @@ import XCTest
     }
 
     func delete(_ ids: [UUID]) async throws {
+        if server.failDeletes { throw VaultSyncError.noAccount }
         for id in ids where server.records.removeValue(forKey: id) != nil { server.record(id, deleted: true) }
     }
 
     func fetchKey() async throws -> VaultKey? { server.key }
     func saveKeyIfAbsent(_ key: VaultKey) async throws -> VaultKey {
+        if let peer = server.keySavedByPeerDuringSetup {
+            server.keySavedByPeerDuringSetup = nil
+            server.key = peer
+        }
         if let existing = server.key { return existing }
         server.key = key
         return key
@@ -114,11 +136,11 @@ private final class Clock: Sendable {
         let directory: URL
     }
 
-    private func makeDevice(key: VaultKey, directory: URL? = nil) throws -> Device {
+    private func makeDevice(key: VaultKey, directory: URL? = nil, ahead: TimeInterval = 0) throws -> Device {
         let directory = directory ?? FileManager.default.temporaryDirectory.appendingPathComponent("OrivVaultSync-\(UUID().uuidString)")
         directories.append(directory)
         let clock = clock
-        let vault = Vault(storage: DirectoryVaultStorage(directory: directory.appendingPathComponent("Items")), now: { clock.now })
+        let vault = Vault(storage: DirectoryVaultStorage(directory: directory.appendingPathComponent("Items")), now: { clock.now + ahead })
         try vault.unlock(with: key)
         let sync = VaultSync(vault: vault, transport: FakeVaultTransport(server), stateURL: directory.appendingPathComponent("sync.json"))
         return Device(vault: vault, sync: sync, directory: directory)
@@ -330,6 +352,325 @@ private final class Clock: Sendable {
         XCTAssertEqual(server.records[foreign.id]?.sealed, foreign)
     }
 
+    func testClockDifferenceMergesPasswordsAndOtherFieldsByRecordedDate() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let phoneClock = Clock()
+        let phone = Vault(storage: MemoryVaultStorage(), now: { phoneClock.now })
+        try phone.unlock(with: key)
+        let phoneSync = VaultSync(vault: phone, transport: FakeVaultTransport(server), stateURL: nil)
+        let entry = try mac.vault.add(VaultEdit(title: "fixture", password: "first"))
+        try await mac.sync.sync()
+        try await phoneSync.sync()
+        clock.advance(120)
+        phoneClock.advance(60)
+        try mac.vault.update(entry.id, with: VaultEdit(password: "mac", hidesSecurityWarnings: true))
+        try phone.update(entry.id, with: VaultEdit(password: "phone", notes: "phone note"))
+        try await phoneSync.sync()
+        try await mac.sync.sync()
+        try await phoneSync.sync()
+        let merged = try XCTUnwrap(phone.item(entry.id))
+        XCTAssertEqual(merged, mac.vault.item(entry.id))
+        XCTAssertEqual(merged.notes, "phone note")
+        XCTAssertTrue(merged.hidesSecurityWarnings)
+        XCTAssertEqual(merged.password, "mac")
+        XCTAssertEqual(Set(merged.passwordHistory.map(\.password)), ["first", "phone"])
+    }
+
+    func testEditBetweenPullAndPushMergesAndRetriesWithFreshTag() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let phone = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(title: "original"))
+        try await mac.sync.sync()
+        try await phone.sync.sync()
+        clock.advance(10)
+        try mac.vault.update(entry.id, with: VaultEdit(title: "mac"))
+        try phone.vault.update(entry.id, with: VaultEdit(notes: "phone"))
+        let pushes = server.pushes
+        server.beforeNextPush = { [server] in
+            server.records[entry.id] = .init(sealed: try phone.vault.sealed(entry.id), version: 2)
+            server.record(entry.id, deleted: false)
+        }
+        let report = try await mac.sync.sync()
+        XCTAssertEqual(server.pushes - pushes, 2)
+        XCTAssertEqual(report.uploaded, 1)
+        try await phone.sync.sync()
+        XCTAssertEqual(mac.vault.item(entry.id), phone.vault.item(entry.id))
+        XCTAssertEqual(phone.vault.item(entry.id)?.title, "mac")
+        XCTAssertEqual(mac.vault.item(entry.id)?.notes, "phone")
+    }
+
+    func testAccountChangeAfterRelaunchPausesUntilOriginalAccountReturns() async throws {
+        let key = VaultKey.generate()
+        let first = try makeDevice(key: key)
+        try await first.sync.sync()
+        let entry = try first.vault.add(VaultEdit(title: "offline"))
+        let second = try makeDevice(key: key, directory: first.directory)
+        let account = server.account
+        server.account = "different"
+        do { try await second.sync.sync(); XCTFail("expected accountChanged") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .accountChanged) }
+        XCTAssertEqual(second.sync.accountIdentifier, account)
+        XCTAssertTrue(server.records.isEmpty)
+        server.account = account
+        let report = try await second.sync.sync()
+        XCTAssertEqual(report.uploaded, 1)
+        XCTAssertNotNil(server.records[entry.id])
+    }
+
+    func testNewerFormatIsSkippedWhileSupportedItemsSync() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let future = SealedItem(id: UUID(), format: SealedItem.currentFormat + 1,
+                                keyID: key.identifier, ciphertext: Data([1, 2, 3]))
+        server.records[future.id] = .init(sealed: future, version: 1)
+        server.record(future.id, deleted: false)
+        let entry = try mac.vault.add(VaultEdit(title: "supported"))
+        let report = try await mac.sync.sync()
+        XCTAssertEqual(report.unreadable, 1)
+        XCTAssertEqual(server.records[future.id]?.sealed, future)
+        XCTAssertEqual(server.records[future.id]?.version, 1)
+        XCTAssertNotNil(server.records[entry.id])
+    }
+
+    func testDeleteNowSurvivesRelaunchBeforeNextSync() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(title: "fixture"))
+        try await mac.sync.sync()
+        try mac.vault.moveToRecentlyDeleted(entry.id)
+        try await mac.sync.sync()
+        try mac.vault.deletePermanently(entry.id)
+        XCTAssertNil(mac.vault.entry(entry.id))
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        try await reopened.sync.sync()
+        XCTAssertFalse(server.records.keys.contains(entry.id), "The next sync should finish the cloud deletion")
+        XCTAssertNil(reopened.vault.entry(entry.id), "The previous upload should stay out of Recently Deleted")
+    }
+
+    func testLaterEditSurvivesAFastClock() async throws {
+        let key = VaultKey.generate()
+        let fast = try makeDevice(key: key, ahead: 3600)
+        let entry = try fast.vault.add(VaultEdit(sites: ["example.com"], username: "me", password: "first"))
+        try await fast.sync.sync()
+        let right = try makeDevice(key: key)
+        try await right.sync.sync()
+        try right.vault.update(entry.id, with: VaultEdit(password: "second"))
+        try await right.sync.sync()
+        try await fast.sync.sync()
+        try await right.sync.sync()
+        XCTAssertEqual(fast.vault.item(entry.id)?.password, "second", "other device")
+        XCTAssertEqual(right.vault.item(entry.id)?.password, "second", "same device")
+    }
+
+    func testLaterEditSurvivesAMergeAfterAFastClock() async throws {
+        let key = VaultKey.generate()
+        let fast = try makeDevice(key: key, ahead: 3600)
+        let entry = try fast.vault.add(VaultEdit(sites: ["example.com"], username: "me", password: "first"))
+        try await fast.sync.sync()
+        let right = try makeDevice(key: key)
+        try await right.sync.sync()
+        try right.vault.update(entry.id, with: VaultEdit(password: "second"))
+        try fast.vault.update(entry.id, with: VaultEdit(notes: "note"))
+        try await fast.sync.sync()
+        try await right.sync.sync()
+        XCTAssertEqual(right.vault.item(entry.id)?.password, "second")
+    }
+
+    func testFailedPageKeepsTheLastCompleteTokenEvenAfterLaterPages() {
+        var checkpoint = VaultChangeCheckpoint(token: nil)
+        checkpoint.finishPage(token: Data([1]), failed: true)
+        checkpoint.finishPage(token: Data([2]), failed: false)
+        XCTAssertNil(checkpoint.token)
+
+        checkpoint = VaultChangeCheckpoint(token: Data([1]))
+        checkpoint.finishPage(token: Data([2]), failed: false)
+        checkpoint.finishPage(token: Data([3]), failed: true)
+        checkpoint.finishPage(token: Data([4]), failed: false)
+        checkpoint.finishPage(token: Data([5]), failed: true)
+        XCTAssertEqual(checkpoint.token, Data([2]))
+    }
+
+    func testUndecodableRecordsAreCountedAndNeverOverwritten() async throws {
+        let mac = try makeDevice(key: .generate())
+        let local = try mac.vault.add(VaultEdit(title: "local"))
+        let other = try mac.vault.add(VaultEdit(title: "other"))
+        server.unreadableRecordIDs = [local.id, UUID()]
+        let report = try await mac.sync.sync()
+        XCTAssertEqual(report.unreadable, 2)
+        XCTAssertEqual(report.uploaded, 1)
+        XCTAssertEqual(mac.vault.entry(local.id)?.title, "local")
+        XCTAssertEqual(Set(server.records.keys), [other.id])
+    }
+
+    func testAnUnreadableConflictDoesNotStopOtherItems() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let vault = mac.vault, sync = mac.sync
+        let a = try vault.add(VaultEdit(sites: ["a.example"], password: "a"))
+        let removed = try vault.add(VaultEdit(title: "removed"))
+        try await sync.sync()
+        let foreign = try SealedItem.seal(XCTUnwrap(vault.item(a.id)), with: .generate())
+        server.records[a.id] = .init(sealed: foreign, version: 9)
+        server.record(a.id, deleted: false)
+        try vault.update(a.id, with: VaultEdit(notes: "n"))
+        let others = try (0..<120).map { try vault.add(VaultEdit(sites: ["b\($0).example"], password: "b")).id }
+        let first = try await sync.sync()
+        XCTAssertEqual(first.unreadable, 1)
+        XCTAssertEqual(first.uploaded, others.count)
+        try vault.moveToRecentlyDeleted(removed.id)
+        try vault.deletePermanently(removed.id)
+        // On the next pull there's no change, so only the upload detects the conflict.
+        let next = try vault.add(VaultEdit(sites: ["c.example"], password: "c"))
+        let attempts = server.uploadAttempts[a.id, default: 0]
+        let second = try await sync.sync()
+        XCTAssertEqual(second.unreadable, 1)
+        XCTAssertEqual(server.uploadAttempts[a.id], attempts + 1)
+        XCTAssertEqual(server.records[a.id]?.sealed, foreign)
+        XCTAssertEqual(vault.item(a.id)?.notes, "n")
+        XCTAssertNil(server.records[removed.id])
+        XCTAssertNotNil(server.records[next.id])
+        XCTAssertTrue(others.allSatisfy { server.records[$0] != nil })
+    }
+
+    func testDeleteNowSurvivesAQuitBeforeSync() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let vault = mac.vault, sync = mac.sync
+        let entry = try vault.add(VaultEdit(sites: ["example.com"], password: "gone"))
+        try vault.moveToRecentlyDeleted(entry.id)
+        try await sync.sync()
+        try vault.deletePermanently(entry.id)
+        let again = try makeDevice(key: key, directory: mac.directory).sync
+        try await again.sync()
+        XCTAssertNil(server.records[entry.id], "iCloud still has the deleted password")
+    }
+
+    func testDeleteAllAndPurgeSurviveLockFailedDeleteAndRestart() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let expired = try mac.vault.add(VaultEdit(title: "expired"))
+        try mac.vault.moveToRecentlyDeleted(expired.id)
+        let other = try mac.vault.add(VaultEdit(title: "other"))
+        try await mac.sync.sync()
+        clock.advance(Vault.recentlyDeletedLifetime)
+        XCTAssertEqual(try mac.vault.purgeExpired(), 1)
+        try mac.vault.moveToRecentlyDeleted(other.id)
+        XCTAssertEqual(try mac.vault.emptyRecentlyDeleted(), 1)
+        mac.vault.lock()
+        try mac.vault.unlock(with: key)
+        server.failDeletes = true
+        do { try await mac.sync.sync(); XCTFail("expected failed deletion") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .noAccount) }
+        XCTAssertEqual(server.records.count, 2)
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        XCTAssertEqual(reopened.vault.removedSinceSync, [expired.id, other.id])
+        server.failDeletes = false
+        let report = try await reopened.sync.sync()
+        XCTAssertEqual(report.removed, 2)
+        XCTAssertTrue(server.records.isEmpty)
+        let confirmed = try makeDevice(key: key, directory: mac.directory)
+        XCTAssertTrue(confirmed.vault.removedSinceSync.isEmpty)
+    }
+
+    func testUnreadableRemovalListDoesNotDeleteOrOverwriteAnything() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(title: "keep"))
+        try mac.vault.moveToRecentlyDeleted(entry.id)
+        try await mac.sync.sync()
+        let url = mac.directory.appendingPathComponent("Items").appendingPathComponent(DirectoryVaultStorage.removalsFile)
+        let damaged = Data("[\"\(entry.id)\",\"invalid\"]".utf8)
+        try damaged.write(to: url)
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        try await reopened.sync.sync()
+        XCTAssertNotNil(reopened.vault.entry(entry.id))
+        XCTAssertNotNil(server.records[entry.id])
+        XCTAssertThrowsError(try reopened.vault.deletePermanently(entry.id))
+        XCTAssertEqual(try Data(contentsOf: url), damaged)
+    }
+
+    func testUnreadableRemovalListDoesNotStopOtherItemsWhenSomethingExpires() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let old = try mac.vault.add(VaultEdit(title: "old"))
+        try mac.vault.moveToRecentlyDeleted(old.id)
+        try await mac.sync.sync()
+        let url = mac.directory.appendingPathComponent("Items").appendingPathComponent(DirectoryVaultStorage.removalsFile)
+        try Data("damaged".utf8).write(to: url)
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        clock.advance(31 * 24 * 60 * 60)
+        let new = try reopened.vault.add(VaultEdit(title: "new"))
+        try await reopened.sync.sync()
+        XCTAssertNotNil(server.records[new.id])
+        XCTAssertNotNil(server.records[old.id])
+    }
+
+    func testAnotherAccountNeverReceivesTheKey() async throws {
+        let keychain = MemoryVaultKeychain()
+        guard case .ready(let key, _) = try await VaultKeyManager(keychain: keychain, cloud: FakeVaultTransport(server)).prepare() else { return XCTFail() }
+        let mac = try makeDevice(key: key)
+        try await mac.sync.sync()
+        let other = FakeVaultServer()
+        other.account = "account-b"
+        let after = VaultSync(vault: mac.vault, transport: FakeVaultTransport(other),
+                              stateURL: mac.directory.appendingPathComponent("sync.json"))
+        do { _ = try await after.checkedKeyManager(keychain: keychain).prepare(); XCTFail("expected accountChanged") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .accountChanged) }
+        do { try await after.sync(); XCTFail("expected accountChanged") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .accountChanged) }
+        XCTAssertNil(other.key, "the vault key went to another account")
+        XCTAssertNil(other.recovery, "a recovery copy went to another account")
+    }
+
+    func testUnreadableSyncStateStillStartsOver() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        try await mac.sync.sync()
+        try Data("unreadable".utf8).write(to: mac.directory.appendingPathComponent("sync.json"))
+        let reopened = try makeDevice(key: key, directory: mac.directory)
+        XCTAssertNil(reopened.sync.accountIdentifier)
+        _ = try await reopened.sync.checkedKeyManager(keychain: MemoryVaultKeychain(key)).prepare()
+        try await reopened.sync.sync()
+        XCTAssertEqual(reopened.sync.accountIdentifier, server.account)
+    }
+
+    func testOtherAccountCannotSupplyAKeyOrRecoveryCopy() async throws {
+        let mac = try makeDevice(key: .generate())
+        try await mac.sync.sync()
+        let local = MemoryVaultKeychain()
+        server.account = "different"
+        let recovery = RecoveryKey.generate()
+        let foreign = VaultKey.generate()
+        server.key = foreign
+        server.recovery = try recovery.wrap(foreign)
+        do { _ = try await mac.sync.checkedKeyManager(keychain: local).prepare(); XCTFail("expected accountChanged") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .accountChanged) }
+        server.key = nil
+        do { _ = try await mac.sync.checkedKeyManager(keychain: local).recover(with: recovery); XCTFail("expected accountChanged") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .accountChanged) }
+        XCTAssertNil(try local.load())
+        XCTAssertNil(server.key)
+    }
+
+    func testOversizedNoteStaysLocalUntilItFitsAndOtherItemsUpload() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let vault = mac.vault, sync = mac.sync
+        let big = try vault.add(VaultEdit(title: "Big", notes: String(repeating: "n", count: 160_000)), kind: .note)
+        let small = try vault.add(VaultEdit(sites: ["example.com"], password: "x"))
+        let first = try await sync.sync()
+        XCTAssertEqual(first.tooLarge, 1)
+        XCTAssertNotNil(server.records[small.id])
+        XCTAssertNil(server.records[big.id])
+        XCTAssertEqual(vault.item(big.id)?.notes.count, 160_000)
+        try vault.update(big.id, with: VaultEdit(notes: "short"))
+        let next = try await sync.sync()
+        XCTAssertEqual(next.tooLarge, 0)
+        XCTAssertNotNil(server.records[big.id])
+    }
+
     func testLockingDuringSyncStopsIt() async throws {
         let mac = try makeDevice(key: .generate())
         try mac.vault.add(VaultEdit(sites: ["example.com"], password: "x"))
@@ -372,6 +713,19 @@ private final class Clock: Sendable {
         guard case .ready(let key, let recovery?) = try await manager.prepare() else { return XCTFail() }
         XCTAssertEqual(key.identifier, winner.identifier)
         XCTAssertEqual(try recovery.unwrap(XCTUnwrap(server.recovery)).identifier, winner.identifier)
+    }
+
+    func testPeerCreatesKeyBetweenFetchAndSave() async throws {
+        let server = FakeVaultServer()
+        let peer = VaultKey.generate()
+        server.keySavedByPeerDuringSetup = peer
+        let local = MemoryVaultKeychain()
+        let manager = VaultKeyManager(keychain: local, cloud: FakeVaultTransport(server))
+        guard case .ready(let key, let recovery?) = try await manager.prepare() else { return XCTFail() }
+        XCTAssertNil(server.keySavedByPeerDuringSetup)
+        XCTAssertEqual(key.identifier, peer.identifier)
+        XCTAssertEqual(try local.load()?.identifier, peer.identifier)
+        XCTAssertEqual(try recovery.unwrap(XCTUnwrap(server.recovery)).identifier, peer.identifier)
     }
 
     func testAfterAnICloudEncryptionResetTheRecoveryKeyBringsTheVaultBack() async throws {
@@ -444,5 +798,25 @@ private final class Clock: Sendable {
         XCTAssertEqual(try vault.restoreMissingItems(from: XCTUnwrap(snapshots.first)), 1)
         XCTAssertEqual(try vault.reveal(entry.id, for: .person(PresenceProof(verifiedAt: .now))), "keep me")
         XCTAssertEqual(try vault.restoreMissingItems(from: XCTUnwrap(snapshots.first)), 0, "items still present stay as they are")
+    }
+
+    func testMissingFileRepairDoesNotBringBackWhatWasDeletedForGood() async throws {
+        let key = VaultKey.generate(), place = FileManager.default.temporaryDirectory.appendingPathComponent("Backup-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: place) }
+        let items = place.appendingPathComponent("Items"), backups = place.appendingPathComponent("Backups")
+        let vault = Vault(storage: DirectoryVaultStorage(directory: items))
+        let sync = VaultSync(vault: vault, transport: FakeVaultTransport(FakeVaultServer()), stateURL: nil)
+        try vault.unlock(with: key)
+        let entry = try vault.add(VaultEdit(sites: ["example.com"], password: "gone"))
+        let snapshot = try XCTUnwrap(VaultBackup.snapshotIfNeeded(items: items, backups: backups))
+        try vault.moveToRecentlyDeleted(entry.id)
+        try vault.deletePermanently(entry.id)
+        XCTAssertEqual(try vault.restoreMissingItems(from: snapshot, includingPendingRemovals: false), 0)
+        XCTAssertTrue(vault.removedSinceSync.contains(entry.id))
+        XCTAssertEqual(try vault.restoreMissingItems(from: snapshot), 1)
+        XCTAssertTrue(vault.removedSinceSync.isEmpty)
+        let report = try await sync.sync()
+        XCTAssertEqual(report.removed, 0)
+        XCTAssertEqual(report.uploaded, 1)
     }
 }

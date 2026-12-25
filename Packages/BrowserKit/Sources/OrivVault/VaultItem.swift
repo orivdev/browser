@@ -88,7 +88,15 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         Double(value(.historyCleared)).map(Date.init(timeIntervalSinceReferenceDate:))
     }
 
+    /// An edit made after seeing another device's value must win even if its clock was fast.
+    private func stamp(_ now: Date, after dates: Date?...) -> Date {
+        guard let previous = dates.compactMap({ $0 }).max() else { return now }
+        return max(now, previous + 0.001)
+    }
+
     mutating func clearHistory(at date: Date) {
+        let date = stamp(date, after: fieldDates[.password], passwordHistory.map(\.replacedAt).max(),
+                         additions?[Addition.historyCleared.rawValue]?.date, historyClearedAt)
         passwordHistory = []
         set(.historyCleared, "\(date.timeIntervalSinceReferenceDate)", at: date)
     }
@@ -113,6 +121,7 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
     private mutating func set(_ addition: Addition, _ value: String, at date: Date) {
         guard value != self.value(addition) else { return }
         var values = additions ?? [:]
+        let date = stamp(date, after: values[addition.rawValue]?.date)
         values[addition.rawValue] = AdditionValue(value: value, date: date)
         additions = values
         modifiedAt = max(modifiedAt, date)
@@ -125,10 +134,11 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         if let sites = edit.sites.map(VaultSite.normalized), sites != self.sites { self.sites = sites; touch(.sites, date) }
         if let username = edit.username, username != self.username { self.username = username; touch(.username, date) }
         if let password = edit.password, password != self.password {
-            recordHistory(self.password, at: date)
+            let changed = stamp(date, after: historyClearedAt, fieldDates[.password])
+            recordHistory(self.password, at: changed)
             passwordHistory.removeAll { $0.password == password }
             self.password = password
-            touch(.password, date)
+            touch(.password, changed)
             if !pendingPassword.isEmpty {
                 if pendingPassword != password { recordHistory(pendingPassword, at: date) }
                 set(.pendingPassword, "", at: date)
@@ -182,7 +192,7 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
         // The losing password stays recoverable, unless it dates from before the history was cleared.
         func keep(_ loser: VaultItem, replacedBy winner: VaultItem) {
             guard loser.password != winner.password, loser.fieldDates[.password] ?? .distantFuture > cleared else { return }
-            history.append(PasswordRecord(password: loser.password, replacedAt: winner.fieldDates[.password] ?? .now))
+            history.append(PasswordRecord(password: loser.password, replacedAt: winner.fieldDates[.password] ?? winner.modifiedAt))
         }
         if newer(.password, a.password, b.password) {
             result.password = b.password
@@ -205,12 +215,14 @@ public struct VaultItem: Codable, Sendable, Equatable, Identifiable {
     }
 
     private mutating func touch(_ field: Field, _ date: Date) {
+        let date = stamp(date, after: fieldDates[field])
         fieldDates[field] = date
         modifiedAt = max(modifiedAt, date)
     }
 
     private mutating func recordHistory(_ old: String, at date: Date) {
         guard !old.isEmpty else { return }
+        let date = stamp(date, after: historyClearedAt, passwordHistory.first?.replacedAt)
         passwordHistory.removeAll { $0.password == old }
         passwordHistory.insert(PasswordRecord(password: old, replacedAt: date), at: 0)
         passwordHistory = Array(passwordHistory.prefix(Self.historyLimit))

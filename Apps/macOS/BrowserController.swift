@@ -315,6 +315,7 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in
+            OrivPasswords.shared.tabClosed(id)
             if let self, !self.conversations.isEmpty {
                 self.conversations.removeValue(forKey: id)?.clear()
                 for conversation in self.conversations.values { conversation.tabClosed(id) }

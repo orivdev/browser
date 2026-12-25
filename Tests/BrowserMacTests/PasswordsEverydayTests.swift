@@ -92,6 +92,52 @@ import XCTest
         XCTAssertEqual(saved?.title, "new.example.com")
     }
 
+    func testShareCodeHidesAfterOneMinute() async throws {
+        let passwords = try await makePasswords()
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(title: "Demo", username: "sam", password: "sample"), kind: .login))
+        let host = NSHostingView(rootView: PasswordShareCode(entry: entry, passwords: passwords)
+            .frame(width: 420).fixedSize().browserAppearance(.light))
+        let window = BackgroundUIMode.Window(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        BackgroundUIMode.show(window, key: true)
+        defer { window.close() }
+
+        // Read only this synthetic view, in memory. Never capture a display or write an attachment.
+        func visible() throws -> Bool {
+            host.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return PasswordsCodeScan.texts(in: try XCTUnwrap(rep.cgImage))
+                .compactMap(VaultSharedLogin.init).contains { $0.username == "sam" }
+        }
+        try await eventually("the sharing QR appears") { try visible() }
+        let shown = ContinuousClock.now
+        try await Task.sleep(until: shown + .seconds(55), clock: .continuous)
+        XCTAssertTrue(try visible())
+        try await Task.sleep(until: shown + .seconds(61), clock: .continuous)
+        XCTAssertFalse(try visible())
+        XCTAssertTrue(passwords.isWindowUnlocked, "the sharing timer hides the code on its own")
+    }
+
+    func testSharingUsesRecentPresenceAndExportAsksAgain() async throws {
+        let passwords = try await makePasswords()
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(title: "Demo", username: "sam", password: "sample"), kind: .login))
+        let afterUnlock = presence.checks
+        let shared = await passwords.sharedLogin(entry, includesCode: false)
+        XCTAssertNotNil(shared)
+        XCTAssertEqual(presence.checks, afterUnlock)
+        presence.answers = false
+        let declined = await passwords.exchangeExport(version: .v1)
+        XCTAssertNil(declined)
+        XCTAssertEqual(presence.checks, afterUnlock + 1)
+        presence.answers = true
+        let accepted = await passwords.exchangeExport(version: .v1)
+        XCTAssertEqual(accepted?.accounts.first?.items.count, 1)
+        XCTAssertEqual(presence.checks, afterUnlock + 2)
+    }
+
     func testTheMenuBarSettingAndItsLock() async throws {
         let defaults = try makeDefaults()
         let passwords = try await makePasswords()

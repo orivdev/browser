@@ -133,12 +133,15 @@ public struct OneTimeCodeCollection: Sendable, Equatable {
 
     public private(set) var setups: [OneTimeCodeSetup] = []
     public private(set) var unsupported = 0
+    // Remember repeated scans without keeping the refused setup secrets.
+    private var skippedLinks: Set<Int> = []
     private var parts: [Int: Set<Int>] = [:]
     private var totals: [Int: Int] = [:]
 
     public init() {}
 
-    public var isEmpty: Bool { setups.isEmpty && unsupported == 0 }
+    /// A refused standalone link adds to the skipped count but gives us nothing to review.
+    public var isEmpty: Bool { setups.isEmpty && parts.isEmpty }
     /// QR codes read from an export, and how many it has.
     public var partsRead: Int { parts.values.reduce(0) { $0 + $1.count } }
     public var partsTotal: Int { totals.values.reduce(0, +) }
@@ -161,7 +164,13 @@ public struct OneTimeCodeCollection: Sendable, Equatable {
             unsupported += export.unsupported
             return .added
         }
-        guard let setup = OneTimeCodeSetup(trimmed) else { return .unsupported }
+        guard let setup = OneTimeCodeSetup(trimmed) else {
+            if trimmed.lowercased().hasPrefix("otpauth://hotp/") {
+                guard skippedLinks.insert(trimmed.hashValue).inserted else { return .repeated }
+                unsupported += 1
+            }
+            return .unsupported
+        }
         return insert(setup) ? .added : .repeated
     }
 

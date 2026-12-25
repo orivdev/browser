@@ -134,6 +134,38 @@ import XCTest
         }
     }
 
+    func testGenericCSVReviewAndKeepSavedDoNotReplaceThePassword() throws {
+        let vault = try makeVault()
+        let entry = try vault.add(VaultEdit(sites: ["https://demo.example"], username: "sam", password: "saved"))
+        let file = try read("Website,Email,Password,Comments\ndemo.example,sam,incoming,work")
+        XCTAssertEqual(file.format, .csv)
+        let plan = try vault.importPlan(for: file)
+        XCTAssertEqual(plan.conflicts.map(\.existing), [entry.id])
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+        XCTAssertEqual(try vault.reveal(entry.id, for: person), "saved")
+        XCTAssertEqual(try vault.apply(plan, replacingConflicts: false), .init(added: 0, updated: 0))
+        XCTAssertEqual(try vault.reveal(entry.id, for: person), "saved")
+        XCTAssertTrue(try vault.details(entry.id, for: person).passwordChanges.isEmpty)
+    }
+
+    func testBitwardenCodeCanBeTheOnlyAdditionToASavedLogin() throws {
+        let json = #"{ "items": [{"type":1,"login":{"username":"sam","password":"same","uris":[{"uri":"https://demo.example"}],"totp":"JBSWY3DPEHPK3PXP"}},{"type":4}] }"#
+        let csv = "type,login_uri,login_username,login_password,login_totp\nlogin,https://demo.example,sam,same,JBSWY3DPEHPK3PXP\nidentity,,,,"
+        for text in [csv, json] {
+            let vault = try makeVault()
+            let entry = try vault.add(VaultEdit(sites: ["https://demo.example"], username: "sam", password: "same"))
+            let plan = try vault.importPlan(for: read(text))
+            XCTAssertEqual(plan.file.unsupported, 1)
+            XCTAssertTrue(plan.new.isEmpty && plan.conflicts.isEmpty)
+            XCTAssertEqual(plan.newCodes.map(\.existing), [entry.id])
+            XCTAssertFalse(try XCTUnwrap(vault.entry(entry.id)).hasOneTimeCode)
+            try vault.apply(plan, replacingConflicts: false)
+            let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
+            XCTAssertEqual(try vault.oneTimeCodeLink(entry.id, for: person), OneTimeCodeSetup("JBSWY3DPEHPK3PXP")?.link)
+            XCTAssertEqual(try vault.reveal(entry.id, for: person), "same")
+        }
+    }
+
     func testPlanSortsNewDuplicatesAndConflicts() throws {
         let vault = try makeVault()
         let octo = try vault.add(VaultEdit(sites: ["https://github.com"], username: "octo", password: "old"))

@@ -50,6 +50,8 @@ MADE FOR ONE HAND
 • Swipe across it to change tabs, or up to see them all.
 • Suggestions come from your own tabs, bookmarks and history. Nothing is sent while you type.
 • Read a page in your own language. Apple's translator does it on your iPhone.
+• Get the main points of a long page. Apple Intelligence does it on your iPhone (iPhone 15 Pro or later).
+• Save a whole page as a picture or PDF, or print it.
 • Light, Dark and Black appearances, or follow your iPhone.
 
 SEPARATE PROFILES
@@ -58,6 +60,7 @@ Keep work and home apart. Each profile has its own tabs, bookmarks, history and 
 ORIV PASSWORDS
 • Save and fill passwords, passkeys and verification codes, in Oriv and in other apps.
 • Everything is encrypted on your device and opens with Face ID or your passcode.
+• Add verification codes by scanning a QR code, or move them from another authenticator app.
 • Check for weak and reused passwords.
 • It's optional and off until you turn it on. Passwords saved in Apple Passwords fill in too.
 
@@ -83,7 +86,7 @@ internet,adblock,tracker,privacy,secure,bookmarks,profiles,sync,passkey,authenti
 | Support URL | `https://oriv.dev/support/` |
 | Marketing URL | `https://oriv.dev/` |
 | Copyright | **You:** `2026` and the name on your developer account |
-| Version | `1.0` |
+| Version | `1.7.2` |
 
 ## Screenshots
 
@@ -147,15 +150,21 @@ The AutoFill extension offers the same logins in other apps, once Oriv is chosen
 SYNC (optional, off by default)
 Settings > Sync. It uses CloudKit in the person's private database and needs a second device on the same Apple Account to see an effect. The remote-notification background mode is only for silent CloudKit changes; the app shows no notifications.
 
-CAMERA, MICROPHONE AND LOCATION
+CAMERA
+Used when the person scans a QR code in Oriv Passwords (Library > Passwords > + > Verification Codes), or when a website asks and the person allows it.
+
+MICROPHONE AND LOCATION
 Used only when a website asks and the person allows it.
+
+PAGE SUMMARIES
+Page menu > Summarize Page appears only where Apple Intelligence is on. It uses Apple's on-device model, and the page's text isn't sent anywhere.
 
 The source code is public: https://github.com/orivdev/browser
 ```
 
 ## Before submitting
 
-- [ ] Use 0.30.46 or later. Earlier builds contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
+- [ ] Use 1.7.2 (111) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
 - [ ] oriv.dev/support/ no longer says the iPhone app is coming soon.
 - [ ] Under **Version Release**, choose **Manually release this version** to pick the day.
 

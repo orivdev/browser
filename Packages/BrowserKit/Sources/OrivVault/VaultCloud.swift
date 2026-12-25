@@ -33,17 +33,32 @@ public enum VaultPushOutcome: Sendable, Equatable {
     case saved(tag: Data?)
     /// Another device changed the item first; this is its version.
     case conflict(VaultCloudItem)
+    /// The server reported a conflict but its record couldn't be decoded.
+    case unreadable
 }
 
 public struct VaultCloudChanges: Sendable, Equatable {
     public var changed: [VaultCloudItem]
     public var deleted: [UUID]
     public var token: Data?
+    public var unreadable = 0
+    var unreadableIDs: Set<UUID> = []
 
     public init(changed: [VaultCloudItem], deleted: [UUID], token: Data?) {
         self.changed = changed
         self.deleted = deleted
         self.token = token
+    }
+}
+
+/// Keep fetching later pages, but resume at the first incomplete page next time.
+struct VaultChangeCheckpoint {
+    var token: Data?
+    private(set) var needsRetry = false
+
+    mutating func finishPage(token: Data, failed: Bool) {
+        if failed { needsRetry = true }
+        if !needsRetry { self.token = token }
     }
 }
 

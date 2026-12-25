@@ -6,6 +6,7 @@ public struct VaultSyncReport: Sendable, Equatable {
     public var removed = 0
     /// Items in iCloud this device can't open, such as ones from a newer Oriv. They're left alone.
     public var unreadable = 0
+    public var tooLarge = 0
 }
 
 /// What sync remembers between runs. It holds no plaintext: tags are CloudKit metadata and
@@ -34,6 +35,7 @@ struct VaultSyncState: Codable, Equatable {
     /// `stateURL` keeps sync progress between launches; nil keeps it in memory.
     public init(vault: Vault, transport: any VaultCloudTransport, stateURL: URL?) {
         self.vault = vault
+        vault.tracksRemovals = true
         self.transport = transport
         self.stateURL = stateURL
         state = stateURL.flatMap { try? Data(contentsOf: $0) }
@@ -42,6 +44,18 @@ struct VaultSyncState: Codable, Equatable {
 
     /// The Apple account this vault syncs with, once it has synced.
     public var accountIdentifier: String? { state.account }
+
+    /// Setup and recovery can read or write keys before the vault is unlocked.
+    public func checkedKeyManager(keychain: any VaultKeychain) async throws -> VaultKeyManager {
+        _ = try await checkedAccount()
+        return VaultKeyManager(keychain: keychain, cloud: transport)
+    }
+
+    private func checkedAccount() async throws -> String {
+        let account = try await transport.accountIdentifier()
+        if let previous = state.account, previous != account { throw VaultSyncError.accountChanged }
+        return account
+    }
 
     /// Forgets the sync position and account, so the next sync starts over. Used after the person
     /// confirms what to do about an account change.
@@ -56,36 +70,37 @@ struct VaultSyncState: Codable, Equatable {
         running = true
         defer { running = false }
         guard let keyID = vault.keyIdentifier else { throw VaultError.locked }
-        let account = try await transport.accountIdentifier()
-        if let previous = state.account, previous != account { throw VaultSyncError.accountChanged }
+        let account = try await checkedAccount()
         if state.account == nil {
             state.account = account
             try saveState()
         }
 
         var report = VaultSyncReport()
-        do { try await pull(keyID, &report) }
+        let unreadable: Set<UUID>
+        do { unreadable = try await pull(keyID, &report) }
         catch VaultSyncError.remoteReset {
             state = VaultSyncState(account: account)
             try saveState()
-            try await pull(keyID, &report)
+            unreadable = try await pull(keyID, &report)
         }
-        _ = try vault.purgeExpiredIDs()
-        try await push(keyID, &report)
+        // A purge that can't be noted down waits; it mustn't stop everything else from syncing.
+        _ = try? vault.purgeExpiredIDs()
+        try await push(keyID, &report, excluding: unreadable)
         // Items removed for good here, by Delete Now or after 30 days in Recently Deleted.
-        let removed = vault.removedSinceSync
+        let removed = vault.removedSinceSync.subtracting(vault.itemIDs)
         if !removed.isEmpty {
             try await transport.delete(removed.sorted { $0.uuidString < $1.uuidString })
             try requireKey(keyID)
-            vault.removedSinceSync.subtract(removed)
             for id in removed { state.tags[id] = nil; state.uploaded[id] = nil }
             report.removed += removed.count
             try saveState()
+            try vault.cancelRemovals(removed)
         }
         return report
     }
 
-    private func pull(_ keyID: String, _ report: inout VaultSyncReport) async throws {
+    private func pull(_ keyID: String, _ report: inout VaultSyncReport) async throws -> Set<UUID> {
         let changes: VaultCloudChanges
         do { changes = try await transport.fetchChanges(since: state.token) }
         catch VaultSyncError.tokenExpired {
@@ -93,11 +108,14 @@ struct VaultSyncState: Codable, Equatable {
             changes = try await transport.fetchChanges(since: nil)
         }
         try requireKey(keyID)
+        report.unreadable += changes.unreadable
+        var unreadable = changes.unreadableIDs
         for cloud in changes.changed {
             let id = cloud.sealed.id
             // Removed for good here and about to be deleted from iCloud; don't bring it back.
             if vault.removedSinceSync.contains(id) { continue }
             guard cloud.sealed.keyID == keyID, let incoming = try? vault.open(cloud.sealed) else {
+                unreadable.insert(id)
                 report.unreadable += 1
                 continue
             }
@@ -116,16 +134,24 @@ struct VaultSyncState: Codable, Equatable {
         }
         state.token = changes.token
         try saveState()
+        return unreadable
     }
 
-    private func push(_ keyID: String, _ report: inout VaultSyncReport) async throws {
+    private func push(_ keyID: String, _ report: inout VaultSyncReport, excluding unreadable: Set<UUID>) async throws {
+        var skipped = unreadable.union(vault.removedSinceSync)
         for _ in 0..<Self.maximumRounds {
             var uploads: [VaultCloudItem] = []
             var fingerprints: [UUID: String] = [:]
-            for id in vault.itemIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
+            for id in vault.itemIDs.subtracting(skipped).sorted(by: { $0.uuidString < $1.uuidString }) {
                 guard let item = vault.item(id), let fingerprint = vault.fingerprint(of: item),
                       fingerprint != state.uploaded[id] else { continue }
-                uploads.append(VaultCloudItem(sealed: try vault.sealed(id), tag: state.tags[id]))
+                let sealed = try vault.sealed(id)
+                guard try JSONEncoder().encode(sealed).count < VaultCloudKitTransport.maximumFieldSize else {
+                    skipped.insert(id)
+                    report.tooLarge += 1
+                    continue
+                }
+                uploads.append(VaultCloudItem(sealed: sealed, tag: state.tags[id]))
                 fingerprints[id] = fingerprint
             }
             guard !uploads.isEmpty else { return }
@@ -139,12 +165,18 @@ struct VaultSyncState: Codable, Equatable {
                     state.uploaded[id] = fingerprints[id]
                     report.uploaded += 1
                 case .conflict(let current):
-                    guard current.sealed.keyID == keyID, let incoming = try? vault.open(current.sealed) else {
-                        throw VaultSyncError.keyMismatch
+                    guard !vault.removedSinceSync.contains(id) else { continue }
+                    guard current.sealed.id == id, let incoming = try? vault.open(current.sealed) else {
+                        skipped.insert(id)
+                        report.unreadable += 1
+                        continue
                     }
                     try vault.receive(current.sealed)
                     state.tags[id] = current.tag
                     state.uploaded[id] = vault.fingerprint(of: incoming)
+                case .unreadable:
+                    skipped.insert(id)
+                    report.unreadable += 1
                 case nil:
                     throw VaultSyncError.invalidData
                 }

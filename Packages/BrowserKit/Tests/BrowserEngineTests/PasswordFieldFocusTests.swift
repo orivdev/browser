@@ -4,6 +4,82 @@ import XCTest
 @testable import BrowserEngine
 
 @MainActor final class PasswordFieldFocusTests: XCTestCase {
+    private func load(_ html: String, marker: String, in webView: WKWebView) async throws {
+        webView.loadHTMLString(html, baseURL: URL(string: "http://localhost"))
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        while clock.now < deadline {
+            if (try? await webView.evaluateJavaScript("document.body?.id")) as? String == marker { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("WebKit did not load the \(marker) fixture")
+    }
+
+    private func focusInput(in tab: BrowserTab) async throws -> PasswordFormFocus {
+        _ = try await tab.webView.evaluateJavaScript("document.querySelector('input').focus()")
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
+        while tab.passwordForms.focus == nil, clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+        return try XCTUnwrap(tab.passwordForms.focus)
+    }
+
+    func testFormScriptTracksTheSettingAndTabType() {
+        let previous = PasswordForms.isEnabled
+        defer { PasswordForms.isEnabled = previous }
+        for isPrivate in [false, true] {
+            PasswordForms.isEnabled = false
+            let tab = BrowserTab(isPrivate: isPrivate, dataStore: .nonPersistent())
+            defer { tab.close() }
+            let controller = tab.webView.configuration.userContentController
+            let original = controller.userScripts.map(\.source)
+            XCTAssertFalse(tab.passwordForms.isInstalled)
+            PasswordForms.isEnabled = true
+            tab.updatePasswordForms()
+            XCTAssertTrue(tab.passwordForms.isInstalled)
+            XCTAssertEqual(controller.userScripts.map(\.source), original + [PasswordForms.source(capturing: !isPrivate)])
+            PasswordForms.isEnabled = false
+            tab.updatePasswordForms()
+            XCTAssertFalse(tab.passwordForms.isInstalled)
+            XCTAssertEqual(controller.userScripts.map(\.source), original)
+        }
+    }
+
+    func testPrivateCodeFieldPreservesLeadingZerosUpToTenDigits() async throws {
+        let tab = BrowserTab(isPrivate: true, dataStore: .nonPersistent())
+        defer { tab.close() }
+        let forms = tab.passwordForms
+        forms.install(in: tab.webView.configuration.userContentController, isPrivate: tab.isPrivate)
+        try await load(#"<body id="otp"><input autocomplete="one-time-code"></body>"#, marker: "otp", in: tab.webView)
+        let focus = try await focusInput(in: tab)
+        XCTAssertEqual(focus.kind, .code)
+        let filled = await forms.fillCode("0123456789", origin: focus.origin)
+        XCTAssertTrue(filled)
+        let oversized = await forms.fillCode("12345678901", origin: focus.origin)
+        XCTAssertFalse(oversized)
+        let value = try await tab.webView.evaluateJavaScript("document.querySelector('input').value")
+        XCTAssertEqual(value as? String, "0123456789")
+    }
+
+    func testNavigationClearsTheFieldRememberedForThePicker() async throws {
+        let tab = BrowserTab(isPrivate: false, dataStore: .nonPersistent())
+        defer { tab.close() }
+        let webView = tab.webView
+        let forms = tab.passwordForms
+        forms.install(in: webView.configuration.userContentController, isPrivate: tab.isPrivate)
+        try await load(#"<body id="login"><form><input type="password"></form></body>"#, marker: "login", in: webView)
+        let focus = try await focusInput(in: tab)
+        XCTAssertEqual(focus.kind, .password)
+        XCTAssertEqual(forms.lastFocus?.origin, focus.origin)
+
+        try await load(#"<body id="next"><form><input type="password"></form></body>"#, marker: "next", in: webView)
+        XCTAssertNil(forms.focus)
+        XCTAssertNil(forms.lastFocus)
+        let result = await forms.fillLastField(username: "ann", password: "sample", origin: focus.origin)
+        XCTAssertNil(result)
+        let value = try await webView.evaluateJavaScript("document.querySelector('input').value")
+        XCTAssertEqual(value as? String, "")
+    }
+
     func testClassificationAndNativeGlyphInBothStores() async throws {
         for isPrivate in [false, true] {
             let tab = BrowserTab(isPrivate: isPrivate, dataStore: .nonPersistent())

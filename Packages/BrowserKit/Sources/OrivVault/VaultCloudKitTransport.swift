@@ -43,25 +43,34 @@ import Foundation
         var serverToken = try token.flatMap {
             try NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
         }
+        var checkpoint = VaultChangeCheckpoint(token: token)
         var changes = VaultCloudChanges(changed: [], deleted: [], token: token)
         do {
             while true {
                 let page = try await database.recordZoneChanges(inZoneWith: itemsZone, since: serverToken, resultsLimit: 200)
+                var failed = false
                 for (_, result) in page.modificationResultsByID {
-                    guard let record = try? result.get().record, record.recordType == Self.itemType,
-                          let item = Self.decode(record) else { continue }
+                    guard let record = try? result.get().record else { failed = true; continue }
+                    guard record.recordType == Self.itemType else { continue }
+                    guard let item = Self.decode(record) else {
+                        changes.unreadable += 1
+                        if let id = UUID(uuidString: record.recordID.recordName) { changes.unreadableIDs.insert(id) }
+                        continue
+                    }
                     changes.changed.append(item)
                 }
                 for deletion in page.deletions where deletion.recordType == Self.itemType {
                     if let id = UUID(uuidString: deletion.recordID.recordName) { changes.deleted.append(id) }
                 }
                 serverToken = page.changeToken
-                changes.token = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+                let next = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+                checkpoint.finishPage(token: next, failed: failed)
                 if !page.moreComing { break }
             }
         } catch let error as CKError {
             throw translate(error)
         }
+        changes.token = checkpoint.token
         return changes
     }
 
@@ -88,8 +97,11 @@ import Foundation
                 switch result.saveResults[recordID] {
                 case .success(let saved): outcomes[id] = .saved(tag: Self.tag(of: saved))
                 case .failure(let error as CKError) where error.code == .serverRecordChanged:
-                    guard let current = error.serverRecord, let item = Self.decode(current) else { throw VaultSyncError.invalidData }
-                    outcomes[id] = .conflict(item)
+                    if let current = error.serverRecord, let item = Self.decode(current) {
+                        outcomes[id] = .conflict(item)
+                    } else {
+                        outcomes[id] = .unreadable
+                    }
                 case .failure(let error as CKError): throw translate(error)
                 case .failure(let error): throw error
                 case nil: throw VaultSyncError.invalidData
@@ -104,8 +116,13 @@ import Foundation
             let batch = ids[start..<min(start + 100, ids.count)].map { CKRecord.ID(recordName: $0.uuidString, zoneID: itemsZone) }
             do {
                 let result = try await database.modifyRecords(saving: [], deleting: batch, savePolicy: .ifServerRecordUnchanged, atomically: false)
-                for case .failure(let error as CKError) in result.deleteResults.values where error.code != .unknownItem {
-                    throw translate(error)
+                for id in batch {
+                    switch result.deleteResults[id] {
+                    case .success: continue
+                    case .failure(let error as CKError) where error.code == .unknownItem: continue
+                    case .failure(let error): throw error
+                    case nil: throw VaultSyncError.invalidData
+                    }
                 }
             } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
                 return

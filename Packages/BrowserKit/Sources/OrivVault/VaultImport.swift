@@ -281,15 +281,29 @@ public struct VaultImportPlan: Sendable, Equatable {
 
     /// New logins and saved ones that come in with a verification code.
     public var codesAdded: Int { new.filter { !$0.oneTimeCode.isEmpty }.count + newCodes.count }
+
+    /// A code that comes with a new login is already part of that item.
+    public func changes(replacingConflicts: Bool) -> VaultImportResult {
+        VaultImportResult(added: new.count + newPasskeys.count, updated: replacingConflicts ? conflicts.count : 0,
+                          codes: newCodes.count, passkeys: newPasskeys.count)
+    }
 }
 
 public struct VaultImportResult: Sendable, Equatable {
     public let added: Int
     public let updated: Int
 
-    public init(added: Int, updated: Int) {
+    /// Codes added to existing logins, and passkeys included in `added`.
+    public let codes: Int
+    public let passkeys: Int
+    public var newItems: Int { added - passkeys }
+    public var total: Int { added + updated + codes }
+
+    public init(added: Int, updated: Int, codes: Int = 0, passkeys: Int = 0) {
         self.added = added
         self.updated = updated
+        self.codes = codes
+        self.passkeys = passkeys
     }
 }
 
@@ -330,10 +344,11 @@ public extension Vault {
                 }
             }
         }
-        var plan = VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts, newCodes: newCodes)
         var seen = Set<Data>()
-        plan.newPasskeys = file.passkeys.filter { !holdsPasskey([$0.credentialID]) && seen.insert($0.credentialID).inserted }
-        return plan
+        let newPasskeys = file.passkeys.filter { !holdsPasskey([$0.credentialID]) && seen.insert($0.credentialID).inserted }
+        alreadySaved += file.passkeys.count - newPasskeys.count
+        return VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts,
+                               newCodes: newCodes, newPasskeys: newPasskeys)
     }
 
     /// Saves a reviewed import. With `replacingConflicts`, the imported password becomes current
@@ -341,19 +356,19 @@ public extension Vault {
     @discardableResult
     func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) throws -> VaultImportResult {
         guard !isLocked else { throw VaultError.locked }
-        var added = 0, updated = 0
+        var passkeys = 0, codes = 0, updated = 0
         for record in plan.new {
             try add(VaultEdit(title: record.title, sites: record.sites, username: record.username,
                               password: record.password, notes: record.notes,
                               oneTimeCode: record.oneTimeCode.isEmpty ? nil : record.oneTimeCode), kind: record.kind)
-            added += 1
         }
         for passkey in plan.newPasskeys where !holdsPasskey([passkey.credentialID]) {
             try adopt(passkey)
-            added += 1
+            passkeys += 1
         }
         for code in plan.newCodes where item(code.existing)?.oneTimeCode.isEmpty == true {
             try update(code.existing, with: VaultEdit(oneTimeCode: code.record.oneTimeCode))
+            codes += 1
         }
         if replacingConflicts {
             for conflict in plan.conflicts where item(conflict.existing) != nil {
@@ -361,6 +376,6 @@ public extension Vault {
                 updated += 1
             }
         }
-        return VaultImportResult(added: added, updated: updated)
+        return VaultImportResult(added: plan.new.count + passkeys, updated: updated, codes: codes, passkeys: passkeys)
     }
 }

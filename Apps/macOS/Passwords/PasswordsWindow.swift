@@ -165,6 +165,7 @@ import SwiftUI
 /// Copies passwords so clipboard managers that honor it skip them, and clears them after 90 seconds.
 @MainActor enum SecretPasteboard {
     static let lifetime: Duration = .seconds(90)
+    private static var expiring: [NSPasteboard.Name: (board: NSPasteboard, count: Int)] = [:]
 
     static func copy(_ text: String, secret: Bool, pasteboard: NSPasteboard = .general) {
         // Secrets stay on this Mac, out of Universal Clipboard.
@@ -174,10 +175,21 @@ import SwiftUI
         pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         let count = pasteboard.changeCount
+        expiring[pasteboard.name] = (pasteboard, count)
         Task {
             try? await Task.sleep(for: lifetime)
-            if pasteboard.changeCount == count { pasteboard.clearContents() }
+            if expiring[pasteboard.name]?.count == count { clearIfUnchanged(pasteboard) }
         }
+    }
+
+    static func clearOnQuit() {
+        for copy in expiring.values { clearIfUnchanged(copy.board) }
+    }
+
+    /// A later copy, including the recovery key someone is saving, stays put.
+    private static func clearIfUnchanged(_ pasteboard: NSPasteboard) {
+        guard let copy = expiring.removeValue(forKey: pasteboard.name), pasteboard.changeCount == copy.count else { return }
+        pasteboard.clearContents()
     }
 }
 
@@ -835,6 +847,9 @@ struct PasswordsSyncFooter: View {
             case .synced(let date):
                 Image(systemName: "icloud").accessibilityHidden(true)
                 Text("Synced \(date.recency)")
+            case .partial(let warning):
+                Image(systemName: "exclamationmark.icloud").foregroundStyle(theme.warning).accessibilityHidden(true)
+                Text(warning).fixedSize(horizontal: false, vertical: true)
             case .waiting:
                 Image(systemName: "icloud").accessibilityHidden(true)
                 Text("Waiting to sync")

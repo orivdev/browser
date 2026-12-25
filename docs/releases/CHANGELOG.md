@@ -2,6 +2,20 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.2 (2026-12-25)
+
+A check of Oriv Passwords found no way for a website, app or AI agent to read a saved password. It did find these problems, all fixed here. Update every device you use Oriv Passwords on.
+
+- **Deleting for good now always reaches iCloud.** If you chose Delete Now and quit before Oriv synced, the deleted password stayed in iCloud, still encrypted.
+- **Changing your Apple Account.** Oriv could put its encryption key into the new account's iCloud, though never your passwords. It now checks the account first and pauses syncing.
+- **One item can't stop syncing.** A very large note, or an item Oriv couldn't read, stopped everything else from syncing. Oriv now syncs the rest and tells you if an item is too large.
+- **Your latest change wins,** even if the clock on another device was wrong. Before, an older password could come back.
+- **Imports show everything they add.** On Mac and iPhone, an import with only passkeys or verification codes couldn't be finished. Importing a passkey also no longer replaces one you already have.
+- **Recently Deleted and daily backups** now keep to their schedule when you're offline, without iCloud, or leave Oriv open for days.
+- **Copied passwords are cleared when you quit, on Mac.** They used to stay on the clipboard if you quit within 90 seconds. An unanswered question about saving a password is also forgotten after 10 minutes.
+- **See where a login is from.** When Oriv suggests a login saved on another part of the same website, it shows that address.
+- **Know who is asking, on Mac.** When a program wants to sign in for you, the Touch ID question also names who signed it.
+
 ## 1.7.1 (2026-12-25)
 
 - **Report a crash on Mac.** If Oriv didn’t close normally, you can choose the report your Mac saved and see exactly what would go to GitHub. Nothing is sent automatically. Turn the notice off in Settings → Privacy, or use Help → Report a Crash… at any time.

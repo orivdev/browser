@@ -8,9 +8,16 @@ public protocol VaultStorage: Sendable {
     func remove(id: UUID) throws
 }
 
+/// Only the app that syncs the vault needs to remember permanent deletions.
+protocol VaultRemovalStorage: Sendable {
+    func pendingRemovals() throws -> Set<UUID>
+    func savePendingRemovals(_ ids: Set<UUID>) throws
+}
+
 /// One small file per item, written atomically. A file that can't be read is left in place,
 /// never deleted, so a bug or a newer format can't destroy a password.
-public final class DirectoryVaultStorage: VaultStorage {
+public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
+    static let removalsFile = "pending-removals.json"
     static let fileExtension = "vaultitem"
     public let directory: URL
 
@@ -29,12 +36,26 @@ public final class DirectoryVaultStorage: VaultStorage {
     }
 
     public func save(_ item: SealedItem) throws {
+        try write(JSONEncoder().encode(item), to: file(for: item.id))
+    }
+
+    func pendingRemovals() throws -> Set<UUID> {
+        let url = directory.appendingPathComponent(Self.removalsFile)
+        do { return try JSONDecoder().decode(Set<UUID>.self, from: Data(contentsOf: url)) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
+    }
+
+    func savePendingRemovals(_ ids: Set<UUID>) throws {
+        try write(JSONEncoder().encode(ids), to: directory.appendingPathComponent(Self.removalsFile))
+    }
+
+    private func write(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var options: Data.WritingOptions = [.atomic]
         #if os(iOS)
         options.insert(.completeFileProtectionUntilFirstUserAuthentication)
         #endif
-        try JSONEncoder().encode(item).write(to: file(for: item.id), options: options)
+        try data.write(to: url, options: options)
     }
 
     public func remove(id: UUID) throws {
@@ -48,13 +69,16 @@ public final class DirectoryVaultStorage: VaultStorage {
 }
 
 /// Keeps sealed items in memory, for tests and previews.
-public final class MemoryVaultStorage: VaultStorage {
+public final class MemoryVaultStorage: VaultStorage, VaultRemovalStorage {
+    private let removals = Mutex<Set<UUID>>([])
     private let items = Mutex<[UUID: SealedItem]>([:])
 
     public init(_ initial: [SealedItem] = []) {
         items.withLock { stored in for item in initial { stored[item.id] = item } }
     }
 
+    func pendingRemovals() -> Set<UUID> { removals.withLock { $0 } }
+    func savePendingRemovals(_ ids: Set<UUID>) { removals.withLock { $0 = ids } }
     public func loadAll() throws -> [SealedItem] { items.withLock { Array($0.values) } }
     public func save(_ item: SealedItem) throws { items.withLock { $0[item.id] = item } }
     public func remove(id: UUID) throws { _ = items.withLock { $0.removeValue(forKey: id) } }
