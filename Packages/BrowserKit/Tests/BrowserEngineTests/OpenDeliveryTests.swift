@@ -44,6 +44,26 @@ import WebKit
         sync.configure(profiles: { [profile] }, source: { _ in ContinuitySource(session: session, preferences: { [:] }, applyPreferences: { _ in }) }, importProfiles: { _ in })
         return sync
     }
+    func testDamagedHistoryDoesNotHideSavedTabsOrBookmarks() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionFileStore(fileURL: root.appendingPathComponent("session.json"))
+        let url = try XCTUnwrap(URL(string: "https://example.test/"))
+        let snapshot = BrowserSnapshot(tabs: [TabRecord(title: "Saved", url: url, isPinned: true)],
+                                       bookmarks: [Bookmark(title: "Saved", url: url)])
+        try store.save(snapshot)
+        let history = root.appendingPathComponent("history.sqlite")
+        let damaged = Data("damaged history".utf8)
+        try damaged.write(to: history)
+        let browser = session(store: store)
+        XCTAssertEqual(browser.tabs.first?.id, snapshot.tabs.first?.id)
+        XCTAssertEqual(browser.bookmarks, snapshot.bookmarks)
+        XCTAssertNotNil(browser.persistenceNotice)
+        browser.shutdown()
+        XCTAssertEqual(try Data(contentsOf: history), damaged)
+        XCTAssertEqual(try store.load().snapshot, snapshot.sanitized())
+    }
+
     func testTwoDevicesTargetOnceAndPreserveExistingRegularAndPrivateTabs() async throws {
         let cloud = MemoryContinuityTransport(), mac = session(), phone = session(), thirdSession = session()
         let first = coordinator(cloud, session: mac), second = coordinator(cloud, session: phone), third = coordinator(cloud, session: thirdSession)
