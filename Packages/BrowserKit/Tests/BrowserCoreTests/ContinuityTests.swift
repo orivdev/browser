@@ -249,4 +249,105 @@ struct ContinuityTests {
         #expect(ContinuityPage(userInfo: bad) == nil)
         #expect(!page.userInfo.keys.contains("cookies")); #expect(!page.userInfo.keys.contains("form"))
     }
+
+    // MARK: Cleared history
+
+    /// How cleared visits were found before: every record, for every visit.
+    private func wasCleared(_ entry: HistoryEntry, _ owner: UUID, in records: some Collection<ContinuityRecord>) -> Bool {
+        records.contains { record in
+            switch record.payload {
+            case .historyClear(owner, let since, let through): (since...through).contains(entry.visitedAt)
+            case .siteHistoryClear(owner, let domain, let through):
+                BrowserSite(url: entry.url)?.domain == domain && entry.visitedAt <= through
+            default: false
+            }
+        }
+    }
+    private func kept(_ entries: [HistoryEntry]) -> [HistoryEntry] {
+        var urls = Set<URL>()
+        return entries.sorted { $0.visitedAt == $1.visitedAt ? $0.id.uuidString < $1.id.uuidString : $0.visitedAt > $1.visitedAt }
+            .filter { urls.insert($0.url).inserted }
+    }
+
+    @Test(arguments: 1...120) func collectingClearedRangesOnceMatchesCheckingEveryRecord(seed: UInt64) throws {
+        var random = SeededGenerator(seed: seed)
+        let owners = [BrowserProfile.personalID, random.uuid(), random.uuid()]
+        // Few moments and few pages, so visits often fall exactly on the edge of a cleared range.
+        func moment() -> Date { Date(timeIntervalSinceReferenceDate: Double(Int.random(in: 0..<30, using: &random))) }
+        func visit() -> HistoryEntry {
+            HistoryEntry(id: random.uuid(), title: "Page", url: URL(string: "https://\(["a.test", "b.test", "sub.a.test"].randomElement(using: &random)!)/\(Int.random(in: 0..<12, using: &random))")!, visitedAt: moment())
+        }
+        var state = ContinuityReplica(deviceName: "Test device")
+        // `put` adds without erasing, so cleared visits are still there to be left out.
+        for _ in 0..<60 {
+            let owner = owners.randomElement(using: &random)!, entry = visit()
+            try state.put(ContinuityRecord.historyKey(owner, entry.id), .history(owner, entry))
+        }
+        for _ in 0..<Int.random(in: 0..<6, using: &random) {
+            let owner = owners.randomElement(using: &random)!, since = moment()
+            let clear: ContinuityPayload = Bool.random(using: &random)
+                ? .historyClear(owner, since: since, through: since + Double(Int.random(in: 0..<8, using: &random)))
+                : .siteHistoryClear(owner, domain: ["a.test", "b.test"].randomElement(using: &random)!, through: since)
+            try state.put("clear.\(owner).\(random.uuid())", clear)
+        }
+        func visits(_ owner: UUID, _ state: ContinuityReplica) -> [HistoryEntry] {
+            state.records.values.compactMap { if case .history(owner, let entry) = $0.payload { entry } else { nil } }
+        }
+        let before = state.records.values
+        for owner in owners {
+            #expect(state.history(for: owner) == kept(visits(owner, state).filter { !wasCleared($0, owner, in: before) }))
+        }
+        // Recording this device's visits.
+        var capturing = state
+        let local = (0..<40).map { _ in visit() }
+        try capturing.capture(profile: profile, bookmarks: [], history: local, regularTabs: [], preferences: [:])
+        for entry in local {
+            let recorded = capturing.records[ContinuityRecord.historyKey(profile.id, entry.id)] != nil
+            #expect(recorded == !wasCleared(entry, profile.id, in: before))
+        }
+        // Receiving another device's records erases what they clear.
+        let entry = visit()
+        try state.merge([ContinuityRecord(id: ContinuityRecord.historyKey(owners[1], entry.id), counter: 9_000, writer: random.uuid(), payload: .history(owners[1], entry))])
+        for owner in owners {
+            let all = before.compactMap { if case .history(owner, let entry) = $0.payload { entry } else { nil } } + (owner == owners[1] ? [entry] : [])
+            #expect(Set(visits(owner, state).map(\.id)) == Set(kept(all.filter { !wasCleared($0, owner, in: before) }).map(\.id)))
+        }
+    }
+
+    @Test func findingClearedHistoryReadsTheRecordsOnceForAllVisits() throws {
+        var state = ContinuityReplica(deviceName: "Test device")
+        let history = (0..<500).map { HistoryEntry(title: "Page", url: URL(string: "https://example.test/\($0)")!, visitedAt: Date(timeIntervalSinceReferenceDate: Double($0))) }
+        let old = (0..<4_500).map { _ in ContinuityRecord(id: ContinuityRecord.bookmarkKey(profile.id, UUID()), counter: 1, writer: UUID(), payload: nil) }
+        try state.merge(old)
+        try state.clearHistory(profile: profile.id, since: .distantPast, through: Date(timeIntervalSinceReferenceDate: 9))
+        func reads(_ body: () throws -> Void) rethrows -> Int {
+            let counter = ContinuityReplica.VisitCounter()
+            try ContinuityReplica.$visitCounter.withValue(counter, operation: body)
+            return counter.visits
+        }
+        let capturing = try reads { try capture(&state, [], history: history) }
+        let merging = try reads { try state.merge([ContinuityRecord(id: ContinuityRecord.bookmarkKey(profile.id, UUID()), counter: 1, writer: UUID(), payload: nil)]) }
+        var shown: [HistoryEntry] = []
+        let applying = reads { shown = state.history(for: profile.id) }
+        let everyVisit = reads { for entry in history { _ = state.historyWasCleared(profile.id, entry.visitedAt) } }
+        print("CLEARED_HISTORY_READS records=\(state.records.count) capture=\(capturing) merge=\(merging) apply=\(applying) one_visit_at_a_time=\(everyVisit)")
+        #expect(shown.count == 490)
+        #expect(max(capturing, merging, applying) <= state.records.count)
+    }
+}
+
+struct SeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 }
+    mutating func uuid() -> UUID {
+        let high = next().bigEndian, low = next().bigEndian
+        return withUnsafeBytes(of: (high, low)) { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
+    }
 }
