@@ -159,6 +159,9 @@ struct MobilePasswordSavePrompt: View {
                         .font(OrivType.headline).foregroundStyle(theme.text)
                     Text(account).font(OrivType.detail).foregroundStyle(theme.text)
                         .lineLimit(2).truncationMode(.middle)
+                    if prompt.saveFailed {
+                        Text("Oriv couldn’t save this password. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
+                    }
                     Text(prompt.isUpdate ? "The old password moves to this login’s history."
                          : passwords.hasCloud ? "Encrypted and kept in your iCloud." : "Encrypted and kept on this iPhone.")
                         .font(OrivType.caption).foregroundStyle(theme.textSecondary)
@@ -220,7 +223,7 @@ struct MobilePasswordSavePrompt: View {
             .tint(theme.text)
             .controlSize(.large)
             .accessibilityIdentifier("passwordPromptNotNow")
-        Button { saved += 1; passwords.accept(prompt) } label: { Text(prompt.isUpdate ? "Update" : "Save").frame(maxWidth: .infinity) }
+        Button { if passwords.accept(prompt) { saved += 1 } } label: { Text(prompt.isUpdate ? "Update" : "Save").frame(maxWidth: .infinity) }
             .orivButton(.primary)
             .controlSize(.large)
             .accessibilityIdentifier("passwordPromptSave")

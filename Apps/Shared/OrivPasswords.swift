@@ -81,6 +81,7 @@ enum PasswordDevice {
         let submission: VaultSubmission
         let plan: VaultSubmissionPlan
         let createdAt: Date
+        var saveFailed = false
         var site: String { submission.page.host(percentEncoded: false).map(Self.displayHost) ?? "this website" }
         var isUpdate: Bool { if case .updatePassword = plan { true } else { false } }
 
@@ -194,6 +195,7 @@ enum PasswordDevice {
     @ObservationIgnored private var cloudPrepared = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var syncAgain = false
+    @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var maintenanceDay: String?
@@ -269,6 +271,7 @@ enum PasswordDevice {
     static let enabledDidChange = Notification.Name("OrivPasswordsEnabledDidChange")
 
     private func stop() {
+        session = UUID()
         startTask?.cancel(); startTask = nil
         syncTask?.cancel(); syncTask = nil
         timer?.invalidate(); timer = nil
@@ -357,9 +360,14 @@ enum PasswordDevice {
         guard maintenanceDay != day else { return false }
         if !cloudPrepared { _ = try? vault.purgeExpired() }
         if let directory = configuration.directory {
-            _ = try? VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
-                                                  backups: directory.appendingPathComponent("Backups", isDirectory: true),
-                                                  now: now)
+            do {
+                try VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
+                                                backups: directory.appendingPathComponent("Backups", isDirectory: true),
+                                                now: now)
+            } catch {
+                // Retry on the next maintenance pass instead of waiting until tomorrow.
+                return false
+            }
         }
         maintenanceDay = day
         return true
@@ -380,8 +388,10 @@ enum PasswordDevice {
             return "That isn’t a recovery key. Check for a missing or mistyped character."
         }
         guard let sync else { return "\(PasswordDevice.This) isn’t connected to iCloud." }
+        let session = self.session
         do {
             let key = try await sync.checkedKeyManager(keychain: configuration.keychain).recover(with: recoveryKey)
+            guard isEnabled, self.session == session, !Task.isCancelled else { return nil }
             cloudPrepared = true
             try unlock(with: key)
             return nil
@@ -855,9 +865,28 @@ enum PasswordDevice {
         return isReady && configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime
     }
 
-    func accept(_ prompt: SavePrompt) {
-        guard dismiss(prompt), (try? vault.save(prompt.submission, as: prompt.plan)) != nil else { return }
+    @discardableResult
+    func accept(_ prompt: SavePrompt) -> Bool {
+        guard self.prompt(for: prompt.tabID)?.id == prompt.id else {
+            dismiss(prompt)
+            return false
+        }
+        // Another window or sync may have removed the login since the card appeared.
+        guard let plan = vault.plan(for: prompt.submission) else { return false }
+        if plan != prompt.plan {
+            if case .unchanged = plan { return dismiss(prompt) }
+            prompts[prompt.tabID] = SavePrompt(tabID: prompt.tabID, submission: prompt.submission, plan: plan, createdAt: prompt.createdAt)
+            return false
+        }
+        do {
+            try vault.save(prompt.submission, as: plan)
+        } catch {
+            prompts[prompt.tabID]?.saveFailed = true
+            return false
+        }
+        dismiss(prompt)
         syncSoon()
+        return true
     }
 
     func neverSave(for prompt: SavePrompt) {
