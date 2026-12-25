@@ -14,7 +14,7 @@ extension MobileController {
     private func closeRisk(_ ids: [UUID]) -> CloseRisk? {
         session.closeRisk(session.tabs.filter { $0.isPrivate && ids.contains($0.id) }.map(\.id))
     }
-    func close(_ ids: [UUID], confirmAll: Bool = false, completion: (() -> Void)? = nil,
+    func close(_ ids: [UUID], confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
         var seen = Set<UUID>()
         let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
@@ -24,7 +24,7 @@ extension MobileController {
         let operation = { [weak self] in
             guard let self else { return }
             let finish = { [weak self] in
-                guard let self else { return }
+                guard let self, ifStillValid?() != false else { cancelled?(); return }
                 ids.forEach { self.session.closeTab($0); self.tabPresentation.remove($0) }
                 completion?()
             }
@@ -74,9 +74,13 @@ extension MobileController {
         presenter.present(activity, animated: !UIAccessibility.isReduceMotionEnabled)
     }
     func move(_ tab: BrowserTab, to profile: BrowserProfile) {
-        guard let profiles else { return }
+        guard let profiles, profiles.canMove(tab, from: self, to: profile) else { return }
         if tab.isPrivate {
-            close([tab.id],completion:{ [weak self,weak profiles] in
+            let url = tab.url
+            close([tab.id], ifStillValid: { [weak self, weak profiles] in
+                guard let self, let profiles else { return false }
+                return tab.url == url && profiles.canMove(tab, from: self, to: profile)
+            }, completion: { [weak self,weak profiles] in
                 guard let self else { return }
                 profiles?.move(tab,from:self,to:profile)
             })

@@ -579,3 +579,44 @@ extension MobileGestureIntegrationTests {
         add(attachment)
     }
 }
+
+extension MobileGestureIntegrationTests {
+    func testStaleProfileMoveKeepsPrivateSource() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
+        let destination = BrowserProfile(name: "Other")
+        profiles.select(destination)
+        profiles.select(.personal)
+        let controller = profiles.current
+        let tab = controller.session.addTab(url: URL(string: "https://example.test"), isPrivate: true, load: false)
+        try await profiles.delete(destination)
+        controller.move(tab, to: destination)
+        XCTAssertTrue(controller.session.selectedTab === tab)
+        XCTAssertTrue(controller.session.tabs.contains { $0 === tab })
+    }
+
+    func testDamagedProfileListSurvivesSelectionAndEditing() throws {
+        let suite = UUID().uuidString, defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let broken = Data("[{".utf8)
+        let id = UUID()
+        let legacy = try JSONSerialization.data(withJSONObject: [["id": id.uuidString, "name": "Earlier"]])
+        defaults.set(legacy, forKey: "OrivMobileLibraries")
+        defaults.set(broken, forKey: "OrivMobileProfiles")
+        let profiles = MobileProfiles(forceEphemeral: true, registryDefaults: defaults)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        profiles.select(.personal)
+        XCTAssertThrowsError(try profiles.saveName("Other", for: nil))
+        XCTAssertEqual(defaults.data(forKey: "OrivMobileProfiles"), broken)
+        XCTAssertEqual(defaults.data(forKey: "OrivMobileLibraries"), legacy)
+
+        defaults.removeObject(forKey: "OrivMobileProfiles")
+        let migrated = MobileProfiles(forceEphemeral: true, registryDefaults: defaults)
+        defer { migrated.current.shutdown(); migrated.continuity.shutdown() }
+        XCTAssertTrue(migrated.profiles.contains { $0.id == id && $0.name == "Earlier" })
+        try migrated.saveName("Renamed", for: id)
+        let data = try XCTUnwrap(defaults.data(forKey: "OrivMobileProfiles"))
+        XCTAssertTrue(try JSONDecoder().decode([BrowserProfile].self, from: data).contains { $0.id == id && $0.name == "Renamed" })
+        XCTAssertNil(defaults.data(forKey: "OrivMobileLibraries"))
+    }
+}

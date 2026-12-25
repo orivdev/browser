@@ -19,7 +19,10 @@ import BrowserEngine
     @ObservationIgnored private let isEphemeral: Bool
     private let privateTabIsolation: PrivateTabIsolation
     @ObservationIgnored private var controllers: [UUID: MobileController] = [:]
-    init(forceEphemeral: Bool = false) {
+    private let registryDefaults: UserDefaults?
+    private let canEditProfiles: Bool
+
+    init(forceEphemeral: Bool = false, registryDefaults: UserDefaults? = nil) {
         #if DEBUG && targetEnvironment(simulator)
         let liveCapture = ChromeVisualFixture.liveURL != nil
         #else
@@ -32,13 +35,26 @@ import BrowserEngine
         continuity = BrowserContinuity(root: testing ? nil : URL.applicationSupportDirectory.appendingPathComponent("Oriv"), deviceName: "iPhone")
         // Compatibility with the earlier mobile profile-name list, without accessing any cloud service.
         struct LegacyProfile: Decodable { let id: UUID; let name: String }
-        let stored = (testing ? nil : UserDefaults.standard.data(forKey: "OrivMobileProfiles")).flatMap { try? JSONDecoder().decode([BrowserProfile].self, from: $0) }
-        let legacy = (testing ? nil : UserDefaults.standard.data(forKey: "OrivMobileLibraries")).flatMap { try? JSONDecoder().decode([LegacyProfile].self, from: $0) } ?? []
-        let saved = stored ?? legacy.map { BrowserProfile(id: $0.id, name: $0.name) }
+        let defaults = registryDefaults ?? (testing ? nil : UserDefaults.standard)
+        self.registryDefaults = defaults
+        // Only fall back to the legacy list on first migration. A failed decode must
+        // never turn the next profile selection into an overwrite of either list.
+        let saved: [BrowserProfile]
+        do {
+            if let data = defaults?.data(forKey: "OrivMobileProfiles") {
+                saved = try JSONDecoder().decode([BrowserProfile].self, from: data)
+            } else if let data = defaults?.data(forKey: "OrivMobileLibraries") {
+                saved = try JSONDecoder().decode([LegacyProfile].self, from: data).map { BrowserProfile(id: $0.id, name: $0.name) }
+            } else { saved = [] }
+            canEditProfiles = true
+        } catch {
+            saved = []
+            canEditProfiles = false
+        }
         var seen: Set<UUID> = [BrowserProfile.personalID]
         let personal = saved.first { $0.isPersonal } ?? .personal
         let known: [BrowserProfile] = [personal] + saved.filter { ProfileRegistry.validName($0.name) && seen.insert($0.id).inserted }
-        let selected = (testing ? nil : (UserDefaults.standard.string(forKey: "BrowserProfileID") ?? UserDefaults.standard.string(forKey: "WorkspaceProfileID"))).flatMap(UUID.init(uuidString:))
+        let selected = (defaults?.string(forKey: "BrowserProfileID") ?? defaults?.string(forKey: "WorkspaceProfileID")).flatMap(UUID.init(uuidString:))
         storedProfiles = ChromeVisualFixture.mode != nil ? [.personal, BrowserProfile(name: "Work")] : known
         let replica = continuity.state
         if !testing {
@@ -52,11 +68,13 @@ import BrowserEngine
         current = MobileController(profile: initialProfile, privateTabIsolation: privateTabIsolation, forceEphemeral: forceEphemeral)
         controllers[current.profileID!] = current
         current.profiles = self
+        if !canEditProfiles { current.message = ProfileError.invalidRegistry.localizedDescription }
         continuity.configure(profiles: { [weak self] in self?.profiles.filter { $0.archivedAt == nil } ?? [] }, source: { [weak self] profile in
             guard let self else { return nil }
             return self.obtain(profile).continuitySource
         }, importProfiles: { [weak self] incoming in
             guard let self else { return }
+            guard self.canEditProfiles else { throw ProfileError.invalidRegistry }
             self.finishDeletedProfiles()
             let registry = ProfileRegistry(profiles: self.storedProfiles, activeID: self.lastRegularProfileID)
             let updated = try registry.importingContinuity(incoming).profiles
@@ -109,6 +127,7 @@ import BrowserEngine
         current.perform {
             guard !continuity.state.isProfileDeleted(page.profile.id) else { throw ProfileError.missing }
             if !profiles.contains(where: { $0.id == page.profile.id }) {
+                guard canEditProfiles else { throw ProfileError.invalidRegistry }
                 var registry = ProfileRegistry(); registry.profiles = storedProfiles; registry.activeID = lastRegularProfileID
                 storedProfiles = try registry.importingContinuity([page.profile]).profiles; persist()
             }
@@ -118,16 +137,18 @@ import BrowserEngine
     }
     func select(_ profile: BrowserProfile) {
         guard profile.archivedAt == nil, !continuity.state.isProfileDeleted(profile.id) else { return }
+        guard canEditProfiles || profile.isPersonal else { return }
         current.background(leavingProfile: current.profileID != profile.id)
         if !profiles.contains(where: { $0.id == profile.id }) { storedProfiles.append(profile) }
         let next = obtain(profile)
         controllers[profile.id] = next; current = next
         lastRegularProfileID = profile.id
-        if !isEphemeral { UserDefaults.standard.set(profile.id.uuidString, forKey: "BrowserProfileID") }
+        if canEditProfiles { registryDefaults?.set(profile.id.uuidString, forKey: "BrowserProfileID") }
         persist()
         current.foreground()
     }
     func saveName(_ input: String, for id: UUID?) throws {
+        guard canEditProfiles else { throw ProfileError.invalidRegistry }
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ProfileRegistry.validName(name) else { throw ProfileError.invalidName }
         guard !profiles.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { throw ProfileError.duplicateName }
@@ -156,10 +177,10 @@ import BrowserEngine
         storedProfiles[index].archivedAt = nil; persist()
     }
     private func persist() {
-        guard !isEphemeral else { return }
+        guard canEditProfiles, let registryDefaults else { return }
         if let data = try? JSONEncoder().encode(storedProfiles) {
-            UserDefaults.standard.set(data, forKey: "OrivMobileProfiles")
-            UserDefaults.standard.removeObject(forKey: "OrivMobileLibraries")
+            registryDefaults.set(data, forKey: "OrivMobileProfiles")
+            registryDefaults.removeObject(forKey: "OrivMobileLibraries")
         }
         continuity.profilesChanged()
     }
@@ -193,12 +214,22 @@ import BrowserEngine
         guard let context = externalPrivate, let tab = context.session.selectedTab,
               let url = ExternalLinkRouting.movableURL(tab.url),
               let profile = profiles.first(where: { $0.id == externalMoveProfileID && $0.archivedAt == nil }) else { return }
-        context.close([tab.id],completion:{ [weak self,weak context] in
+        context.close([tab.id], ifStillValid: { [weak self, weak context] in
+            guard let self, let context else { return false }
+            return tab.url == url && self.canMove(tab, from: context, to: profile)
+        }, completion: { [weak self,weak context] in
             guard let self, self.profiles.contains(where: { $0.id == profile.id && $0.archivedAt == nil }) else { return }
             self.select(profile); self.current.session.addTab(url:url)
             if context?.session.tabs.isEmpty == true { context?.session.shutdown(); self.externalPrivate = nil }
         })
     }
+    // A profile can disappear while a menu or a private close confirmation is open.
+    func canMove(_ tab: BrowserTab, from source: MobileController, to profile: BrowserProfile) -> Bool {
+        current === source && source.profileID != profile.id && source.session.tabs.contains { $0 === tab }
+            && ExternalLinkRouting.movableURL(tab.url) != nil
+            && profiles.contains { $0.id == profile.id && $0.archivedAt == nil }
+    }
+
     /// Only the address moves. Private source closure must already be confirmed.
     /// Cookies, history and private data stores stay with their profile.
     func move(_ tab: BrowserTab, from source: MobileController, to profile: BrowserProfile) {
