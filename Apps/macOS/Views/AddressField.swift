@@ -123,13 +123,17 @@ struct AddressField: NSViewRepresentable {
             // Chrome changes and suggestion refreshes can arrive while the
             // native editor has a selection or is composing marked text.
             if !editor.hasMarkedText() {
-                let inline = completion.flatMap {
-                    !context.coordinator.suppressCompletion && $0.hasPrefix(text) && $0.utf16.count > text.utf16.count ? $0 : nil
+                // Swift compares canonically equivalent prefixes as equal, but AppKit counts
+                // UTF-16 units. Keep the exact typed spelling when reusing an earlier match.
+                let suffix = completion.flatMap { match -> Substring? in
+                    guard !context.coordinator.suppressCompletion, match.hasPrefix(text) else { return nil }
+                    let rest = match.dropFirst(text.count)
+                    return rest.isEmpty ? nil : rest
                 }
-                let value = inline ?? text
+                let value = suffix.map { text + $0 } ?? text
                 let end = text.utf16.count
-                let completionRange = inline.map { NSRange(location: end, length: $0.utf16.count - end) }
-                if editor.string != value {
+                let completionRange = suffix.map { NSRange(location: end, length: $0.utf16.count) }
+                if !editor.string.utf16.elementsEqual(value.utf16) {
                     let previous = editor.selectedRange()
                     editor.string = value
                     if let completionRange {

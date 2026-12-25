@@ -35,8 +35,8 @@ import SwiftUI
 
     /// The live page becomes a tab: in its profile's window, or in a full private window.
     func moveToFullWindow(_ item: SmallWindow) {
-        guard let profiles else { return }
         let session = item.controller.session
+        guard let profiles, session.isWindowPage(item.tab) else { return }
         if item.isPrivateSession {
             guard let id = profiles.adoptPrivateWindow(item.controller) else { return }
             session.attachWindowPage(item.tab)
@@ -51,9 +51,10 @@ import SwiftUI
 
     /// Opens the page's address in a profile, signed in as that profile is, and closes this window.
     func open(_ item: SmallWindow, in profile: BrowserProfile) {
-        guard let profiles, let url = ExternalLinkRouting.movableURL(item.tab.url) else { return }
+        guard let profiles, item.controller.session.isWindowPage(item.tab),
+              let url = ExternalLinkRouting.movableURL(item.tab.url) else { return }
         if !item.isPrivateSession, item.controller.profile?.id == profile.id { moveToFullWindow(item); return }
-        guard item.confirmClosing() else { return }
+        guard item.confirmClosing(), item.controller.session.isWindowPage(item.tab), item.tab.url == url else { return }
         profiles.perform {
             try profiles.select(profile.id)
             profiles.controller.openExternal(url)
@@ -198,7 +199,14 @@ import SwiftUI
     }
     func find() { showsFind = true; findFocusRequest += 1; if !findText.isEmpty { search() } }
     func findNext(backwards: Bool) { if findText.isEmpty { find() } else { showsFind = true; search(backwards: backwards) } }
-    func useSelectionForFind() { Task { if let text = await tab.selectedText(), !text.isEmpty { findText = text } } }
+    @discardableResult func useSelectionForFind() -> Task<Void, Never> {
+        let query = findText, revision = tab.documentRevision
+        return Task {
+            guard let text = await tab.selectedText(), !text.isEmpty, controller.session.isWindowPage(tab),
+                  tab.documentRevision == revision, findText == query else { return }
+            findText = text
+        }
+    }
     func search(backwards: Bool = false) { tab.find(findText, backwards: backwards, caseSensitive: findCaseSensitive) }
     func closeFind() {
         showsFind = false

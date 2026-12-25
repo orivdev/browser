@@ -158,6 +158,23 @@ import XCTest
         }
     }
 
+    func testCloseConfirmationDoesNotDiscardAReplacementPreview() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let page = try await openPage(controller, "<p>Page", in: window)
+        let preview = try await openPreview(controller, "<textarea></textarea>")
+        _ = try await preview.webView.evaluateJavaScript("document.querySelector('textarea').focus(); document.execCommand('insertText', false, 'draft')")
+        try await eventually("preview draft detected") { preview.hasEditedFields }
+        var replacement: BrowserTab?
+        controller.askBeforeClosing = { _ in
+            replacement = controller.session.openPreview(self.target, from: page)
+            return .alertSecondButtonReturn
+        }
+        controller.requestClosePreview()
+        XCTAssertNotNil(replacement)
+        XCTAssertTrue(controller.session.visiblePreview === replacement)
+    }
+
     func testCloseCommandAndFindActOnThePreview() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let session = controller.session, window = makeWindow(controller); defer { window.close() }

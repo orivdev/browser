@@ -53,6 +53,26 @@ private struct CompletionFixture: View {
         XCTAssertTrue(model.rows.isEmpty)
         XCTAssertNil(model.completion)
     }
+    func testCompletionPreservesTheTypedUTF16PrefixAcrossEquivalentSpellings() async throws {
+        let state = CompletionState()
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 600, height: 100),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: CompletionFixture(state: state))
+        BackgroundUIMode.show(window)
+        state.focus += 1
+        try await eventually("address editor focused") { window.firstResponder is PrivacyAddressEditor }
+        let editor = try XCTUnwrap(window.firstResponder as? PrivacyAddressEditor)
+        let typed = "אב👩🏽‍💻e\u{301}"
+        editor.insertText(typed, replacementRange: editor.selectedRange())
+        state.completion = typed.precomposedStringWithCanonicalMapping + ".test"
+        try await eventually("suffix offered") { editor.inlineCompletionRange != nil }
+        XCTAssertEqual(Array(editor.string.utf16), Array((typed + ".test").utf16))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: typed.utf16.count, length: 5))
+        try sendKey(51, characters: "\u{7f}", window: window)
+        XCTAssertEqual(Array(editor.string.utf16), Array(typed.utf16))
+    }
+
     func testInlineSuffixSelectionAcceptanceAndDeletionSuppression() async throws {
         let state = CompletionState()
         let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0,y: 0,width: 600,height: 100), styleMask: [.titled], backing: .buffered, defer: false)

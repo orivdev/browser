@@ -175,6 +175,33 @@ import XCTest
         }
     }
 
+    func testFailedRenderBarriersCanRecoverAtANewWindowSize() throws {
+        let tab = BrowserTab(dataStore: .nonPersistent()); defer { tab.close() }
+        tab.createWebView = { GeometrySnapshotWebView(frame: .zero, configuration: $0) }
+        let web = try XCTUnwrap(tab.webView as? GeometrySnapshotWebView)
+        web.holdBarrier = true
+        tab.webView(web, didFinish: nil)
+        let host = WebViewHost(webView: web, tab: tab)
+        let window = BackgroundUIMode.Window(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host; BackgroundUIMode.show(window, key: false)
+        defer { window.contentView = nil; window.close() }
+        host.needsLayout = true; host.layoutSubtreeIfNeeded()
+        for _ in 0..<3 {
+            web.completeBarrier(success: false)
+            host.switchCover.confirmIfReady(tab)
+        }
+        XCTAssertEqual(web.barrierSizes.count, 3)
+        XCTAssertFalse(host.switchCover.isHidden)
+        window.setContentSize(CGSize(width: 900, height: 600))
+        host.needsLayout = true; host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(web.barrierSizes.count, 4)
+        web.completeBarrier()
+        XCTAssertTrue(host.switchCover.isHidden)
+        XCTAssertNil(tab.switchPresentation)
+    }
+
     func testRenderBarrierWaitsForFinalLayoutAndRejectsPaintFromPreviousSize() throws {
         let tab = BrowserTab(dataStore: .nonPersistent()); defer { tab.close() }
         tab.createWebView = { GeometrySnapshotWebView(frame: .zero, configuration: $0) }
@@ -218,13 +245,13 @@ import XCTest
 @MainActor private final class GeometrySnapshotWebView: WKWebView {
     var holdBarrier = false
     var barrierSizes: [CGSize] = []
-    private var pending: (() -> Void)?
+    private var pending: ((Bool) -> Void)?
     override func takeSnapshot(with configuration: WKSnapshotConfiguration?, completionHandler: @escaping (NSImage?, (any Error)?) -> Void) {
         if holdBarrier, configuration?.snapshotWidth == 8 {
             barrierSizes.append(bounds.size)
-            pending = { completionHandler(NSImage(size: CGSize(width: 8, height: 8)), nil) }
+            pending = { success in completionHandler(success ? NSImage(size: CGSize(width: 8, height: 8)) : nil, nil) }
         } else { super.takeSnapshot(with: configuration, completionHandler: completionHandler) }
     }
-    func completeBarrier() { let callback = pending; pending = nil; callback?() }
+    func completeBarrier(success: Bool = true) { let callback = pending; pending = nil; callback?(success) }
     func releaseBarrier() { holdBarrier = false; completeBarrier() }
 }

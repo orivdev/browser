@@ -224,7 +224,7 @@ struct BrowserSidebar: View {
             }
         }
         .confirmationDialog(controller.profileUI.closeOthersRisk?.title ?? "Close tabs?", isPresented: Binding(get: { controller.profileUI.closeOthers != nil }, set: { if !$0 { controller.profileUI.closeOthers = nil } })) {
-            Button("Close Tabs", role: .destructive) { if let id = controller.profileUI.closeOthers { controller.closeOtherTabs(id, toRight: controller.profileUI.closeToRight) }; controller.profileUI.closeOthers = nil }
+            Button("Close Tabs", role: .destructive) { controller.confirmCloseOtherTabs() }
         } message: { Text(controller.profileUI.closeOthersRisk?.message ?? "") }
     }
 
@@ -244,13 +244,7 @@ struct BrowserSidebar: View {
                                   expandedWidth: controller.sidebar.expandedWidth, overflowing: overflowing,
                                   searchRequest: request, style: chromaticStyle, splits: session.splits,
                                   splitPanesShown: controller.splitPanesShown) { id, right in
-                    // Asks only when something would be lost that can't be reopened.
-                    guard let risk = session.closeRisk(session.otherTabIDs(id, toRight: right)) else {
-                        return controller.closeOtherTabs(id, toRight: right)
-                    }
-                    controller.profileUI.closeToRight = right
-                    controller.profileUI.closeOthersRisk = risk
-                    controller.profileUI.closeOthers = id
+                    controller.requestCloseOtherTabs(id, toRight: right)
                 }
                 .frame(height: listHeight)
                 // Into the sidebar's edge padding: the list's overlay scroller is drawn there.

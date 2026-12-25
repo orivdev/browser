@@ -34,6 +34,15 @@ import XCTest
         try await eventually("typed text is noticed") { item.tab.hasEditedFields }
     }
 
+    func testLateKeepCannotReopenAClosedPrivateSession() async throws {
+        let profiles = makeProfiles(privately: true); defer { profiles.shutdown() }
+        let item = try await open(profiles)
+        item.requestClose()
+        XCTAssertTrue(profiles.smallWindows.open.isEmpty)
+        item.keep()
+        XCTAssertTrue(profiles.privateWindows.isEmpty)
+    }
+
     func testTheSettingIsOffUntilChosen() {
         let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
         XCTAssertFalse(profiles.opensLinksInSmallWindow)
@@ -139,6 +148,18 @@ import XCTest
         let plain = try await open(profiles)
         plain.requestClose()
         XCTAssertEqual(asked, 2); XCTAssertTrue(profiles.smallWindows.open.isEmpty)
+    }
+
+    func testLateSelectionPreservesTypedFindText() async throws {
+        let profiles = makeProfiles(); defer { profiles.shutdown() }
+        let item = try await open(profiles, "<p>Selected words</p>")
+        _ = try await item.tab.webView.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('p'))")
+        let pending = item.useSelectionForFind()
+        item.findText = "New query"
+        await pending.value
+        XCTAssertEqual(item.findText, "New query")
+        await item.useSelectionForFind().value
+        XCTAssertEqual(item.findText, "Selected words")
     }
 
     func testFindActsOnTheSmallWindow() async throws {

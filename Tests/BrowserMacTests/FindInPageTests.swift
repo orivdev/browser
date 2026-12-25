@@ -6,6 +6,25 @@ import XCTest
 @testable import PersonalBrowser
 
 @MainActor final class FindInPageTests: BackgroundUITestCase {
+    func testSelectionCannotOverwriteALaterFindQueryOrFollowATabChange() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        tab.webView.loadHTMLString("<title>Selection</title><p>Selected words</p>", baseURL: URL(string: "https://example.test"))
+        try await eventually("page loaded") { tab.title == "Selection" && !tab.isLoading }
+        _ = try await tab.webView.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('p'))")
+        let first = controller.useSelectionForFind()
+        controller.profileUI.findText = "New query"
+        await first?.value
+        XCTAssertEqual(controller.profileUI.findText, "New query")
+        let second = controller.useSelectionForFind()
+        controller.session.addTab()
+        await second?.value
+        XCTAssertEqual(controller.profileUI.findText, "New query")
+        controller.session.selectTab(tab.id)
+        await controller.useSelectionForFind()?.value
+        XCTAssertEqual(controller.profileUI.findText, "Selected words")
+    }
+
     func testEndingFindRemovesTheMatchHighlightButKeepsTheUsersSelection() async throws {
         let tab = BrowserTab(dataStore: .nonPersistent())
         defer { tab.close() }
