@@ -312,19 +312,6 @@ struct StartPage: View {
     }
 }
 
-struct StartFrequentQuery: Equatable {
-    let session: ObjectIdentifier
-    let revision: Int
-    let removals: Int
-    let bookmarkURLs: Set<URL>
-
-    /// Whether this query's sites may stay on screen while `newer` loads: only when no history was
-    /// deleted, and they belong to the same session and bookmarks.
-    func canStandIn(for newer: Self) -> Bool {
-        session == newer.session && removals == newer.removals && bookmarkURLs == newer.bookmarkURLs
-    }
-}
-
 /// Mac-only Fable bookmarks row + Frequently Visited card (iPhone keeps `StartPageSites` untouched).
 private struct MacStartPageSites: View {
     @Environment(\.dynamicTypeSize) private var typeSize

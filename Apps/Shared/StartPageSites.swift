@@ -2,6 +2,19 @@ import BrowserCore
 import BrowserEngine
 import SwiftUI
 
+struct StartFrequentQuery: Equatable {
+    let session: ObjectIdentifier
+    let revision: Int
+    let removals: Int
+    let bookmarkURLs: Set<URL>
+
+    /// Whether this query's sites may stay on screen while `newer` loads: only when no history was
+    /// deleted, and they belong to the same session and bookmarks.
+    func canStandIn(for newer: Self) -> Bool {
+        session == newer.session && removals == newer.removals && bookmarkURLs == newer.bookmarkURLs
+    }
+}
+
 /// Mounted only for regular home tabs on either platform.
 struct StartPageSites: View {
     @Environment(\.browserTheme) private var theme
@@ -12,13 +25,7 @@ struct StartPageSites: View {
     let showBookmarks: () -> Void
     let showHistory: () -> Void
 
-    private struct Query: Equatable {
-        let session: ObjectIdentifier
-        let revision: Int
-        let bookmarkURLs: Set<URL>
-    }
-
-    @State private var loadedQuery: Query?
+    @State private var loadedQuery: StartFrequentQuery?
     @State private var frequent: [HistoryEntry] = []
 
     private var columns: [GridItem] {
@@ -40,9 +47,9 @@ struct StartPageSites: View {
         let bookmarkLimit = 6
         #endif
         let bookmarks = Array(session.bookmarks.prefix(bookmarkLimit))
-        let query = Query(session: ObjectIdentifier(session), revision: session.historyRevision,
-                          bookmarkURLs: Set(bookmarks.map(\.url)))
-        let suggestions = loadedQuery == query ? frequent : []
+        let query = StartFrequentQuery(session: ObjectIdentifier(session), revision: session.historyRevision,
+                                       removals: session.historyRemovals, bookmarkURLs: Set(bookmarks.map(\.url)))
+        let suggestions = loadedQuery?.canStandIn(for: query) == true ? frequent : []
         VStack(alignment: .leading, spacing: OrivSpacing.xl) {
             if bookmarks.isEmpty && suggestions.isEmpty {
                 BrowserEmptyState(emptyMessage).padding(.top, 56)
@@ -57,7 +64,8 @@ struct StartPageSites: View {
         }
         .task(id: query) {
             let entries = await session.frequentHistory(excluding: query.bookmarkURLs, isPrivate: false)
-            guard !Task.isCancelled else { return }
+            // The session answers a query that history has overtaken with nothing. The next one is on its way.
+            guard !Task.isCancelled, query.revision == session.historyRevision else { return }
             frequent = entries
             loadedQuery = query
         }
