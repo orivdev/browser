@@ -15,9 +15,9 @@ There’s no Oriv server in between. To use API billing with Claude or GPT, add 
 
 ## Use your ChatGPT plan
 
-In Settings → Assistant, turn on **Ask about this page** and choose **Continue with ChatGPT**. Check that you’re signing in at auth.openai.com. Choose your account and workspace and allow Oriv to use your plan. You can cancel or close the sign-in window. If you declined, use the same button to try again.
+OpenAI offers this for eligible ChatGPT Plus and Pro accounts. In Settings → Assistant, turn on **Ask about this page** and choose **Continue with ChatGPT**. Check that you’re signing in at auth.openai.com. Choose your account and workspace and allow Oriv to use your plan. You can cancel or close the sign-in window. If you declined, use the same button to try again.
 
-Choose a model marked **ChatGPT** as the default or under your question. Check the account shown there before sending. The list depends on your account. You can add another account or workspace in Settings. Each has a number, even when the email is the same. Sign-in doesn’t change an existing default.
+Choose a model marked **ChatGPT** as the default or under your question. Check the account shown there before sending. The list depends on your account. You can add another account or workspace in Settings. When two share an email, the later one has a number. Sign-in doesn’t change an existing default.
 
 If you reach a limit, choose **Manage usage**. Check both your plan and Oriv’s limit in ChatGPT settings. Choose **Resume requests** when you’re ready, then send again. Oriv won’t charge an API key automatically.
 

@@ -99,13 +99,13 @@ struct ChatGPTAPI: Sendable {
 
     private func session(_ tokens: Tokens, nonce: String, previous: ChatGPTSession? = nil) throws -> ChatGPTSession {
         let scopes = tokens.scope.map { Set($0.split(separator: " ").map(String.init)) } ?? previous?.scopes ?? []
-        guard tokens.token_type.lowercased() == "bearer", (1...3600).contains(tokens.expires_in),
+        guard tokens.token_type.lowercased() == "bearer", tokens.expires_in > 0,
               !tokens.access_token.isEmpty, tokens.access_token.utf8.allSatisfy({ (33...126).contains($0) }),
               tokens.refresh_token?.isEmpty != true, previous == nil || tokens.refresh_token != nil else {
             throw AssistantProblem.planIdentity
         }
         return ChatGPTSession(access: tokens.access_token, nonce: nonce, refresh: tokens.refresh_token,
-                              expires: Date().addingTimeInterval(Double(tokens.expires_in)), scopes: scopes)
+                              expires: Date().addingTimeInterval(Double(min(tokens.expires_in, 3600))), scopes: scopes)
     }
 
     func refresh(_ record: ChatGPTRecord) async throws -> ChatGPTSession {

@@ -96,7 +96,8 @@ struct ChatGPTIdentity: Decodable, ChatGPTPrivate {
               let user = try? decoder.decode(Self.self, from: claims),
               user.iss == ChatGPTAPI.issuer, user.aud.values.contains(client),
               user.azp == client || (user.azp == nil && user.aud.values.count == 1),
-              user.exp > seconds, user.iat <= seconds + 5, user.iat < user.exp, (user.nbf ?? 0) <= seconds,
+              // Allow for a clock that is up to a minute slow.
+              user.exp > seconds, user.iat <= seconds + 60, user.iat < user.exp, (user.nbf ?? 0) <= seconds + 60,
               user.nonce == nonce || (refreshing && user.nonce == nil), !user.sub.isEmpty,
               user.at_hash == nil || user.at_hash == Data(SHA256.hash(data: Data(access.utf8)).prefix(16)).chatGPTBase64
         else { throw AssistantProblem.planIdentity }

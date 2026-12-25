@@ -174,7 +174,10 @@ import Observation
             store.active = old.id
         } else {
             guard account == nil else { throw AssistantProblem.planIdentity }
-            let label = (user.email ?? "ChatGPT") + " · \(store.records.count + 1)"
+            // Workspaces can share an email. Number the later ones to tell them apart.
+            let name = user.email ?? "ChatGPT"
+            let same = store.records.filter { $0.label == name || $0.label.hasPrefix(name + " · ") }.count
+            let label = same == 0 ? name : name + " · \(same + 1)"
             let record = ChatGPTRecord(id: UUID(), client: client, subject: user.sub, label: label, session: session)
             store.records.append(record)
             store.pendingClient = nil

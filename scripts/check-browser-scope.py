@@ -67,6 +67,13 @@ for relative in ('Apps', 'Packages/BrowserKit/Sources'):
                 failures.append('ChatGPT sign-in must bind only to IPv4 loopback')
         if relative_path.startswith(assistant) and set(re.findall(r'https?://[^"\s]*', text)) - addresses:
             failures.append(f'{relative_path} names an unexpected assistant address')
+        # The Mac app may accept local connections, so keep every listener in its reviewed place: the
+        # one-time ChatGPT sign-in reply, and the agent socket, which is a private file.
+        if relative_path not in {assistant + 'ChatGPTLoopback.swift', 'Apps/macOS/Agents/AgentSocket.swift'} and re.search(
+                r'\bNWListener\b|\bMC(?:Session|NearbyServiceAdvertiser)\b|\bNetService\(|\bCFSocketCreate|\bsockaddr_in6?\b|\blisten\(\w+, *\w+\)', text):
+            failures.append(f'{relative_path} listens for network connections')
+        if relative_path == 'Apps/macOS/Agents/AgentSocket.swift' and re.search(r'\bAF_INET6?\b|\bsockaddr_in6?\b|\bNWListener\b', text):
+            failures.append('The agent socket must stay a private file on this Mac')
         plan_keychain = relative_path == assistant + 'ChatGPTKeychain.swift'
         if plan_keychain and not all(term in text for term in (
                 'kSecUseDataProtectionKeychain as String: true', 'kSecAttrAccessibleWhenUnlockedThisDeviceOnly',

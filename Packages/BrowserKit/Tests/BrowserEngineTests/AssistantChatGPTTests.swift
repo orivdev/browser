@@ -54,7 +54,8 @@ import XCTest
     func testRejectsInvalidIdentityAndSignature() throws {
         for change: [String: Any] in [["iss":"other"], ["sub":""], ["aud":"other"], ["exp":0],
                                       ["nonce":"other"], ["aud":["issued","other"]], ["azp":"other"],
-                                      ["nbf":Int.max], ["at_hash":"wrong"], [:]] {
+                                      ["nbf":Int.max], ["at_hash":"wrong"],
+                                      ["iat":Int(Date().timeIntervalSince1970) + 600, "exp":Int(Date().timeIntervalSince1970) + 4200], [:]] {
             let (jwt, jwks) = try signed(nonce: "expected", changes: change)
             let keys = try JSONDecoder().decode(ChatGPTIdentity.Keys.self, from: jwks)
             let invalid = change.isEmpty ? jwt + "A" : jwt
@@ -62,6 +63,13 @@ import XCTest
                 XCTAssertTrue($0 as? AssistantProblem == .planIdentity)
             }
         }
+    }
+
+    func testAcceptsAMacClockThatIsALittleSlow() throws {
+        let now = Int(Date().timeIntervalSince1970)
+        let (jwt, jwks) = try signed(nonce: "expected", changes: ["iat":now + 30, "nbf":now + 30, "exp":now + 3630])
+        let keys = try JSONDecoder().decode(ChatGPTIdentity.Keys.self, from: jwks)
+        XCTAssertNoThrow(try ChatGPTIdentity.verify(jwt, keys: keys, client: "issued", nonce: "expected", access: "sample"))
     }
 
     func testAuthorizationAndLoopback() async throws {
