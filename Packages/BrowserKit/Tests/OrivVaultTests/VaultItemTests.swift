@@ -69,6 +69,43 @@ final class VaultItemTests: XCTestCase {
         XCTAssertFalse(VaultItem.merge(restored, deleted).isDeleted)
     }
 
+    func testEditsAdvanceOnlyTheirOwnClocksAndDeletionKeepsRealTime() throws {
+        var fast = VaultItem(title: "z", sites: ["z.example"], username: "z", password: "z", notes: "z", createdAt: start + 3600)
+        fast.apply(VaultEdit(oneTimeCode: "z", hidesSecurityWarnings: true), at: start + 7200)
+        var edited = fast
+        edited.apply(VaultEdit(title: "a", sites: ["a.example"], username: "a", password: "a",
+                              notes: "a", oneTimeCode: "", hidesSecurityWarnings: false), at: start)
+        edited.setDeleted(true, at: start)
+        XCTAssertEqual(edited.deletedAt, start)
+        for field in VaultItem.Field.allCases {
+            XCTAssertGreaterThan(try XCTUnwrap(edited.fieldDates[field]), try XCTUnwrap(fast.fieldDates[field]))
+        }
+        XCTAssertLessThan(try XCTUnwrap(edited.fieldDates[.title]), start + 7200)
+        XCTAssertEqual(VaultItem.merge(fast, edited), edited)
+        XCTAssertEqual(VaultItem.merge(edited, fast), edited)
+        var restored = edited
+        restored.setDeleted(false, at: start - 1)
+        XCTAssertEqual(VaultItem.merge(edited, restored), restored)
+    }
+
+    func testClearHistoryOutlastsFastPasswordsAndHistoryAndAllowsNewEntries() throws {
+        var item = VaultItem(password: "first", createdAt: start + 3600)
+        let stale = item
+        item.apply(VaultEdit(password: "second"), at: start + 3700)
+        item.setPendingPassword("pending", at: start + 3900)
+        item.discardPendingPassword(at: start + 4000)
+        let beforeClear = item
+        item.clearHistory(at: start)
+        XCTAssertGreaterThan(try XCTUnwrap(item.historyClearedAt), start + 4000)
+        XCTAssertEqual(VaultItem.merge(item, beforeClear), item)
+        XCTAssertEqual(VaultItem.merge(stale, item), item)
+        item.apply(VaultEdit(password: "third"), at: start)
+        XCTAssertEqual(VaultItem.merge(beforeClear, item).passwordHistory.map(\.password), ["second"])
+        let beforeNextClear = item
+        item.clearHistory(at: start)
+        XCTAssertEqual(VaultItem.merge(item, beforeNextClear), item)
+    }
+
     func testItemsSurviveEncodingWithEveryField() throws {
         var item = VaultItem(kind: .note, title: "t", sites: ["example.com"], username: "u", password: "p", notes: "n", createdAt: start)
         item.apply(VaultEdit(password: "q"), at: start + 1)
