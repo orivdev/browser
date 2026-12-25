@@ -145,4 +145,48 @@ import BrowserCore
         let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         let shot = XCTAttachment(image: picture); shot.name = "phone-\(name)"; shot.lifetime = .keepAlways; add(shot)
     }
+
+    func testClosingTabBeforeExportStartsReleasesPageTools() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let id = controller.session.addTab(url: URL(string: "https://example.test"), load: false).id
+        controller.copyPage(as: .pdf)
+        XCTAssertTrue(controller.isMakingPicture)
+        controller.session.closeTab(id)
+        try await waitForFixtureCondition("export controls released", timeout: 2) { !controller.isMakingPicture }
+        XCTAssertFalse(controller.isMakingPicture)
+        XCTAssertNil(controller.message)
+    }
+
+    func testBusySheetDeclinesSharingAndReleasesTheExport() throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let host = UIViewController()
+        let detach = try mountFixtureController(host)
+        defer { host.dismiss(animated: false); detach() }
+        controller.sheet = .settings
+        var cleanups = 0
+        controller.share([try XCTUnwrap(URL(string: "https://example.test"))]) { cleanups += 1 }
+        XCTAssertEqual(cleanups, 1)
+        XCTAssertNil(host.presentedViewController)
+    }
+
+    func testPageSourceDoesNotReplaceANewerSheet() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        let detach = try mountWebFixture(tab)
+        defer { detach() }
+        tab.webView.loadHTMLString(Self.page, baseURL: URL(string: "https://example.test/news"))
+        try await wait("source page loads") { tab.title == "Harbour News" && !tab.isLoading }
+        let request = try XCTUnwrap(controller.showPageSource())
+        controller.sheet = .settings
+        await request.value
+        XCTAssertEqual(controller.sheet, .settings)
+        XCTAssertNil(controller.pageSource)
+        controller.sheet = nil
+        await controller.showPageSource()?.value
+        XCTAssertEqual(controller.sheet, .source)
+        XCTAssertTrue(controller.pageSource?.markup.contains("Harbour News") == true)
+    }
 }
