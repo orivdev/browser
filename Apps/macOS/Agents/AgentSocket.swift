@@ -109,7 +109,8 @@ final class AgentSocket: @unchecked Sendable {
             }
             guard bound == 0 else { let error = errno; close(fd); throw Failure.socket(error) }
             boundNode = Node(path)
-            guard boundNode != nil, fcntl(fd, F_SETFL, O_NONBLOCK) == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
+            guard boundNode != nil, fcntl(fd, F_SETFL, O_NONBLOCK) == 0, chmod(path, 0o600) == 0,
+                  listen(fd, Int32(SOMAXCONN)) == 0 else {
                 let error = errno
                 close(fd)
                 unlinkBoundNode()
@@ -135,8 +136,16 @@ final class AgentSocket: @unchecked Sendable {
     }
 
     private func accept(on fd: Int32) {
-        let client = Darwin.accept(fd, nil, nil)
-        guard client >= 0 else { return }
+        // Several helpers can arrive in one dispatch event. Drain a burst without
+        // starving existing connections or stop() on this same queue.
+        for _ in 0..<32 {
+            let client = Darwin.accept(fd, nil, nil)
+            guard client >= 0 else { return }
+            start(client)
+        }
+    }
+
+    private func start(_ client: Int32) {
         var uid: uid_t = 0, gid: gid_t = 0
         guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { Darwin.close(client); return }
         var noSigPipe: Int32 = 1

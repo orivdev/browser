@@ -268,7 +268,7 @@ import XCTest
             let result = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
             }
-            guard result == 0 else { return XCTFail("connect") }
+            guard result == 0 else { return XCTFail("Client \(clients.count) failed to connect (errno \(errno))") }
             XCTAssertEqual(write(fd, "w", 1), 1)
         }
         XCTAssertEqual(write(clients[0], "ait\n", 4), 4)
