@@ -489,7 +489,8 @@ final class BrowserController {
     /// Closes the link preview, asking first if its page has unsent text.
     func requestClosePreview() {
         guard let preview = session.visiblePreview,
-              confirmClosing(preview, title: "Keep preview", close: "Close preview", closing: "Closing the preview") else { return }
+              confirmClosing(preview, title: "Keep preview", close: "Close preview", closing: "Closing the preview"),
+              session.visiblePreview === preview else { return }
         session.closePreview()
     }
     // Tests answer the question without a dialog on screen.
