@@ -391,7 +391,7 @@ private struct ThemedList: View {
             Task { @MainActor in
                 guard let username = await forms.fillNewPassword(password, origin: focus.origin) else { return }
                 lastFill = PasswordFillMemory(tab: tab, origin: focus.origin, filled: .password)
-                passwords.saveGenerated(password, username: username, origin: focus.origin)
+                passwords.saveGenerated(password, username: username, origin: focus.origin, tabID: tab.id)
             }
         case .code(let entry):
             Task { @MainActor in

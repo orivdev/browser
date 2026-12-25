@@ -73,7 +73,7 @@ enum PasswordDevice {
     struct SavePrompt: Identifiable, Equatable {
         let id = UUID()
         let tabID: UUID
-        let submission: VaultSubmission
+        var submission: VaultSubmission
         let plan: VaultSubmissionPlan
         let createdAt: Date
         var saveFailed = false
@@ -781,10 +781,24 @@ enum PasswordDevice {
 
     /// Keeps a strong password the moment it goes into a form, so it's never lost if the page
     /// fails after sending it: as a new login, or next to the saved password it may replace.
-    func saveGenerated(_ password: String, username: String, origin: URL) {
-        guard isReady else { return }
+    @discardableResult
+    func saveGenerated(_ password: String, username: String, origin: URL, tabID: UUID? = nil) -> Bool {
+        guard isEnabled, !password.isEmpty, VaultSite.origin(of: origin) != nil else { return false }
         let submission = VaultSubmission(page: origin, username: username, password: password)
-        if (try? vault.keepGenerated(submission)) != nil { syncSoon() }
+        if isReady, !vault.isLocked, (try? vault.keepGenerated(submission)) != nil {
+            if let tabID, let card = prompt(for: tabID), card.saveFailed, card.submission == submission {
+                dismiss(card)
+            }
+            syncSoon()
+            return true
+        }
+        if let tabID {
+            // While the vault opens we don't know the target yet. Save checks it again.
+            prompts[tabID] = SavePrompt(tabID: tabID, submission: submission, plan: vault.plan(for: submission) ?? .new,
+                                        createdAt: configuration.now(), saveFailed: true)
+            scheduleExpiry()
+        }
+        return false
     }
 
     func revealPending(_ entry: VaultEntry) async -> String? {
@@ -825,6 +839,13 @@ enum PasswordDevice {
             if (try? vault.save(submission, as: plan)) != nil { syncSoon() }
             return
         case .new, .updatePassword:
+            // A generated password may already have a retry card before the form is sent.
+            if let card = prompt(for: tabID), card.saveFailed, card.plan == plan,
+               card.submission.page == submission.page, card.submission.password == submission.password,
+               card.submission.username.isEmpty || card.submission.username == submission.username {
+                prompts[tabID]?.submission = submission
+                return
+            }
             guard !isNeverSaved(form.origin) else { return }
             prompts[tabID] = SavePrompt(tabID: tabID, submission: submission, plan: plan, createdAt: now)
         }
@@ -863,7 +884,7 @@ enum PasswordDevice {
     }
 
     func prompt(for tabID: UUID) -> SavePrompt? {
-        guard let prompt = prompts[tabID], isReady else { return nil }
+        guard let prompt = prompts[tabID], isEnabled, isReady || prompt.saveFailed else { return nil }
         return configuration.now().timeIntervalSince(prompt.createdAt) < Self.promptLifetime ? prompt : nil
     }
 
@@ -877,13 +898,13 @@ enum PasswordDevice {
     }
 
     @discardableResult
-    func accept(_ prompt: SavePrompt) -> Bool {
-        guard self.prompt(for: prompt.tabID)?.id == prompt.id else {
-            dismiss(prompt)
+    func accept(_ card: SavePrompt) -> Bool {
+        guard let prompt = self.prompt(for: card.tabID), prompt.id == card.id else {
+            dismiss(card)
             return false
         }
         // Another window or sync may have removed the login since the card appeared.
-        guard let plan = vault.plan(for: prompt.submission) else { return false }
+        guard isReady, let plan = vault.plan(for: prompt.submission) else { return false }
         if plan != prompt.plan {
             if case .unchanged = plan { return dismiss(prompt) }
             prompts[prompt.tabID] = SavePrompt(tabID: prompt.tabID, submission: prompt.submission, plan: plan, createdAt: prompt.createdAt)

@@ -18,12 +18,14 @@ import XCTest
 @MainActor final class MobilePasswordsTests: XCTestCase {
     private let site = URL(string: "https://example.com/login")!
 
-    private func makePasswords(_ presence: ApprovingPresence = ApprovingPresence()) async throws -> OrivPasswords {
+    private func makePasswords(_ presence: ApprovingPresence = ApprovingPresence(), directory: URL? = nil) async throws -> OrivPasswords {
         addTeardownBlock { @MainActor in
             PasswordForms.isEnabled = false
             PasswordForms.handler = nil
         }
-        let passwords = OrivPasswords(.testing(presence: presence))
+        var config = OrivPasswords.Configuration.testing(presence: presence)
+        config.directory = directory
+        let passwords = OrivPasswords(config)
         passwords.isEnabled = true
         try await eventually("vault opens") { passwords.isReady }
         return passwords
@@ -132,12 +134,39 @@ import XCTest
         let values = try await page(tab, "return [...document.querySelectorAll('input[type=password]')].map(i => i.value)") as? [String]
         XCTAssertEqual(values, [password, password])
         XCTAssertEqual(passwords.vault.entries.map(\.username), ["new@example.com"], "used strong passwords are saved at once")
+        XCTAssertNil(passwords.prompt(for: tab.id))
 
         let (_, privateTab, closePrivate) = try await loginTab(Self.signup, isPrivate: true)
         defer { closePrivate() }
         _ = try await page(privateTab, "document.querySelector('input[type=password]').focus()")
         try await eventually("focus reported", scaleForWebKit: true) { privateTab.passwordForms.focus?.kind == .newPassword }
         XCTAssertFalse(assistant.isShowing(in: privateTab))
+    }
+
+    func testStrongPasswordFailureOffersRetryInTheFilledTab() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let passwords = try await makePasswords(directory: root)
+        defer { passwords.isEnabled = false }
+        let assistant = MobilePasswordAssistant(passwords: passwords)
+        assistant.install()
+        let (_, tab, close) = try await loginTab(Self.signup)
+        defer { close() }
+        let items = root.appendingPathComponent("Items")
+        try FileManager.default.removeItem(at: items)
+        try Data().write(to: items)
+
+        _ = try await page(tab, "document.querySelector('input[type=password]').focus()")
+        try await eventually("strong password offered", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+        assistant.choose(try XCTUnwrap(assistant.items.first))
+        try await eventually("filled", scaleForWebKit: true) { assistant.fills == 1 }
+        let prompt = try XCTUnwrap(passwords.prompt(for: tab.id))
+        XCTAssertTrue(prompt.saveFailed)
+        XCTAssertEqual(prompt.submission.username, "new@example.com")
+        try FileManager.default.removeItem(at: items)
+        XCTAssertTrue(passwords.accept(prompt))
+        XCTAssertNil(passwords.prompt(for: tab.id))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
     }
 
     func testPickerFillsTheFieldThePersonLeft() async throws {

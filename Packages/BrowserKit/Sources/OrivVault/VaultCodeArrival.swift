@@ -17,6 +17,8 @@ public struct VaultCodeArrival: Sendable, Equatable, Identifiable {
     /// Logins that look like this code's account, the likeliest first.
     public let suggestions: [UUID]
     public var destination: Destination
+    /// A person can explicitly request another copy of a code that was already saved.
+    fileprivate let loginsAtReview: Set<UUID>
 
     /// What to call it: the website's name, or the account when there's no name.
     public var title: String {
@@ -36,7 +38,8 @@ public extension Vault {
     /// setup link or QR code it was, when that's known.
     func codeArrivals(for setups: [OneTimeCodeSetup], page: URL? = nil) throws -> [VaultCodeArrival] {
         guard !isLocked else { throw VaultError.locked }
-        let logins = itemIDs.compactMap(item).filter { !$0.isDeleted && $0.kind == .login }
+        let loginsAtReview = itemIDs
+        let logins = loginsAtReview.compactMap(item).filter { !$0.isDeleted && $0.kind == .login }
         let saved = logins.compactMap { login in OneTimeCodeSetup(login.oneTimeCode) }
         let keys = Dictionary(uniqueKeysWithValues: logins.map { ($0.id, Self.siteKeys($0)) })
         var taken = Set<UUID>()
@@ -72,7 +75,7 @@ public extension Vault {
             }
             if case .login(let id) = destination { taken.insert(id) }
             return VaultCodeArrival(id: UUID(), setup: setup, isAlreadySaved: already,
-                                    suggestions: matches.map(\.id), destination: destination)
+                                    suggestions: matches.map(\.id), destination: destination, loginsAtReview: loginsAtReview)
         }
     }
 
@@ -88,6 +91,9 @@ public extension Vault {
             guard let login = item(id), !login.isDeleted, login.kind == .login else { throw VaultError.notFound }
             guard destinations.insert(id).inserted else { throw VaultError.invalidCode }
         }
+        let saved = Dictionary(grouping: allItems.filter {
+            $0.kind == .login && !$0.isDeleted && $0.password.isEmpty && !$0.oneTimeCode.isEmpty
+        }, by: \.oneTimeCode)
         var logins: [UUID] = []
         for arrival in arrivals {
             switch arrival.destination {
@@ -100,7 +106,17 @@ public extension Vault {
                 // Some setups name the website itself, such as "github.com".
                 let named = arrival.setup.issuer.contains(".") ? VaultSite.normalize(arrival.setup.issuer) : nil
                 let site = page.flatMap(VaultSite.origin) ?? named
-                let entry = try add(VaultEdit(title: arrival.setup.issuer, sites: site.map { [$0] } ?? [],
+                let sites = site.map { [$0] } ?? []
+                // Reuse a new login committed before a later write in this batch failed.
+                if let prior = saved[arrival.setup.link]?.first(where: {
+                    !arrival.loginsAtReview.contains($0.id) && !destinations.contains($0.id)
+                        && $0.sites == sites && $0.username == arrival.setup.account
+                }) {
+                    destinations.insert(prior.id)
+                    logins.append(prior.id)
+                    continue
+                }
+                let entry = try add(VaultEdit(title: arrival.setup.issuer, sites: sites,
                                   username: arrival.setup.account, oneTimeCode: arrival.setup.link))
                 logins.append(entry.id)
             }

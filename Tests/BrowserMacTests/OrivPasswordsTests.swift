@@ -102,6 +102,56 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(passwords.vault.recentlyDeleted.first?.id, entry.id)
     }
 
+    func testGeneratedPasswordWriteFailureKeepsOneRetryCardThroughSubmission() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        defer { passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let items = root.appendingPathComponent("Items")
+        try FileManager.default.removeItem(at: items)
+        try Data().write(to: items)
+        let tab = UUID()
+        let origin = try XCTUnwrap(URL(string: "https://example.test"))
+        XCTAssertFalse(passwords.saveGenerated("generated", username: "", origin: origin, tabID: tab))
+        let card = try XCTUnwrap(passwords.prompt(for: tab))
+        XCTAssertTrue(card.saveFailed)
+        XCTAssertEqual(card.submission.page, origin)
+        XCTAssertFalse(passwords.accept(card))
+        let form = login("user", "generated", kind: .signup, origin: origin)
+        passwords.submitted(form, tabID: tab)
+        XCTAssertEqual(passwords.prompt(for: tab)?.id, card.id)
+        XCTAssertTrue(passwords.prompt(for: tab)?.saveFailed == true)
+        try FileManager.default.removeItem(at: items)
+        XCTAssertTrue(passwords.accept(card))
+        XCTAssertEqual(passwords.vault.entries.first?.username, "user")
+        passwords.submitted(form, tabID: tab)
+        XCTAssertNil(passwords.prompt(for: tab))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        XCTAssertTrue(passwords.saveGenerated("another", username: "other", origin: origin, tabID: tab))
+        XCTAssertNil(passwords.prompt(for: tab))
+    }
+
+    func testGeneratedPasswordCanBeRetriedWhenVaultFinishesOpening() async throws {
+        restoreFormsAfterTest()
+        let passwords = OrivPasswords(.testing(presence: ApprovingPresence()))
+        let tab = UUID()
+        let origin = try XCTUnwrap(URL(string: "https://example.test"))
+        passwords.isEnabled = true
+        XCTAssertFalse(passwords.saveGenerated("generated", username: "user", origin: origin, tabID: tab))
+        let card = try XCTUnwrap(passwords.prompt(for: tab))
+        XCTAssertTrue(card.saveFailed)
+        XCTAssertFalse(passwords.accept(card))
+        try await eventually("vault opens") { passwords.isReady }
+        XCTAssertTrue(passwords.accept(card))
+        XCTAssertNil(passwords.prompt(for: tab))
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+    }
+
     func testSavePromptSurvivesWriteFailureAndCanRetry() async throws {
         restoreFormsAfterTest()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -1,6 +1,25 @@
 import Foundation
 @testable import OrivVault
+import Synchronization
 import XCTest
+
+/// Fails once after the given number of successful writes, then allows a retry.
+private final class FullDuringImport: VaultStorage {
+    private let storage = MemoryVaultStorage()
+    private let remaining: Mutex<Int>
+
+    init(after writes: Int) { remaining = Mutex(writes) }
+    func loadAll() throws -> [SealedItem] { try storage.loadAll() }
+    func remove(id: UUID) throws { try storage.remove(id: id) }
+    func save(_ item: SealedItem) throws {
+        let full = remaining.withLock { count in
+            defer { count -= 1 }
+            return count == 0
+        }
+        if full { throw CocoaError(.fileWriteOutOfSpace) }
+        try storage.save(item)
+    }
+}
 
 @MainActor final class VaultImportTests: XCTestCase {
     private func makeVault() throws -> Vault {
@@ -10,6 +29,68 @@ import XCTest
     }
 
     private func read(_ text: String) throws -> VaultImportFile { try VaultImporter.read(Data(text.utf8)) }
+
+    func testRetryAfterPartialImportKeepsEachLoginAndNoteOnce() throws {
+        let vault = Vault(storage: FullDuringImport(after: 2))
+        let key = VaultKey.generate()
+        try vault.unlock(with: key)
+        let records = [
+            VaultImportRecord(kind: .note, title: "Example", notes: "first"),
+            VaultImportRecord(sites: ["example.test"], username: "user", password: "one"),
+            VaultImportRecord(sites: ["example.test"], username: "user", password: "two"),
+            VaultImportRecord(kind: .note, title: "Example", notes: "second")
+        ]
+        let file = VaultImportFile(format: .csv, records: records, withoutPassword: 0, verificationCodes: 0, unsupported: 0)
+        let plan = try vault.importPlan(for: file)
+        XCTAssertThrowsError(try vault.apply(plan, replacingConflicts: false)) {
+            XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteOutOfSpace)
+        }
+        XCTAssertEqual(vault.entries.count, 2)
+        vault.lock()
+        try vault.unlock(with: key)
+        XCTAssertEqual(try vault.apply(plan, replacingConflicts: false), VaultImportResult(added: 2, updated: 0))
+        XCTAssertEqual(vault.entries.count, 4)
+        XCTAssertEqual(try vault.apply(plan, replacingConflicts: false).added, 0)
+        let deleted = try XCTUnwrap(vault.entries.first { $0.kind == .login })
+        try vault.moveToRecentlyDeleted(deleted.id)
+        XCTAssertEqual(try vault.apply(plan, replacingConflicts: false).added, 1)
+        XCTAssertEqual(vault.entries.count, 4)
+    }
+
+    func testApplyPreservesRepeatedRowsInTheReview() throws {
+        let vault = try makeVault()
+        let record = VaultImportRecord(sites: ["example.test"], username: "user", password: "one")
+        let file = VaultImportFile(format: .csv, records: [record, record], withoutPassword: 0, verificationCodes: 0, unsupported: 0)
+        let plan = VaultImportPlan(file: file, new: file.records, alreadySaved: 0, conflicts: [], newCodes: [])
+        XCTAssertEqual(try vault.apply(plan, replacingConflicts: false), plan.changes(replacingConflicts: false))
+        XCTAssertEqual(vault.entries.count, 2)
+        XCTAssertEqual(try vault.apply(plan, replacingConflicts: false).added, 0)
+    }
+
+    func testRetryAfterPartialCodeImportDoesNotDuplicateNewLogins() throws {
+        let vault = Vault(storage: FullDuringImport(after: 1))
+        try vault.unlock(with: .generate())
+        let setups = try [UInt8(1), 2].map { byte in
+            try XCTUnwrap(OneTimeCodeSetup(secret: Data(repeating: byte, count: 20), issuer: "Example", account: "user"))
+        }
+        let arrivals = try vault.codeArrivals(for: setups)
+        XCTAssertThrowsError(try vault.save(arrivals)) {
+            XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteOutOfSpace)
+        }
+        let first = try XCTUnwrap(vault.entries.first)
+        let result = try vault.save(arrivals)
+        XCTAssertEqual(result.logins.first, first.id)
+        XCTAssertEqual(result.logins.count, 2)
+        XCTAssertEqual(vault.entries.count, 2)
+        XCTAssertEqual(Set(vault.allItems.map(\.oneTimeCode)), Set(setups.map(\.link)))
+        var copy = try vault.codeArrivals(for: [setups[0]])
+        XCTAssertTrue(copy[0].isAlreadySaved)
+        copy[0].destination = .newLogin
+        try vault.save(copy)
+        XCTAssertEqual(vault.entries.count, 3, "an explicitly requested copy still creates a login")
+        try vault.save(copy)
+        XCTAssertEqual(vault.entries.count, 3)
+    }
 
     func testCSVPreservesLastPasswordAndRejectsTruncatedQuotes() throws {
         let csv = "username,password\nexample,  with spaces  "

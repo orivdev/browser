@@ -7,6 +7,14 @@ final class OneTimeCodeTests: XCTestCase {
         OneTimeCodeSetup(secret: Data(ascii.utf8), algorithm: algorithm, digits: 8)!
     }
 
+    func testEmptyNumericParametersKeepTheSavedDefaults() throws {
+        let link = "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP"
+        let original = try XCTUnwrap(OneTimeCodeSetup(link))
+        XCTAssertEqual(OneTimeCodeSetup(link + "&digits=&period=&algorithm="), original)
+        XCTAssertEqual(OneTimeCodeSetup(link + "&digits=&period=60")?.period, 60)
+        XCTAssertEqual(OneTimeCodeSetup(link + "&digits=8&period=")?.digits, 8)
+    }
+
     func testInvalidNumericParametersDoNotSilentlyChangeTheSetup() {
         let link = "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP"
         for name in ["period", "digits"] {

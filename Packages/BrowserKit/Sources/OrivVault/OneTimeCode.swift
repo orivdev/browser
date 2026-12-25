@@ -38,7 +38,9 @@ public struct OneTimeCodeSetup: Equatable, Sendable {
             let account = parts.last ?? ""
             let algorithm = query["algorithm"].flatMap { Algorithm(rawValue: $0.uppercased()) } ?? .sha1
             if let raw = query["algorithm"], !raw.isEmpty, Algorithm(rawValue: raw.uppercased()) == nil { return nil }
-            guard let digits = Int(query["digits"] ?? "6"), let period = Int(query["period"] ?? "30") else { return nil }
+            let digits = query["digits"] ?? ""
+            let period = query["period"] ?? ""
+            guard let digits = Int(digits.isEmpty ? "6" : digits), let period = Int(period.isEmpty ? "30" : period) else { return nil }
             self.init(secret: secret, algorithm: algorithm, digits: digits, period: period, issuer: issuer, account: account)
         } else {
             guard let secret = Base32.decode(trimmed) else { return nil }

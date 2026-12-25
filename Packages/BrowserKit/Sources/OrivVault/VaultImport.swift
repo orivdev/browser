@@ -402,11 +402,32 @@ public extension Vault {
     @discardableResult
     func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) throws -> VaultImportResult {
         guard !isLocked else { throw VaultError.locked }
-        var passkeys = 0, codes = 0, updated = 0
+        // A failed attempt can leave a prefix on disk. Match only items present before
+        // this attempt, once each, so every row kept by the review still gets a place.
+        enum Match: Hashable {
+            case login(Set<String>, String, String, String)
+            case note(String, String)
+        }
+        var saved: [Match: Int] = [:]
+        if !plan.new.isEmpty {
+            for item in allItems where !item.isDeleted {
+                let key: Match = item.kind == .note ? .note(item.title, item.notes)
+                    : .login(Set(item.sites), item.username, item.password, item.oneTimeCode)
+                saved[key, default: 0] += 1
+            }
+        }
+        var added = 0, passkeys = 0, codes = 0, updated = 0
         for record in plan.new {
+            let key: Match = record.kind == .note ? .note(record.title, record.notes)
+                : .login(Set(record.sites), record.username, record.password, record.oneTimeCode)
+            if let count = saved[key], count > 0 {
+                saved[key] = count - 1
+                continue
+            }
             try add(VaultEdit(title: record.title, sites: record.sites, username: record.username,
                               password: record.password, notes: record.notes,
                               oneTimeCode: record.oneTimeCode.isEmpty ? nil : record.oneTimeCode), kind: record.kind)
+            added += 1
         }
         for passkey in plan.newPasskeys where !holdsPasskey([passkey.credentialID]) {
             try adopt(passkey)
@@ -422,6 +443,6 @@ public extension Vault {
                 updated += 1
             }
         }
-        return VaultImportResult(added: plan.new.count + passkeys, updated: updated, codes: codes, passkeys: passkeys)
+        return VaultImportResult(added: added + passkeys, updated: updated, codes: codes, passkeys: passkeys)
     }
 }
