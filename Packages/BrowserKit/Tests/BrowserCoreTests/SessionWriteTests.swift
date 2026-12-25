@@ -8,6 +8,43 @@ struct SessionWriteTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try body(SessionFileStore(fileURL: root.appendingPathComponent("session.json")))
     }
+    @Test func damageAfterLoadCannotBeSilentlyReplaced() throws {
+        try withStore { store in
+            try store.save(BrowserSnapshot(tabs: [TabRecord(title: "Original")]))
+            let truncated = Data(#"{"version":3,"tabs":["#.utf8)
+            try truncated.write(to: store.fileURL)
+            #expect(throws: SessionFileError.self) { try store.save(BrowserSnapshot()) }
+            #expect(try Data(contentsOf: store.fileURL) == truncated)
+        }
+    }
+
+    @Test func recoveryOnlyReplacesTheDamageActuallySeenAtLoad() throws {
+        try withStore { store in
+            try store.save(BrowserSnapshot(tabs: [TabRecord(title: "Original")]))
+            try store.save(BrowserSnapshot(tabs: [TabRecord(title: "Current")]))
+            let saved = try Data(contentsOf: store.backupURL)
+            try Data("{".utf8).write(to: store.fileURL)
+            #expect(try store.load().recoveredFromBackup)
+            let changed = Data("{bad".utf8)
+            try changed.write(to: store.fileURL)
+            #expect(throws: SessionFileError.self) { try store.save(BrowserSnapshot()) }
+            #expect(try Data(contentsOf: store.fileURL) == changed)
+            #expect(try Data(contentsOf: store.backupURL) == saved)
+        }
+    }
+
+    @Test func rotatingAValidPrimaryLeavesAnUnreadableBackupAlone() throws {
+        try withStore { store in
+            try store.save(BrowserSnapshot())
+            let damaged = Data("{".utf8)
+            try damaged.write(to: store.backupURL)
+            let next = BrowserSnapshot(tabs: [TabRecord(title: "Current")])
+            try store.save(next)
+            #expect(try store.load().snapshot == next.sanitized())
+            #expect(try Data(contentsOf: store.backupURL) == damaged)
+        }
+    }
+
     @Test func identicalSnapshotDoesNotWriteOrRotateBackup() throws {
         try withStore { store in
             let first = BrowserSnapshot(tabs: [TabRecord(title: "First")])

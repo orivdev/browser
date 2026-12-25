@@ -513,7 +513,7 @@ import Observation
         replicaTouched = true
         guard let store else { return }
         let snapshot = state
-        try writer.writeAndWait { try store.save(snapshot) }
+        try writer.writeAndWait(replacingPrevious: true) { try store.save(snapshot) }
     }
     private func persistCycle() throws {
         replicaTouched = true
@@ -522,14 +522,14 @@ import Observation
         let snapshot = state
         // Incoming application is a transaction: do not admit local edits between the
         // durable journal and application. Encoding and IO run on the worker, as do receipts.
-        try writer.writeAndWait { try store.save(snapshot) }
+        try writer.writeAndWait(replacingPrevious: true) { try store.save(snapshot) }
     }
     public func flushPersistence() {
         guard canSave, replicaTouched || state.enabled || state.accountID != nil else { return }
         persistenceTask?.cancel(); persistenceTask = nil
         perform {
             // Also commit post-application tombstones and the completed journal marker.
-            if let store { let snapshot = state; try writer.writeAndWait { try store.save(snapshot) } }
+            if let store { let snapshot = state; try writer.writeAndWait(replacingPrevious: true) { try store.save(snapshot) } }
             else { try writer.flush() }
         }
     }

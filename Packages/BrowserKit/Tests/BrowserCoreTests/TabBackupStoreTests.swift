@@ -53,6 +53,19 @@ final class TabBackupStoreTests: XCTestCase {
         XCTAssertFalse(same("https://a.test/?q=a%2Fb", "https://a.test/?q=a/b"))
     }
 
+    func testDamagedDaySurvivesReplacementAndDoesNotEvictAReadableDay() throws {
+        for day in 1...6 { try store.save(backup(day, "example.test")) }
+        let file = folder.appendingPathComponent("2026-12-07.json")
+        let truncated = Data("{".utf8)
+        try truncated.write(to: file)
+        XCTAssertThrowsError(try store.save(backup(7, "example.test")))
+        try store.save(backup(8, "example.test"))
+        XCTAssertEqual(store.load().count, 7)
+        XCTAssertEqual(try Data(contentsOf: file), truncated)
+        try store.save(backup(9, "example.test"))
+        XCTAssertEqual(try Data(contentsOf: file), truncated)
+    }
+
     func testDamagedAndOtherFilesAreLeftOut() throws {
         try store.save(backup(1, "a.test"))
         try Data("not json".utf8).write(to: folder.appendingPathComponent("2026-12-02.json"))

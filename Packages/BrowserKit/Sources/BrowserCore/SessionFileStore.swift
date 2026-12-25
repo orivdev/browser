@@ -33,23 +33,29 @@ public struct SessionFileStore: Sendable, BrowserSessionStore {
     public init(fileURL: URL) { self.fileURL = fileURL }
 
     public func load() throws -> SessionLoadResult {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            if FileManager.default.fileExists(atPath: backupURL.path) {
-                return SessionLoadResult(snapshot: try decode(backupURL), recoveredFromBackup: true)
-            }
-            return SessionLoadResult(snapshot: nil, recoveredFromBackup: false)
+        state.lock.lock(); defer { state.lock.unlock() }
+        state.recoveredDamage = nil
+        guard let primary = try contentsIfPresent(fileURL) else {
+            let backup = try contentsIfPresent(backupURL).map(decode)
+            return SessionLoadResult(snapshot: backup, recoveredFromBackup: backup != nil)
         }
         do {
-            return SessionLoadResult(snapshot: try decode(fileURL), recoveredFromBackup: false)
+            return SessionLoadResult(snapshot: try decode(primary), recoveredFromBackup: false)
         } catch let error as SessionFileError {
-            if case .unsupportedVersion = error { throw error }
             throw error
         } catch {
-            if let backup = try? decode(backupURL) {
-                return SessionLoadResult(snapshot: backup, recoveredFromBackup: true)
+            guard let data = try contentsIfPresent(backupURL), let backup = try? decode(data) else {
+                throw SessionFileError.unreadable
             }
-            throw SessionFileError.unreadable
+            // The caller reports this recovery. It doesn't authorize overwriting later damage.
+            state.recoveredDamage = primary
+            return SessionLoadResult(snapshot: backup, recoveredFromBackup: true)
         }
+    }
+
+    private func contentsIfPresent(_ url: URL) throws -> Data? {
+        do { return try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
     }
 
     public static func encodedSnapshot(_ snapshot: BrowserSnapshot) throws -> Data {
@@ -61,16 +67,18 @@ public struct SessionFileStore: Sendable, BrowserSessionStore {
     @discardableResult public func save(_ snapshot: BrowserSnapshot, discardPrevious: Bool = false) throws -> Bool {
         state.lock.lock(); defer { state.lock.unlock() }
         let snapshot = snapshot.sanitized()
-        let oldData = try? Data(contentsOf: fileURL)
+        let oldData = try contentsIfPresent(fileURL)
         if state.snapshot == snapshot, oldData == state.data {
             if discardPrevious { try discardBackup(); state.backupMade = true }
             return false
         }
         let data = try Self.encodedSnapshot(snapshot)
-        // Protect a newer format even if it appeared after the session was loaded.
-        struct Header: Decodable { let version: Int }
-        if let oldData, let header = try? JSONDecoder().decode(Header.self, from: oldData),
-           !(1...3).contains(header.version) { throw SessionFileError.unsupportedVersion(header.version) }
+        let recovered = oldData != nil && oldData == state.recoveredDamage
+        if let oldData, oldData != state.data, !recovered {
+            do { _ = try decode(oldData) }
+            catch let error as SessionFileError { throw error }
+            catch { throw SessionFileError.unreadable }
+        }
         if oldData == data {
             if discardPrevious { try discardBackup(); state.backupMade = true }
             state.snapshot = snapshot; state.data = data
@@ -78,13 +86,16 @@ public struct SessionFileStore: Sendable, BrowserSessionStore {
         }
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Keep the last valid session; a damaged primary never replaces the backup.
-        if !discardPrevious, !state.backupMade, let oldData,
-           let old = try? JSONDecoder().decode(BrowserSnapshot.self, from: oldData), (1...3).contains(old.version) {
-            try oldData.write(to: backupURL, options: [.atomic])
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
+        if !discardPrevious, !state.backupMade, !recovered, let oldData {
+            let backup = try contentsIfPresent(backupURL)
+            if backup == nil || backup.flatMap({ try? decode($0) }) != nil {
+                try oldData.write(to: backupURL, options: [.atomic])
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
+            }
             state.backupMade = true
         }
         try data.write(to: fileURL, options: [.atomic])
+        if recovered { state.backupMade = true; state.recoveredDamage = nil }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         if discardPrevious { try discardBackup(); state.backupMade = true }
         state.snapshot = snapshot; state.data = data
@@ -95,8 +106,7 @@ public struct SessionFileStore: Sendable, BrowserSessionStore {
         if FileManager.default.fileExists(atPath: backupURL.path) { try FileManager.default.removeItem(at: backupURL) }
     }
 
-    private func decode(_ url: URL) throws -> BrowserSnapshot {
-        let data = try Data(contentsOf: url)
+    private func decode(_ data: Data) throws -> BrowserSnapshot {
         // Inspect the version before decoding destinations unknown to this build. A newer
         // valid session must not silently fall back to an older backup.
         struct Header: Decodable { let version: Int }
@@ -110,6 +120,7 @@ public struct SessionFileStore: Sendable, BrowserSessionStore {
 // Copies of a store share its per-launch backup policy and serialize direct callers too.
 private final class SessionFileState: @unchecked Sendable {
     let lock = NSLock()
+    var recoveredDamage: Data?
     var backupMade = false
     var snapshot: BrowserSnapshot?
     var data: Data?

@@ -4,6 +4,17 @@ import BrowserCore
 @testable import BrowserEngine
 
 @MainActor final class ContinuityEfficiencyTests: XCTestCase {
+    func testShutdownRetriesTheLatestReplicaAfterAQueuedWriteFailed() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = ContinuityStore(url: root.appendingPathComponent("replica.json"))
+        let store = EfficiencyReplicaStore(disk: disk, failFirstSave: true)
+        let sync = BrowserContinuity(root: nil, deviceName: "Test device", replicaStore: store)
+        sync.setHandoff(true)
+        sync.shutdown()
+        XCTAssertEqual(try disk.load()?.handoffEnabled, true)
+    }
+
     func testNoChangeCycleWithFiveThousandRecordsAndSessionSavePerformance() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -326,10 +337,12 @@ private final class EfficiencyReplicaStore: ContinuityReplicaStore, @unchecked S
     private let lock = NSLock()
     private var count = 0
     var saves: Int { lock.lock(); defer { lock.unlock() }; return count }
-    init(disk: ContinuityStore) { self.disk = disk }
+    private var failFirstSave: Bool
+    init(disk: ContinuityStore, failFirstSave: Bool = false) { self.disk = disk; self.failFirstSave = failFirstSave }
     func load() throws -> ContinuityReplica? { try disk.load() }
     func save(_ state: ContinuityReplica) throws {
         XCTAssertFalse(Thread.isMainThread)
+        if lock.withLock({ defer { failFirstSave = false }; return failFirstSave }) { throw CocoaError(.fileWriteOutOfSpace) }
         try disk.save(state)
         lock.lock(); count += 1; lock.unlock()
     }

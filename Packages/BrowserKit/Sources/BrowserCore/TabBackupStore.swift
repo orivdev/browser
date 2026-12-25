@@ -45,8 +45,16 @@ public struct TabBackupStore: Sendable {
     /// Keeps `backup` as its day's copy, in place of an earlier one from the same day.
     public func save(_ backup: TabBackup) throws {
         let url = directory.appendingPathComponent(name(for: backup.savedAt))
-        if read(url)?.tabs != backup.tabs { try write(backup, to: url) }
-        for old in files().dropLast(Self.limit) { try FileManager.default.removeItem(at: old) }
+        let existing: TabBackup?
+        do { existing = try decode(url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { existing = nil }
+        if existing?.tabs != backup.tabs { try write(backup, to: url) }
+        let days = files()
+        guard days.count > Self.limit else { return }
+        // A damaged copy isn't a usable day and mustn't evict a good one.
+        for old in days.filter({ read($0) != nil }).dropLast(Self.limit) {
+            try FileManager.default.removeItem(at: old)
+        }
     }
 
     /// Drops the tabs `matches` picks from every day.
@@ -82,8 +90,13 @@ public struct TabBackupStore: Sendable {
     }
 
     private func read(_ url: URL) -> TabBackup? {
-        guard let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode(TabBackup.self, from: data) else { return nil }
-        return TabBackup(savedAt: saved.savedAt, tabs: saved.tabs)
+        try? decode(url)
+    }
+
+    private func decode(_ url: URL) throws -> TabBackup {
+        let saved = try JSONDecoder().decode(TabBackup.self, from: Data(contentsOf: url))
+        guard let backup = TabBackup(savedAt: saved.savedAt, tabs: saved.tabs) else { throw CocoaError(.fileReadCorruptFile) }
+        return backup
     }
 
     private func write(_ backup: TabBackup, to url: URL) throws {
