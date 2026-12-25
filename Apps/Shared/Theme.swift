@@ -86,7 +86,8 @@ enum OrivMaterial: ViewModifier {
     case navigation(look: SidebarLook = SidebarLook(), profileColor: ProfileColor? = nil, isPrivateWindow: Bool = false)
     #endif
     case control(radius: CGFloat? = nil)
-    case overlay(radius: CGFloat = OrivRadius.panel)
+    /// `fill` replaces the surface color, for a private notice.
+    case overlay(radius: CGFloat = OrivRadius.panel, fill: Color? = nil)
     case sheet
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -97,8 +98,8 @@ enum OrivMaterial: ViewModifier {
         #endif
         case let .control(radius):
             content.modifier(BrowserGlass(radius: radius))
-        case let .overlay(radius):
-            content.modifier(OverlaySurface(radius: radius))
+        case let .overlay(radius, fill):
+            content.modifier(OverlaySurface(radius: radius, fill: fill))
         case .sheet:
             content
         }
@@ -109,11 +110,16 @@ enum OrivMaterial: ViewModifier {
         @Environment(\.colorSchemeContrast) private var systemContrast
         @Environment(\.chromeContrastOverride) private var captureContrast
         let radius: CGFloat
+        let fill: Color?
 
         func body(content: Content) -> some View {
             let shape = RoundedRectangle(cornerRadius: radius)
-            content.background(theme.surface, in: shape)
-                .overlay { shape.strokeBorder((captureContrast ?? systemContrast) == .increased ? theme.separatorStrong : theme.separator) }
+            let increased = (captureContrast ?? systemContrast) == .increased
+            content.background(fill ?? theme.surface, in: shape)
+                .overlay {
+                    shape.strokeBorder(increased ? theme.separatorStrong : theme.separator,
+                                       lineWidth: increased ? OrivOutline.enhanced : 1)
+                }
                 .modifier(OrivElevation.overlay)
         }
     }

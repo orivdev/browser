@@ -180,7 +180,7 @@ struct OtherDeviceTabsView: View {
             } else if devices.isEmpty {
                 BrowserEmptyState("No other devices yet. Turn on sync with the same Apple Account on your other device.")
             } else if !search.isEmpty && devices.allSatisfy({ device in continuity.state.profiles.allSatisfy { tabs($0, device).isEmpty } }) {
-                BrowserEmptyState("No results for “\(search)”.")
+                BrowserEmptyState(noResultsFor: search)
             } else {
                 List {
                     ForEach(devices) { device in

@@ -12,6 +12,8 @@ struct OrivSearchField<Field: View>: View {
     var sidebar = false
     var focused = false
     var ink: Color? = nil
+    /// Clearing puts the cursor back in the field.
+    var focus: FocusState<Bool>.Binding? = nil
     var clearLabel = "Clear search"
     var onClear: () -> Void = {}
     @ViewBuilder let field: () -> Field
@@ -30,12 +32,13 @@ struct OrivSearchField<Field: View>: View {
                 Button {
                     text = ""
                     onClear()
+                    focus?.wrappedValue = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
-                .orivButton(.quiet).accessibilityLabel(clearLabel)
-            } else if let shortcut {
+                .orivButton(.quiet).help(clearLabel).accessibilityLabel(clearLabel)
+            } else if let shortcut, !focused {
                 Text(shortcut)
                     .font(sidebar ? OrivMacV3.Typography.shortcutHint : OrivType.caption)
                     .tracking(sidebar ? OrivMacV3.Typography.labelTracking : .zero)
@@ -54,12 +57,13 @@ struct OrivSearchField<Field: View>: View {
         .overlay {
             if focused || increased {
                 shape.strokeBorder(
-                    increased
-                        ? (sidebar ? OrivMacV3.Card.rimIncreasedContrast(mode) : theme.separatorStrong)
-                        : (sidebar ? OrivMacV3.Focus.addressRing(mode) : theme.accent),
-                    lineWidth: focused && sidebar
-                        ? OrivMacV3.Focus.addressRingWidth(increasedContrast: increased)
-                        : (increased ? OrivOutline.enhanced : OrivOutline.hairline)
+                    sidebar
+                        ? (increased ? OrivMacV3.Card.rimIncreasedContrast(mode) : OrivMacV3.Focus.addressRing(mode))
+                        : (focused ? theme.accent : theme.separatorStrong),
+                    lineWidth: focused
+                        ? (sidebar ? OrivMacV3.Focus.addressRingWidth(increasedContrast: increased)
+                           : increased ? OrivOutline.focus : OrivOutline.enhanced)
+                        : OrivOutline.enhanced
                 )
                 .allowsHitTesting(false)
             }

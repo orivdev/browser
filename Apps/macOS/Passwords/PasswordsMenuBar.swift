@@ -246,7 +246,7 @@ struct PasswordsMenuBarView: View {
 
     private func row(_ entry: VaultEntry) -> some View {
         Button { shown = entry.id } label: {
-            PasswordsListRow(entry: entry, selected: selection == entry.id, hovered: hovered == entry.id)
+            PasswordsRow(entry: entry, selected: selection == entry.id, hovered: hovered == entry.id)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? entry.id : (hovered == entry.id ? nil : hovered) }

@@ -25,6 +25,7 @@ extension View {
 
 private struct OrivButtonAppearance: ViewModifier {
     @Environment(\.browserTheme) private var theme
+    @Environment(\.orivStacksActions) private var stacksActions
     let role: OrivButtonRole
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -33,13 +34,30 @@ private struct OrivButtonAppearance: ViewModifier {
         case .secondary: content.buttonStyle(.bordered)
         case .quiet: content.buttonStyle(OrivQuietButtonStyle())
         case .destructive: content.buttonStyle(.bordered).tint(theme.danger).foregroundStyle(theme.danger)
-        case .link: content.buttonStyle(.borderless).tint(theme.accent).foregroundStyle(theme.accent)
+        case .link:
+            if stacksActions {
+                content.buttonStyle(.borderedProminent).tint(theme.accent)
+            } else {
+                content.buttonStyle(.borderless).tint(theme.accent).foregroundStyle(theme.accent)
+            }
         #if os(iOS)
         case .accentFill: content.buttonStyle(OrivAccentFillStyle())
         #endif
         }
     }
 }
+
+#if os(macOS)
+/// Where a small control answers to the pointer: what it draws, or 28 × 28 pt around it when that
+/// is larger. The row or bar it sits in doesn't grow.
+struct MinimumTarget: Shape {
+    var size = OrivTarget.macMinimum
+
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: min(0, (rect.width - size.width) / 2), dy: min(0, (rect.height - size.height) / 2)))
+    }
+}
+#endif
 
 struct OrivQuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -55,7 +73,7 @@ struct OrivQuietButtonStyle: ButtonStyle {
         let configuration: Configuration
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: OrivRadius.tile)
+            let shape = RoundedRectangle(cornerRadius: OrivRadius.control)
             configuration.label
                 .background {
                     if enabled && (configuration.isPressed || hovered) {
@@ -67,7 +85,11 @@ struct OrivQuietButtonStyle: ButtonStyle {
                         shape.strokeBorder(theme.separatorStrong)
                     }
                 }
+                #if os(macOS)
+                .contentShape(MinimumTarget())
+                #else
                 .contentShape(shape)
+                #endif
                 .onHover { hovered = $0 }
         }
     }

@@ -52,7 +52,7 @@ struct PageItemPickerBar: View {
 
     #if os(macOS)
     private var content: some View {
-        HStack(spacing: OrivSpacing.small) {
+        PageToolBar(mode: mode) {
             Image(systemName: "eye.slash").foregroundStyle(theme.textSecondary).accessibilityHidden(true)
             HStack(spacing: OrivSpacing.xs) {
                 Text(title).font(OrivType.body).foregroundStyle(theme.text).fixedSize()
@@ -63,12 +63,6 @@ struct PageItemPickerBar: View {
             HStack(spacing: .zero) { smaller; larger }
             undo; hide; done
         }
-        .padding(.leading, OrivSpacing.medium)
-        .padding(.trailing, OrivSpacing.small)
-        .padding(.vertical, OrivSpacing.xs)
-        .frame(maxWidth: 560)
-        .modifier(BrowserGlass(radius: OrivRadius.control + OrivSpacing.xs))
-        .orivV3Shadow(OrivMacV3.Popover.elevation(mode))
         .browserGeometryMarker("pageItemPickerBar")
     }
     private func step(_ label: String, _ symbol: String, id: String, enabled: Bool, _ action: @escaping () async -> Void) -> some View {
@@ -79,17 +73,7 @@ struct PageItemPickerBar: View {
     }
     #else
     private var content: some View {
-        VStack(alignment: .leading, spacing: OrivSpacing.medium) {
-            HStack(spacing: OrivSpacing.small) {
-                VStack(alignment: .leading, spacing: .zero) {
-                    Text(title).font(OrivType.body.weight(.semibold)).foregroundStyle(theme.text)
-                    Text(scope ?? "It stays hidden until you bring it back.").font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                done
-            }
+        PageOverlayCard(title: title, subtitle: scope ?? "It stays hidden until you bring it back.") { done } content: {
             HStack(spacing: OrivSpacing.small) {
                 smaller; larger
                 Spacer(minLength: .zero)
@@ -97,9 +81,6 @@ struct PageItemPickerBar: View {
             }
         }
         .controlSize(.large)
-        .padding(OrivSpacing.large)
-        .modifier(OrivMaterial.overlay())
-        .padding(.horizontal, OrivSpacing.medium)
         .padding(.top, OrivSpacing.small)
         .sensoryFeedback(.selection, trigger: picker.item?.rule)
         .sensoryFeedback(.success, trigger: picker.hidden.count)

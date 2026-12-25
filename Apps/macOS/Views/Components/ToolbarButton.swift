@@ -60,7 +60,7 @@ struct ToolbarButtonStyle: ButtonStyle {
         var body: some View {
             let increased = (captureContrast ?? contrast) == .increased
             let highlighted = enabled && (active || configuration.isPressed || hovered)
-            configuration.label.contentShape(Rectangle())
+            configuration.label.contentShape(MinimumTarget())
                 .background(.primary.opacity(highlighted ? (configuration.isPressed ? 0.12 : active ? 0.16 : 0.07) : 0),
                             in: Capsule())
                 .overlay {

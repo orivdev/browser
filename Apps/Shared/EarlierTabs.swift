@@ -26,7 +26,7 @@ struct EarlierTabsView: View {
                 if days.isEmpty {
                     BrowserEmptyState("No earlier tabs yet. The tabs you have open at the end of a day appear here the next time you use Oriv.")
                 } else if days.allSatisfy({ matching($0).isEmpty }) {
-                    BrowserEmptyState("No results for “\(search)”.")
+                    BrowserEmptyState(noResultsFor: search)
                 } else {
                     list(days)
                 }
