@@ -23,6 +23,9 @@ final class TabSwitchCover: CoverView {
     private var generation = 0
     private var confirming = false
     private var renderAttempts = 0
+    #if os(macOS)
+    private var attemptedSize = CGSize.zero
+    #endif
     private weak var webView: WKWebView?
     private weak var presentedTab: BrowserTab?
     private var tabID: UUID?
@@ -155,6 +158,14 @@ final class TabSwitchCover: CoverView {
         if paintRevision != tab.documentRevision {
             confirming = false; renderAttempts = 0; paintRevision = tab.documentRevision
         }
+        #if os(macOS)
+        // Failed snapshots exhaust the retry budget for that viewport only. A new
+        // layout can recover without polling or revealing an unconfirmed page.
+        if !confirming, attemptedSize != webView.bounds.size {
+            attemptedSize = webView.bounds.size
+            renderAttempts = 0
+        }
+        #endif
         guard tab.hasRenderedContent, !tab.isRestoringWebView, !confirming, renderAttempts < 3,
               webView.bounds.width > 0, webView.bounds.height > 0 else { return }
         confirming = true; renderAttempts += 1
