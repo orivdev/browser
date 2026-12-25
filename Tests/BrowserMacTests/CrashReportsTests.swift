@@ -180,3 +180,22 @@ import XCTest
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), file)
     }
 }
+
+@MainActor final class AppUpdaterTests: BackgroundUITestCase {
+    private final class Settings: NSObject {
+        @objc dynamic var enabled = false
+    }
+
+    func testRapidChangesDoNotReplayAnOldSetting() async throws {
+        let settings = Settings()
+        var values: [Bool] = []
+        let observation = AppUpdater.observeSetting(settings, \.enabled) { values.append($0) }
+        defer { observation.invalidate() }
+        settings.enabled = true
+        settings.enabled = false
+        try await eventually("the initial value and both changes arrive") { values.count == 3 }
+        XCTAssertEqual(values, [false, false, false], "An obsolete value would be written back to the updater")
+        settings.enabled = true
+        try await eventually("the later choice arrives") { values.last == true }
+    }
+}

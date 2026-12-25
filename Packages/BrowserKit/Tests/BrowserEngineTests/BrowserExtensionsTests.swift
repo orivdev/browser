@@ -222,6 +222,18 @@ private final class LocalPage: @unchecked Sendable {
         XCTAssertNil(session.addTab(url: server.url).webView.configuration.webExtensionController, "Nothing is left running")
     }
 
+    func testLosingTheInstallRecordDuringStartupDoesNotLeaveTheExtensionOn() async throws {
+        let directory = try folder(), data = package(), listed = item(data)
+        _ = try ExtensionStore.install(data, listed, into: directory)
+        let session = self.session(directory, [listed])
+        defer { session.shutdown() }
+        let extensions = try XCTUnwrap(session.extensions)
+        // Startup has read the record but hasn't yet checked the archive.
+        try ExtensionStore.remove(listed.id, from: directory)
+        try await eventually("missing files stop startup") { extensions.states[listed.id]?.isFailed == true }
+        XCTAssertTrue(extensions.active.isEmpty)
+    }
+
     func testAChangedDownloadIsRefusedAndCanBeTriedAgain() async throws {
         let data = package(), listed = item(data)
         let session = self.session(try folder(), [listed]); addTeardownBlock { @MainActor in session.shutdown() }

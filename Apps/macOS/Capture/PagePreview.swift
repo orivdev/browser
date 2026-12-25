@@ -104,10 +104,9 @@ import WebKit
                 try Task.checkCancellation()
                 guard let document = PDFDocument(data: data), document.pageCount > 0 else { throw PageShot.Failure.unreadable }
                 self.data = data; self.document = document; progress = nil
-            } catch is CancellationError {
             } catch where !Task.isCancelled {
                 document = nil; data = nil; progress = nil
-                failure = error.localizedDescription
+                failure = error is CancellationError ? PageShot.Failure.unreadable.localizedDescription : error.localizedDescription
             } catch {}
         }
     }
@@ -125,8 +124,10 @@ import WebKit
             return try await layOut(info, hasBackgrounds)
         }
         let shot = try await captured()
+        try Task.checkCancellation()
         let sheet = sheet, margin = hasMargins ? Self.margin : 0, title = title
-        return try await Task.detached(priority: .userInitiated) { try shot.pdf(paper: sheet, margin: margin, title: title) }.value
+        let job = Task.detached(priority: .userInitiated) { try shot.pdf(paper: sheet, margin: margin, title: title) }
+        return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     }
 
     /// The page is captured once, however many papers it's then tried on.

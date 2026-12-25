@@ -260,11 +260,8 @@ struct BrowserWindow: View {
                 findFocused = true
             }
             .onChange(of: controller.scoped(controller.findSelectionRequest)) { old, new in
-                guard old.owner == new.owner, let tab = session.frontTab else { return }
-                Task {
-                    guard let text = await tab.selectedText(), !text.isEmpty else { return }
-                    ui.findText = text
-                }
+                guard old.owner == new.owner else { return }
+                controller.useSelectionForFind()
             }
             .onChange(of: controller.scoped(controller.findNextRequest)) { old, new in
                 guard old.owner == new.owner else { return }
@@ -290,6 +287,7 @@ struct BrowserWindow: View {
             .onChange(of: controller.scoped(emptyPageColor), initial: true) { _, color in pageChrome.setEmptyPageColor(color.value) }
             .onChange(of: colorScheme) { _, _ in pageChrome.requestSample() }
             .onDisappear {
+                controller.dismissKeyboardPanels()
                 addressMorphFadeTask?.cancel()
                 addressMorphFadeTask = nil
                 pageChrome.observe(nil)
@@ -1594,9 +1592,7 @@ struct BrowserWindow: View {
                 SplitDropZone(owner: controller.sidebarDragID, topInset: topInset, boundary: boundary,
                               allows: { if case .open = splitDropOutcome($0) { true } else { false } },
                               hover: { splitDrop = $0 },
-                              drop: { [weak controller] drop in
-                                  controller?.undoably("Open in Split View") { controller?.session.dropTabInSplit(drop.tab, leading: drop.leading) }
-                              })
+                              drop: { [weak controller] in controller?.scheduleSplitDrop($0) })
             }
             .animation(OrivMacV3.Motion.splitDropAppear(reduceMotion: reduceMotion), value: outcome == nil)
             .animation(OrivMacV3.Motion.splitDropSwitch(reduceMotion: reduceMotion), value: outcome)

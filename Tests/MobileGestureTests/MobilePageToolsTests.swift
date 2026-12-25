@@ -145,4 +145,69 @@ import BrowserCore
         let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         let shot = XCTAttachment(image: picture); shot.name = "phone-\(name)"; shot.lifetime = .keepAlways; add(shot)
     }
+
+    func testClosingTabBeforeExportStartsReleasesPageTools() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let id = controller.session.addTab(url: URL(string: "https://example.test"), load: false).id
+        controller.copyPage(as: .pdf)
+        XCTAssertTrue(controller.isMakingPicture)
+        controller.session.closeTab(id)
+        try await waitForFixtureCondition("export controls released", timeout: 2) { !controller.isMakingPicture }
+        XCTAssertFalse(controller.isMakingPicture)
+        XCTAssertNil(controller.message)
+    }
+
+    func testBusySheetDeclinesSharingAndReleasesTheExport() throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let host = UIViewController()
+        let detach = try mountFixtureController(host)
+        defer { host.dismiss(animated: false); detach() }
+        controller.sheet = .settings
+        var cleanups = 0
+        controller.share([try XCTUnwrap(URL(string: "https://example.test"))]) { cleanups += 1 }
+        XCTAssertEqual(cleanups, 1)
+        XCTAssertNil(host.presentedViewController)
+    }
+
+    func testSharingWaitsForTheMenuThatIsStillClosing() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let host = UIViewController(), menu = UIViewController()
+        let detach = try mountFixtureController(host)
+        defer { host.dismiss(animated: false); detach() }
+        host.present(menu, animated: false)
+        try await wait("the menu opens") { host.presentedViewController === menu && !menu.isBeingPresented }
+        var cleanups = 0
+        controller.share([try XCTUnwrap(URL(string: "https://example.test"))]) { cleanups += 1 }
+        XCTAssertTrue(host.presentedViewController === menu)
+        menu.dismiss(animated: true)
+        try await wait("sharing opens") { host.presentedViewController is UIActivityViewController }
+        XCTAssertEqual(cleanups, 0)
+        // The shared file must outlast the wait for a sheet that never opened.
+        try await Task.sleep(for: .seconds(3.5))
+        XCTAssertTrue(host.presentedViewController is UIActivityViewController)
+        XCTAssertEqual(cleanups, 0)
+    }
+
+    func testPageSourceDoesNotReplaceANewerSheet() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        try await controller.session.adBlocker.prepare()
+        let detach = try mountWebFixture(tab)
+        defer { detach() }
+        tab.webView.loadHTMLString(Self.page, baseURL: URL(string: "https://example.test/news"))
+        try await wait("source page loads") { tab.title == "Harbour News" && !tab.isLoading }
+        let request = try XCTUnwrap(controller.showPageSource())
+        controller.sheet = .settings
+        await request.value
+        XCTAssertEqual(controller.sheet, .settings)
+        XCTAssertNil(controller.pageSource)
+        controller.sheet = nil
+        await controller.showPageSource()?.value
+        XCTAssertEqual(controller.sheet, .source)
+        XCTAssertTrue(controller.pageSource?.markup.contains("Harbour News") == true)
+    }
 }

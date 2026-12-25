@@ -690,6 +690,7 @@ struct MobilePasswordsImport: View {
     let close: () -> Void
     @State private var step: Step
     @State private var choosing = false
+    @State private var reading: URL?
     @State private var error: String?
     @State private var useImported = false
     @State private var trash: TrashState = .notTried
@@ -716,7 +717,10 @@ struct MobilePasswordsImport: View {
         .orivListStyle(theme)
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .json, .plainText]) { result in
-            if case .success(let url) = result { read(url) }
+            if case .success(let url) = result { reading = url }
+        }
+        .task(id: reading) {
+            if let reading { await read(reading) }
         }
         .sensoryFeedback(.success, trigger: applied)
         .sensoryFeedback(.error, trigger: failures)
@@ -761,6 +765,7 @@ struct MobilePasswordsImport: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             bottomButton("Choose File…", id: "passwordsImportChooseButton") { choosing = true }
+                .disabled(reading != nil)
         }
     }
 
@@ -901,16 +906,15 @@ struct MobilePasswordsImport: View {
 
     // MARK: Actions
 
-    private func read(_ url: URL) {
+    private func read(_ url: URL) async {
         error = nil
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        defer { reading = nil }
         do {
-            let data = try Data(contentsOf: url, options: .uncached)
-            let plan = try passwords.importPlan(for: data)
+            let plan = try await passwords.importPlan(from: url)
             useImported = false
             step = .review(plan, source: .file(url))
         } catch {
+            guard !Task.isCancelled else { return }
             self.error = PasswordImportText.message(for: error)
             failures += 1
         }

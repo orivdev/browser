@@ -193,10 +193,6 @@ public final class BrowserSession {
         if !externalPrivate {
             do {
                 let result = try store?.load()
-                let fileURL = (store as? SessionFileStore)?.fileURL.deletingLastPathComponent().appendingPathComponent("history.sqlite")
-                let historyStore = try VisitHistoryStore(fileURL: fileURL)
-                self.historyStore = historyStore
-                siteHistoryDeletions = try historyStore.siteHistoryDeletions()
                 if let snapshot = result?.snapshot {
                     lastSavedSnapshot = snapshot; lastQueuedSnapshot = snapshot
                     lastSavedAt = sessionFile.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
@@ -213,8 +209,12 @@ public final class BrowserSession {
                     selectedTabID = snapshot.selectedTabID
                     if !tabs.contains(where: { $0.id == selectedTabID }) { selectedTabID = tabs.first?.id }
                 }
+                let fileURL = (store as? SessionFileStore)?.fileURL.deletingLastPathComponent().appendingPathComponent("history.sqlite")
+                let historyStore = try VisitHistoryStore(fileURL: fileURL)
+                self.historyStore = historyStore
+                siteHistoryDeletions = try historyStore.siteHistoryDeletions()
                 try historyStore.migrate((result?.snapshot?.history ?? []).filter { historyAllows($0.url) })
-                refreshSharedHistory()
+                sharedHistory = try historyStore.sharedHistory().map { var entry = $0; entry.typedCount = 0; return entry }
                 if result?.recoveredFromBackup == true { persistenceNotice = "Your last valid session was recovered from a backup." }
                 // Also scrub a legacy backup left after an interrupted migration.
                 let legacyBackup = (store as? SessionFileStore).map {
@@ -695,8 +695,8 @@ public final class BrowserSession {
     }
 
     private func removeTab(_ id: UUID, rememberInRecentlyClosed: Bool) {
-        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         if linkPreview?.opener == id { closePreview() }
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
         // Closing one side of a split leaves the other on screen.
         let partner = split(containing: id)?.partner(of: id)
@@ -704,9 +704,10 @@ public final class BrowserSession {
         if rememberInRecentlyClosed, !tab.isPrivate {
             recentlyClosed.append(tab.record); recentlyClosed = Array(recentlyClosed.suffix(Self.recentlyClosedLimit))
         }
-        tab.close()
+        // Releasing the view can synchronously finish a WebKit request and re-enter closeTab.
         tabs.remove(at: index)
         openers[id] = nil
+        tab.close()
         didCloseTab?(id)
         if let privateDataStore, !tabs.contains(where: { $0.isPrivate && $0.websiteDataStore === privateDataStore }) {
             self.privateDataStore = nil
@@ -1316,10 +1317,11 @@ public final class BrowserSession {
         recentlyClosed.removeAll { $0.url.map(site.contains) == true }
         archivedTabs.removeAll { $0.record.url.map(site.contains) == true }
         didForgetClosedTabs?()
+        // The archive lives in the session and can also be recovered from its previous copy.
+        saveNow(discardPrevious: true)
         eraseEarlierTabs { try $0.removeTabs(where: site.contains) }
         settings.forgetZooms(of: site)
         settings.forgetHiddenItems(of: site)
-        onContinuitySnapshotChange?()
         previewVisits.removeAll { site.contains($0.entry.url) }
         if let preview = linkPreview?.tab, !preview.isPrivate, preview.url.map(site.contains) == true { closePreview() }
         for page in windowPages where !page.isPrivate && page.url.map(site.contains) == true { closeWindowPage(page) }
@@ -1429,7 +1431,12 @@ public final class BrowserSession {
               !Calendar.current.isDate(savedAt, inSameDayAs: now()) else { return }
         lastSavedAt = now()
         guard let backup = TabBackup(savedAt: savedAt, tabs: saved.tabs) else { return }
-        tabBackupWriter.enqueue { try tabBackups.save(backup) }
+        tabBackupWriter.enqueue { [weak self] in
+            do { try tabBackups.save(backup) }
+            catch {
+                Task { @MainActor in self?.persistenceNotice = "Earlier tabs could not be saved: \(error.localizedDescription)" }
+            }
+        }
         tabBackupRevision += 1
     }
 
@@ -1466,8 +1473,6 @@ public final class BrowserSession {
         guard let tabBackups else { return }
         // A day not kept yet is kept first, so it's erased with the others.
         keepTabsOfEarlierDay()
-        // An earlier copy that couldn't be written must not stop the erasing.
-        try? tabBackupWriter.flush()
         do { try tabBackupWriter.writeAndWait { try erase(tabBackups) } }
         catch { persistenceNotice = "Earlier tabs could not be erased: \(error.localizedDescription)" }
         tabBackupRevision += 1
@@ -1477,6 +1482,7 @@ public final class BrowserSession {
         do { try writer?.flush() }
         catch { lastQueuedSnapshot = nil; persistenceNotice = "Your session could not be saved: \(error.localizedDescription)" }
         completeWrites()
+        try? tabBackupWriter.flush()
     }
 
     /// Save the receipt atomically with the new regular tab, before activating its WebView.

@@ -450,7 +450,7 @@ private struct SidebarSection {
     private(set) var hovered: IndexPath?
     private var hoveredAccessory: SidebarRowAccessory?
     private var drag: SidebarTabTransfer?
-    private var pendingDrop: SidebarTabLayout.Drop?
+    private var pendingDrop: (drop: SidebarTabLayout.Drop, staysInPlace: Bool)?
     private var dropHandoff: Task<Void, Never>?
     private var awaitingDropUpdate = false
     private var validatedPasteboard: (sequence: Int, version: Int, matches: Bool)?
@@ -550,7 +550,12 @@ private struct SidebarSection {
         let started = list.dragWorkStart
         defer { list.recordDragWork("collectionUpdate", started: started) }
         let old = configuration
-        if let old, old.controller !== value.controller { detach() }
+        if let old, old.controller !== value.controller {
+            detach()
+        } else if let drag, !value.tabs.contains(where: { $0.id == drag.id }) {
+            // A close or a search change can remove the source before AppKit ends tracking.
+            detach()
+        }
         let oldSize = self.environment.dynamicTypeSize
         let oldStyle = cachedStyle ?? self.environment.sidebarStyle
         let resolvedStyle = value.style ?? environment.sidebarStyle
@@ -607,7 +612,8 @@ private struct SidebarSection {
             } else {
                 applySections()
             }
-        case .move(let id):
+        case .move(let id) where landedTabs != nil:
+            // Only the projected snapshot is guaranteed to differ by exactly one move.
             let from = paths[id]
             let to = newSections.enumerated().lazy.compactMap { index, group in
                 group.tabs.firstIndex { $0.id == id }.map { IndexPath(item: $0, section: index) }
@@ -654,7 +660,7 @@ private struct SidebarSection {
             oldStyle == resolvedStyle && old?.searchRequest == value.searchRequest &&
             old?.duplicateTitles == value.duplicateTitles)
         if isDropUpdate && keepArtwork && !changesActive { return }
-        if case .move(let id) = dragUpdate, !changesActive {
+        if case .move(let id) = dragUpdate, landedTabs != nil, !changesActive {
             // The batch preserves item identity. Only the moved tab can have
             // switched between a tile and a row.
             if let path = paths[id], let item = list.item(at: path) as? SidebarCollectionItem {
@@ -1121,21 +1127,14 @@ private struct SidebarSection {
 
     fileprivate func acceptDrop(_ drop: SidebarTabLayout.Drop) -> Bool {
         guard let drag, let source = dragPath, let controller else { return false }
-        guard staysInPlace(drop, source: source) || SidebarTabs.canDrop(drag, on: drop.target, controller: controller) else { return false }
-        pendingDrop = drop
+        // The numeric slot is meaningful only at release. Rows can close during the landing.
+        let staysInPlace = source.section == drop.gap.section && source.item == drop.gap.slot
+        guard staysInPlace || SidebarTabs.canDrop(drag, on: drop.target, controller: controller) else { return false }
+        pendingDrop = (drop, staysInPlace)
         controller.sidebarWithPendingDrop = self
         // Preserve the release geometry if a rail dwell was about to reveal titles.
         controller.sidebar.cancelPendingPeek()
         return true
-    }
-
-    private func staysInPlace(_ drop: SidebarTabLayout.Drop, source: IndexPath) -> Bool {
-        source.section == drop.gap.section && source.item == drop.gap.slot
-    }
-
-    private func applyModelDrop(_ drop: SidebarTabLayout.Drop, drag: SidebarTabTransfer, controller: BrowserController) -> Bool {
-        guard let source = dragPath else { return false }
-        return staysInPlace(drop, source: source) || SidebarTabs.drop([drag], on: drop.target, controller: controller)
     }
 
     fileprivate func concludeDrop() {
@@ -1160,20 +1159,20 @@ private struct SidebarSection {
     /// The application can quit during AppKit's landing animation. Save the
     /// accepted drop even if the normal presentation handoff has not run yet.
     func commitPendingDropForSave() {
-        guard let drop = pendingDrop, let drag, let controller else { return }
+        guard let pendingDrop, let drag, let controller else { return }
         clearPendingDrop()
-        _ = applyModelDrop(drop, drag: drag, controller: controller)
+        if !pendingDrop.staysInPlace { _ = SidebarTabs.drop([drag], on: pendingDrop.drop.target, controller: controller) }
     }
 
     private func publishDrop() {
-        guard let drop = pendingDrop, let drag, var value = configuration, let list else { return }
+        guard let (drop, staysInPlace) = pendingDrop, let drag, var value = configuration, let list else { return }
         list.markDropPublication()
         let started = list.dragWorkStart
         os_signpost(.begin, log: sidebarDragLog, name: "DropCommit")
         defer { os_signpost(.end, log: sidebarDragLog, name: "DropCommit") }
         clearPendingDrop()
         guard let source = dragPath, value.controller.session.isProfileActive,
-              staysInPlace(drop, source: source) || SidebarTabs.canDrop(drag, on: drop.target, controller: value.controller) else {
+              staysInPlace || SidebarTabs.canDrop(drag, on: drop.target, controller: value.controller) else {
             list.recordDragWork("dropCommit", started: started)
             endDrag()
             return
@@ -1192,15 +1191,13 @@ private struct SidebarSection {
                 update(value, environment: environment, dragUpdate: .move(drag.id), landedTabs: landedTabs)
             }
             list.recordDragWork("dropCollection", started: started)
-            // Use the original path for the no-op check. paths now holds the
-            // landed slot, so a lookup would mistake every move for a no-op.
             let modelStarted = list.dragWorkStart
-            if !staysInPlace(drop, source: source) { _ = SidebarTabs.drop([drag], on: drop.target, controller: value.controller) }
+            if !staysInPlace { _ = SidebarTabs.drop([drag], on: drop.target, controller: value.controller) }
             list.recordDragWork("dropModel", started: modelStarted)
         } else {
             // A live content change can invalidate the projection while AppKit
             // settles. Resolve by identity using the current model.
-            _ = applyModelDrop(drop, drag: drag, controller: value.controller)
+            if !staysInPlace { _ = SidebarTabs.drop([drag], on: drop.target, controller: value.controller) }
             list.recordDragWork("dropModel", started: started)
             let collectionStarted = list.dragWorkStart
             value.tabs = value.searchRequest.map(value.controller.tabSearchResults) ?? value.controller.session.orderedTabs
@@ -1578,7 +1575,10 @@ final class SidebarTabCollection: NSCollectionView {
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = min(1.0 / 30, now - (lastScrollTick ?? now))
         lastScrollTick = now
-        guard let dragLocation, sidebar?.dragPath != nil, let scroll = enclosingScrollView else { return }
+        guard let dragLocation, sidebar?.dragPath != nil, let scroll = enclosingScrollView else {
+            stopEdgeScrolling()
+            return
+        }
         let local = convert(dragLocation, from: nil)
         let velocity = edgeVelocity(at: local, viewport: visibleRect)
         guard velocity != 0 else { stopEdgeScrolling(); return }

@@ -266,12 +266,12 @@ struct PasswordsWindowView: View {
         .navigationTitle("Passwords")
         .background(theme.canvas)
         .toolbar { if isOpen { toolbar } }
-        .sheet(isPresented: $showImport, onDismiss: { importStep = .choose; importError = nil }) {
+        .sheet(isPresented: $showImport, onDismiss: { importStep = .choose; importError = nil; takeRequests() }) {
             PasswordsImportSheet(passwords: passwords, step: importStep, error: importError,
                                  addCodes: { showImport = false; codes = CodesRequest() })
         }
-        .sheet(item: $sharing) { PasswordShareSheet(entry: $0, passwords: passwords) }
-        .sheet(item: $codes) { PasswordsAddCodesSheet(passwords: passwords, collector: $0.collector, step: $0.step) }
+        .sheet(item: $sharing, onDismiss: takeRequests) { PasswordShareSheet(entry: $0, passwords: passwords) }
+        .sheet(item: $codes, onDismiss: takeRequests) { PasswordsAddCodesSheet(passwords: passwords, collector: $0.collector, step: $0.step) }
         .alert("Export Didn’t Finish", isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
@@ -281,7 +281,11 @@ struct PasswordsWindowView: View {
                                             deletedCount: deletedEntries.count, removeForGood: removeForGood,
                                             emptyAll: { if passwords.emptyRecentlyDeleted() { selection = nil } }))
         .onChange(of: isOpen, initial: true) { _, open in
-            if open { takeRequests() } else { state.endEditing(); showImport = false; codes = nil; undo = nil; sharing = nil }
+            if open { takeRequests() } else {
+                state.endEditing()
+                showImport = false; codes = nil; undo = nil; sharing = nil
+                pendingDelete = nil; pendingRemoval = nil; confirmsEmpty = false
+            }
         }
         .onChange(of: state.importRequested) { _, _ in takeRequests() }
         .onChange(of: PasswordsExchange.shared.hasPending) { _, _ in takeRequests() }
@@ -295,12 +299,11 @@ struct PasswordsWindowView: View {
     }
 
     private func takeRequests() {
-        guard isOpen else { return }
+        guard isOpen, !showImport, sharing == nil, codes == nil else { return }
         if state.importRequested { state.importRequested = false; state.endEditing(); showImport = true }
-        if PasswordsExchange.shared.hasPending, !showImport {
+        if PasswordsExchange.shared.hasPending, !showImport, state.editID == nil {
             // Another app sent its passwords with Credential Exchange: review them like a file.
             let (file, error) = PasswordsExchange.shared.take()
-            state.endEditing()
             if let file, let plan = try? passwords.importPlan(for: file) {
                 importStep = .review(plan, source: .app(file.sourceName))
                 importError = nil
@@ -388,7 +391,7 @@ struct PasswordsWindowView: View {
             guard let link = await passwords.oneTimeCodeLink(entry) else { return }
             code = link
         }
-        guard isOpen, state.editID == nil else { return }
+        guard isOpen, state.editID == nil, let current = passwords.vault.entry(entry.id), current.deletedAt == nil else { return }
         state.beginEditing(PasswordDraft(entry: entry, password: password, notes: passwords.details(entry.id)?.notes ?? "", oneTimeCode: code))
     }
 
@@ -722,7 +725,7 @@ private extension View {
                            isPresented: Binding(get: { entry.wrappedValue != nil }, set: { if !$0 { entry.wrappedValue = nil } }),
                            presenting: entry.wrappedValue) { item in
             Button("Delete", role: .destructive) {
-                if passwords.moveToRecentlyDeleted(item) { deleted(item) }
+                if passwords.isWindowUnlocked, passwords.moveToRecentlyDeleted(item) { deleted(item) }
             }
             .accessibilityIdentifier("passwordsConfirmDelete")
         } message: { _ in

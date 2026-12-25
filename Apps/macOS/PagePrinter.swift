@@ -15,8 +15,16 @@ import WebKit
 
     /// A site's own print layout, as a PDF. The page is made ready first, and put back after.
     static func layOut(_ webView: WKWebView, info: NSPrintInfo, backgrounds: Bool) async throws -> Data {
-        guard let window = webView.window else { throw PageShot.Failure.unreadable }
+        guard let window = webView.window, !webView.bounds.isEmpty else { throw PageShot.Failure.unreadable }
+        let parent = window.attachedSheet ?? window
         let staging = try await PageStaging.prepare(webView, wrapsCode: true)
+        // Preparing a long page can outlast its tab or the preview sheet. Its address may change
+        // meanwhile: many pages update it as they scroll.
+        guard !Task.isCancelled, webView.window === window, (window.attachedSheet ?? window) === parent,
+              !webView.bounds.isEmpty, !webView.isLoading else {
+            await staging.finish()
+            throw PageShot.Failure.unreadable
+        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("OrivPrint-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: file) }
         let info = info.copy() as! NSPrintInfo
@@ -32,7 +40,7 @@ import WebKit
             let printer = PagePrinter { done.resume(returning: $0) }
             layouts.insert(printer)
             // The preview is already this window's sheet, and a window can have only one.
-            operation.runModal(for: window.attachedSheet ?? window, delegate: printer, didRun: #selector(didRun(_:success:contextInfo:)), contextInfo: nil)
+            operation.runModal(for: parent, delegate: printer, didRun: #selector(didRun(_:success:contextInfo:)), contextInfo: nil)
         }
         preferences.shouldPrintBackgrounds = printed
         await staging.finish()
@@ -44,7 +52,7 @@ import WebKit
     /// Returns false, without calling `finished`, when the window can't show the sheet now.
     @discardableResult static func print(_ webView: WKWebView, frame: NSObject? = nil, title: String,
                                          finished: @escaping (Bool) -> Void = { _ in }) -> Bool {
-        guard running == nil, let window = webView.window, window.attachedSheet == nil else { return false }
+        guard running == nil, let window = webView.window, window.attachedSheet == nil, !webView.bounds.isEmpty else { return false }
         let info = info.copy() as! NSPrintInfo
         let margin = PagePreview.margin
         info.leftMargin = margin; info.rightMargin = margin; info.topMargin = margin; info.bottomMargin = margin

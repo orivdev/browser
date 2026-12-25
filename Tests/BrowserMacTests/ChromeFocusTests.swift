@@ -477,6 +477,74 @@ import XCTest
         }
     }
 
+    func testAcceptedDropFollowsItsNeighborWhenAnEarlierTabCloses() async throws {
+        try await checkInterruptedDrop(switchProfile: false)
+    }
+
+    func testProfileSwitchSavesTheAcceptedDropBeforeDeactivation() async throws {
+        try await checkInterruptedDrop(switchProfile: true)
+    }
+
+    private func checkInterruptedDrop(switchProfile: Bool) async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let c = profiles.controller
+        let first = try XCTUnwrap(c.session.selectedTab)
+        let neighbor = c.session.addTab(select: false, load: false)
+        let source = c.session.addTab(select: false, load: false)
+        let w = host(c); defer { w.close() }
+        try await wait("Sidebar attached") { self.collection(in: w)?.sidebar?.path(for: source.id) != nil }
+        let list = try XCTUnwrap(collection(in: w))
+        let data = try XCTUnwrap(list.sidebar)
+        let info = try makeDrag(source.id, in: list)
+        data.beginDrag(at: try XCTUnwrap(data.path(for: source.id)))
+        defer { data.endDrag() }
+        try await wait("Drag started") { c.sidebar.dragging }
+        list.layoutSubtreeIfNeeded()
+        let frame = try itemFrame(neighbor.id, in: list)
+        info.move(to: NSPoint(x: frame.midX, y: frame.midY - 2))
+        XCTAssertEqual(list.draggingEntered(info), .move)
+        XCTAssertTrue(list.prepareForDragOperation(info))
+        XCTAssertTrue(list.performDragOperation(info))
+        c.session.closeTab(first.id)
+        try await wait("The row before the drop disappeared") { data.path(for: first.id) == nil }
+        if switchProfile {
+            let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+            try profiles.select(work.id)
+            XCTAssertFalse(c.sidebar.dragging)
+            XCTAssertNil(c.sidebarWithPendingDrop)
+            XCTAssertEqual(profiles.controller.session.tabs.count, 1)
+            list.concludeDragOperation(info)
+        } else {
+            list.concludeDragOperation(info)
+            try await wait("Drop finished") { !c.sidebar.dragging }
+            XCTAssertEqual(data.path(for: source.id), IndexPath(item: 0, section: 1))
+        }
+        XCTAssertEqual(c.session.orderedTabs.map(\.id), [source.id, neighbor.id])
+    }
+
+    func testClosingTheDraggedTabReleasesTheSidebarBeforeTheDragEnds() async throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let source = c.session.addTab(select: false, load: false)
+        let w = host(c); defer { w.close() }
+        try await wait("Sidebar attached") { self.collection(in: w)?.sidebar?.path(for: source.id) != nil }
+        let list = try XCTUnwrap(collection(in: w))
+        let data = try XCTUnwrap(list.sidebar)
+        let info = try makeDrag(source.id, in: list)
+        data.beginDrag(at: try XCTUnwrap(data.path(for: source.id)))
+        defer { data.endDrag() }
+        try await wait("Drag started") { c.sidebar.dragging }
+        list.layoutSubtreeIfNeeded()
+        let frame = try itemFrame(source.id, in: list)
+        info.move(to: NSPoint(x: frame.midX, y: frame.midY))
+        XCTAssertEqual(list.draggingEntered(info), .move)
+        c.session.closeTab(source.id)
+        try await wait("The dragged row disappeared") { data.path(for: source.id) == nil }
+        XCTAssertFalse(c.sidebar.dragging)
+        XCTAssertNil(list.insertionMarkerFrame)
+        XCTAssertEqual(list.draggingUpdated(info), [])
+        XCTAssertFalse(list.performDragOperation(info))
+    }
+
     func testSidebarRejectsStaleCollectionIndexPaths() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         let w = host(c); defer { w.close() }

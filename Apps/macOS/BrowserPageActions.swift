@@ -106,7 +106,7 @@ extension BrowserController {
 
     func saveWebArchive(_ page: BrowserTab? = nil) {
         guard !isExportingPage, let tab = page ?? session.frontTab, tab.url != nil else { return }
-        let revision = tab.documentRevision, title = tab.displayTitle
+        let revision = tab.documentRevision, title = tab.displayTitle, source = tab.isPrivate ? nil : tab.url
         isExportingPage = true
         Task { @MainActor in
             defer { isExportingPage = false }
@@ -120,7 +120,7 @@ extension BrowserController {
                 guard await panel.begin() == .OK, let url = panel.url else { return }
                 let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                 try data.write(to: url, options: .atomic)
-                try DownloadManager.markDownloadedFile(url, source: tab.isPrivate ? nil : tab.url)
+                try DownloadManager.markDownloadedFile(url, source: source)
             } catch { browserError = BrowserActionError(title: "Couldn’t save page", message: error.localizedDescription) }
         }
     }

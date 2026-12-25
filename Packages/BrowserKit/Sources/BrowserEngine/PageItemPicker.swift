@@ -114,6 +114,8 @@ public final class PageItemPicker {
     func detach() {
         generation += 1
         pendingPoint = nil
+        // The old bar can still deliver Undo or Done as it disappears.
+        tab = nil
         show(nil)
         layer?.detach()
         layer = nil

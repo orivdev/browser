@@ -465,7 +465,9 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     private static func code(for item: VaultItem, at date: Date) -> VaultOneTimeCode? {
         guard let setup = OneTimeCodeSetup(item.oneTimeCode) else { return nil }
-        return VaultOneTimeCode(code: setup.code(at: date), expiresAt: setup.expiry(after: date), period: setup.period)
+        let code = setup.code(at: date)
+        guard !code.isEmpty else { return nil }
+        return VaultOneTimeCode(code: code, expiresAt: setup.expiry(after: date), period: setup.period)
     }
 
     /// Releases a login for filling into `page`, only if the page is on one of its sites.

@@ -79,11 +79,15 @@ public final class PageTranslator {
     }
     /// The language of a page the person may not read, when it can be translated into one they do.
     static func foreignLanguage(in webView: WKWebView, target: Locale.Language, preferred: [String] = Locale.preferredLanguages) async -> Locale.Language? {
-        guard let sample = try? await call("sample", [:], in: webView) as? [String: Any] else { return nil }
+        guard var sample = try? await call("sample", [:], in: webView) as? [String: Any] else { return nil }
         if sample["source"] is String {
             // Back to a page that was left translated.
-            _ = try? await call("stop", ["restore": true], in: webView)
-            return await foreignLanguage(in: webView, target: target, preferred: preferred)
+            do {
+                _ = try await call("stop", ["restore": true], in: webView)
+                guard let original = try await call("sample", [:], in: webView) as? [String: Any],
+                      original["source"] == nil else { return nil }
+                sample = original
+            } catch { return nil }
         }
         let text = sample["text"] as? String ?? "", declared = sample["lang"] as? String
         guard let language = await Task.detached(priority: .utility, operation: { Self.language(of: text, declared: declared) }).value,
@@ -94,7 +98,7 @@ public final class PageTranslator {
 
     /// Goes on once the language has arrived, which can be a while after the person agreed to it.
     public func downloadStarted() {
-        guard state == .needsDownload, let source else { return }
+        guard webView != nil, state == .needsDownload, let source else { return }
         state = .downloading
         work = Task { @MainActor [weak self] in
             for _ in 0..<300 {
@@ -114,12 +118,14 @@ public final class PageTranslator {
         work?.cancel(); work = nil; known = [:]
         // The page may be holding its answer until it's scrolled, and that would keep it alive.
         guard let webView else { return }
+        self.webView = nil
         Task { @MainActor in _ = try? await Self.call("rest", [:], in: webView) }
     }
     /// Stops and brings back the original text.
     func restore() {
+        let view = webView
         detach()
-        guard let webView else { return }
+        guard let webView = view else { return }
         Task { @MainActor in _ = try? await Self.call("stop", ["restore": true], in: webView) }
     }
 
@@ -150,7 +156,9 @@ public final class PageTranslator {
             guard let made = await makeTranslate(source, target) else { state = .needsDownload; return }
             translate = made
         } else {
-            switch await Self.status(from: source, to: target) {
+            let status = await Self.status(from: source, to: target)
+            guard !Task.isCancelled else { return }
+            switch status {
             case .unsupported: fail("\(Self.name(of: source)) to \(Self.name(of: target)) isn’t available on this device."); return
             case .supported: state = .needsDownload; return
             default: translate = await Self.appleTranslate(from: source, to: target)
@@ -161,9 +169,10 @@ public final class PageTranslator {
         var failures = 0, worked = false
         while !Task.isCancelled {
             // Ready work comes back at once. Otherwise the page answers when a scroll or a change brings more.
-            guard let next = try? await Self.call("next", ["wait": state == .translated, "language": target.minimalIdentifier, "source": source.minimalIdentifier], in: webView) as? [String: Any],
-                  !Task.isCancelled else { return }
-            let blocks = (next["blocks"] as? [[String: Any]] ?? []).compactMap { block in
+            let next = try? await Self.call("next", ["wait": state == .translated, "language": target.minimalIdentifier, "source": source.minimalIdentifier], in: webView) as? [String: Any]
+            guard !Task.isCancelled else { return }
+            guard let batch = next?["blocks"] as? [[String: Any]] else { state = .failed(Self.stopped); return }
+            let blocks = batch.compactMap { block in
                 (block["id"] as? Int).flatMap { id in (block["parts"] as? [String]).map { TranslationBlock(id: id, parts: $0) } }
             }
             guard !blocks.isEmpty else {
@@ -178,6 +187,11 @@ public final class PageTranslator {
             for group in new.count > 1 ? [new] + new.map({ [$0] }) : [new] where !group.isEmpty && group.contains(where: { known[$0.parts] == nil }) {
                 do {
                     let answers = try await translate(group)
+                    guard !Task.isCancelled else { return }
+                    // An empty reply would replace the original paragraph with a blank one.
+                    guard answers.count == group.count, answers.allSatisfy({ runs in
+                        runs.contains { $0.text.contains { !$0.isWhitespace } }
+                    }) else { throw PageTranslator.Failure.emptyAnswer }
                     for (block, runs) in zip(group, answers) { known[block.parts] = runs }
                     failures = 0; worked = true
                 } catch { if group.count == 1 { failures += 1 } }
@@ -188,9 +202,16 @@ public final class PageTranslator {
             let done = blocks.compactMap { block -> [String: Any]? in
                 known[block.parts].map { ["id": block.id, "runs": $0.map { ["part": $0.part, "text": $0.text] as [String: Any] }] }
             }
-            if !done.isEmpty { _ = try? await Self.call("apply", ["done": done], in: webView) }
+            if !done.isEmpty {
+                do { _ = try await Self.call("apply", ["done": done], in: webView) }
+                catch {
+                    if !Task.isCancelled { state = .failed(Self.stopped) }
+                    return
+                }
+            }
         }
     }
+    private enum Failure: Error { case emptyAnswer }
     private static let stopped = "Translation stopped. Try again in a moment."
 
     private static func call(_ action: String, _ values: [String: Any], in webView: WKWebView) async throws -> Any? {

@@ -281,8 +281,7 @@ struct SplitDropZone: NSViewRepresentable {
         override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
             guard update(info) == .move, let target = current else { return false }
             set(nil)
-            // Let the sidebar finish its drag before the tabs move under it.
-            DispatchQueue.main.async { [drop] in drop?(target) }
+            drop?(target)
             return true
         }
     }

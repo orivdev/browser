@@ -475,7 +475,11 @@ extension BrowserController {
         case .command(let command):
             dismissCommandBar()
             // After the bar closes, so a command that moves focus, such as Find, keeps it.
-            DispatchQueue.main.async { command.run() }
+            let tab = session.selectedTab
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.session.isProfileActive, self.session.selectedTab === tab else { return }
+                command.run()
+            }
         }
     }
 }

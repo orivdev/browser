@@ -223,6 +223,13 @@ class ProfileSidebarScrollView: NSScrollView {
         clear()
     }
 
+    /// A link or a profile deletion can replace the sidebar without a swipe ending.
+    func interruptForProfileChange() {
+        swipe = ProfileSwipe()
+        settleToken = UUID()
+        clear()
+    }
+
     func isPresenting(_ profileID: UUID?) -> Bool {
         profileID != nil && (overlay?.destinationProfile == profileID ||
             (transitionTarget == profileID && ProcessInfo.processInfo.systemUptime - transitionTime < 0.4))

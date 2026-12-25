@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import OrivVault
 
 /// Where Oriv Passwords keeps its files and this device's key.
@@ -8,7 +9,7 @@ import OrivVault
 /// builds, keep the app's own container and keychain group.
 struct PasswordsLocation {
     let directory: URL
-    let keychain: DeviceVaultKeychain
+    let keychain: any VaultKeychain
     let isShared: Bool
     /// Settings shared with the AutoFill extension, in the app group. Nil when not shared.
     var sharedDefaults: UserDefaults? = nil
@@ -65,5 +66,61 @@ struct PasswordsLocation {
         guard let value = bundle.object(forInfoDictionaryKey: key) as? String,
               !value.isEmpty, !value.contains("$(") else { return nil }
         return value
+    }
+}
+
+/// A single authentication request shared by the app and AutoFill. A lock, cancellation
+/// or timeout releases the UI even if the system hasn't answered yet.
+@MainActor final class PasswordVerification<Value: Sendable> {
+    private var reply: CheckedContinuation<Value?, Never>?
+    private var operation: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+
+    func run(timeout: Duration = .seconds(120), _ check: @escaping @MainActor () async -> Value?) async -> Value? {
+        guard !Task.isCancelled else { return nil }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { reply in
+                self.reply = reply
+                operation = Task { [weak self] in
+                    guard !Task.isCancelled else { return }
+                    let value = await check()
+                    self?.finish(value)
+                }
+                deadline = Task { [weak self] in
+                    do { try await Task.sleep(for: timeout) } catch { return }
+                    self?.cancel()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancel() }
+        }
+    }
+
+    func cancel() {
+        operation?.cancel()
+        finish(nil)
+    }
+
+    private func finish(_ value: Value?) {
+        guard let reply else { return }
+        self.reply = nil
+        operation = nil
+        deadline?.cancel()
+        deadline = nil
+        reply.resume(returning: value)
+    }
+}
+
+/// Keeps the context on the main actor, including when a pending check is cancelled.
+@MainActor final class PasswordDeviceCheck {
+    private let context = LAContext()
+
+    func evaluate(_ reason: String) async -> Bool {
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        return await withTaskCancellationHandler {
+            (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+        } onCancel: {
+            Task { @MainActor in self.context.invalidate() }
+        }
     }
 }

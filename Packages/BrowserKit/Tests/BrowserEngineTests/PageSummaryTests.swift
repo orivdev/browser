@@ -135,6 +135,24 @@ import XCTest
         XCTAssertTrue(long.isPartial); XCTAssertFalse(long.points.isEmpty)
     }
 
+    func testStoppedSummaryDoesNotRetryALateContextError() async throws {
+        let view = try await open(Self.page), prompts = SummaryPrompts()
+        weak var finished: PageSummary?
+        try await { @MainActor in
+            let summary = PageSummary(webView: view, title: "x", target: english, model: model { _, prompt in
+                await prompts.add(prompt)
+                while !Task.isCancelled { await Task.yield() }
+                throw SummaryModel.Problem.tooLong
+            })
+            finished = summary
+            try await wait("model starts") { await !prompts.all.isEmpty }
+            summary.stop()
+        }()
+        try await wait("cancelled work releases the summary") { finished == nil }
+        let requests = await prompts.all.count
+        XCTAssertEqual(requests, 1)
+    }
+
     func testTheLanguageOfASummary() {
         let french = Locale.Language(identifier: "fr"), tamil = Locale.Language(identifier: "ta")
         func choose(_ page: Locale.Language?, target: Locale.Language, _ reads: [String]) -> String? {

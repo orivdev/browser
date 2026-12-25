@@ -18,15 +18,17 @@ struct MobilePasswordsExchangeSheet: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: PasswordsExchange.shared.hasPending, initial: true) { _, pending in
-                guard pending, arrival == nil else { return }
-                let (file, error) = PasswordsExchange.shared.take()
-                arrival = Arrival(file: file, error: error)
-            }
-            .sheet(item: $arrival) { arrival in
+            .onChange(of: PasswordsExchange.shared.hasPending, initial: true) { _, _ in takePending() }
+            .sheet(item: $arrival, onDismiss: takePending) { arrival in
                 NavigationStack { MobilePasswordsExchangeImport(passwords: .shared, arrival: arrival) }
                     .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
             }
+    }
+
+    private func takePending() {
+        guard arrival == nil, PasswordsExchange.shared.hasPending else { return }
+        let (file, error) = PasswordsExchange.shared.take()
+        arrival = Arrival(file: file, error: error)
     }
 }
 
@@ -41,7 +43,7 @@ struct MobilePasswordsExchangeImport: View {
 
     var body: some View {
         Group {
-            if let plan {
+            if let plan, passwords.isWindowUnlocked {
                 MobilePasswordsImport(passwords: passwords, step: .review(plan, source: .app(arrival.file?.sourceName)))
             } else if let failure {
                 ContentUnavailableView {
@@ -58,6 +60,9 @@ struct MobilePasswordsExchangeImport: View {
             }
         }
         .task { await prepare() }
+        .onChange(of: passwords.isWindowUnlocked) { _, unlocked in
+            if !unlocked, plan != nil { dismiss() }
+        }
     }
 
     private func prepare() async {

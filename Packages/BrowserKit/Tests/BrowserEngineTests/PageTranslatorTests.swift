@@ -190,6 +190,48 @@ import XCTest
         XCTAssertEqual(BrowserSettings(defaults: defaults).translationTarget.languageCode?.identifier, "de")
     }
 
+    func testPageDisappearsBetweenLanguageCheckAndTranslation() async throws {
+        let view = try await open("<p>\(Self.sentence)</p>")
+        let page = PageTranslator(webView: view, target: english) { _, _ in
+            _ = try? await view.evaluateJavaScript("document.documentElement.remove()")
+            return { $0.map(Self.capitals) }
+        }
+        defer { page.detach() }
+        try await wait("translation reports the failed page read") {
+            if case .failed = page.state { true } else { false }
+        }
+    }
+
+    func testLateDownloadCannotRestartDetachedTranslator() async throws {
+        let view = try await open("<p>\(Self.sentence)</p>")
+        let page = PageTranslator(webView: view, target: english) { _, _ in nil }
+        try await wait("needs language") { page.state == .needsDownload }
+        page.detach()
+        page.downloadStarted()
+        XCTAssertEqual(page.state, .needsDownload)
+        page.detach()
+    }
+
+    func testReturningToATranslatedDocumentWithoutARootStopsChecking() async throws {
+        let view = try await open("<p>\(Self.sentence)</p>")
+        let page = translator(view) { Self.capitals($0) }
+        try await wait("translated") { page.state == .translated }
+        page.detach()
+        _ = try await view.evaluateJavaScript("document.documentElement.remove()")
+        let language = await PageTranslator.foreignLanguage(in: view, target: english)
+        XCTAssertNil(language)
+    }
+
+    func testEmptyTranslationDoesNotEraseTheOriginal() async throws {
+        let view = try await open("<p>\(Self.sentence)</p>")
+        let page = translator(view) { _ in [TranslatedRun(part: 0, text: "")] }
+        defer { page.detach() }
+        try await wait("translation ends") { page.state != .checking && page.state != .translating }
+        let text: String? = try await js("document.querySelector('p').textContent", view)
+        XCTAssertEqual(text, Self.sentence)
+        if case .failed = page.state {} else { XCTFail("An empty reply is a failure") }
+    }
+
     func testItSaysWhenItCannotTranslate() async throws {
         let same = translator(try await open("<p>After eleven years the morning boat is back at the old harbour.</p>", lang: "en")) { _ in [] }
         try await wait("same language") { if case .failed = same.state { true } else { false } }

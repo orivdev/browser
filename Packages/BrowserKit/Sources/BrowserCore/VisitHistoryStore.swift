@@ -132,7 +132,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
             guard let site = BrowserSite(host: string(row, 0)), let id = UUID(uuidString: string(row, 1)) else { throw Failure() }
             return (id, SiteHistoryDeletion(site: site, through: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(row, 2))))
         }
-        return Dictionary(uniqueKeysWithValues: rows)
+        return try Dictionary(rows, uniquingKeysWith: { _, _ in throw Failure() })
     }
 
     private func deleteSiteVisits(_ cutoffs: [BrowserSite: Date]) throws -> [URL] {
@@ -222,7 +222,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
                 changed.insert(entry.url)
             }
             for id in removedIDs { changed.formUnion(try delete(where: "id = ?", [.text(id.uuidString)])) }
-            let previousByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+            let previousByID = try Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, _ in throw Failure() })
             for entry in entries where entry != previousByID[entry.id] && AddressResolver.isWebURL(entry.url) {
                 if !localCutoffs.isEmpty, let site = BrowserSite(url: entry.url),
                    let through = localCutoffs[site], entry.visitedAt <= through { continue }
@@ -401,7 +401,8 @@ public final class VisitHistoryStore: @unchecked Sendable {
         guard let id = UUID(uuidString: string(statement, 0)) else { throw Failure() }
         return SuggestionVisit(id: id, address: string(statement, 1), title: string(statement, 2),
                                visitedAt: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(statement, 3)),
-                               visitCount: Int(sqlite3_column_int64(statement, 4)), typedCount: Int(sqlite3_column_int64(statement, 5)))
+                               visitCount: min(1_000_000, max(1, Int(sqlite3_column_int64(statement, 4)))),
+                               typedCount: min(1_000_000, max(0, Int(sqlite3_column_int64(statement, 5)))))
     }
 
     private func readEntry(_ statement: OpaquePointer) throws -> HistoryEntry {

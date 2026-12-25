@@ -579,3 +579,121 @@ extension MobileGestureIntegrationTests {
         add(attachment)
     }
 }
+
+extension MobileGestureIntegrationTests {
+    func testStaleProfileMoveKeepsPrivateSource() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
+        let destination = BrowserProfile(name: "Other")
+        profiles.select(destination)
+        profiles.select(.personal)
+        let controller = profiles.current
+        let tab = controller.session.addTab(url: URL(string: "https://example.test"), isPrivate: true, load: false)
+        try await profiles.delete(destination)
+        controller.move(tab, to: destination)
+        XCTAssertTrue(controller.session.selectedTab === tab)
+        XCTAssertTrue(controller.session.tabs.contains { $0 === tab })
+    }
+
+    func testDamagedProfileListSurvivesSelectionAndEditing() throws {
+        let suite = UUID().uuidString, defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let broken = Data("[{".utf8)
+        let id = UUID()
+        let legacy = try JSONSerialization.data(withJSONObject: [["id": id.uuidString, "name": "Earlier"]])
+        defaults.set(legacy, forKey: "OrivMobileLibraries")
+        defaults.set(broken, forKey: "OrivMobileProfiles")
+        let profiles = MobileProfiles(forceEphemeral: true, registryDefaults: defaults)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        profiles.select(.personal)
+        XCTAssertThrowsError(try profiles.saveName("Other", for: nil))
+        XCTAssertEqual(defaults.data(forKey: "OrivMobileProfiles"), broken)
+        XCTAssertEqual(defaults.data(forKey: "OrivMobileLibraries"), legacy)
+
+        defaults.removeObject(forKey: "OrivMobileProfiles")
+        let migrated = MobileProfiles(forceEphemeral: true, registryDefaults: defaults)
+        defer { migrated.current.shutdown(); migrated.continuity.shutdown() }
+        XCTAssertTrue(migrated.profiles.contains { $0.id == id && $0.name == "Earlier" })
+        try migrated.saveName("Renamed", for: id)
+        let data = try XCTUnwrap(defaults.data(forKey: "OrivMobileProfiles"))
+        XCTAssertTrue(try JSONDecoder().decode([BrowserProfile].self, from: data).contains { $0.id == id && $0.name == "Renamed" })
+        XCTAssertNil(defaults.data(forKey: "OrivMobileLibraries"))
+    }
+}
+
+@MainActor private final class DialogFrame: NSObject, WKScriptMessageHandler {
+    var frame: WKFrameInfo?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        frame = message.frameInfo
+    }
+}
+
+extension MobileGestureIntegrationTests {
+    func testWebsiteDialogResolvesOnceOnCloseAndDeclinesBehindSheet() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        let web = tab.webView, adapter = try XCTUnwrap(web.uiDelegate as? MobileWebDelegate)
+        let detach = try mountWebFixture(tab)
+        defer { detach() }
+        let probe = DialogFrame()
+        defer { web.configuration.userContentController.removeScriptMessageHandler(forName: "dialogFrame") }
+        web.configuration.userContentController.add(probe, name: "dialogFrame")
+        // Use the initial document so the dialog does not depend on a navigation or content rule compilation.
+        _ = try await web.callAsyncJavaScript("window.webkit.messageHandlers.dialogFrame.postMessage(1)",
+                                              arguments: [:], in: nil, contentWorld: .page)
+        try await wait { probe.frame != nil }
+        let frame = try XCTUnwrap(probe.frame)
+        let presenter = try XCTUnwrap(MobileWebDelegate.presenter)
+        defer { presenter.dismiss(animated: false) }
+        controller.sheet = .settings
+        var replies: [Bool] = []
+        adapter.webView(web, runJavaScriptConfirmPanelWithMessage: "Continue?", initiatedByFrame: frame) { replies.append($0) }
+        XCTAssertEqual(replies, [false])
+        XCTAssertNil(presenter.presentedViewController)
+        controller.sheet = nil
+        // A menu that is still closing delays the dialog instead of refusing it.
+        let menu = UIViewController()
+        presenter.present(menu, animated: false)
+        try await wait { presenter.presentedViewController === menu && !menu.isBeingPresented }
+        adapter.webView(web, runJavaScriptConfirmPanelWithMessage: "Continue?", initiatedByFrame: frame) { replies.append($0) }
+        XCTAssertEqual(replies, [false])
+        menu.dismiss(animated: true)
+        try await wait { presenter.presentedViewController is UIAlertController }
+        XCTAssertEqual(replies, [false])
+        adapter.cancelDialog()
+        XCTAssertEqual(replies, [false, false])
+        try await wait { presenter.presentedViewController == nil }
+        adapter.webView(web, runJavaScriptConfirmPanelWithMessage: "Continue?", initiatedByFrame: frame) { replies.append($0) }
+        try await wait { presenter.presentedViewController is UIAlertController }
+        XCTAssertEqual(replies, [false, false])
+        var prompts = 0
+        adapter.webView(web, runJavaScriptTextInputPanelWithPrompt: "Name", defaultText: nil, initiatedByFrame: frame) {
+            XCTAssertNil($0); prompts += 1
+        }
+        XCTAssertEqual(prompts, 1)
+        controller.session.closeTab(tab.id)
+        adapter.invalidate()
+        XCTAssertEqual(replies, [false, false, false])
+        try await wait { presenter.presentedViewController == nil }
+    }
+
+    func testSwipeStopsWhenDestinationClosesAndMorphStopsOnProfileExit() throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let source = try XCTUnwrap(controller.session.selectedTabID)
+        let target = controller.session.addTab(select: false, load: false)
+        let swipe = controller.tabSwipe
+        swipe.begin(source: source, destination: target.id, direction: 1, image: nil, reduceMotion: false)
+        let token = try XCTUnwrap(swipe.preparation)
+        controller.session.closeTab(target.id)
+        swipe.prepared(token, success: true)
+        XCTAssertFalse(swipe.isActive)
+        XCTAssertFalse(swipe.isPrepared)
+        let morph = controller.gridMorph
+        morph.animate(from: 0, to: 1, reduceMotion: false, tabID: source, update: { _ in }, completion: { XCTFail("Cancelled") })
+        controller.background(leavingProfile: true)
+        XCTAssertFalse(morph.isAnimating)
+        XCTAssertNil(morph.tabID)
+    }
+}

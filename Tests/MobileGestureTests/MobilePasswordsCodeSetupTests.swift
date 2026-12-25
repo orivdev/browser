@@ -99,6 +99,14 @@ import XCTest
         XCTAssertEqual(collector.arrivals?[0].destination, .skip, "locking keeps the person's choice")
     }
 
+    func testScannerStartFailureFallsBackOnce() {
+        var failures = 0
+        let coordinator = MobileCodeScanner.Coordinator(found: { _ in XCTFail("no code") }, unavailable: { failures += 1 })
+        coordinator.start { throw CocoaError(.fileReadUnknown) }
+        coordinator.start { XCTFail("should not restart a failed session") }
+        XCTAssertEqual(failures, 1)
+    }
+
     func testWithoutACameraPicturesStillWork() async {
         let access = await MobileCodeScanner.access()
         #if targetEnvironment(simulator)

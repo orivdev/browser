@@ -158,6 +158,7 @@ import Observation
     private func finishDeletedProfiles() {
         if continuity.state.isProfileDeleted(active.id) {
             let old = controller
+            sidebarSwitch.interruptForProfileChange()
             old.leaveProfile()
             registry.activeID = BrowserProfile.personalID
             if let personal = try? obtain(BrowserProfile.personalID) {
@@ -356,6 +357,7 @@ import Observation
             // Keep model-driven selection on the current profile if its
             // metadata write fails.
             try commit(next)
+            sidebarSwitch.interruptForProfileChange()
         }
         controller.leaveProfile()
         let persistence = ProfileSidebarSwitch.signposter.beginInterval("DeactivateAndEnqueue")
@@ -545,7 +547,11 @@ import Observation
     func moveExternalTab() throws {
         guard let context = externalPrivate, let tab = context.session.selectedTab,
               let url = ExternalLinkRouting.movableURL(tab.url) else { return }
-        try select(externalMoveProfileID)
+        // Moving copies only the URL. Closing the original can discard an unsent form.
+        let destination = externalMoveProfileID
+        guard context.confirmClosingTab(tab.id),
+              externalPrivate === context, context.session.selectedTab === tab, tab.url == url else { return }
+        try select(destination)
         controller.session.addTab(url: url)
         showRegularWindow?()
         BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))

@@ -342,6 +342,25 @@ import SwiftUI
         try profiles.select(work.id)
         XCTAssertEqual(profiles.active.id, work.id)
     }
+    func testMovingAnEditedPrivatePageCanBeCancelledWithoutLosingTheDraft() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let original = profiles.controller.session.tabs.count
+        let url = try XCTUnwrap(URL(string: "https://example.test/article"))
+        profiles.handleIncomingURL(url)
+        let context = try XCTUnwrap(profiles.externalPrivate)
+        let tab = try XCTUnwrap(context.session.selectedTab)
+        tab.webView.loadHTMLString("<title>Example</title><textarea></textarea>", baseURL: url)
+        try await eventually("private form loaded") { tab.title == "Example" && !tab.isLoading }
+        _ = try await tab.webView.evaluateJavaScript("document.querySelector('textarea').focus(); document.execCommand('insertText', false, 'draft')")
+        try await eventually("private draft detected") { tab.hasEditedFields }
+        var asked = 0
+        context.askBeforeClosing = { _ in asked += 1; return .alertFirstButtonReturn }
+        try profiles.moveExternalTab()
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(profiles.externalPrivate?.session.selectedTab === tab)
+        XCTAssertEqual(profiles.controller.session.tabs.count, original)
+    }
+
     func testExternalLinksReuseProfilelessPrivateContextAndMoveCurrentURL() async throws {
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }

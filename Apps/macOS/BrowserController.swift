@@ -18,7 +18,10 @@ import WebKit
     var showPasswords = false
     var showSiteInfo = false
     let pageChrome = PageChrome()
-    var closeOthers: UUID?
+    var closeOthers: UUID? {
+        didSet { if closeOthers == nil { closeCandidates = [] } }
+    }
+    var closeCandidates: Set<UUID> = []
     var closeToRight = false
     var closeOthersRisk: CloseRisk?
 
@@ -95,6 +98,9 @@ final class BrowserController {
     func leaveProfile() {
         // Resign the old field editor while its bindings still target this profile.
         sidebarWindow?.makeFirstResponder(nil)
+        // Once the session is inactive it can no longer accept the landed move.
+        sidebarWithPendingDrop?.detach()
+        dismissKeyboardPanels()
         forgetUndo()
         sidebarWindow = nil
         sidebar.cancel()
@@ -190,6 +196,13 @@ final class BrowserController {
         }
         commandBarReturnFocus = nil
     }
+    func dismissKeyboardPanels() {
+        tabSwitcher.cancel()
+        dismissCommandBar(restoreFocus: false)
+        // Rows hold command closures that can retain this controller and its profile. An ordinary
+        // close keeps them, so the bar doesn't empty while it fades.
+        commandBar.reset()
+    }
     /// Opens a command bar result in a new tab, or behind the current one.
     func openFromCommandBar(_ url: URL, background: Bool, typed: Bool) {
         let isPrivate = commandBarIsPrivate
@@ -240,6 +253,16 @@ final class BrowserController {
     var findNextRequest = 0
     var findSelectionRequest = 0
     var findBackwards = false
+    @discardableResult func useSelectionForFind() -> Task<Void, Never>? {
+        guard let tab = session.frontTab else { return nil }
+        let revision = tab.documentRevision, request = findSelectionRequest, query = profileUI.findText
+        return Task {
+            guard let text = await tab.selectedText(), !text.isEmpty,
+                  session.isProfileActive, session.frontTab === tab, tab.documentRevision == revision,
+                  findSelectionRequest == request, profileUI.findText == query else { return }
+            profileUI.findText = text
+        }
+    }
     var passwordsGuideRequest = 0
     var passwordFillRequest = 0
     var canAutoFillPassword: Bool {
@@ -332,7 +355,8 @@ final class BrowserController {
         }
         session.handleDownload = { [weak self] download in
             let page = self?.session.windowPages.first { $0.webViewIfLoaded === download.webView }
-            guard let self, self.session.isRunning(page) else { download.cancel { _ in }; return }
+            // Left unclaimed, WebKit declines the download itself.
+            guard let self, self.session.isRunning(page) else { return }
             self.downloads.begin(download)
         }
         session.extensions?.openPage = { [weak session] item, url, configuration in
@@ -367,6 +391,7 @@ final class BrowserController {
     }
 
     func shutdown() {
+        dismissKeyboardPanels()
         closeAssistant()
         conversations.removeAll()
         forgetUndo(); sidebar.cancel(); tabHoverCard.dismiss(); bookmarkMigration?.cancel(); ExtensionPageWindow.closeAll(of: session); session.shutdown(); downloads.shutdown()
@@ -415,6 +440,15 @@ final class BrowserController {
         guard let current = session.selectedTabID, session.canSplit(current, with: id) else { return }
         undoably("Open in Split View") { session.splitTab(current, with: id, focus: id) }
     }
+    /// Let AppKit finish dragging, but only split the pages that were under the pointer.
+    func scheduleSplitDrop(_ drop: SplitDropHover) {
+        let selected = session.selectedTabID, split = session.visibleSplit
+        DispatchQueue.main.async { [weak self] in
+            guard let self, session.isProfileActive, session.selectedTabID == selected,
+                  session.visibleSplit == split else { return }
+            undoably("Open in Split View") { session.dropTabInSplit(drop.tab, leading: drop.leading) }
+        }
+    }
     func separateSplit() { if let id = session.selectedTabID { separateSplit(containing: id) } }
     func separateSplit(containing id: UUID) { undoably("Separate Split View") { session.separateSplit(containing: id) } }
     func swapSplit() { if let id = session.selectedTabID { session.swapSplit(containing: id) } }
@@ -457,7 +491,8 @@ final class BrowserController {
     /// Closes the link preview, asking first if its page has unsent text.
     func requestClosePreview() {
         guard let preview = session.visiblePreview,
-              confirmClosing(preview, title: "Keep preview", close: "Close preview", closing: "Closing the preview") else { return }
+              confirmClosing(preview, title: "Keep preview", close: "Close preview", closing: "Closing the preview"),
+              session.visiblePreview === preview else { return }
         session.closePreview()
     }
     // Tests answer the question without a dialog on screen.
@@ -472,21 +507,38 @@ final class BrowserController {
     }
     func keepPreview() { if session.visiblePreview != nil { session.keepPreview() } }
     func splitPreview() { if session.visiblePreview != nil { session.splitPreview() } }
+    func confirmClosingTab(_ id: UUID) -> Bool {
+        guard let risk = session.closeRisk([id]) else { return true }
+        let alert = NSAlert(); alert.messageText = risk.title
+        alert.informativeText = risk.message
+        alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
+        return askBeforeClosing(alert) == .alertSecondButtonReturn
+    }
     func requestCloseTab(_ id: UUID) {
         guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
         // Closing never deletes a pin; unpin it first. ⌘W leaves it for the last normal tab.
         if tab.isPinned { session.leavePinnedTab(id); return }
-        if let risk = session.closeRisk([id]) {
-            let alert = NSAlert(); alert.messageText = risk.title
-            alert.informativeText = risk.message
-            alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
-        }
+        guard confirmClosingTab(id) else { return }
         undoably("Close Tab") { session.closeTab(id) }
     }
-    func closeOtherTabs(_ id: UUID, toRight: Bool) {
-        let count = session.otherTabIDs(id, toRight: toRight).count
-        undoably(count == 1 ? "Close Tab" : "Close \(count) Tabs") { session.closeOtherTabs(id, toRight: toRight) }
+    func requestCloseOtherTabs(_ id: UUID, toRight: Bool) {
+        let ids = session.otherTabIDs(id, toRight: toRight)
+        guard let risk = session.closeRisk(ids) else { return closeOtherTabs(id, toRight: toRight) }
+        profileUI.closeCandidates = Set(ids)
+        profileUI.closeToRight = toRight
+        profileUI.closeOthersRisk = risk
+        profileUI.closeOthers = id
+    }
+    func confirmCloseOtherTabs() {
+        guard let id = profileUI.closeOthers else { return }
+        closeOtherTabs(id, toRight: profileUI.closeToRight, confirmed: profileUI.closeCandidates)
+        profileUI.closeOthers = nil
+    }
+    func closeOtherTabs(_ id: UUID, toRight: Bool, confirmed: Set<UUID>? = nil) {
+        // New arrivals were never confirmed. A tab pinned or moved out of scope also stays.
+        let ids = session.otherTabIDs(id, toRight: toRight).filter { confirmed?.contains($0) ?? true }
+        guard !ids.isEmpty else { return }
+        undoably(ids.count == 1 ? "Close Tab" : "Close \(ids.count) Tabs") { ids.forEach { session.closeTab($0) } }
     }
     /// Works on one kind of tab, regular or private: the kind on screen unless told.
     func closeDuplicateTabs(isPrivate: Bool? = nil) {

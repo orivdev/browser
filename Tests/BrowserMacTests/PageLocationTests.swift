@@ -81,6 +81,16 @@ import XCTest
         try await eventually("the question goes") { window.attachedSheet == nil }
     }
 
+    func testClosingTabDismissesPendingLocationQuestion() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let (tab, window) = try await open(controller); defer { window.close() }
+        try await locate(tab)
+        try await eventually("Oriv asks") { window.attachedSheet != nil }
+        controller.session.closeTab(tab.id)
+        try await eventually("Closing the tab dismisses its question") { window.attachedSheet == nil }
+        XCTAssertEqual(fake.starts, 0)
+    }
+
     func testAPageGetsThePositionOnlyOnceAllowed() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let (tab, window) = try await open(controller); defer { window.close() }
@@ -150,6 +160,23 @@ import XCTest
         try await locate(tab)
         let found = try await answers(tab, 2)
         XCTAssertEqual(found, ["error 1", "error 1"]); XCTAssertNil(window.attachedSheet); XCTAssertEqual(fake.starts, 0)
+    }
+
+    func testClosingAWatchedTabStopsTheProvider() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let (tab, window) = try await open(controller); defer { window.close() }
+        var rule = SiteRule(); rule.location = .allow
+        controller.session.settings.setRule(rule, for: try XCTUnwrap(tab.url), isPrivate: false)
+        _ = try await tab.webView.evaluateJavaScript("navigator.geolocation.watchPosition(p => answers.push('found'))")
+        let found = try await answers(tab, 1)
+        XCTAssertEqual(found, ["found"])
+        XCTAssertEqual(fake.starts, 1)
+        XCTAssertEqual(fake.stops, 0)
+        controller.session.closeTab(tab.id)
+        try await eventually("the last watcher releases the source") { self.fake.stops == 1 }
+        fake.onPosition?(CLLocation(latitude: 0, longitude: 0))
+        fake.onFailure?()
+        XCTAssertEqual(fake.starts, 1)
     }
 
     func testAFailureReachesThePage() async throws {

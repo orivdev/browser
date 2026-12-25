@@ -39,34 +39,52 @@ public struct PageShot: Sendable {
 
     /// The whole page, including what is scrolled out of view.
     @MainActor public static func whole(_ webView: WKWebView, progress: (Double) -> Void = { _ in }) async throws -> PageShot {
+        // Twice the memory of the largest picture. The longest page of text fits; only a very long page
+        // full of photos reaches it, and is then cut short instead of using up the memory.
+        try await whole(webView, tileByteLimit: Int(pixelLimit) * 8, progress: progress)
+    }
+
+    @MainActor static func whole(_ webView: WKWebView, tileByteLimit: Int, progress: (Double) -> Void = { _ in }) async throws -> PageShot {
         let staging = try await PageStaging.prepare(webView) { progress($0 * 0.4) }
         do {
-            let shot = try await whole(webView, staging) { progress(0.4 + $0 * 0.6) }
+            let shot = try await whole(webView, staging, tileByteLimit: tileByteLimit) { progress(0.4 + $0 * 0.6) }
             await staging.finish()
             return shot
         } catch { await staging.finish(); throw error }
     }
 
-    @MainActor private static func whole(_ webView: WKWebView, _ staging: PageStaging, progress: (Double) -> Void) async throws -> PageShot {
+    @MainActor private static func whole(_ webView: WKWebView, _ staging: PageStaging, tileByteLimit: Int, progress: (Double) -> Void) async throws -> PageShot {
         guard let measured = try await staging.run("return orivStage.size()") as? [Double], measured.count == 4,
               measured.allSatisfy({ $0 >= 1 }) else { throw Failure.unreadable }
         let view = CGSize(width: measured[2], height: measured[3])
-        let full = CGSize(width: min(max(measured[0], measured[2]), widest), height: min(max(measured[1], measured[3]), longest))
+        var full = CGSize(width: min(max(measured[0], measured[2]), widest), height: min(max(measured[1], measured[3]), longest))
         // A pixel of leftover width is rounding, not something to scroll to.
         let columns = full.width - view.width < 2 ? 1 : Int((full.width / view.width).rounded(.up))
         let rows = max(1, Int(((full.height - 1) / view.height).rounded(.up)))
         var tiles: [Tile] = []
-        for row in 0..<rows {
+        var remaining = tileByteLimit
+        capture: for row in 0..<rows {
+            let start = tiles.count
             for column in 0..<columns {
                 try Task.checkCancellation()
                 let wanted: [String: Any] = ["x": CGFloat(column) * view.width, "y": CGFloat(row) * view.height, "first": row == 0, "last": row == rows - 1]
                 guard let place = try await staging.run("return orivStage.place(x, y, first, last)", wanted) as? [Double], place.count == 2 else { throw Failure.unreadable }
                 try await staging.arrive()
                 let image = try await picture(of: webView, in: showing(place, view, webView))
-                tiles.append(Tile(frame: CGRect(origin: CGPoint(x: place[0], y: place[1]), size: view), png: try await encoded(image)))
+                let png = try await encoded(image)
+                guard png.count <= remaining else {
+                    // Don't show a blank strip where the rest of a wide row should be.
+                    guard row > 0 else { throw Failure.unreadable }
+                    tiles.removeSubrange(start...)
+                    full.height = CGFloat(row) * view.height
+                    break capture
+                }
+                remaining -= png.count
+                tiles.append(Tile(frame: CGRect(origin: CGPoint(x: place[0], y: place[1]), size: view), png: png))
             }
             progress(Double(row + 1) / Double(rows))
         }
+        try Task.checkCancellation()
         let words = await words(staging, within: CGRect(origin: .zero, size: full))
         return PageShot(size: full, isCutShort: measured[1] - full.height > 1 || measured[0] - full.width > 1, tiles: tiles, words: words)
     }
@@ -167,6 +185,7 @@ public struct PageShot: Sendable {
 
     /// Drawing a long page takes a while, so call this off the main thread.
     public func picture() throws -> Picture {
+        try Task.checkCancellation()
         // A long page gets less than twice its size, but never less than its own.
         let scale = min(Self.sharpness, max(1, min(sqrt(Self.pixelLimit / (size.width * size.height)), Self.heightLimit / size.height)))
         let shown = min(size.height, Self.heightLimit / scale, Self.pixelLimit / (size.width * scale * scale))
@@ -176,6 +195,7 @@ public struct PageShot: Sendable {
         context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)); context.fill(CGRect(origin: .zero, size: pixels))
         context.interpolationQuality = .high
         for tile in tiles where tile.frame.minY < shown {
+            try Task.checkCancellation()
             // Whole pixels leave no seam between one screen and the next.
             let left = (tile.frame.minX * scale).rounded(), right = (tile.frame.maxX * scale).rounded()
             let top = (tile.frame.minY * scale).rounded(), bottom = (tile.frame.maxY * scale).rounded()
@@ -194,6 +214,7 @@ public struct PageShot: Sendable {
 
     /// - Parameter paper: The sheet's size, or nil for the whole capture on one long sheet.
     public func pdf(paper: CGSize?, margin: CGFloat, title: String) throws -> Data {
+        try Task.checkCancellation()
         let data = NSMutableData()
         var sheet = CGRect(origin: .zero, size: paper ?? .zero)
         let scale: CGFloat, slices: [ClosedRange<CGFloat>], inset: CGFloat
@@ -213,6 +234,7 @@ public struct PageShot: Sendable {
         var pictures: [Int: CGImage] = [:]
         let left = paper == nil ? 0 : (sheet.width - size.width * scale) / 2
         for slice in slices {
+            try Task.checkCancellation()
             context.beginPDFPage(nil)
             func placed(_ frame: CGRect) -> CGRect {
                 CGRect(x: left + frame.minX * scale, y: sheet.height - inset - (frame.maxY - slice.lowerBound) * scale, width: frame.width * scale, height: frame.height * scale)
@@ -221,6 +243,7 @@ public struct PageShot: Sendable {
             context.saveGState()
             context.clip(to: placed(CGRect(x: 0, y: slice.lowerBound, width: size.width, height: slice.upperBound - slice.lowerBound)))
             for (index, tile) in tiles.enumerated() where isOn(tile.frame) {
+                try Task.checkCancellation()
                 let picture = try pictures[index] ?? {
                     let small = try Self.data(Self.image(tile.png), type: .jpeg, properties: [kCGImageDestinationLossyCompressionQuality: 0.9])
                     return try Self.image(small)

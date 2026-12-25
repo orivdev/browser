@@ -23,9 +23,16 @@ public final class OrderedFileWriter: @unchecked Sendable {
         }
     }
     public func writeAndWait(_ operation: @escaping @Sendable () throws -> Void = {}) throws {
+        try writeAndWait(replacingPrevious: false, operation)
+    }
+    /// Only for a complete replacement snapshot. A failed earlier save must not skip this one.
+    package func writeAndWait(replacingPrevious: Bool, _ operation: @escaping @Sendable () throws -> Void) throws {
         let result = WriterResult()
         let work = DispatchWorkItem { [self] in
-            result.value = Result { try checkFailure(); try operation() }
+            result.value = Result {
+                if replacingPrevious { failure = nil } else { try checkFailure() }
+                try operation()
+            }
         }
         queue.async(execute: work)
         // Dispatch donates the waiter's priority to this barrier and its predecessors.
@@ -64,7 +71,8 @@ public final class OrderedSessionWriter: @unchecked Sendable {
         let results = completed; completed = []; return results
     }
     public func saveAndWait(_ snapshot: BrowserSnapshot, discardPrevious: Bool = false) throws {
-        try writer.writeAndWait { [self] in _ = try store.save(snapshot, discardPrevious: discardPrevious) }
+        // A full snapshot supersedes queued saves. Their errors are still in takeCompletions().
+        try writer.writeAndWait(replacingPrevious: true) { [self] in _ = try store.save(snapshot, discardPrevious: discardPrevious) }
     }
     public func flush() throws { try writer.flush() }
 }

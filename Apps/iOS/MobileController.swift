@@ -95,15 +95,23 @@ import WebKit
             tab.hasActiveDownloads = { [weak self] in (self?.downloads.activeCount ?? 0) > 0 }
             adapter.installContextTracking(on: view)
         }
+        session.didSelectTab = { [weak self] selected in
+            guard let self else { return }
+            for (id, delegate) in delegates where id != selected.id { delegate.cancelDialog() }
+        }
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
+            if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
+            self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()
             self?.tabPresentation.remove(id)
             self?.chromes.removeValue(forKey: id)?.observe(nil)
         }
         session.didResetSiteTab = { [weak self] id in self?.tabPresentation.remove(id) }
         session.handleDownload = { [weak self] download in
-            guard let self, session.isProfileActive else { download.cancel { _ in }; return }
+            // Before a destination is chosen, WebKit declines an unclaimed download.
+            // Explicit cancellation here can remove its IPC receiver before DidFail arrives.
+            guard let self, session.isProfileActive else { return }
             downloads.begin(download)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
@@ -202,12 +210,17 @@ import WebKit
         guard AddressResolver.isWebURL(url) else { return }
         session.addTab(url: url); sheet = nil
     }
+    private func discardTransitions() {
+        tabSwipe.cancel()
+        gridMorph.cancel(to: sheet == .tabs ? 1 : 0)
+        tabPresentation.discard()
+    }
     func shutdown() {
         trimTask?.cancel()
         bookmarkMigration?.cancel()
         protectionWarmup?.cancel()
         memoryObserver = nil
-        tabPresentation.discard()
+        discardTransitions()
         session.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()
@@ -219,10 +232,13 @@ import WebKit
         downloads.resumeInterrupted()
     }
     func background(leavingProfile: Bool = false) {
-        tabPresentation.discard()
+        discardTransitions()
         session.saveNow()
         session.setProfileActive(false)
-        if leavingProfile { trimBackgroundTabs(limit: 1) }
+        if leavingProfile {
+            delegates.values.forEach { $0.cancelDialog() }
+            trimBackgroundTabs(limit: 1)
+        }
     }
 }
 

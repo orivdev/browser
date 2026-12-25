@@ -3,6 +3,9 @@ import Foundation
 import WebKit
 
 @MainActor public protocol SessionWebUIDelegate: WKUIDelegate {
+    #if os(macOS)
+    func cancelPendingPanel()
+    #endif
     func authenticate(_ challenge: URLAuthenticationChallenge,
                       completion: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void)
 }

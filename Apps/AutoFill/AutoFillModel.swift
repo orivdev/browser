@@ -62,6 +62,7 @@ import OrivVault
     var mismatch: Mismatch?
     private(set) var isFilling = false
 
+    @ObservationIgnored private var verification: PasswordVerification<Bool>?
     @ObservationIgnored private var vault: Vault?
     /// Passkeys this extension created that Oriv hasn't taken in yet.
     @ObservationIgnored private var inbox: Vault?
@@ -87,9 +88,39 @@ import OrivVault
 
     // MARK: Opening
 
+    func cancel() {
+        verification?.cancel()
+        verification = nil
+        isFilling = false
+        vault?.lock()
+        vault = nil
+        inbox?.lock()
+        inbox = nil
+        all = []
+        suggested = []
+        mismatch = nil
+        passkeyRequest = nil
+        page = nil
+        site = nil
+        search = ""
+        state = .loading
+    }
+
+    private func verify(_ reason: String) async -> Bool {
+        guard verification == nil else { return false }
+        let request = PasswordVerification<Bool>()
+        verification = request
+        let approved = await request.run { [authenticate] in await authenticate(reason) }
+        guard verification === request else { return false }
+        verification = nil
+        return approved == true && !Task.isCancelled && isOnInOriv
+    }
+
     /// Opens the vault for a request naming these websites (the first one that's a web page wins).
-    func open(for services: [ASCredentialServiceIdentifier], mode: Mode = .passwords) {
+    func open(for services: [ASCredentialServiceIdentifier], mode: Mode = .passwords, passkey: PasskeyRequest? = nil) {
+        cancel()
         self.mode = mode
+        passkeyRequest = passkey
         page = services.lazy.compactMap { VaultAutoFill.page(for: $0.identifier, isURL: $0.type == .URL) }.first
         site = page?.host(percentEncoded: false).map(Self.displayHost)
         guard let vault = openVault() else { return }
@@ -151,20 +182,20 @@ import OrivVault
 
     /// Lists the website's passkeys for a sign-in the person started from Oriv in the system's list.
     func openPasskeys(_ request: PasskeyRequest) {
-        passkeyRequest = request
-        open(for: [], mode: .passkeys)
+        open(for: [], mode: .passkeys, passkey: request)
     }
 
     /// Creates a passkey for a website after Face ID or Touch ID, and leaves it in the inbox for
     /// Oriv to take in and sync.
     func register(relyingParty: String, userName: String, userHandle: Data, clientDataHash: Data,
                   algorithms: [Int], excluded: [Data]) async -> Result<ASPasskeyRegistrationCredential, RegistrationFailure> {
+        cancel()
         guard algorithms.isEmpty || algorithms.contains(-7) else { return .failure(.unsupported) }
         guard let vault = openVault() else { return .failure(.unavailable) }
         self.vault = vault
         guard let inbox else { return .failure(.unavailable) }
         if vault.holdsPasskey(excluded) || inbox.holdsPasskey(excluded) { return .failure(.alreadySaved) }
-        guard await authenticate("Save a passkey for \(Self.displayHost(relyingParty)) in Oriv Passwords.") else { return .failure(.canceled) }
+        guard await verify("Save a passkey for \(Self.displayHost(relyingParty)) in Oriv Passwords.") else { return .failure(.canceled) }
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
         guard let made = try? inbox.createPasskey(relyingParty: relyingParty, userName: userName, userHandle: userHandle, requester: person) else {
             return .failure(.unsupported)
@@ -214,6 +245,7 @@ import OrivVault
 
     /// The login the person chose in the list. A login for another website asks first.
     func choose(_ entry: VaultEntry) async -> Credential? {
+        guard state == .ready else { return nil }
         if let page, let site, !(vault?.entries(for: page).contains { $0.id == entry.id } ?? false) {
             mismatch = Mismatch(entry: entry, site: site)
             return nil
@@ -228,20 +260,21 @@ import OrivVault
     }
 
     private func credential(for entry: VaultEntry, confirmedElsewhere: Bool) async -> Credential? {
-        guard let vault, !isFilling else { return nil }
+        guard let vault, !isFilling, all.contains(where: { $0.id == entry.id }) else { return nil }
         isFilling = true
-        defer { isFilling = false }
+        defer { if self.vault === vault { isFilling = false } }
         let place = site.map { " on \($0)" } ?? ""
         let reason = switch mode {
         case .passwords: "Fill your password for \(entry.autoFillTitle)\(place)."
         case .codes: "Fill your verification code for \(entry.autoFillTitle)\(place)."
         case .passkeys: "Sign in\(place) with your passkey."
         }
-        guard await authenticate(reason) else { return nil }
+        guard await verify(reason), self.vault === vault else { return nil }
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
         if mode == .passkeys { return assertion(for: entry, person: person) }
         if mode == .codes {
             if let delay = vault.codeFillDelay(entry.id) { try? await Task.sleep(for: .seconds(delay)) }
+            guard self.vault === vault, isOnInOriv, !Task.isCancelled else { return nil }
             let code = if let page, !confirmedElsewhere { try? vault.oneTimeCode(entry.id, for: page, requester: person) }
                        else { try? vault.oneTimeCode(entry.id, for: person) }
             return code.map { .code(ASOneTimeCodeCredential(code: $0.code)) }
@@ -279,9 +312,7 @@ import OrivVault
     }
 
     static func deviceOwner(_ reason: String) async -> Bool {
-        let context = LAContext()
-        context.localizedCancelTitle = "Cancel"
-        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+        await PasswordDeviceCheck().evaluate(reason)
     }
 }
 

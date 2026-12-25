@@ -734,6 +734,34 @@ final class ProfileSwipeTests: XCTestCase {
         }
     }
 
+    func testDirectProfileChangeInterruptsAnUnfinishedSwipe() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        profiles.profileSwipePreference = .on
+        let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        let other = try profiles.create(name: "Other", color: .fern, symbol: .work)
+        let window = makeWindow(Fixture(profiles: profiles).frame(width: 1000, height: 600))
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        func region() -> NSView? {
+            content.layoutSubtreeIfNeeded()
+            return descendants(content).first { $0.identifier?.rawValue == "sidebarProfileGeometry" && !$0.bounds.isEmpty }
+        }
+        try await eventually("sidebar attached") { region() != nil }
+        let view = try XCTUnwrap(region())
+        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        func route(_ phase: NSEvent.Phase, x: Int32, at time: TimeInterval) throws -> Bool {
+            try profiles.sidebarSwitch.route(wheel(phase, x: x, time: time), window: window, profiles: profiles,
+                                             source: profiles.controller, location: point)
+        }
+        XCTAssertFalse(try route(.began, x: 0, at: 1))
+        XCTAssertTrue(try route(.changed, x: -150, at: 1.02))
+        XCTAssertTrue(profiles.sidebarSwitch.isCovering)
+        try profiles.select(other.id)
+        XCTAssertFalse(profiles.sidebarSwitch.isCovering)
+        XCTAssertFalse(try route(.ended, x: 0, at: 1.04))
+        XCTAssertNil(profiles.loadedController(work.id))
+    }
+
     func testSyntheticWindowRoutingKeepsGesturesInTheirStartingRegion() async throws {
         for rtl in [false, true] {
             let profiles = BrowserProfiles(testing: true)

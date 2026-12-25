@@ -1,6 +1,7 @@
 import AppKit
 import BrowserCore
 import BrowserEngine
+import Darwin
 import Network
 import Observation
 import WebKit
@@ -45,6 +46,8 @@ final class DownloadItem: Identifiable {
     /// Running when Oriv quit, so it continues by itself at the next launch.
     @ObservationIgnored var resumeOnLaunch = false
     @ObservationIgnored var resumeData: Data?
+    @ObservationIgnored var destinationReply: (@MainActor (URL?) -> Void)?
+    @ObservationIgnored weak var destinationPanel: NSSavePanel?
     @ObservationIgnored var observations: [NSKeyValueObservation] = []
     @ObservationIgnored var scopedAccess = false
 }
@@ -95,6 +98,9 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// The profile's folder for partial downloads and the list of paused ones. Without it
     /// (tests, private-only windows) partial files are temporary and nothing is kept.
     @ObservationIgnored private let storageDirectory: URL?
+    @ObservationIgnored private var hasRestored = false
+    @ObservationIgnored private var unreadableRecords = false
+    @ObservationIgnored private var isShutDown = false
     private static let recordsName = "downloads.plist"
 
     /// `monitorsNetwork` is off only in tests, which drive `networkChanged(_:)` themselves.
@@ -105,6 +111,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     }
 
     func begin(_ download: WKDownload) {
+        guard !isShutDown else { return }  // Left unclaimed, WebKit declines it.
         let item = DownloadItem()
         item.sourceView = download.webView
         item.isPrivate = download.webView?.configuration.websiteDataStore.isPersistent == false
@@ -121,33 +128,47 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         download.delegate = self
         endCompletion()
         notifyActivity(for: item)
+        let identity = ObjectIdentifier(download)
         let progress = download.progress
         item.observations = [progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak self, weak item] value, _ in
             let received = value.completedUnitCount, total = value.totalUnitCount
-            Task { @MainActor in item?.bytesReceived = received; item?.totalBytes = total; self?.refreshProgress() }
+            Task { @MainActor in
+                guard let item, self?.active[identity] === item else { return }
+                item.bytesReceived = received; item.totalBytes = total; self?.refreshProgress()
+            }
         }, progress.observe(\.totalUnitCount, options: [.initial, .new]) { [weak self, weak item] value, _ in
             let total = value.totalUnitCount
-            Task { @MainActor in item?.totalBytes = total; self?.refreshProgress() }
+            Task { @MainActor in
+                guard let item, self?.active[identity] === item else { return }
+                item.totalBytes = total; self?.refreshProgress()
+            }
         }]
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void) {
-        guard let item = active[ObjectIdentifier(download)] else { completionHandler(nil); return }
+        guard let item = active[ObjectIdentifier(download)], item.destinationReply == nil, !item.isCancelling else {
+            completionHandler(nil); return
+        }
+        item.destinationReply = completionHandler
         // A retry writes to the destination already chosen instead of asking again.
         let chosen = item.destination
         if chosen == nil { item.name = Self.safeFilename(suggestedFilename) }
         Task { @MainActor in
+            guard active[ObjectIdentifier(download)] === item, item.destinationReply != nil else { return }
             let url: URL?
-            if let chosen { url = chosen } else { url = await askForDestination(item.name, in: nil) }
-            guard let url, active[ObjectIdentifier(download)] === item, !item.isCancelling else {
-                completionHandler(nil); item.status = "Cancelled"; item.isFinished = true; finish(download); return
+            if let chosen { url = chosen } else { url = await askForDestination(item, in: nil) }
+            guard active[ObjectIdentifier(download)] === item, let reply = item.destinationReply else { return }
+            item.destinationReply = nil
+            guard let url else {
+                item.status = "Cancelled"; item.isFinished = true; finish(download)
+                reply(nil); return
             }
             item.scopedAccess = url.startAccessingSecurityScopedResource()
             item.destination = url
             let temporaryURL = partialFileURL(isPrivate: item.isPrivate)
             item.temporaryURL = temporaryURL; item.status = "Downloading"
-            completionHandler(temporaryURL)
+            reply(temporaryURL)
         }
     }
 
@@ -227,12 +248,22 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         item.isFailed = false; item.isFinished = false; item.bytesReceived = 0; item.totalBytes = 0
         item.status = "Retrying…"
         view.startDownload(using: request) { [weak self] download in
-            guard let self, !item.isFinished else { download.cancel { _ in }; return }
+            guard let self, !item.isFinished else { return }  // Left unclaimed, WebKit declines it.
             self.attach(download, to: item)
         }
     }
+    /// WebKit is waiting for a destination. Decline it before asking WebKit to cancel anything else.
+    private func declineDestination(_ item: DownloadItem) -> Bool {
+        guard let reply = item.destinationReply, let download = item.download else { return false }
+        item.destinationReply = nil
+        item.destinationPanel?.cancel(nil)
+        item.status = "Cancelled"; item.isFinished = true
+        finish(download)
+        reply(nil)
+        return true
+    }
     func cancel(_ item: DownloadItem) {
-        guard !item.isCancelling else { return }
+        guard !item.isCancelling, !declineDestination(item) else { return }
         item.isCancelling = true
         if let download = item.download {
             download.cancel { [weak self] _ in
@@ -255,8 +286,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     func chooseSaveLocation(_ item: DownloadItem) {
         guard item.needsSaveLocation, let temporary = item.temporaryURL else { return }
         Task { @MainActor in
-            guard let url = await askForDestination(item.name, in: item.destination?.deletingLastPathComponent()),
-                  item.needsSaveLocation else { return }
+            guard let url = await askForDestination(item, in: item.destination?.deletingLastPathComponent()),
+                  !isShutDown, item.needsSaveLocation else { return }
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             do {
@@ -270,6 +301,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// Before quitting: pauses running downloads so they continue at the next launch.
     /// Private ones, and ones still waiting for a destination, stop as before.
     func suspendForQuit() async {
+        for item in items { _ = declineDestination(item) }
         let running = items.filter { $0.download != nil && !$0.isCancelling }
         guard !running.isEmpty else { return }
         let pending = QuitBarrier(count: running.count)
@@ -290,10 +322,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         persist()
     }
     func shutdown() {
+        guard !isShutDown else { return }
+        isShutDown = true
         pathMonitor?.cancel(); pathMonitor = nil
         persist()
         for item in items {
-            if let download = item.download { download.cancel { _ in } }
+            if declineDestination(item) { continue }
+            item.destinationPanel?.cancel(nil)
+            if let download = item.download, !item.isCancelling { download.cancel { _ in } }
+            item.isFinished = true
             if item.download == nil, isKept(item) {
                 // Its partial file stays for the next launch; only release this launch's access.
                 stopAutoResume(item)
@@ -305,9 +342,28 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// Brings back downloads paused in an earlier launch, deleting partial files nothing
     /// refers to. Ones that were running at quit continue after `launchResumeDelay`.
     func restore(dataStore: WKWebsiteDataStore) {
-        guard let storageDirectory else { return }
-        let records = (try? Data(contentsOf: storageDirectory.appendingPathComponent(Self.recordsName)))
-            .flatMap { try? PropertyListDecoder().decode([SavedDownload].self, from: $0) } ?? []
+        guard let storageDirectory, !hasRestored else { return }
+        hasRestored = true
+        let index = storageDirectory.appendingPathComponent(Self.recordsName)
+        let records: [SavedDownload]
+        do {
+            let data = try Data(contentsOf: index)
+            do {
+                records = try PropertyListDecoder().decode([SavedDownload].self, from: data)
+            } catch {
+                // Skip orphan cleanup this launch. An atomic rename keeps the original on
+                // failure and lets new downloads use the usual index on success.
+                let damaged = storageDirectory.appendingPathComponent("downloads.damaged.plist")
+                unreadableRecords = Darwin.rename(index.path, damaged.path) != 0
+                return
+            }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            records = []
+        } catch {
+            // No reliable list of orphans. Preserve both the index and its files, including at quit.
+            unreadableRecords = true
+            return
+        }
         var kept: Set<String> = [Self.recordsName]
         for record in records where isStored(record.partial) && FileManager.default.fileExists(atPath: record.partial.path)
             && !items.contains(where: { $0.id == record.id }) {
@@ -333,7 +389,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             }
         }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: storageDirectory.path)) ?? []
-        for name in files where !kept.contains(name) {
+        for name in files where name.hasPrefix("oriv-download-") && !kept.contains(name) {
             try? FileManager.default.removeItem(at: storageDirectory.appendingPathComponent(name))
         }
         persist()
@@ -341,7 +397,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
 
     private func finish(_ download: WKDownload, preservingPartial: Bool = false) {
         guard let item = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        let reply = item.destinationReply
+        item.destinationReply = nil
+        if reply != nil { item.destinationPanel?.cancel(nil) }
         item.observations = []; item.download = nil
+        reply?(nil)
         if !preservingPartial { cleanup(item) }
         persist()
         refreshProgress()
@@ -384,9 +444,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         monitor.start(queue: DispatchQueue(label: "dev.oriv.downloads.network", qos: .utility))
         pathMonitor = monitor
     }
-    private func askForDestination(_ name: String, in directory: URL?) async -> URL? {
-        if let chooseDestination { return await chooseDestination(name) }
-        let panel = NSSavePanel(); panel.nameFieldStringValue = name; panel.title = "Save download"
+    private func askForDestination(_ item: DownloadItem, in directory: URL?) async -> URL? {
+        if let chooseDestination { return await chooseDestination(item.name) }
+        let panel = NSSavePanel()
+        item.destinationPanel = panel
+        panel.nameFieldStringValue = item.name; panel.title = "Save download"
         panel.canCreateDirectories = true
         if let directory { panel.directoryURL = directory }
         return await panel.begin() == .OK ? panel.url : nil
@@ -421,8 +483,18 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
                 retryURL: item.retryRequest?.url, bytesReceived: item.bytesReceived, totalBytes: item.totalBytes,
                 resumeOnLaunch: item.resumeOnLaunch || item.autoResume != nil || item.isWaitingForNetwork) }
         }
-        if records.isEmpty { try? FileManager.default.removeItem(at: url); return }
-        try? PropertyListEncoder().encode(records).write(to: url, options: .atomic)
+        if records.isEmpty {
+            if !unreadableRecords { try? FileManager.default.removeItem(at: url) }
+            return
+        }
+        do {
+            guard !unreadableRecords else { throw CocoaError(.fileReadCorruptFile) }
+            try PropertyListEncoder().encode(records).write(to: url, options: .atomic)
+        } catch {
+            for item in items where isKept(item) {
+                item.status = "Oriv couldn’t save this download for later. Finish it before you quit."
+            }
+        }
     }
     static func place(_ file: URL, at destination: URL) throws {
         let files = FileManager.default
@@ -449,11 +521,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
 
     /// Combined progress of running downloads whose size is known, in whole percents.
     func refreshProgress() {
-        var received: Int64 = 0, total: Int64 = 0
+        var received = 0.0, total = 0.0
         for item in active.values where item.totalBytes > 0 {
-            received += min(max(item.bytesReceived, 0), item.totalBytes); total += item.totalBytes
+            received += Double(min(max(item.bytesReceived, 0), item.totalBytes)); total += Double(item.totalBytes)
         }
-        let percent = total > 0 ? Int(Double(received) * 100 / Double(total)) : nil
+        let percent = total > 0 ? Int(received * 100 / total) : nil
         if percent != progressPercent { progressPercent = percent }
     }
     private func showCompletion() {
@@ -482,7 +554,12 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     static func safeFilename(_ value: String) -> String {
         let name = (value.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
             .components(separatedBy: .controlCharacters).joined().replacingOccurrences(of: ":", with: "-")
-        return name.isEmpty || name == "." || name == ".." ? "Download" : String(name.prefix(200))
+        var bounded = ""
+        for character in name.prefix(200) {
+            guard bounded.utf16.count + character.utf16.count <= 255 else { break }
+            bounded.append(character)
+        }
+        return ["", ".", "..", "/"].contains(bounded) ? "Download" : bounded
     }
     static func markDownloadedFile(_ url: URL, source: URL?) throws {
         var properties: [String: Any] = ["LSQuarantineType": "LSQuarantineTypeWebDownload", "LSQuarantineAgentName": AppIdentity.name, "LSQuarantineTimeStamp": Date()]

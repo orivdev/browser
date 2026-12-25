@@ -4,6 +4,23 @@ import Testing
 @testable import BrowserCore
 
 struct OrderedWriterTests {
+    @Test func failedQueuedSaveDoesNotPreventLaterPrivacyBarrier() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = SessionFileStore(fileURL: root.appendingPathComponent("session.json"))
+        try disk.save(BrowserSnapshot(tabs: [TabRecord(title: "Original")]))
+        try disk.save(BrowserSnapshot(tabs: [TabRecord(title: "Current")]))
+        let writer = OrderedSessionWriter(store: disk)
+        var invalid = BrowserSnapshot(tabs: [TabRecord()])
+        invalid.tabLastActive = [invalid.tabs[0].id.uuidString: Date(timeIntervalSinceReferenceDate: .infinity)]
+        writer.enqueue(invalid)
+        try writer.saveAndWait(BrowserSnapshot(), discardPrevious: true)
+        #expect(try disk.load().snapshot == BrowserSnapshot())
+        #expect(!FileManager.default.fileExists(atPath: disk.backupURL.path))
+        let failure = try #require(writer.takeCompletions().first)
+        #expect(throws: EncodingError.self) { try failure.result.get() }
+    }
+
     @Test func rapidSavesAndDurabilityBarrierLeaveTheLastSnapshot() throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

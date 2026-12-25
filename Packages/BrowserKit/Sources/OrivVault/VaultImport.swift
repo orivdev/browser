@@ -92,14 +92,27 @@ public struct VaultImportFile: Sendable, Equatable {
 public enum VaultImporter {
     public static let maximumSize = 32 * 1024 * 1024
 
+    /// Enforce the limit while reading, including when a provider changes the file's size.
+    public static func read(from url: URL) throws -> VaultImportFile {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var data = Data()
+        while let chunk = try file.read(upToCount: min(256 * 1024, maximumSize + 1 - data.count)), !chunk.isEmpty {
+            data.append(chunk)
+            guard data.count <= maximumSize else { throw VaultImportError.tooLarge }
+        }
+        return try read(data)
+    }
+
     public static func read(_ data: Data) throws -> VaultImportFile {
         guard data.count <= maximumSize else { throw VaultImportError.tooLarge }
         guard var text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
             throw VaultImportError.unrecognized
         }
         if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let file = trimmed.hasPrefix("{") ? try readBitwardenJSON(Data(trimmed.utf8)) : try readCSV(trimmed)
+        // The last unquoted password can end in spaces.
+        let start = text.drop(while: { $0.isWhitespace })
+        let file = start.first == "{" ? try readBitwardenJSON(Data(start.utf8)) : try readCSV(String(start))
         guard !file.records.isEmpty || file.withoutPassword + file.unsupported > 0 else { throw VaultImportError.empty }
         return file
     }
@@ -119,7 +132,7 @@ public enum VaultImporter {
     private enum Column { case title, url, username, password, notes, code, type }
 
     static func readCSV(_ text: String) throws -> VaultImportFile {
-        let rows = CSV.rows(text)
+        let rows = try CSV.rows(text)
         guard let header = rows.first else { throw VaultImportError.unrecognized }
         let names = header.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         var index: [Column: Int] = [:]
@@ -225,7 +238,9 @@ public enum VaultImporter {
 
 /// RFC 4180 CSV: quoted fields may hold commas, doubled quotes and line breaks.
 enum CSV {
-    static func rows(_ text: String) -> [[String]] {
+    static func rows(_ text: String) throws -> [[String]] {
+        // Even a small file of delimiters can expand to hundreds of MB of empty fields.
+        var cellsLeft = VaultImporter.maximumSize / MemoryLayout<String>.stride
         var rows: [[String]] = []
         var row: [String] = []
         var field = ""
@@ -243,6 +258,10 @@ enum CSV {
                 }
                 continue
             }
+            if character == "," || character.isNewline {
+                cellsLeft -= 1
+                guard cellsLeft >= 0 else { throw VaultImportError.tooLarge }
+            }
             switch character {
             case "\"" where field.isEmpty: quoted = true
             case ",": row.append(field); field = ""
@@ -253,6 +272,7 @@ enum CSV {
             default: field.append(character)
             }
         }
+        guard !quoted else { throw VaultImportError.unrecognized }
         if !field.isEmpty || !row.isEmpty { row.append(field); rows.append(row) }
         return rows
     }
@@ -315,28 +335,54 @@ public extension Vault {
         var conflicts: [VaultImportPlan.Conflict] = []
         var alreadySaved = 0
         var newCodes: [VaultImportPlan.Conflict] = []
-        func sameAccount(_ siteList: [String], _ username: String, _ record: VaultImportRecord) -> Bool {
-            username.compare(record.username, options: .caseInsensitive) == .orderedSame
-                && (siteList.isEmpty && record.sites.isEmpty || !Set(siteList).isDisjoint(with: record.sites))
+        // Index the records already planned, so a large export doesn't rescan every earlier
+        // password for every row. An account can have several sites, or none.
+        struct SitePassword: Hashable {
+            let site: String
+            let password: String
         }
+        var planned: [SitePassword: [String]] = [:]
+        struct Note: Hashable {
+            let title: String
+            let contents: String
+        }
+        var notes = Set<Note>()
+        var savedBySite: [String: [Int]] = [:]
+        for (index, item) in saved.enumerated() {
+            if item.kind == .note {
+                notes.insert(Note(title: item.title, contents: item.notes))
+            } else {
+                for site in item.sites.isEmpty ? [""] : item.sites { savedBySite[site, default: []].append(index) }
+            }
+        }
+        var addingCode = Set<UUID>()
         for record in file.records {
             switch record.kind {
             case .note:
-                let duplicate = saved.contains { $0.kind == .note && $0.title == record.title && $0.notes == record.notes }
-                    || new.contains { $0.kind == .note && $0.title == record.title && $0.notes == record.notes }
-                if duplicate { alreadySaved += 1 } else { new.append(record) }
+                if notes.insert(Note(title: record.title, contents: record.notes)).inserted { new.append(record) }
+                else { alreadySaved += 1 }
             case .login:
-                let logins = saved.filter { $0.kind == .login && sameAccount($0.sites, $0.username, record) }
-                if !record.oneTimeCode.isEmpty, let login = logins.max(by: { $0.modifiedAt < $1.modifiedAt }), login.oneTimeCode.isEmpty,
-                   !newCodes.contains(where: { $0.existing == login.id }) {
+                let sites = record.sites.isEmpty ? [""] : record.sites
+                // Keep the original traversal order for ties, even for overlapping sites.
+                let matching = Set(sites.flatMap { savedBySite[$0] ?? [] })
+                let logins = matching.sorted().map { saved[$0] }.filter {
+                    $0.username.compare(record.username, options: .caseInsensitive) == .orderedSame
+                }
+                let latest = logins.max(by: { $0.modifiedAt < $1.modifiedAt })
+                if !record.oneTimeCode.isEmpty, let login = latest, login.oneTimeCode.isEmpty,
+                   addingCode.insert(login.id).inserted {
                     newCodes.append(.init(existing: login.id, record: record))
                 }
-                let pending = new.filter { $0.kind == .login && sameAccount($0.sites, $0.username, record) }
-                if logins.contains(where: { $0.password == record.password })
-                    || pending.contains(where: { $0.password == record.password })
-                    || conflicts.contains(where: { $0.record.password == record.password && sameAccount($0.record.sites, $0.record.username, record) }) {
+                let keys = sites.map { SitePassword(site: $0, password: record.password) }
+                let repeated = keys.contains { key in
+                    planned[key]?.contains { $0.compare(record.username, options: .caseInsensitive) == .orderedSame } == true
+                }
+                if repeated || logins.contains(where: { $0.password == record.password }) {
                     alreadySaved += 1
-                } else if let login = logins.max(by: { $0.modifiedAt < $1.modifiedAt }) {
+                    continue
+                }
+                for key in keys { planned[key, default: []].append(record.username) }
+                if let login = latest {
                     conflicts.append(.init(existing: login.id, record: record))
                 } else {
                     // Two passwords for one account in the file: both come in, nothing is lost.
@@ -356,11 +402,32 @@ public extension Vault {
     @discardableResult
     func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) throws -> VaultImportResult {
         guard !isLocked else { throw VaultError.locked }
-        var passkeys = 0, codes = 0, updated = 0
+        // A failed attempt can leave a prefix on disk. Match only items present before
+        // this attempt, once each, so every row kept by the review still gets a place.
+        enum Match: Hashable {
+            case login(Set<String>, String, String, String)
+            case note(String, String)
+        }
+        var saved: [Match: Int] = [:]
+        if !plan.new.isEmpty {
+            for item in allItems where !item.isDeleted {
+                let key: Match = item.kind == .note ? .note(item.title, item.notes)
+                    : .login(Set(item.sites), item.username, item.password, item.oneTimeCode)
+                saved[key, default: 0] += 1
+            }
+        }
+        var added = 0, passkeys = 0, codes = 0, updated = 0
         for record in plan.new {
+            let key: Match = record.kind == .note ? .note(record.title, record.notes)
+                : .login(Set(record.sites), record.username, record.password, record.oneTimeCode)
+            if let count = saved[key], count > 0 {
+                saved[key] = count - 1
+                continue
+            }
             try add(VaultEdit(title: record.title, sites: record.sites, username: record.username,
                               password: record.password, notes: record.notes,
                               oneTimeCode: record.oneTimeCode.isEmpty ? nil : record.oneTimeCode), kind: record.kind)
+            added += 1
         }
         for passkey in plan.newPasskeys where !holdsPasskey([passkey.credentialID]) {
             try adopt(passkey)
@@ -376,6 +443,6 @@ public extension Vault {
                 updated += 1
             }
         }
-        return VaultImportResult(added: plan.new.count + passkeys, updated: updated, codes: codes, passkeys: passkeys)
+        return VaultImportResult(added: added + passkeys, updated: updated, codes: codes, passkeys: passkeys)
     }
 }

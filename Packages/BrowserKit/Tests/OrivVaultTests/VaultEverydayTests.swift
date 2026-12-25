@@ -18,6 +18,55 @@ import XCTest
 
     // MARK: History
 
+    func testSeededEditDeleteRestoreAndReopen() throws {
+        let seed: UInt64 = 0xC0DE_172
+        var state = seed
+        func pick(_ count: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1
+            return Int((state >> 32) % UInt64(count))
+        }
+        let vault = Vault(storage: MemoryVaultStorage())
+        let key = VaultKey.generate()
+        try vault.unlock(with: key)
+        var active: [UUID] = [], deleted: [UUID] = []
+        var titles: [UUID: String] = [:]
+        for step in 0..<400 {
+            let context = "seed \(seed), step \(step)"
+            let title = "Login \(step)"
+            switch pick(6) {
+            case 0 where !active.isEmpty:
+                let id = active.remove(at: pick(active.count))
+                try vault.moveToRecentlyDeleted(id)
+                deleted.append(id)
+            case 1 where !deleted.isEmpty:
+                let id = deleted.remove(at: pick(deleted.count))
+                try vault.restore(id)
+                active.append(id)
+            case 2 where !active.isEmpty:
+                let id = active[pick(active.count)]
+                try vault.update(id, with: VaultEdit(title: title))
+                titles[id] = title
+            case 3:
+                vault.lock()
+                XCTAssertTrue(vault.entries.isEmpty && vault.recentlyDeleted.isEmpty, context)
+                try vault.unlock(with: key)
+            case 4 where !deleted.isEmpty:
+                let id = deleted.remove(at: pick(deleted.count))
+                try vault.deletePermanently(id)
+                titles[id] = nil
+            default:
+                let entry = try vault.add(VaultEdit(title: title, sites: ["example.test"]))
+                active.append(entry.id)
+                titles[entry.id] = title
+            }
+            let entries = vault.entries, trash = vault.recentlyDeleted
+            XCTAssertEqual(Set(entries.map(\.id)), Set(active), context)
+            XCTAssertEqual(Set(trash.map(\.id)), Set(deleted), context)
+            XCTAssertEqual(entries.count + trash.count, titles.count, context)
+            XCTAssertTrue((entries + trash).allSatisfy { titles[$0.id] == $0.title }, context)
+        }
+    }
+
     func testClearedHistoryStaysGoneWhenAnOlderCopyArrives() {
         let start = clock.now
         var phone = VaultItem(title: "GitHub", password: "one", createdAt: start)
