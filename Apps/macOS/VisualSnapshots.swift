@@ -66,7 +66,8 @@ import WebKit
                 manifest.limitations.append("All windows stay off every display. Sidebar/glass fallback fixtures use the app's opaque Reduce Transparency variant; they cannot verify Liquid Glass.")
             }
         }
-        if environment["ORIV_BATCH_VISUALS"] == "assistant" { await renderAssistant(into: directory) }
+        if environment["ORIV_BATCH_VISUALS"] == "crash" { await renderCrashReports(into: directory) }
+        else if environment["ORIV_BATCH_VISUALS"] == "assistant" { await renderAssistant(into: directory) }
         else if environment["ORIV_BATCH_VISUALS"] == "1" { await renderBatchScenes(into: directory, activate: activate) }
         else if environment["ORIV_GLASS_SCENE"] == "sidebar-live" { await renderLiveSidebar(into: directory, activate: activate) }
         else if let sites = environment["ORIV_LIVE_SITES"], !sites.isEmpty { await renderLiveSites(sites, into: directory, activate: activate) }
@@ -304,6 +305,53 @@ import WebKit
             .font(OrivType.body).padding(.horizontal, OrivSpacing.medium)
             .frame(width: 300, height: CGFloat(height))
             .background(appearance.theme.surfaceRaised)
+        }
+    }
+
+    private static func renderCrashReports(into directory: URL) async {
+        let profiles = BrowserProfiles(testing: true)
+        defer { profiles.shutdown() }
+        let fixture = """
+        {"bug_type":"309","bundleID":"local.example","app_version":"1.7.1","build_version":"110"}
+        {"faultingThread":1,"threads":[{"frames":[{"imageIndex":1,"imageOffset":360}]},
+        {"frames":[{"imageIndex":0,"imageOffset":8192,"symbol":"Example.reload()","symbolLocation":20},
+        {"imageIndex":1,"imageOffset":160,"symbol":"-[NSView display]"}]}],
+        "usedImages":[{"name":"Oriv","path":"/Oriv.app/Contents/MacOS/Oriv","size":65536,
+        "uuid":"01234567-89AB-4CDE-8FAB-0123456789AB","arch":"arm64"},
+        {"name":"AppKit","path":"/System/Library/Frameworks/AppKit.framework/AppKit","size":65536,
+        "uuid":"AABBCCDD-0011-4233-8455-66778899AABB","arch":"arm64e"}],
+        "osVersion":{"train":"macOS 26.7.4"},"modelCode":"Mac15,3","cpuType":"ARM-64",
+        "exception":{"type":"EXC_BREAKPOINT","signal":"SIGTRAP","rawCodes":[1,0]},
+        "termination":{"namespace":"SIGNAL","code":5,"indicator":"Trace/BPT trap: 5"}}
+        """
+        guard let report = try? CrashReport(data: Data(fixture.utf8), bundleID: "local.example") else {
+            manifest.failures.append("Invalid synthetic crash report")
+            return
+        }
+        let controller = profiles.controller
+        profiles.crashReports.notice = true
+        for (name, appearance) in [("light", BrowserAppearance.light), ("dark", .dark)] {
+            controller.appearance = appearance
+            let windowSize = CGSize(width: 1080, height: 680)
+            await capture("crash-\(name)-notice", directory, windowSize, key: false,
+                          settle: 450, appearance: appearance) {
+                BrowserWindow(controller: controller, profiles: profiles)
+                    .frame(width: windowSize.width, height: windowSize.height)
+                    .environment(\.chromeReduceTransparencyOverride, true)
+            }
+            for (scene, preview) in [("choose", nil), ("report", report), ("complete", report)] {
+                let size = preview == nil ? CGSize(width: 560, height: 280) : CGSize(width: 760, height: 500)
+                await capture("crash-\(name)-\(scene)", directory, size, key: false, settle: 350, appearance: appearance) {
+                    CrashReportSheet(report: preview, complete: scene == "complete", openIssue: { _ in })
+                        .environment(\.chromeReduceTransparencyOverride, true)
+                }
+            }
+            await capture("crash-\(name)-settings", directory, CGSize(width: 800, height: 940), key: false,
+                          settle: 450, toolbarStyle: .preference, appearance: appearance, applyBrowserAppearance: false) {
+                AppearanceSettings(appearance: .constant(appearance), controller: controller, profiles: profiles, initialPane: .privacy)
+                    .environment(\.snapshotUnscrolled, true)
+                    .environment(\.chromeReduceTransparencyOverride, true)
+            }
         }
     }
 
@@ -2835,7 +2883,7 @@ import WebKit
         frame.needsDisplay = true
         hosting.view.needsDisplay = true
         window.display()
-        if name.hasPrefix("assistant-"), toolbarStyle == .preference {
+        if name.hasPrefix("assistant-") || name.hasPrefix("crash-"), toolbarStyle == .preference {
             window.contentView?.display()
             window.contentView?.layer?.displayIfNeeded()
         }
