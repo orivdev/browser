@@ -95,6 +95,10 @@ import WebKit
             tab.hasActiveDownloads = { [weak self] in (self?.downloads.activeCount ?? 0) > 0 }
             adapter.installContextTracking(on: view)
         }
+        session.didSelectTab = { [weak self] selected in
+            guard let self else { return }
+            for (id, delegate) in delegates where id != selected.id { delegate.cancelDialog() }
+        }
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
             self?.delegates.removeValue(forKey: id)?.invalidate()
@@ -222,7 +226,10 @@ import WebKit
         tabPresentation.discard()
         session.saveNow()
         session.setProfileActive(false)
-        if leavingProfile { trimBackgroundTabs(limit: 1) }
+        if leavingProfile {
+            delegates.values.forEach { $0.cancelDialog() }
+            trimBackgroundTabs(limit: 1)
+        }
     }
 }
 

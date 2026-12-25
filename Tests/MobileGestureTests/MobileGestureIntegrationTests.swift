@@ -620,3 +620,48 @@ extension MobileGestureIntegrationTests {
         XCTAssertNil(defaults.data(forKey: "OrivMobileLibraries"))
     }
 }
+
+@MainActor private final class DialogFrame: NSObject, WKScriptMessageHandler {
+    var frame: WKFrameInfo?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        frame = message.frameInfo
+    }
+}
+
+extension MobileGestureIntegrationTests {
+    func testWebsiteDialogResolvesOnceOnCloseAndDeclinesBehindSheet() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        let web = tab.webView, adapter = try XCTUnwrap(web.uiDelegate as? MobileWebDelegate)
+        let detach = try mountWebFixture(tab)
+        defer { detach() }
+        let probe = DialogFrame()
+        defer { web.configuration.userContentController.removeScriptMessageHandler(forName: "dialogFrame") }
+        web.configuration.userContentController.add(probe, name: "dialogFrame")
+        web.loadHTMLString("<script>window.webkit.messageHandlers.dialogFrame.postMessage(1)</script>",
+                           baseURL: URL(string: "https://example.test"))
+        try await wait { probe.frame != nil }
+        let frame = try XCTUnwrap(probe.frame)
+        let presenter = try XCTUnwrap(MobileWebDelegate.presenter)
+        defer { presenter.dismiss(animated: false) }
+        controller.sheet = .settings
+        var replies: [Bool] = []
+        adapter.webView(web, runJavaScriptConfirmPanelWithMessage: "Continue?", initiatedByFrame: frame) { replies.append($0) }
+        XCTAssertEqual(replies, [false])
+        XCTAssertNil(presenter.presentedViewController)
+        controller.sheet = nil
+        adapter.webView(web, runJavaScriptConfirmPanelWithMessage: "Continue?", initiatedByFrame: frame) { replies.append($0) }
+        try await wait { presenter.presentedViewController is UIAlertController }
+        XCTAssertEqual(replies, [false])
+        var prompts = 0
+        adapter.webView(web, runJavaScriptTextInputPanelWithPrompt: "Name", defaultText: nil, initiatedByFrame: frame) {
+            XCTAssertNil($0); prompts += 1
+        }
+        XCTAssertEqual(prompts, 1)
+        controller.session.closeTab(tab.id)
+        adapter.invalidate()
+        XCTAssertEqual(replies, [false, false])
+        try await wait { presenter.presentedViewController == nil }
+    }
+}
