@@ -15,6 +15,64 @@ import AppKit
         return BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
     }
 
+    func testClosedTabRejectsLateNavigationAndActivation() throws {
+        let s = session(); defer { s.shutdown() }
+        let tab = try XCTUnwrap(s.selectedTab)
+        let view = fixture(tab)
+        let record = tab.record
+        s.closeTab(tab.id)
+        tab.navigate(to: URL(string: "https://example.test/late")!)
+        tab.activate()
+        tab.webView(view, didCommit: nil)
+        XCTAssertEqual(tab.record, record)
+        XCTAssertFalse(tab.isInstantiated)
+        XCTAssertFalse(tab.isLoading)
+    }
+
+    func testPageTitleIsBoundedBeforeItEntersTheSession() throws {
+        let s = session(); defer { s.shutdown() }
+        let tab = try XCTUnwrap(s.selectedTab)
+        let view = fixture(tab)
+        view.testTitle = String(repeating: "x", count: 50_000)
+        tab.refresh(from: view)
+        XCTAssertEqual(tab.record.title.count, 4_000)
+        view.testTitle = "a" + String(repeating: "\u{301}", count: 100_000)
+        tab.refresh(from: view)
+        XCTAssertLessThanOrEqual(tab.record.title.unicodeScalars.count, 16_000)
+    }
+
+    func testFinishingAnEarlierCaptureCannotTearDownItsReplacement() async throws {
+        let s = session(); defer { s.shutdown() }
+        let view = try XCTUnwrap(s.selectedTab).webView
+        view.frame = CGRect(x: 0, y: 0, width: 480, height: 320)
+        view.loadHTMLString("<title>Staging</title><p>Example</p>", baseURL: nil)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while view.isLoading && ContinuousClock.now < deadline { await Task.yield() }
+        let first = try await PageStaging.prepare(view)
+        let second = try await PageStaging.prepare(view)
+        await first.finish()
+        let usable = try await second.run("return typeof globalThis.orivStage?.size === 'function'") as? Bool
+        await second.finish()
+        XCTAssertEqual(usable, true)
+    }
+
+    func testOversizedIconDeclarationsDoNotHideTheUsableIcon() async throws {
+        let s = session(); defer { s.shutdown() }
+        let view = try XCTUnwrap(s.selectedTab).webView
+        let url = try XCTUnwrap(URL(string: "https://example.test/"))
+        let pixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+        view.loadHTMLString("<title>Icon</title><link rel='icon' href='\(pixel)'>", baseURL: url)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while view.title != "Icon" && ContinuousClock.now < deadline { await Task.yield() }
+        _ = try await view.evaluateJavaScript("document.querySelector('link').sizes.value = '64x64 '.repeat(200000); 0")
+        let store = SiteIconStore()
+        store.paintedDocument = { _, _ in view }
+        await store.loadEarly(url, isPrivate: false)
+        XCTAssertNotNil(store.icon(for: url, isPrivate: false))
+        try await store.forget(XCTUnwrap(BrowserSite(url: url)))
+        XCTAssertNil(store.icon(for: url, isPrivate: false))
+    }
+
     func testDiscardPolicyExcludesEveryProtectedCategory() {
         let safe = TabDiscardPolicy(committedMethod: "GET")
         XCTAssertTrue(safe.allowsDiscard)
@@ -247,6 +305,8 @@ import AppKit
 
 @MainActor private final class ReclamationWebView: WKWebView {
     let fixtureURL = URL(string: "https://fixture.invalid/reclamation")!
+    var testTitle: String?
+    override var title: String? { testTitle }
     var reloadCount = 0
     var deferMediaReply = false
     var mediaRequests = 0

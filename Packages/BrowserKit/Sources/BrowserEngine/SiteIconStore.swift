@@ -163,6 +163,8 @@ public struct FaviconAnalysis: Sendable {
 struct SiteIconProvenance: Sendable {
     let source: String?
     let fetchedAt: Date
+    /// An icon read before load completion may change. Evict this mark with the icon.
+    var provisional = false
 
     func covers(_ source: String, now: Date = Date()) -> Bool {
         self.source == source && now.timeIntervalSince(fetchedAt) < Self.lifetime
@@ -317,8 +319,6 @@ struct SiteIconMissCache {
     @ObservationIgnored private var misses = SiteIconMissCache()
     /// Pages whose declared icons were just compared with the saved one.
     @ObservationIgnored private var checked = SiteIconMissCache()
-    /// Sites whose icon was taken before the page finished, and may still change.
-    @ObservationIgnored private var provisional = Set<String>()
     @ObservationIgnored private var privateGeneration = 0
     @ObservationIgnored private let disk: SiteIconDiskCache
     @ObservationIgnored private var forgettingSites = Set<BrowserSite>()
@@ -408,7 +408,8 @@ struct SiteIconMissCache {
             // Without a link, wait: the page may still add one before it finishes.
             if whileLoading, declared.icons.isEmpty { return }
             let source = Self.digest(declared.icons)
-            let wasProvisional = !whileLoading && provisional.remove(key) != nil
+            let wasProvisional = !whileLoading && provenance[key]?.provisional == true
+            if wasProvisional { provenance[key]?.provisional = false }
             // The icon on show is the one this page asks for, and recent.
             if provenance[key]?.covers(source) == true { drop(section, isPrivate: isPrivate); return }
             if let section, icons[section] != nil, provenance[section]?.covers(source) == true { return }
@@ -422,8 +423,7 @@ struct SiteIconMissCache {
             let isSites = icons[key] == nil || section == nil || known == nil || known == source || wasProvisional
                 || icons[key]?.png == icon.png || (isOld && section.map { icons[$0] == nil } == true)
             let target = isSites ? key : page
-            if whileLoading { provisional.insert(key) }
-            publish(icon, key: target, provenance: SiteIconProvenance(source: source, fetchedAt: Date()))
+            publish(icon, key: target, provenance: SiteIconProvenance(source: source, fetchedAt: Date(), provisional: whileLoading))
             if isSites { drop(section, isPrivate: isPrivate) }
             if !isPrivate { await disk.write(icon, key: target, source: source) }
         }
@@ -481,7 +481,6 @@ struct SiteIconMissCache {
         for key in Array(requests.keys) where key.hasPrefix("private:") { requests.removeValue(forKey: key)?.cancel(); requestTokens[key] = nil }
         icons = icons.filter { !$0.key.hasPrefix("private:") }
         provenance = provenance.filter { !$0.key.hasPrefix("private:") }
-        provisional = provisional.filter { !$0.hasPrefix("private:") }
         misses.remove(isPrivate: true); checked.remove(isPrivate: true)
         order.removeAll { $0.hasPrefix("private:") }; revision += 1
     }
@@ -641,7 +640,11 @@ struct SiteIconMissCache {
             // large enough one comes first, and an app icon beats one that's too small.
             function detail(link) {
                 if (/svg/i.test(link.type) || /\\.svg([?#]|$)/i.test(link.href) || /any/i.test(link.sizes?.value ?? '')) return 0;
-                const side = Math.max(0, ...Array.from(link.sizes?.value?.matchAll(/(\\d+)x\\d+/gi) ?? [], match => Number(match[1])));
+                let side = 0;
+                for (const match of (link.sizes?.value ?? '').matchAll(/(\\d+)x\\d+/gi)) {
+                    side = Math.max(side, Number(match[1]));
+                    if (side >= 44) break;
+                }
                 return side >= 44 ? 0.1 : side >= 32 ? 0.2 : side ? 4.5 : 0.3;
             }
             for (const link of document.querySelectorAll('link[rel][href]')) {
@@ -652,6 +655,7 @@ struct SiteIconMissCache {
                 else if (rel.includes('apple-touch-icon') || rel.includes('apple-touch-icon-precomposed')) rank = 4;
                 else if (rel.includes('mask-icon')) rank = 6;
                 else continue;
+                if (link.href.length >= 1400000) continue;
                 icons.push({url:link.href, rank:rank + (link.media ? 0 : 1)});
             }
             icons.sort((a,b) => a.rank - b.rank);

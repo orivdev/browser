@@ -7,6 +7,9 @@ import WebKit
 @MainActor final class MacWebUIDelegate: NSObject, SessionWebUIDelegate {
     private weak var session: BrowserSession?
     private weak var tab: BrowserTab?
+    private weak var pending: WebsitePanel?
+
+    func cancelPendingPanel() { pending?.cancel() }
 
     init(session: BrowserSession, tab: BrowserTab) { self.session = session; self.tab = tab }
 
@@ -39,7 +42,7 @@ import WebKit
     func authenticate(_ challenge: URLAuthenticationChallenge,
                       completion: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard let tab, session?.isRunning(tab) == true, session?.isInFront(tab) == true, challenge.previousFailureCount < 3,
-              let window = tab.webView.window, window.attachedSheet == nil else { completion(.cancelAuthenticationChallenge, nil); return }
+              let view = tab.webViewIfLoaded, view.window != nil else { completion(.cancelAuthenticationChallenge, nil); return }
         let revision = tab.documentRevision
         let space = challenge.protectionSpace
         let alert = NSAlert(); alert.messageText = "Sign in to \(space.host):\(space.port)"
@@ -52,7 +55,7 @@ import WebKit
         username.widthAnchor.constraint(equalToConstant: 320).isActive = true
         password.widthAnchor.constraint(equalToConstant: 320).isActive = true
         alert.accessoryView = fields; alert.addButton(withTitle: "Sign in"); alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak tab] response in
+        present(alert, on: view) { [weak tab] response in
             guard response == .alertFirstButtonReturn, let tab, tab.documentRevision == revision else { completion(.cancelAuthenticationChallenge, nil); return }
             completion(.useCredential, URLCredential(user: username.stringValue, password: password.stringValue, persistence: .forSession))
             password.stringValue = ""
@@ -62,7 +65,7 @@ import WebKit
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        guard let session, session.isRunning(tab), let tab, session.isInFront(tab), webView.window != nil,
+        guard let session, session.isRunning(tab), let tab, tab.webViewIfLoaded === webView, session.isInFront(tab), webView.window != nil,
               let url = Self.url(of: origin) else {
             decisionHandler(.deny); return
         }
@@ -96,7 +99,7 @@ import WebKit
 
     private func decideLocation(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
                                 decide: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        guard let session, session.isRunning(tab), let tab, session.isInFront(tab), webView.window != nil,
+        guard let session, session.isRunning(tab), let tab, tab.webViewIfLoaded === webView, session.isInFront(tab), webView.window != nil,
               let page = Self.url(of: origin), let url = Self.url(of: frame.securityOrigin) else { decide(.deny); return }
         // `origin` is always the page's own site, even when a site embedded in it is the one asking.
         let embedded = SiteOrigin(page) != SiteOrigin(url)
@@ -153,7 +156,7 @@ import WebKit
     @objc(_webView:queryPermission:forOrigin:completionHandler:)
     func webView(_ webView: WKWebView, queryPermission name: String, origin: WKSecurityOrigin,
                  completion: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        guard let session, let tab, let url = Self.url(of: origin) else { completion(.deny); return }
+        guard let session, let tab, tab.webViewIfLoaded === webView, let url = Self.url(of: origin) else { completion(.deny); return }
         let rule = session.settings.rule(for: url, isPrivate: tab.isPrivate)
         switch name {
         case "geolocation": completion(rule.location == .block ? .deny : rule.location == .allow ? .grant : .prompt)
@@ -183,14 +186,14 @@ import WebKit
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Window creation can reach the UI delegate before navigation policy.
         guard navigationAction.targetFrame == nil, navigationAction.request.url?.scheme?.lowercased() != "data",
-              let session, session.isRunning(tab), let tab else { return nil }
+              let session, session.isRunning(tab), let tab, tab.webViewIfLoaded === webView else { return nil }
         tab.notePerson(navigationAction)
         // WebKit loads the original request, preserving POST bodies and opener semantics.
         return session.openPopup(from: tab, url: navigationAction.request.url, configuration: configuration)
     }
 
     func webViewDidClose(_ webView: WKWebView) {
-        guard let tab else { return }
+        guard let tab, tab.webViewIfLoaded === webView else { return }
         if session?.linkPreview?.tab === tab { session?.closePreview() }
         else if session?.isWindowPage(tab) == true { session?.closeWindowPage(tab) }
         else { session?.closeTab(tab.id) }
@@ -198,17 +201,18 @@ import WebKit
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        guard let tab, session?.isRunning(tab) == true, session?.isInFront(tab) == true, let window = webView.window,
-              window.attachedSheet == nil else { completionHandler(nil); return }
+        guard let tab, let window = presentationWindow(for: webView) else { completionHandler(nil); return }
         let revision = tab.documentRevision
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = !parameters.allowsDirectories
         panel.message = "Choose files for \(frame.securityOrigin.host)"
-        panel.beginSheetModal(for: window) { [weak tab] result in
+        let reply = WebsitePanel(window: window, sheet: panel) { [weak tab] result in
             completionHandler(result == .OK && tab?.documentRevision == revision ? panel.urls : nil)
         }
+        pending = reply
+        panel.beginSheetModal(for: window) { reply.finish($0) }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -241,15 +245,53 @@ import WebKit
     private func dialog(_ message: String, frame: WKFrameInfo) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = frame.securityOrigin.host.isEmpty ? "Website message" : frame.securityOrigin.host
-        alert.informativeText = String(message.prefix(4000))
+        alert.informativeText = String(String(message.unicodeScalars.prefix(16_000)).prefix(4_000))
         return alert
     }
 
     private func present(_ alert: NSAlert, on webView: WKWebView,
                          completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
-        guard session?.isRunning(tab) == true, session?.isInFront(tab) == true, let window = webView.window, window.attachedSheet == nil else {
-            completion(.cancel); return
-        }
-        alert.beginSheetModal(for: window, completionHandler: completion)
+        guard let window = presentationWindow(for: webView) else { completion(.cancel); return }
+        let reply = WebsitePanel(window: window, sheet: alert.window, completion: completion)
+        pending = reply
+        alert.beginSheetModal(for: window) { reply.finish($0) }
+    }
+
+    private func presentationWindow(for webView: WKWebView) -> NSWindow? {
+        guard tab?.webViewIfLoaded === webView, session?.isRunning(tab) == true, session?.isInFront(tab) == true,
+              let window = webView.window, window.attachedSheet == nil, pending?.isPending != true else { return nil }
+        return window
+    }
+}
+
+/// AppKit may finish dismissing a sheet after WebKit has already lost its page.
+/// Consume the reply before ending the sheet, even if that re-enters the callback.
+@MainActor private final class WebsitePanel: NSObject {
+    private weak var window: NSWindow?
+    private weak var sheet: NSWindow?
+    private var completion: ((NSApplication.ModalResponse) -> Void)?
+    var isPending: Bool { completion != nil }
+
+    init(window: NSWindow, sheet: NSWindow, completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
+        self.window = window
+        self.sheet = sheet
+        self.completion = completion
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(windowClosing(_:)), name: NSWindow.willCloseNotification, object: window)
+    }
+
+    @objc private func windowClosing(_ notification: Notification) { cancel() }
+
+    func cancel() {
+        guard isPending else { return }
+        finish(.cancel)
+        if let sheet, let window, window.attachedSheet === sheet { window.endSheet(sheet, returnCode: .cancel) }
+    }
+
+    func finish(_ response: NSApplication.ModalResponse) {
+        let reply = completion
+        completion = nil
+        NotificationCenter.default.removeObserver(self)
+        reply?(response)
     }
 }

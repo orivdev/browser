@@ -33,6 +33,8 @@ private typealias PlatformView = UIView
 @MainActor public final class PageStaging {
     private weak var webView: WKWebView?
     private var isFinished = false
+    // Print and capture use the same isolated script world and scroll position in a view.
+    private static let active = NSMapTable<WKWebView, PageStaging>.weakToWeakObjects()
     private var cover: PlatformView?
     private static let world = WKContentWorld.world(name: "OrivPageStaging")
     /// A very long page, or one that keeps growing, is walked only this far.
@@ -43,11 +45,19 @@ private typealias PlatformView = UIView
     /// A page that can't be fully prepared is used as it is; only cancelling throws.
     /// - Parameter wrapsCode: Paper can't scroll sideways, so long lines of code wrap.
     public static func prepare(_ webView: WKWebView, wrapsCode: Bool = false, progress: (Double) -> Void = { _ in }) async throws -> PageStaging {
+        try Task.checkCancellation()
+        if let previous = active.object(forKey: webView) { await previous.finish() }
+        guard active.object(forKey: webView) == nil else { throw CancellationError() }
         let staging = PageStaging(webView)
+        active.setObject(staging, forKey: webView)
         await staging.hidePage()
         do { try await staging.walk(wrapsCode: wrapsCode, progress: progress) } catch let error as CancellationError {
             await staging.finish(); throw error
         } catch {}
+        if Task.isCancelled || staging.isFinished {
+            await staging.finish()
+            throw CancellationError()
+        }
         return staging
     }
 
@@ -85,18 +95,20 @@ private typealias PlatformView = UIView
     }
 
     public func finish() async {
-        guard !isFinished, webView != nil else { return }
+        guard !isFinished else { return }
         isFinished = true
+        defer { cover?.removeFromSuperview(); cover = nil }
+        guard let webView else { return }
         // The page is put back even when the capture was cancelled.
         await Task {
-            _ = try? await run("globalThis.orivStage?.finish()")
+            _ = try? await webView.callAsyncJavaScript("globalThis.orivStage?.finish()", arguments: [:], in: nil, contentWorld: Self.world)
             await frame()
-            cover?.removeFromSuperview(); cover = nil
         }.value
+        Self.active.removeObject(forKey: webView)
     }
 
     private func hidePage() async {
-        guard let webView, webView.window != nil, let image = try? await webView.takeSnapshot(configuration: nil) else { return }
+        guard let webView, webView.window != nil, let image = try? await webView.takeSnapshot(configuration: nil), !isFinished else { return }
         #if os(macOS)
         let cover = StillPage(image: image, top: webView.obscuredContentInsets.top)
         cover.frame = webView.bounds
@@ -115,8 +127,10 @@ private typealias PlatformView = UIView
 
     /// Runs in Oriv's own space, where the page's scripts can't see or change it.
     @discardableResult func run(_ body: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
-        guard let webView else { throw CancellationError() }
-        return try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: Self.world)
+        guard !isFinished, let webView else { throw CancellationError() }
+        let result = try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: Self.world)
+        guard !isFinished else { throw CancellationError() }
+        return result
     }
 
     /// Waits until the page has seen where it is now and drawn itself there. A page's own timers can't be used
