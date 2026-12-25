@@ -100,6 +100,32 @@ private final class TestClock: Sendable {
         XCTAssertThrowsError(try vault.credential(note.id, for: github, requester: fresh)) { XCTAssertEqual($0 as? VaultAccessError, .notALogin) }
     }
 
+    func testCodeOnlyLoginKeepsItsSetupAndUsesThePageAndClock() throws {
+        let vault = try makeVault()
+        let page = try XCTUnwrap(URL(string: "https://example.com/verify"))
+        let setup = try XCTUnwrap(OneTimeCodeSetup("jbsw y3dp-ehpk 3pxp"))
+        let login = try vault.add(VaultEdit(sites: ["example.com"], username: "ann", oneTimeCode: "jbsw y3dp-ehpk 3pxp"))
+        XCTAssertEqual(try vault.open(vault.sealed(login.id)).oneTimeCode, setup.link)
+        XCTAssertFalse(login.hasPassword)
+        XCTAssertEqual(vault.codeEntries(for: page).map(\.id), [login.id])
+        for address in ["http://example.com/verify", "https://example.org/verify"] {
+            let other = try XCTUnwrap(URL(string: address))
+            XCTAssertTrue(vault.codeEntries(for: other).isEmpty)
+            XCTAssertThrowsError(try vault.oneTimeCode(login.id, for: other, requester: fresh)) {
+                XCTAssertEqual($0 as? VaultAccessError, .siteMismatch)
+            }
+        }
+        let person = fresh
+        let code = try vault.oneTimeCode(login.id, for: page, requester: person)
+        XCTAssertEqual(code.code, setup.code(at: clock.now))
+        XCTAssertEqual(code.expiresAt, setup.expiry(after: clock.now))
+        clock.advance(Vault.presenceLifetime + 1)
+        XCTAssertThrowsError(try vault.oneTimeCode(login.id, for: page, requester: person)) {
+            XCTAssertEqual($0 as? VaultAccessError, .presenceRequired)
+        }
+        XCTAssertEqual(try vault.oneTimeCode(login.id, for: page, requester: fresh).code, setup.code(at: clock.now))
+    }
+
     func testEditsKeepOldPasswordsInHistory() throws {
         let key = VaultKey.generate()
         let vault = try makeVault(key: key)

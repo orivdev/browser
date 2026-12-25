@@ -110,6 +110,14 @@ final class AuthenticatorExportTests: XCTestCase {
         XCTAssertEqual(collection.add("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&counter=1"), .unsupported)
         XCTAssertEqual(collection.setups.count, 1)
     }
+
+    func testReviewCountsUnsupportedCodesAlongsideSupportedOnes() {
+        var collection = OneTimeCodeCollection()
+        XCTAssertEqual(collection.add("otpauth://totp/Demo:sam?secret=JBSWY3DPEHPK3PXP"), .added)
+        XCTAssertEqual(collection.add("otpauth://hotp/Mail:kim?secret=KRSXG5CTMVRXEZLU&counter=1"), .unsupported)
+        XCTAssertEqual(collection.setups.count, 1)
+        XCTAssertEqual(collection.unsupported, 1, "The review should count the omitted counter-based code")
+    }
 }
 
 @MainActor final class VaultCodeArrivalTests: XCTestCase {
@@ -155,6 +163,22 @@ final class AuthenticatorExportTests: XCTestCase {
         XCTAssertEqual(arrivals[1].suggestions, [login.id])
         XCTAssertEqual(try vault.save(arrivals).logins.count, 1)
         XCTAssertEqual(vault.item(login.id)?.oneTimeCode, try setup("GitHub", "octo", 1).link)
+    }
+
+    func testReviewCanSkipOneCodeAndExplicitlyChangeAnother() throws {
+        let vault = try makeVault()
+        let previous = try setup("Demo", "sam", 1)
+        let replacement = try setup("Demo", "sam", 2)
+        let entry = try vault.add(VaultEdit(title: "Demo", username: "sam", password: "saved", oneTimeCode: previous.link))
+        var arrivals = try vault.codeArrivals(for: [replacement, setup("Mail", "sam", 3)])
+        XCTAssertEqual(arrivals.map(\.destination), [.newLogin, .newLogin])
+        arrivals[0].destination = .login(entry.id)
+        arrivals[1].destination = .skip
+        XCTAssertEqual(vault.item(entry.id)?.oneTimeCode, previous.link)
+        XCTAssertEqual(try vault.save(arrivals).logins, [entry.id])
+        XCTAssertEqual(vault.entries.count, 1)
+        XCTAssertEqual(vault.item(entry.id)?.oneTimeCode, replacement.link)
+        XCTAssertEqual(vault.item(entry.id)?.password, "saved")
     }
 
     func testTwoCodesNeverTakeTheSameLogin() throws {

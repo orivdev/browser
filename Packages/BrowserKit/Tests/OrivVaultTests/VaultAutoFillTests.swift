@@ -43,6 +43,20 @@ import Testing
         ])
     }
 
+    @Test func passkeySuggestionsFollowRegistrationAndRemoval() throws {
+        let vault = try vault()
+        let handle = Data("sample-account".utf8)
+        let registration = try vault.createPasskey(relyingParty: "example.com", userName: "ann", userHandle: handle,
+                                                   requester: .person(PresenceProof(verifiedAt: .now)))
+        #expect(VaultAutoFill.passkeyIdentities(for: vault.entries) == [
+            .init(relyingParty: "example.com", userName: "ann", credentialID: registration.credentialID,
+                  userHandle: handle, itemID: registration.itemID)
+        ])
+        #expect(VaultAutoFill.identities(for: vault.entries).isEmpty)
+        try vault.update(registration.itemID, with: VaultEdit(removesPasskey: true))
+        #expect(VaultAutoFill.passkeyIdentities(for: vault.entries).isEmpty)
+    }
+
     @Test func requestsBecomePages() {
         #expect(VaultAutoFill.page(for: "example.com", isURL: false)?.absoluteString == "https://example.com")
         #expect(VaultAutoFill.page(for: "https://example.com/login", isURL: true)?.absoluteString == "https://example.com/login")

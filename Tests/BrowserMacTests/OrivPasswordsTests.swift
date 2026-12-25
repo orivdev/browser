@@ -204,6 +204,51 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(passwords.securityIssues, [:], "warnings show only in the unlocked window")
     }
 
+    func testLeakCheckBatchesUniquePrefixesAndStaysOffAfterDisabling() async throws {
+        actor StandIn {
+            var requests: [String] = []
+            var active = 0
+            var peak = 0
+            func lookup(_ prefix: String) async throws -> String {
+                requests.append(prefix)
+                active += 1
+                peak = max(peak, active)
+                defer { active -= 1 }
+                try await Task.sleep(for: .milliseconds(30))
+                return ""
+            }
+        }
+        restoreFormsAfterTest()
+        let service = StandIn()
+        let passwords = OrivPasswords(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        _ = await passwords.unlockWindow()
+        for index in 0..<16 {
+            passwords.add(VaultEdit(sites: ["site\(index).example"], password: "sample-\(index % 8)"), kind: .login)
+        }
+        let expected = passwords.vault.leakCheckPrefixes()
+        XCTAssertGreaterThan(expected.count, 6)
+        let before = await service.requests
+        XCTAssertTrue(before.isEmpty)
+        passwords.leakCheckEnabled = true
+        try await eventually("all batches finish") { if case .checked = passwords.leakCheck { true } else { false } }
+        let peak = await service.peak
+        XCTAssertLessThanOrEqual(peak, 6)
+        let sent = await service.requests
+        XCTAssertEqual(sent.sorted(), expected.sorted())
+        XCTAssertTrue(sent.allSatisfy { $0.count == 5 && $0.allSatisfy(\.isHexDigit) })
+        passwords.checkForLeaks()
+        XCTAssertTrue(passwords.vault.leakCheckPrefixes().isEmpty)
+        passwords.leakCheckEnabled = false
+        passwords.add(VaultEdit(sites: ["another.example"], password: "sample-other"), kind: .login)
+        passwords.checkForLeaks()
+        try await Task.sleep(for: .milliseconds(100))
+        let after = await service.requests
+        XCTAssertEqual(after, sent)
+        XCTAssertEqual(passwords.leakCheck, .idle)
+    }
+
     func testDeleteNowNeedsTheUnlockedWindowAndOnlyTakesDeletedItems() async throws {
         let passwords = try await makePasswords()
         let unlocked = await passwords.unlockWindow()

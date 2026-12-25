@@ -78,6 +78,48 @@ import Testing
         #expect(throws: VaultAccessError.presenceRequired) { try vault.grantAgent("Claude", site: page, requester: stale) }
     }
 
+    @Test func lockingEndsGrantsEvenWhenTheLogIsRestored() throws {
+        let key = VaultKey.generate()
+        let clock = clock
+        let vault = Vault(storage: MemoryVaultStorage(), now: { clock.date })
+        try vault.unlock(with: key)
+        let entry = try vault.add(VaultEdit(sites: ["https://github.com"], username: "sample", password: "fixture"))
+        try vault.grantAgent("Reader", site: page, requester: person)
+        #expect(vault.agentEntries(for: "Reader", page: page).map(\.id) == [entry.id])
+        let sealed = try vault.sealedAgentLog()
+
+        vault.lock()
+        #expect(vault.agentGrants.isEmpty)
+        try vault.unlock(with: key)
+        vault.restoreAgentLog(sealed)
+        #expect(vault.agentLog.map(\.action) == [.granted])
+        #expect(vault.entries(for: page).map(\.id) == [entry.id])
+        #expect(vault.agentEntries(for: "Reader", page: page).isEmpty)
+    }
+
+    @Test func defaultPermissionEndsAtOneHour() throws {
+        let vault = try vault()
+        let grant = try vault.grantAgent("Reader", site: page, requester: person)
+        clock.date += 3_599
+        #expect(vault.agentGrant(for: "Reader", page: page) == grant)
+        clock.date += 1
+        #expect(vault.agentGrant(for: "Reader", page: page) == nil)
+    }
+
+    @Test func stoppingOneGrantLeavesTheOtherAndClearingOnlyRemovesActivity() throws {
+        let vault = try vault()
+        let first = try vault.grantAgent("First", site: page, requester: person)
+        let second = try vault.grantAgent("Second", site: page, requester: person)
+        vault.revokeAgentGrant(first.id)
+        #expect(vault.agentGrants == [second])
+        #expect(vault.agentLog.map(\.action) == [.granted, .granted, .revoked])
+        #expect(vault.agentLog.last?.agent == first.agent)
+
+        vault.clearAgentLog()
+        #expect(vault.agentLog.isEmpty)
+        #expect(vault.agentGrants == [second])
+    }
+
     @Test func theLogIsSealedAndRestored() throws {
         let key = VaultKey.generate()
         let clock = clock
