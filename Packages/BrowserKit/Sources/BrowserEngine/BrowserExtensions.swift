@@ -161,7 +161,12 @@ import WebKit
         guard let folder = try? await Task.detached(priority: .userInitiated, operation: { try ExtensionStore.open(item, in: directory) }).value else {
             // Changed or damaged on this Mac, so it's downloaded again. That can take a while, too late to reload pages.
             started(item)
-            if let record = ExtensionStore.record(item.id, in: directory), !Task.isCancelled { await replace(item, agreed: record) }
+            guard !Task.isCancelled else { return }
+            if let record = ExtensionStore.record(item.id, in: directory) { await replace(item, agreed: record) }
+            else {
+                states[item.id] = .failed("\(item.name) couldn’t start.")
+                stopControllerIfUnused()
+            }
             return
         }
         await load(item, from: folder, isNew: false)
@@ -197,7 +202,8 @@ import WebKit
     private func load(_ item: ListedExtension, from folder: URL, isNew: Bool) async {
         do {
             let webExtension = try await WKWebExtension(resourceBaseURL: folder)
-            guard !Task.isCancelled, let controller, let record = ExtensionStore.record(item.id, in: directory) else { return }
+            guard !Task.isCancelled, let controller else { return }
+            guard let record = ExtensionStore.record(item.id, in: directory) else { throw CocoaError(.fileReadCorruptFile) }
             let context = WKWebExtensionContext(for: webExtension)
             // The same identifier at every launch keeps what the extension saved.
             context.uniqueIdentifier = Self.identifier(item.id, record.addition)
