@@ -33,19 +33,22 @@ import SwiftUI
         automaticallyChecks = updater.automaticallyChecksForUpdates
         automaticallyInstalls = updater.automaticallyDownloadsUpdates
         observations = [
-            updater.observe(\.automaticallyChecksForUpdates, options: [.new]) { [weak self] updater, _ in
-                let value = updater.automaticallyChecksForUpdates
-                Task { @MainActor in if self?.automaticallyChecks != value { self?.automaticallyChecks = value } }
-            },
-            updater.observe(\.automaticallyDownloadsUpdates, options: [.new]) { [weak self] updater, _ in
-                let value = updater.automaticallyDownloadsUpdates
-                Task { @MainActor in if self?.automaticallyInstalls != value { self?.automaticallyInstalls = value } }
-            },
-            updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
-                let value = updater.canCheckForUpdates
-                Task { @MainActor in self?.canCheckForUpdates = value }
-            },
+            Self.observeSetting(updater, \.automaticallyChecksForUpdates) { [weak self] in self?.automaticallyChecks = $0 },
+            Self.observeSetting(updater, \.automaticallyDownloadsUpdates) { [weak self] in self?.automaticallyInstalls = $0 },
+            Self.observeSetting(updater, \.canCheckForUpdates) { [weak self] in self?.canCheckForUpdates = $0 },
         ]
+    }
+
+    // Read on delivery. Replaying an earlier notification would write that value back
+    // through didSet and trigger another notification after the person's latest choice.
+    static func observeSetting<Source: NSObject>(_ source: Source, _ key: KeyPath<Source, Bool>,
+                                                  apply: @escaping @MainActor (Bool) -> Void) -> NSKeyValueObservation {
+        let refresh: @MainActor @Sendable () -> Void = { [weak source] in
+            if let source { apply(source[keyPath: key]) }
+        }
+        return source.observe(key, options: [.initial]) { @Sendable _, _ in
+            Task { @MainActor in refresh() }
+        }
     }
 
     func checkForUpdates() { controller?.checkForUpdates(nil) }
