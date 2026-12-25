@@ -1,6 +1,7 @@
 import AppKit
 import BrowserCore
 import BrowserEngine
+import Darwin
 import Network
 import Observation
 import WebKit
@@ -343,10 +344,19 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     func restore(dataStore: WKWebsiteDataStore) {
         guard let storageDirectory, !hasRestored else { return }
         hasRestored = true
+        let index = storageDirectory.appendingPathComponent(Self.recordsName)
         let records: [SavedDownload]
         do {
-            let data = try Data(contentsOf: storageDirectory.appendingPathComponent(Self.recordsName))
-            records = try PropertyListDecoder().decode([SavedDownload].self, from: data)
+            let data = try Data(contentsOf: index)
+            do {
+                records = try PropertyListDecoder().decode([SavedDownload].self, from: data)
+            } catch {
+                // Skip orphan cleanup this launch. An atomic rename keeps the original on
+                // failure and lets new downloads use the usual index on success.
+                let damaged = storageDirectory.appendingPathComponent("downloads.damaged.plist")
+                unreadableRecords = Darwin.rename(index.path, damaged.path) != 0
+                return
+            }
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             records = []
         } catch {

@@ -32,7 +32,8 @@ private typealias PlatformView = UIView
 /// it back as it was.
 @MainActor public final class PageStaging {
     private weak var webView: WKWebView?
-    private var isFinished = false
+    private var finishTask: Task<Void, Never>?
+    private var isFinished: Bool { finishTask != nil }
     // Print and capture use the same isolated script world and scroll position in a view.
     private static let active = NSMapTable<WKWebView, PageStaging>.weakToWeakObjects()
     private var cover: PlatformView?
@@ -47,6 +48,8 @@ private typealias PlatformView = UIView
     public static func prepare(_ webView: WKWebView, wrapsCode: Bool = false, progress: (Double) -> Void = { _ in }) async throws -> PageStaging {
         try Task.checkCancellation()
         if let previous = active.object(forKey: webView) { await previous.finish() }
+        try Task.checkCancellation()
+        // Another waiter may have taken this view while cleanup was running.
         guard active.object(forKey: webView) == nil else { throw CancellationError() }
         let staging = PageStaging(webView)
         active.setObject(staging, forKey: webView)
@@ -95,16 +98,17 @@ private typealias PlatformView = UIView
     }
 
     public func finish() async {
-        guard !isFinished else { return }
-        isFinished = true
-        defer { cover?.removeFromSuperview(); cover = nil }
-        guard let webView else { return }
-        // The page is put back even when the capture was cancelled.
-        await Task {
+        if let finishTask { await finishTask.value; return }
+        // Every waiter needs the page restored and the view released, even on cancellation.
+        let cleanup = Task {
+            defer { cover?.removeFromSuperview(); cover = nil }
+            guard let webView else { return }
             _ = try? await webView.callAsyncJavaScript("globalThis.orivStage?.finish()", arguments: [:], in: nil, contentWorld: Self.world)
             await frame()
-        }.value
-        Self.active.removeObject(forKey: webView)
+            Self.active.removeObject(forKey: webView)
+        }
+        finishTask = cleanup
+        await cleanup.value
     }
 
     private func hidePage() async {

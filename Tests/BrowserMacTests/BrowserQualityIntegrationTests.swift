@@ -468,9 +468,44 @@ import XCTest
         let directory = try downloadDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let index = directory.appendingPathComponent("downloads.plist")
+        let savedDamage = directory.appendingPathComponent("downloads.damaged.plist")
         let partial = directory.appendingPathComponent("oriv-download-partial")
         let damaged = Data("bplist00".utf8)
         try damaged.write(to: index)
+        try Data("older".utf8).write(to: savedDamage)
+        try Data("keep".utf8).write(to: partial)
+        let manager = DownloadManager(monitorsNetwork: false, storageDirectory: directory)
+        manager.restore(dataStore: .nonPersistent())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: index.path))
+        XCTAssertEqual(try Data(contentsOf: savedDamage), damaged)
+        let newPartial = directory.appendingPathComponent("oriv-download-new")
+        try Data("new".utf8).write(to: newPartial)
+        let paused = DownloadItem()
+        paused.temporaryURL = newPartial
+        paused.isFinished = true
+        paused.isPaused = true
+        paused.resumeData = Data("resume".utf8)
+        manager.items.append(paused)
+        manager.shutdown()
+        XCTAssertEqual(try Data(contentsOf: partial), Data("keep".utf8))
+        let next = DownloadManager(monitorsNetwork: false, storageDirectory: directory)
+        next.restore(dataStore: .nonPersistent())
+        XCTAssertEqual(next.items.map(\.id), [paused.id])
+        XCTAssertEqual(next.items.first?.resumeData, paused.resumeData)
+        XCTAssertEqual(try Data(contentsOf: newPartial), Data("new".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
+        next.shutdown()
+        XCTAssertEqual(try Data(contentsOf: savedDamage), damaged)
+    }
+
+    func testFailedMoveOfTruncatedDownloadListKeepsOriginalAndPartials() throws {
+        let directory = try downloadDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = directory.appendingPathComponent("downloads.plist")
+        let partial = directory.appendingPathComponent("oriv-download-partial")
+        let damaged = Data("bplist00".utf8)
+        try damaged.write(to: index)
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("downloads.damaged.plist"), withIntermediateDirectories: false)
         try Data("keep".utf8).write(to: partial)
         let manager = DownloadManager(monitorsNetwork: false, storageDirectory: directory)
         manager.restore(dataStore: .nonPersistent())
@@ -482,6 +517,21 @@ import XCTest
         manager.shutdown()
         XCTAssertTrue(waiting.status.contains("quit"))
         XCTAssertEqual(try Data(contentsOf: index), damaged)
+        XCTAssertEqual(try Data(contentsOf: partial), Data("keep".utf8))
+    }
+
+    func testDownloadListReadFailureDoesNotMoveOrDeleteIt() throws {
+        let directory = try downloadDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = directory.appendingPathComponent("downloads.plist")
+        try FileManager.default.createDirectory(at: index, withIntermediateDirectories: false)
+        let partial = directory.appendingPathComponent("oriv-download-partial")
+        try Data("keep".utf8).write(to: partial)
+        let manager = DownloadManager(monitorsNetwork: false, storageDirectory: directory)
+        manager.restore(dataStore: .nonPersistent())
+        manager.shutdown()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: index.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("downloads.damaged.plist").path))
         XCTAssertEqual(try Data(contentsOf: partial), Data("keep".utf8))
     }
 

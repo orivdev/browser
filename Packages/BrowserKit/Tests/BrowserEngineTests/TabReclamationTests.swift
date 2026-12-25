@@ -56,6 +56,28 @@ import AppKit
         XCTAssertEqual(usable, true)
     }
 
+    func testPreparingDuringCleanupWaitsForTheEarlierCapture() async throws {
+        let s = session(); defer { s.shutdown() }
+        let view = try XCTUnwrap(s.selectedTab).webView
+        view.frame = CGRect(x: 0, y: 0, width: 480, height: 320)
+        view.loadHTMLString("<title>Staging</title><p>Example</p>", baseURL: nil)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while view.isLoading && ContinuousClock.now < deadline { await Task.yield() }
+        let first = try await PageStaging.prepare(view)
+        // The main actor reaches finish's first suspension before prepare can run.
+        await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+            Task { @MainActor in
+                started.resume()
+                await first.finish()
+            }
+        }
+        let second = try await PageStaging.prepare(view)
+        await first.finish()
+        let usable = try await second.run("return typeof globalThis.orivStage?.size === 'function'") as? Bool
+        await second.finish()
+        XCTAssertEqual(usable, true)
+    }
+
     func testOversizedIconDeclarationsDoNotHideTheUsableIcon() async throws {
         let s = session(); defer { s.shutdown() }
         let view = try XCTUnwrap(s.selectedTab).webView
