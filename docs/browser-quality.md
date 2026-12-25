@@ -4,9 +4,9 @@
 
 ## 0.16.0 (30)
 
-Each regular profile keeps its latest 50,000 visits in a SQLite history database. The shared migration preserves legacy visit IDs, timestamps, titles and counts before removing history from the session file and its backup. History in both app libraries searches and pages through the database. Clearing history removes matching visits from address suggestions and clears regular site icons.
+Each regular profile keeps its latest 50,000 visits in a SQLite history database; the oldest are removed about fifty at a time. The shared migration preserves legacy visit IDs, timestamps, titles and counts before removing history from the session file and its backup. History in both app libraries searches and pages through the database. Clearing history removes matching visits from address suggestions and clears regular site icons.
 
-WebKit records committed HTTP(S) destinations, including the final destination of a server redirect, plus debounced same-document changes. Late titles update the corresponding visit. Private tabs, HTTP error pages, downloads, non-web destinations and the QA fixture by default are excluded. Address-bar ranking uses visit frequency, typed submissions and recency, with URL-level index updates off the main actor.
+WebKit records committed HTTP(S) destinations, including the final destination of a server redirect, plus debounced same-document changes. Late titles update the corresponding visit. A page's first title is saved at once; later ones wait up to ten seconds, or until the next save or the next look at history, so a page that renames itself every second doesn't write every second. Private tabs, HTTP error pages, downloads, non-web destinations and the QA fixture by default are excluded. Address-bar ranking uses visit frequency, typed submissions and recency, with URL-level index updates off the main actor.
 
 Continuity still shares a projection of up to 500 recent main-frame destinations in the existing encrypted CloudKit record. Same-document visits, typed weights and older local visits stay on-device. The [history design](../build/release-0.16.0/DESIGN.md) describes migration and clear propagation.
 

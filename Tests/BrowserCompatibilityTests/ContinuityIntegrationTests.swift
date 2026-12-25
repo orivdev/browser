@@ -2,6 +2,11 @@ import XCTest
 import BrowserCore
 @testable import BrowserEngine
 import WebKit
+#if os(macOS)
+@testable import PersonalBrowser
+#else
+@testable import OrivMobile
+#endif
 
 @MainActor private final class MemoryContinuityTransport: ContinuityTransport {
     var account = "synthetic-account"
@@ -32,6 +37,22 @@ import WebKit
     }
 }
 
+/// Holds one delayed action until the test moves time on.
+@MainActor private final class OneTimer {
+    private var now = ContinuousClock.now
+    private var waiting: (due: ContinuousClock.Instant, action: @MainActor () -> Void)?
+    var timer: DelayTimer {
+        DelayTimer(now: { self.now }, after: { duration, action in
+            self.waiting = (self.now.advanced(by: duration), action)
+            return { self.waiting = nil }
+        })
+    }
+    func pass(_ seconds: Int) {
+        now = now.advanced(by: .seconds(seconds))
+        if let next = waiting, next.due <= now { waiting = nil; next.action() }
+    }
+}
+
 @MainActor final class ContinuityIntegrationTests: XCTestCase {
     private func session() -> BrowserSession {
         let result = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
@@ -50,6 +71,31 @@ import WebKit
         let declared = Bundle.main.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String] ?? []
         let continuity = BrowserContinuity(root: nil, deviceName: "Test device")
         XCTAssertTrue(declared.contains(continuity.activityType), "\(continuity.activityType) is not in \(declared)")
+    }
+    func testHandoffOffersATickingTitleInGroups() throws {
+        // Nothing here becomes current, so no other device is offered these pages.
+        let publisher = HandoffPublisher()
+        var offered: [String?] = []
+        publisher.makeCurrent = { offered.append($0.title) }
+        let clock = OneTimer()
+        publisher.titleDelay.timer = clock.timer
+        func show(_ path: String, _ title: String) throws {
+            let page = try XCTUnwrap(ContinuityPage(url: URL(string: "https://example.test/\(path)"), title: title, profile: .personal, isPrivate: false))
+            publisher.update(page, type: "test.oriv.browsing")
+        }
+        try show("a", "example.test"); try show("a", "First")
+        XCTAssertEqual(offered, ["example.test", "First"], "An address and its first title go out at once")
+        offered = []
+        for tick in 1...100 { try show("a", "Tick \(tick)"); clock.pass(1) }
+        XCTAssertLessThanOrEqual(offered.count, 10)
+        clock.pass(10)
+        XCTAssertEqual(offered.last, "Tick 100")
+        offered = []
+        try show("a", "Late"); try show("b", "Next page"); clock.pass(10)
+        XCTAssertEqual(offered, ["Next page"], "Another page replaces a waiting title")
+        try show("b", "Titled"); try show("b", "Late"); offered = []
+        publisher.update(nil, type: "test.oriv.browsing"); clock.pass(10)
+        XCTAssertEqual(offered, [], "Nothing is offered after the page is withdrawn")
     }
     func testNoCloudAccessUntilExplicitOptInAndPrivateTabsNeverLeaveDevice() async throws {
         let transport = MemoryContinuityTransport(), session = session()

@@ -233,9 +233,27 @@ struct OtherDeviceTabsView: View {
     }
 }
 
-@MainActor private final class HandoffPublisher {
+@MainActor final class HandoffPublisher {
     private var activity: NSUserActivity?
+    private var page: ContinuityPage?
+    private var type = ""
+    private var hasTitle = false
+    /// Some pages change their title every second, and each activity is offered to the person's other devices.
+    private(set) lazy var titleDelay = ChangeDelay(pause: .seconds(5), limit: .seconds(10)) { [weak self] in self?.publish() }
+    var makeCurrent: (NSUserActivity) -> Void = { $0.becomeCurrent() }
+
     func update(_ page: ContinuityPage?, type: String) {
+        var renamed = self.page
+        if let page { renamed?.title = page.title }
+        let onlyTitle = page != nil && renamed == page && self.type == type
+        self.page = page; self.type = type
+        // A page's first title usually comes just after its address, and goes out at once.
+        if onlyTitle, hasTitle { titleDelay.schedule(); return }
+        hasTitle = onlyTitle
+        publish()
+    }
+    private func publish() {
+        titleDelay.cancel()
         activity?.invalidate(); activity = nil
         guard let page else { return }
         let next = NSUserActivity(activityType: type)
@@ -245,7 +263,7 @@ struct OtherDeviceTabsView: View {
         #if os(iOS)
         next.isEligibleForPrediction = false
         #endif
-        activity = next; next.becomeCurrent()
+        activity = next; makeCurrent(next)
     }
 }
 

@@ -156,6 +156,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public var cleanedURL: URL? { url.map(URLCleaner.clean) }
 
     @ObservationIgnored public var onChange: (() -> Void)?
+    /// Called instead of `onChange` when an open page that already had a title only changed it.
+    @ObservationIgnored var onLaterTitle: (() -> Void)?
+    @ObservationIgnored private var titledPage: (document: Int, url: URL?)?
     @ObservationIgnored var recordHistoryVisit: ((HistoryEntry, Bool) -> Void)?
     @ObservationIgnored var correctHistoryTitle: ((UUID, URL, String) -> Void)?
     @ObservationIgnored var discardHistoryVisit: ((UUID) -> Void)?
@@ -1743,7 +1746,17 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         hasOnlySecureContent = view.hasOnlySecureContent
         isCapturingCamera = view.cameraCaptureState != .none
         isCapturingMicrophone = view.microphoneCaptureState != .none
-        if record != previous { onChange?() }
+        let current = record
+        if current != previous {
+            var renamed = previous
+            renamed.title = current.title
+            let page = (document: documentRevision, url: current.url)
+            if renamed == current, let titledPage, titledPage == page { onLaterTitle?() }
+            else {
+                titledPage = renamed == current ? page : nil
+                onChange?()
+            }
+        }
         // An app-like site moved to another of its pages without loading one.
         if previous.url?.path != url?.path {
             if hasHiddenItems { applyHiddenItems() }
