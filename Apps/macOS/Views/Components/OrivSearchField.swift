@@ -32,7 +32,7 @@ struct OrivSearchField<Field: View>: View {
                     onClear()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                        .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
                 .orivButton(.quiet).accessibilityLabel(clearLabel)
             } else if let shortcut {

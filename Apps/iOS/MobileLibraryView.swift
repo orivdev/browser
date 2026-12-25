@@ -69,7 +69,7 @@ struct MobileSavedPages: View {
                             HStack(spacing: OrivSpacing.medium) {
                                 link(entry.title, url: entry.url, context: context).frame(maxWidth: .infinity, alignment: .leading)
                                 Text(entry.visitedAt, format: .dateTime.hour().minute())
-                                    .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.secondaryText).fixedSize()
+                                    .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.textSecondary).fixedSize()
                             }.listRowBackground(theme.surfaceRaised)
                                 .swipeActions { Button("Remove", role: .destructive) { controller.session.removeHistory(entry.id) } }
                         }

@@ -69,30 +69,30 @@ struct LibraryView: View {
                 }
                 HStack {
                     if section == .history && count > 0 {
-                        Text("Private tabs aren’t included").font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                        Text("Private tabs aren’t included").font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                         Button(OrivStrings.clearHistoryPrompt, role: .destructive) { confirmClear = true }.orivButton(.destructive)
                     } else if section == .archived {
                         // With nothing archived and the setting off, the empty state already says so.
                         if count > 0 || archivePolicy != .never {
-                            Text(archiveStatus).font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                            Text(archiveStatus).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         }
                         Spacer()
                         if count > 0 {
                             Button("Clear Archive…", role: .destructive) { confirmClearArchive = true }.orivButton(.destructive)
                         }
                     } else if section == .earlier {
-                        Text(EarlierTabsView.footnote).font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                        Text(EarlierTabsView.footnote).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                     } else if section == .downloads {
-                        Text("Downloads are kept for this session").font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                        Text("Downloads are kept for this session").font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                         if controller.downloads.canRemoveFinished {
                             Button("Clear Finished") { controller.downloads.removeFinished() }
                         }
                     } else {
                         Text(section == .bookmarks ? "Save a page with ⌘D" : "Private tabs aren’t included")
-                            .font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                            .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                     }
                 }.padding(.horizontal, OrivSpacing.xl).frame(height: 48)
@@ -179,8 +179,8 @@ struct LibraryView: View {
                     HStack(spacing: OrivSpacing.medium) {
                         pageRow(bookmark.title, url: bookmark.url, context: context)
                         Button { controller.session.removeBookmark(bookmark.id) } label: {
-                            Image(systemName: "trash").font(OrivType.caption).frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
-                        }.buttonStyle(.borderless).foregroundStyle(theme.secondaryText)
+                            Image(systemName: "trash").font(OrivType.caption).frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
+                        }.buttonStyle(.borderless).foregroundStyle(theme.textSecondary)
                             .accessibilityLabel("Remove bookmark for \(bookmark.title)")
                     }
                 }.libraryListStyle()
@@ -201,10 +201,10 @@ struct LibraryView: View {
                                 HStack(spacing: OrivSpacing.medium) {
                                     pageRow(entry.title, url: entry.url, context: context)
                                     Text(entry.visitedAt, format: .dateTime.hour().minute())
-                                        .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.secondaryText).fixedSize()
+                                        .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.textSecondary).fixedSize()
                                         .help(entry.visitedAt.formatted(date: .complete, time: .shortened))
-                                    Button { controller.session.removeHistory(entry.id) } label: { Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height) }
-                                        .buttonStyle(.borderless).foregroundStyle(theme.secondaryText).accessibilityLabel("Remove \(entry.title) from history")
+                                    Button { controller.session.removeHistory(entry.id) } label: { Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height) }
+                                        .buttonStyle(.borderless).foregroundStyle(theme.textSecondary).accessibilityLabel("Remove \(entry.title) from history")
                                 }
                                 .contextMenu {
                                     if let site = controller.session.forgettableSite(forHistoryURL: entry.url) {
@@ -251,10 +251,10 @@ struct LibraryView: View {
                             }.orivButton(.quiet).help("Reopen \(url.absoluteString)")
                                 .accessibilityHint("Reopens this tab")
                             Text(item.archivedAt, format: .dateTime.month(.abbreviated).day())
-                                .font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize()
+                                .font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize()
                             Button { controller.session.removeArchivedTab(item.id) } label: {
-                                Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
-                            }.buttonStyle(.borderless).foregroundStyle(theme.secondaryText)
+                                Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
+                            }.buttonStyle(.borderless).foregroundStyle(theme.textSecondary)
                                 .accessibilityLabel("Remove \(item.record.title) from archived tabs")
                         }
                         .contextMenu {
@@ -278,15 +278,15 @@ struct LibraryView: View {
                 List(controller.downloads.items) { item in
                     HStack(spacing: OrivSpacing.medium) {
                         Image(systemName: item.isFailed ? "exclamationmark.triangle" : "doc")
-                            .font(.system(size: OrivIcon.rail)).foregroundStyle(theme.secondaryText).frame(width: 32)
+                            .font(.system(size: OrivIcon.rail)).foregroundStyle(theme.textSecondary).frame(width: 32)
                         VStack(alignment: .leading, spacing: OrivSpacing.xs) {
                             Text(item.name).font(OrivType.bodyEmphasized).lineLimit(1)
-                            Text(item.status).font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                            Text(item.status).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                             if !item.isFinished && item.temporaryURL != nil {
                                 if let fraction = item.fractionCompleted { ProgressView(value: fraction).frame(maxWidth: 260) }
                                 else { ProgressView().controlSize(.small) }
                                 Text(item.totalBytes > 0 ? "\(ByteCountFormatter.string(fromByteCount: item.bytesReceived, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file))" : ByteCountFormatter.string(fromByteCount: item.bytesReceived, countStyle: .file))
-                                    .font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                                    .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                             }
                             if item.isPrivate { Badge(text: "Private download", kind: .privateBrowsing) }
                         }

@@ -11,7 +11,7 @@ struct PageSourceView: View {
         OrivSheet(title: "Page Source", subtitle: source.url.absoluteString, size: .large, height: 650) {
             PageSourceText(text: source.markup)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Text(PageSourceView.note(source)).font(OrivType.caption).foregroundStyle(theme.secondaryText)
+            Text(PageSourceView.note(source)).font(OrivType.caption).foregroundStyle(theme.textSecondary)
         } actions: {
             Button("Copy") {
                 NSPasteboard.general.clearContents()

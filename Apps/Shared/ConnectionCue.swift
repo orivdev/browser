@@ -43,7 +43,7 @@ enum ConnectionCue: Equatable {
         switch self {
         case .recording: theme.danger
         case .notSecure: theme.warning
-        case .encrypted, .mixedContent, .information: theme.secondaryText
+        case .encrypted, .mixedContent, .information: theme.textSecondary
         }
     }
 }

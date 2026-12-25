@@ -13,7 +13,7 @@ struct BrowserEmptyState<Action: View>: View {
 
     var body: some View {
         VStack(spacing: OrivSpacing.small) {
-            Text(message).font(OrivType.body).foregroundStyle(theme.secondaryText)
+            Text(message).font(OrivType.body).foregroundStyle(theme.textSecondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             action()
         }

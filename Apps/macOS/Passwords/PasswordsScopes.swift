@@ -74,7 +74,7 @@ struct PasswordsScopeHeader<Trailing: View>: View {
         HStack(spacing: OrivSpacing.xs) {
             Button(action: back) {
                 Label("Passwords", systemImage: "chevron.left").labelStyle(.iconOnly)
-                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
             }
             .orivButton(.quiet)
             .keyboardShortcut("[", modifiers: .command)

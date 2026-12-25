@@ -64,11 +64,11 @@ struct PasswordsGuide: View {
 
     private func instruction(_ number: String, title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: OrivSpacing.medium) {
-            Text(number).font(OrivType.caption.weight(.semibold)).foregroundStyle(theme.secondaryText)
-                .frame(width: OrivSpacing.xl, height: OrivSpacing.xl).background(theme.field, in: .circle)
+            Text(number).font(OrivType.caption.weight(.semibold)).foregroundStyle(theme.textSecondary)
+                .frame(width: OrivSpacing.xl, height: OrivSpacing.xl).background(theme.fill, in: .circle)
             VStack(alignment: .leading, spacing: OrivSpacing.xs) {
                 Text(title).font(OrivType.body.weight(.medium))
-                Text(detail).font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .ignore)

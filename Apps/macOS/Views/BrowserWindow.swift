@@ -1007,14 +1007,14 @@ struct BrowserWindow: View {
                 if !isPrivateTab {
                     Image(systemName: "magnifyingglass").font(OrivMacV3.Typography.startBigFieldSearchIcon)
                         .foregroundStyle(OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
-                        .frame(width: OrivMacV3.StartLayout.privateCardIconSize, height: OrivTarget.macMinimum.height)
+                        .frame(width: OrivMacV3.StartLayout.privateCardIconSize, height: OrivTarget.macCompact.height)
                         .accessibilityHidden(true).allowsHitTesting(false)
                         .browserGeometryMarker("browserAddressSearchIconGeometry")
                 }
             } else if addressFocused {
                 Image(systemName: "magnifyingglass").font(OrivMacV3.Typography.addressFocusSearchIcon)
                     .foregroundStyle(OrivMacV3.Address.focusSearchIconInk(mode, increasedContrast: increasedContrast))
-                    .frame(width: OrivMacV3.ToolbarLayout.addressFocusIconWidth, height: OrivTarget.macMinimum.height)
+                    .frame(width: OrivMacV3.ToolbarLayout.addressFocusIconWidth, height: OrivTarget.macCompact.height)
                     .accessibilityHidden(true).allowsHitTesting(false)
                     .browserGeometryMarker("browserAddressSearchIconGeometry")
             } else if let tab, tab.url != nil {
@@ -1023,10 +1023,10 @@ struct BrowserWindow: View {
                 Button { ui.showSiteInfo.toggle() } label: {
                     HStack(spacing: OrivSpacing.xs) {
                         Image(systemName: cue.symbol).font(OrivIcon.toolbarFont)
-                            .frame(width: OrivTarget.macMinimum.width)
+                            .frame(width: OrivTarget.macCompact.width)
                         if cue == .notSecure { Text(cue.label).font(OrivType.detail.weight(.medium)).fixedSize() }
                     }
-                    .frame(height: OrivTarget.macMinimum.height)
+                    .frame(height: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(ToolbarButtonStyle(active: ui.showSiteInfo))
@@ -1041,7 +1041,7 @@ struct BrowserWindow: View {
                 }
             } else {
                 Image(systemName: "magnifyingglass").font(OrivIcon.toolbarFont)
-                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                     .accessibilityHidden(true).allowsHitTesting(false)
                     .browserGeometryMarker("browserAddressSearchIconGeometry")
@@ -1079,7 +1079,7 @@ struct BrowserWindow: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill").font(OrivIcon.toolbarFont)
                             .foregroundStyle(OrivMacV3.Address.clearIconInk(mode, increasedContrast: increasedContrast))
-                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             .contentShape(Circle())
                     }
                     .buttonStyle(ToolbarButtonStyle())
@@ -1096,7 +1096,7 @@ struct BrowserWindow: View {
                     Button { tab.resetToDefaultZoom() } label: {
                         Text("\(tab.zoomPercent)%").font(OrivType.caption.monospacedDigit())
                             .padding(.horizontal, OrivSpacing.xs)
-                            .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
+                            .frame(minWidth: OrivTarget.macCompact.width, minHeight: OrivTarget.macCompact.height)
                     }
                     .buttonStyle(ToolbarButtonStyle())
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
@@ -1109,7 +1109,7 @@ struct BrowserWindow: View {
                 if tab.translator != nil || tab.foreignLanguage != nil { translateButton(tab) }
                 Button { tab.isLoading ? tab.stop() : tab.reload() } label: {
                     Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise").font(OrivIcon.toolbarFont)
-                        .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                        .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
                 .buttonStyle(ToolbarButtonStyle())
                 .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
@@ -1118,7 +1118,7 @@ struct BrowserWindow: View {
                 .help(tab.isLoading ? "Stop loading" : "Reload (⌘R)")
                 .browserGeometryMarker("browserReloadGeometry")
             } else {
-                Spacer(minLength: .zero).frame(width: OrivTarget.macMinimum.width).accessibilityHidden(true)
+                Spacer(minLength: .zero).frame(width: OrivTarget.macCompact.width).accessibilityHidden(true)
             }
         }
     }
@@ -1131,7 +1131,7 @@ struct BrowserWindow: View {
             if let translator = tab.translator { translator.showsBar.toggle() } else { tab.translatePage() }
         } label: {
             Image(systemName: "translate").font(OrivIcon.toolbarFont)
-                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
         }
         .buttonStyle(ToolbarButtonStyle(active: tab.translator != nil))
         .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))

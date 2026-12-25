@@ -4,7 +4,7 @@ import SwiftUI
 extension ProfileColor {
     func tint(in theme: Theme) -> Color {
         switch self {
-        case .mulberry: theme.secondaryText
+        case .mulberry: theme.textSecondary
         case .ocean: .blue
         case .fern: .green
         case .amber: .orange
@@ -50,8 +50,8 @@ struct ProfileIconPicker: View {
     var body: some View {
         Button { showing.toggle() } label: {
             HStack(spacing: OrivSpacing.small) {
-                ProfileIconView(icon: selection).font(.system(size: OrivIcon.footer)).foregroundStyle(tint)
-                    .frame(width: OrivIcon.footer + OrivSpacing.xs, height: OrivIcon.footer + OrivSpacing.xs)
+                ProfileIconView(icon: selection).font(.system(size: OrivIcon.rail)).foregroundStyle(tint)
+                    .frame(width: OrivIcon.rail + OrivSpacing.xs, height: OrivIcon.rail + OrivSpacing.xs)
                 Image(systemName: "chevron.up.chevron.down").font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }
         }

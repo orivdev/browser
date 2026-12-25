@@ -425,7 +425,7 @@ struct PasswordsWindowView: View {
                                 .font(OrivType.detail)
                                 .foregroundStyle(theme.danger)
                                 .padding(.horizontal, OrivSpacing.xs)
-                                .frame(minHeight: OrivTarget.macMinimum.height)
+                                .frame(minHeight: OrivTarget.macCompact.height)
                                 .contentShape(Rectangle())
                                 .help("Delete everything in Recently Deleted now")
                                 .accessibilityIdentifier("passwordsEmptyDeleted")
@@ -433,7 +433,7 @@ struct PasswordsWindowView: View {
                         if scope == .security, selection != nil {
                             Button { selection = nil } label: {
                                 Label("Overview", systemImage: "shield.lefthalf.filled").labelStyle(.iconOnly)
-                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
                             .help("Show the security overview and leak check")
@@ -479,7 +479,7 @@ struct PasswordsWindowView: View {
         .menuIndicator(.hidden)
         .tint(theme.textSecondary)
         .fixedSize()
-        .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
+        .frame(minWidth: OrivTarget.macCompact.width, minHeight: OrivTarget.macCompact.height)
         .help("Sort by \(PasswordsSharingText.name(passwords.sort))")
         .accessibilityLabel("Sort by \(PasswordsSharingText.name(passwords.sort))")
         .accessibilityIdentifier("passwordsSortMenu")
@@ -790,7 +790,7 @@ struct PasswordsCodeRow: View {
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                     .lineLimit(1).truncationMode(.middle)
                 OneTimeCodeView(entry: entry, passwords: passwords, selectable: false)
-                    .frame(minHeight: OrivTarget.macMinimum.height)
+                    .frame(minHeight: OrivTarget.macCompact.height)
             }
             Spacer(minLength: 0)
         }
@@ -821,7 +821,7 @@ struct PasswordsCodeCopyButton: View {
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .foregroundStyle(copied ? theme.success : theme.textSecondary)
-                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
         }
         .orivButton(.quiet)
         .padding(.trailing, OrivSpacing.xs)

@@ -47,7 +47,7 @@ struct SmallWindowView: View {
             SinglePageAddress(tab: tab, mode: mode, increasedContrast: increasedContrast)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if item.isPrivateSession, labelled {
-                Text("Private").font(OrivMacV3.Typography.detailSemibold).foregroundStyle(theme.privateAccent)
+                Text("Private").font(OrivMacV3.Typography.detailSemibold).foregroundStyle(theme.private)
                     .fixedSize().help(source).accessibilityLabel(source)
             }
             if item.controller.downloads.indicator != .idle {

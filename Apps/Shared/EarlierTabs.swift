@@ -61,7 +61,7 @@ struct EarlierTabsView: View {
                             Text(HistoryDay.title(for: day.savedAt))
                             Spacer()
                             if closed.isEmpty {
-                                Text("All open").font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                                Text("All open").font(OrivType.caption).foregroundStyle(theme.textSecondary)
                             } else if closed.count > 1 {
                                 Button("Open \(closed.count) Tabs") { openAll(tabs) }.orivButton(.link)
                                     .accessibilityLabel("Open \(closed.count) tabs from \(HistoryDay.title(for: day.savedAt))")

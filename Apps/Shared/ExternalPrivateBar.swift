@@ -74,12 +74,12 @@ struct ExternalPrivateBar: View {
             }
         } label: {
             HStack(spacing: OrivSpacing.small) {
-                ProfileIconView(icon: selectedProfile?.displayIcon ?? ProfileIcon(.person)).foregroundStyle(theme.secondaryText).accessibilityHidden(true)
+                ProfileIconView(icon: selectedProfile?.displayIcon ?? ProfileIcon(.person)).foregroundStyle(theme.textSecondary).accessibilityHidden(true)
                 Text(selectedName).foregroundStyle(theme.text).fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.up.chevron.down").font(OrivType.caption).foregroundStyle(theme.secondaryText).accessibilityHidden(true)
+                Image(systemName: "chevron.up.chevron.down").font(OrivType.caption).foregroundStyle(theme.textSecondary).accessibilityHidden(true)
             }
             .padding(.horizontal, OrivSpacing.medium).frame(minHeight: targetSize)
-            .background(theme.field, in: .rect(cornerRadius: OrivRadius.control))
+            .background(theme.fill, in: .rect(cornerRadius: OrivRadius.control))
             .contentShape(.rect(cornerRadius: OrivRadius.control))
         }
         .buttonStyle(.plain)
@@ -110,7 +110,7 @@ struct ExternalPrivateBar: View {
                 Image(systemName: "xmark").font(OrivType.caption).accessibilityHidden(true)
             }.frame(minHeight: targetSize).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).foregroundStyle(theme.secondaryText)
+        .buttonStyle(.plain).foregroundStyle(theme.textSecondary)
         .accessibilityLabel("Keep Private")
         .accessibilityHint("Dismisses this notice and keeps the page in private browsing")
         .accessibilityIdentifier("keepExternalPrivate")

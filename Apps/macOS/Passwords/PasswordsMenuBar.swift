@@ -269,7 +269,7 @@ struct PasswordsMenuBarView: View {
                 .accessibilityIdentifier("passwordsMenuBarOpen")
             Spacer(minLength: 0)
             Button { PasswordsWindowPresenter.shared.lock(); passwords.lockWindow(); close() } label: {
-                Image(systemName: "lock").frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                Image(systemName: "lock").frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
             }
             .orivButton(.quiet)
             .help("Lock Oriv Passwords")
@@ -295,7 +295,7 @@ private struct PasswordsMenuBarDetail: View {
         VStack(spacing: .zero) {
             HStack(spacing: OrivSpacing.small) {
                 Button(action: back) {
-                    Image(systemName: "chevron.backward").frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                    Image(systemName: "chevron.backward").frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
                 .orivButton(.quiet)
                 .help("Back")

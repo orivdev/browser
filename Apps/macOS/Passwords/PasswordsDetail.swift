@@ -118,7 +118,7 @@ struct PasswordDetailView: View {
                     if entry.hasPassword {
                         Button { if revealed == nil { Task { await reveal() } } else { revealed = nil } } label: {
                             Image(systemName: revealed == nil ? "eye" : "eye.slash")
-                                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                         }
                         .orivButton(.quiet)
                         .help(revealed == nil ? "Show password" : "Hide password")
@@ -165,7 +165,7 @@ struct PasswordDetailView: View {
                                 Spacer(minLength: 0)
                                 Button { open(site) } label: {
                                     Image(systemName: "arrow.up.forward.square")
-                                        .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                        .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                                 }
                                 .orivButton(.quiet)
                                 .help("Open in Oriv")
@@ -220,7 +220,7 @@ struct PasswordDetailView: View {
                 Button("Clear History…", role: .destructive) { clearsHistory = true }
                     .buttonStyle(.plain)
                     .font(OrivType.body).foregroundStyle(theme.danger)
-                    .frame(minHeight: OrivTarget.macMinimum.height)
+                    .frame(minHeight: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                     .accessibilityIdentifier("passwordsClearHistory")
             }
@@ -263,7 +263,7 @@ struct PasswordDetailView: View {
                 .font(OrivType.detail)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, OrivSpacing.small)
-                .frame(minHeight: OrivTarget.macMinimum.height)
+                .frame(minHeight: OrivTarget.macCompact.height)
                 .contentShape(Rectangle())
         }
         .orivButton(.quiet)
@@ -409,7 +409,7 @@ struct PasswordEditor: View {
                             .font(OrivType.body.monospaced())
                             Button { showsPassword.toggle() } label: {
                                 Image(systemName: showsPassword ? "eye.slash" : "eye")
-                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
                             .help(showsPassword ? "Hide password" : "Show password")
@@ -442,14 +442,14 @@ struct PasswordEditor: View {
                             if !draft.oneTimeCode.isEmpty {
                             Button { showsCode.toggle() } label: {
                                 Image(systemName: showsCode ? "eye.slash" : "eye")
-                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
                             .help(showsCode ? "Hide setup key" : "Show setup key")
                             .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
                             Button { draft.oneTimeCode = ""; scanNote = nil } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
                             .help("Remove verification code")
@@ -505,7 +505,7 @@ struct PasswordEditor: View {
                                 if draft.sites.count > 1 {
                                     Button { if draft.sites.indices.contains(index) { draft.sites.remove(at: index) } } label: {
                                         Image(systemName: "minus.circle")
-                                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                            .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                                     }
                                     .orivButton(.quiet)
                                     .foregroundStyle(theme.textSecondary)

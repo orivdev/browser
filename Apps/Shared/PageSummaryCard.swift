@@ -85,7 +85,7 @@ struct PageSummaryCard: View {
     }
     #if os(macOS)
     private static let titleFont = OrivType.headline
-    private static let textTarget = CGSize(width: OrivTarget.macMinimum.width, height: OrivTarget.macToolbar.height)
+    private static let textTarget = CGSize(width: OrivTarget.macCompact.width, height: OrivTarget.macToolbar.height)
     #else
     private static let titleFont = OrivType.title
     private static let textTarget = OrivTarget.touch

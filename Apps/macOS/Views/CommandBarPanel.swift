@@ -110,7 +110,7 @@ struct CommandBarPanel: View {
                             .foregroundStyle(OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
                         keycap("Tab", selected: false)
                     }
-                    .frame(minHeight: OrivTarget.macMinimum.height)
+                    .frame(minHeight: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -122,7 +122,7 @@ struct CommandBarPanel: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(OrivIcon.toolbarFont)
                         .foregroundStyle(OrivMacV3.Address.clearIconInk(mode, increasedContrast: increasedContrast))
-                        .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                        .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -151,7 +151,7 @@ struct CommandBarPanel: View {
             }
             Button { model.leaveScope() } label: {
                 Image(systemName: "xmark").font(Tokens.scopePillCloseFont)
-                    .frame(width: OrivTarget.macMinimum.width, height: Tokens.scopePillHeight)
+                    .frame(width: OrivTarget.macCompact.width, height: Tokens.scopePillHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -175,7 +175,7 @@ struct CommandBarPanel: View {
             .font(OrivMacV3.Typography.shortcutHintBold)
             .foregroundStyle(style.ink)
             .padding(.horizontal, OrivSpacing.small)
-            .frame(height: OrivTarget.macMinimum.height)
+            .frame(height: OrivTarget.macCompact.height)
             .background(style.fill, in: Capsule())
             .overlay { OrivMacV3.CapsuleBorder(color: style.border, lineWidth: style.borderWidth) }
             .fixedSize()

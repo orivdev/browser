@@ -1801,12 +1801,12 @@ import XCTest
     func testAddressMorphUsesReducedMotionAndPreservesAddressFieldIdentityAcrossStartPageTransitions() async throws {
         // Motion tokens must drop springs/spins/shimmers under Reduce Motion to nil or <= 0.15 s fades.
         XCTAssertEqual(OrivMacV3.Motion.addressMorph(reduceMotion: false), OrivMacV3.Motion.addressMorph)
-        XCTAssertEqual(OrivMacV3.Motion.addressMorph(reduceMotion: true), OrivMacV3.Motion.addressMorphReduced)
+        XCTAssertEqual(OrivMacV3.Motion.addressMorph(reduceMotion: true), OrivMotion.fade)
         XCTAssertEqual(OrivMacV3.Motion.addressMorphGeometry(reduceMotion: false), OrivMacV3.Motion.addressMorph)
         XCTAssertNil(OrivMacV3.Motion.addressMorphGeometry(reduceMotion: true),
                      "Reduce Motion must snap address morph geometry without travel")
-        XCTAssertLessThanOrEqual(OrivMacV3.Motion.reducedDuration, 0.15)
-        XCTAssertLessThanOrEqual(OrivMacV3.Motion.popoverReducedDuration, 0.15)
+        XCTAssertLessThanOrEqual(OrivMotion.fadeDuration, 0.15)
+        XCTAssertEqual(OrivMacV3.Motion.popover(reduceMotion: true), OrivMotion.fade)
         XCTAssertLessThanOrEqual(OrivMacV3.Motion.caFadeDuration(reduceMotion: true), 0.15)
         XCTAssertNil(OrivMacV3.Motion.addressFocus(reduceMotion: true))
         XCTAssertNil(OrivMacV3.Motion.quick(reduceMotion: true))

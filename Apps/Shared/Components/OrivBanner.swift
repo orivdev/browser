@@ -66,7 +66,7 @@ struct OrivBanner<Actions: View>: View {
 
     private var actionTarget: CGFloat {
         #if os(macOS)
-        OrivTarget.macMinimum.height
+        OrivTarget.macCompact.height
         #else
         OrivTarget.touch.height
         #endif
