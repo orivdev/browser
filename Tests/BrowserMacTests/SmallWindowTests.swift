@@ -34,6 +34,15 @@ import XCTest
         try await eventually("typed text is noticed") { item.tab.hasEditedFields }
     }
 
+    func testLateKeepCannotReopenAClosedPrivateSession() async throws {
+        let profiles = makeProfiles(privately: true); defer { profiles.shutdown() }
+        let item = try await open(profiles)
+        item.requestClose()
+        XCTAssertTrue(profiles.smallWindows.open.isEmpty)
+        item.keep()
+        XCTAssertTrue(profiles.privateWindows.isEmpty)
+    }
+
     func testTheSettingIsOffUntilChosen() {
         let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
         XCTAssertFalse(profiles.opensLinksInSmallWindow)

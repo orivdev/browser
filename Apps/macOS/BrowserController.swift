@@ -18,7 +18,10 @@ import WebKit
     var showPasswords = false
     var showSiteInfo = false
     let pageChrome = PageChrome()
-    var closeOthers: UUID?
+    var closeOthers: UUID? {
+        didSet { if closeOthers == nil { closeCandidates = [] } }
+    }
+    var closeCandidates: Set<UUID> = []
     var closeToRight = false
     var closeOthersRisk: CloseRisk?
 
@@ -501,21 +504,38 @@ final class BrowserController {
     }
     func keepPreview() { if session.visiblePreview != nil { session.keepPreview() } }
     func splitPreview() { if session.visiblePreview != nil { session.splitPreview() } }
+    func confirmClosingTab(_ id: UUID) -> Bool {
+        guard let risk = session.closeRisk([id]) else { return true }
+        let alert = NSAlert(); alert.messageText = risk.title
+        alert.informativeText = risk.message
+        alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
+        return askBeforeClosing(alert) == .alertSecondButtonReturn
+    }
     func requestCloseTab(_ id: UUID) {
         guard let tab = session.tabs.first(where: { $0.id == id }) else { return }
         // Closing never deletes a pin; unpin it first. ⌘W leaves it for the last normal tab.
         if tab.isPinned { session.leavePinnedTab(id); return }
-        if let risk = session.closeRisk([id]) {
-            let alert = NSAlert(); alert.messageText = risk.title
-            alert.informativeText = risk.message
-            alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
-        }
+        guard confirmClosingTab(id) else { return }
         undoably("Close Tab") { session.closeTab(id) }
     }
-    func closeOtherTabs(_ id: UUID, toRight: Bool) {
-        let count = session.otherTabIDs(id, toRight: toRight).count
-        undoably(count == 1 ? "Close Tab" : "Close \(count) Tabs") { session.closeOtherTabs(id, toRight: toRight) }
+    func requestCloseOtherTabs(_ id: UUID, toRight: Bool) {
+        let ids = session.otherTabIDs(id, toRight: toRight)
+        guard let risk = session.closeRisk(ids) else { return closeOtherTabs(id, toRight: toRight) }
+        profileUI.closeCandidates = Set(ids)
+        profileUI.closeToRight = toRight
+        profileUI.closeOthersRisk = risk
+        profileUI.closeOthers = id
+    }
+    func confirmCloseOtherTabs() {
+        guard let id = profileUI.closeOthers else { return }
+        closeOtherTabs(id, toRight: profileUI.closeToRight, confirmed: profileUI.closeCandidates)
+        profileUI.closeOthers = nil
+    }
+    func closeOtherTabs(_ id: UUID, toRight: Bool, confirmed: Set<UUID>? = nil) {
+        // New arrivals were never confirmed. A tab pinned or moved out of scope also stays.
+        let ids = session.otherTabIDs(id, toRight: toRight).filter { confirmed?.contains($0) ?? true }
+        guard !ids.isEmpty else { return }
+        undoably(ids.count == 1 ? "Close Tab" : "Close \(ids.count) Tabs") { ids.forEach { session.closeTab($0) } }
     }
     /// Works on one kind of tab, regular or private: the kind on screen unless told.
     func closeDuplicateTabs(isPrivate: Bool? = nil) {

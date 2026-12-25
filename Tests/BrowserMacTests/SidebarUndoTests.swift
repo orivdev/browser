@@ -58,6 +58,22 @@ import XCTest
         XCTAssertTrue(s.tabs.contains { $0.url?.path == "/b" })
     }
 
+    func testConfirmationOnlyClosesThePrivateTabsOriginallyOffered() throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let keep = session.addTab(isPrivate: true)
+        let pin = session.addTab(isPrivate: true)
+        let close = session.addTab(isPrivate: true)
+        controller.requestCloseOtherTabs(keep.id, toRight: true)
+        XCTAssertEqual(controller.profileUI.closeOthersRisk, .privatePages(2))
+        session.togglePinned(pin.id)
+        let incoming = session.addTab(isPrivate: true)
+        controller.confirmCloseOtherTabs()
+        XCTAssertEqual(Set(session.tabs.filter(\.isPrivate).map(\.id)), [keep.id, pin.id, incoming.id])
+        XCTAssertFalse(session.tabs.contains { $0 === close })
+        XCTAssertNil(controller.profileUI.closeOthers)
+    }
+
     func testLeavingAProfileForgetsItsChangesOnly() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         let tab = c.session.addTab(url: URL(string: "https://example.com/a"), load: false)
