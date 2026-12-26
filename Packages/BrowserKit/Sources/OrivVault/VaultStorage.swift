@@ -49,7 +49,8 @@ public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let decoder = JSONDecoder()
-        return files.filter { $0.pathExtension == Self.fileExtension }.compactMap { file in
+        return try files.filter { $0.pathExtension == Self.fileExtension }.compactMap { file in
+            try Task.checkCancellation()
             guard let data = try? Data(contentsOf: file),
                   let item = try? decoder.decode(SealedItem.self, from: data),
                   file.deletingPathExtension().lastPathComponent == item.id.uuidString else { return nil }

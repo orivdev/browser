@@ -72,6 +72,33 @@ private final class HeldStorage: VaultStorage {
         XCTAssertTrue(vault.entries.isEmpty)
     }
 
+    /// The key must not go on being used for a vault that was locked.
+    func testLockingStopsTheReadBeforeItDecryptsTheRest() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("VaultStop-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = DirectoryVaultStorage(directory: root)
+        for index in 0..<20 { try disk.save(SealedItem.seal(VaultItem(title: "Item \(index)"), with: key)) }
+        let reads = Mutex<[Bool]>([]), hasStarted = Mutex(false), goOn = DispatchSemaphore(value: 0)
+        DirectoryVaultStorage.onLoad.withLock { $0 = { url in
+            guard url == root, !Thread.isMainThread else { return }
+            hasStarted.withLock { $0 = true }
+            goOn.wait()
+            reads.withLock { $0.append(Task.isCancelled) }
+        } }
+        defer { DirectoryVaultStorage.onLoad.withLock { $0 = nil } }
+        let vault = Vault(storage: disk)
+        let opening = Task { try await vault.unlockInBackground(with: key) }
+        while !hasStarted.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+        vault.lock()
+        goOn.signal()
+        let opened = try await opening.value
+        XCTAssertFalse(opened)
+        XCTAssertEqual(reads.withLock { $0 }, [true], "The read went on after locking")
+        let stopped = Task { try disk.loadAll() }
+        stopped.cancel()
+        do { _ = try await stopped.value; XCTFail("A stopped read returned items") } catch { XCTAssertTrue(error is CancellationError) }
+    }
+
     /// The held read has the items from before the change, and must not put them back.
     func testAnItemSavedAfterAnotherOpeningSurvives() async throws {
         let vault = try vaultWithOneItem()

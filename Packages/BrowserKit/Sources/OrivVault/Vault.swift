@@ -122,7 +122,8 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public private(set) var unreadableCount = 0
     public private(set) var isLocked = true
     /// Counts locks and unlocks, so a read in the background can tell whether it was overtaken.
-    @ObservationIgnored private var lockChanges = 0
+    @ObservationIgnored private var lockChanges = 0 { didSet { reading?.cancel(); reading = nil } }
+    @ObservationIgnored private var reading: Task<Result<Opening, any Error>, Never>?
     /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
     /// Kept in memory only, like the passwords themselves.
     var leakedHashes: Set<String> = [] { didSet { knownIssues = nil } }
@@ -157,6 +158,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
         init(_ storage: any VaultStorage, key: VaultKey) throws {
             for sealed in try storage.loadAll() {
+                try Task.checkCancellation()
                 do { items[sealed.id] = try sealed.open(with: key) }
                 catch VaultCryptoError.wrongKey { otherKey += 1 }
                 catch { skipped += 1 }
@@ -170,12 +172,15 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     /// Unlocks like `unlock`, but reads and decrypts off the main actor. Nothing can change the stored
     /// items while the vault is locked. If it was locked or unlocked during the read, what was read may be
-    /// out of date or no longer wanted, so it's dropped and the answer is false.
+    /// out of date or no longer wanted, so it stops, what it has is dropped and the answer is false.
     public func unlockInBackground(with key: VaultKey) async throws -> Bool {
         guard isLocked else { return false }
         let started = lockChanges, storage = storage
-        let read = await Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key) } }.value
+        let reading = Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key) } }
+        self.reading = reading
+        let read = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
         guard lockChanges == started, !Task.isCancelled else { return false }
+        self.reading = nil
         try open(read.get(), with: key, readOnly: false)
         return true
     }
