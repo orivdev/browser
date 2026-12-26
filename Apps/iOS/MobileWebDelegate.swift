@@ -207,6 +207,8 @@ import os
     private(set) var hasActivity = false
     /// Supplies a web view in a data store when the tab that began a download is gone.
     @ObservationIgnored var makeHostWebView: ((WKWebsiteDataStore) -> WKWebView?)?
+    /// A download ended, so what it needed can go.
+    @ObservationIgnored var ended: (() -> Void)?
     /// How long to wait before automatic resume attempt `n` (1-based).
     @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
     @ObservationIgnored private var observations: [UUID: [NSKeyValueObservation]] = [:]
@@ -236,6 +238,10 @@ import os
         var resumesInForeground = false
     }
     @ObservationIgnored private var recovery: [UUID: Recovery] = [:]
+
+    func needsStore(_ store: WKWebsiteDataStore) -> Bool {
+        entries.contains { ($0.isActive || $0.canResume) && recovery[$0.id]?.store === store }
+    }
 
     func begin(_ download: WKDownload) {
         let id = UUID(); entries.insert(Entry(id: id, name: "Download", status: "Starting"), at: 0)
@@ -312,6 +318,7 @@ import os
         observations[entry.1] = nil; recovery[entry.1] = nil
         showFinalProgress(download, entry.1)
         update(entry.1) { $0.url = entry.2; $0.status = "Ready to save to Files or share"; $0.isActive = false; $0.canRetry = false }
+        ended?()
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
@@ -337,6 +344,7 @@ import os
             $0.status = automatic ? "Connection interrupted — resuming automatically…" : error.localizedDescription
         }
         if automatic { scheduleAutoResume(id) }
+        ended?()
     }
     private func scheduleAutoResume(_ id: UUID) {
         guard var state = recovery[id] else { return }
@@ -408,6 +416,7 @@ import os
         endAttempt(id)
         removePartial(id)
         update(id) { $0.status = "Cancelled"; $0.isActive = false; $0.canResume = false; $0.canRetry = false }
+        ended?()
     }
     private func removePartial(_ id: UUID) {
         try? FileManager.default.removeItem(at: stagingDirectory.appendingPathComponent(id.uuidString, isDirectory: true))

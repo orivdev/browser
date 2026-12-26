@@ -1,6 +1,7 @@
 import AppKit
 import BrowserEngine
 import SwiftUI
+import WebKit
 import XCTest
 @testable import PersonalBrowser
 
@@ -195,5 +196,72 @@ import XCTest
         try await eventually("the small window closes") { profiles.smallWindows.open.isEmpty }
         XCTAssertEqual(profiles.privateWindows.count, windows + 1, "Nothing to keep")
         running.isFinished = true
+    }
+
+    /// Starts a real download from the local server in a page, which then closes itself. Returns the page's store.
+    private func begin(_ path: String, in tab: BrowserTab, of context: BrowserController, stopped: @escaping (DownloadItem) -> Bool) async throws -> (DownloadItem, WKWebsiteDataStore) {
+        let count = context.downloads.items.count, store = tab.webView.configuration.websiteDataStore
+        let url = URL(string: "http://127.0.0.1:8768/\(path)?id=\(UUID().uuidString)")!
+        tab.webView.startDownload(using: URLRequest(url: url)) { [weak tab] in tab?.onDownload?($0) }
+        try await eventually("the download begins", timeout: 15) { context.downloads.items.count > count && context.downloads.items[0].bytesReceived > 0 }
+        let item = context.downloads.items[0]
+        XCTAssertTrue(item.isPrivate)
+        if path == "large-download" { context.downloads.pause(item) }
+        try await eventually("the download stops", timeout: 15) { stopped(item) }
+        closeItself(tab)
+        try await eventually("the page has gone") { item.sourceView == nil }
+        return (item, store)
+    }
+
+    func testAPrivateDownloadGoesOnAfterItsPageHasGone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let (id, context) = try open(profiles), downloads = context.downloads
+        var saved = 0
+        let choose: (String) async -> URL? = { _ in saved += 1; return folder.appendingPathComponent("\(saved).bin") }
+        downloads.chooseDestination = choose
+        downloads.autoResumeDelay = { _ in .seconds(600) }  // Tried by hand below, so the page is gone first.
+
+        // Paused by hand, in the window's only page.
+        var (item, store) = try await begin("large-download", in: XCTUnwrap(context.session.selectedTab), of: context) { $0.isPaused }
+        XCTAssertFalse(context.session.selectedTab?.webView.configuration.websiteDataStore === store, "The empty tab has storage of its own")
+        downloads.resume(item)
+        try await eventually("the paused download is saved", timeout: 30) { item.isFinished && !item.isPaused }
+        XCTAssertEqual(item.status, "Completed")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(item.destination)), Data(repeating: 81, count: 8 * 1024 * 1024))
+        XCTAssertNil(context.session.makeDownloadHost(for: store), "Let go once it's saved")
+
+        // Cut off by the network, which comes back.
+        (item, store) = try await begin("drop-resumable-download", in: XCTUnwrap(context.session.selectedTab), of: context) { $0.autoResume != nil }
+        item.autoResume?.cancel(); item.autoResume = nil; item.isWaitingForNetwork = true
+        downloads.networkChanged(true)
+        try await eventually("the interrupted download is saved", timeout: 30) { item.isFinished && !item.isPaused }
+        XCTAssertEqual(item.status, "Completed")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(item.destination)), Data(repeating: 68, count: 1024 * 1024))
+
+        // Cancelled, it leaves nothing.
+        (item, store) = try await begin("large-download", in: XCTUnwrap(context.session.selectedTab), of: context) { $0.isPaused }
+        let partial = try XCTUnwrap(item.temporaryURL)
+        XCTAssertNotNil(context.session.makeDownloadHost(for: store))
+        downloads.cancel(item)
+        XCTAssertNil(context.session.makeDownloadHost(for: store)); XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
+
+        // A small window's session moves to a full one.
+        let small = try openAlone(profiles)
+        small.controller.downloads.chooseDestination = choose
+        try await eventually("the link loads", timeout: 15) { !small.tab.isLoading && small.tab.hasRenderedContent }
+        (item, store) = try await begin("large-download", in: small.tab, of: small.controller) { $0.isPaused }
+        try await eventually("the small window closes") { profiles.smallWindows.open.isEmpty }
+        small.controller.downloads.resume(item)
+        try await eventually("the small window's download is saved", timeout: 30) { item.isFinished && !item.isPaused }
+        XCTAssertEqual(item.status, "Completed")
+
+        // And the session takes it along when it ends.
+        (item, store) = try await begin("large-download", in: XCTUnwrap(context.session.selectedTab), of: context) { $0.isPaused }
+        let last = try XCTUnwrap(item.temporaryURL)
+        profiles.endPrivateWindow(id)
+        XCTAssertNil(context.session.makeDownloadHost(for: store)); XCTAssertFalse(FileManager.default.fileExists(atPath: last.path))
     }
 }

@@ -372,6 +372,8 @@ final class BrowserController {
             confirm(.downloading(item.name, from: source, action: .init(title: "Open") { [weak self] in self?.showDownloads(from: page) }), on: page)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
+        downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
+        session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
             self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()

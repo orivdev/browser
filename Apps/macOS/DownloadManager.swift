@@ -121,6 +121,7 @@ enum DownloadIndicator: Equatable {
 final class DownloadManager: NSObject, WKDownloadDelegate {
     var items: [DownloadItem] = []
     var hasActiveDownloads: Bool { items.contains { !$0.isFinished } }
+    func needsStore(_ store: WKWebsiteDataStore) -> Bool { items.contains { $0.dataStore === store && (!$0.isFinished || $0.isPaused) } }
     var indicator: DownloadIndicator {
         if hasActiveDownloads { return .downloading(percent: progressPercent) }
         return showsCompletion ? .completed : .idle
@@ -134,6 +135,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     @ObservationIgnored var chooseDestination: ((String) async -> URL?)?
     /// Supplies a web view in the given data store when the tab that began a download is gone.
     @ObservationIgnored var makeHostWebView: ((WKWebsiteDataStore) -> WKWebView?)?
+    /// A download ended, so what it needed can go.
+    @ObservationIgnored var ended: (() -> Void)?
     /// How long to wait before automatic resume attempt `n` (1-based).
     @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
     /// How long after launch a download that was running at quit continues.
@@ -323,6 +326,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             cleanup(item); item.isCancelling = false; item.isPaused = false; item.needsSaveLocation = false
             item.isFinished = true; item.status = "Cancelled"
             persist()
+            ended?()
         }
     }
     private func isRemovable(_ item: DownloadItem) -> Bool { item.isFinished && !item.isPaused && !item.needsSaveLocation }
@@ -460,6 +464,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         if item.isFinished && !item.isFailed && item.status == "Completed" && active.isEmpty { showCompletion() }
         notifyActivity(for: item)
         if item.host != nil { item.host = nil; item.sourceView = nil }
+        ended?()
     }
     private func scheduleAutoResume(_ item: DownloadItem) {
         startMonitoringNetwork()

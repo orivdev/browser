@@ -157,6 +157,8 @@ import WebKit
             begin(download, from: session.downloadOrigin)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
+        downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
+        session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
         session.handleExternalURL = { [weak self] url, tab in
             guard self?.session.isProfileActive == true else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self?.session.selectedTab?.url) { return }
