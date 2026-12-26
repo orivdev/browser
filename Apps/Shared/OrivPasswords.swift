@@ -277,6 +277,7 @@ enum PasswordDevice {
         prompts = [:]
         usernames = [:]
         lockWindow()
+        PasswordsExchange.shared.passwordsTurnedOff()
         leakTask?.cancel(); leakTask = nil
         leakCheck = .idle
         newRecoveryKey = nil
@@ -647,7 +648,11 @@ enum PasswordDevice {
         verification = nil
         isWindowUnlocked = false
         proof = nil
+        PasswordsExchange.shared.passwordsLocked()
     }
+
+    /// Whether turning on is still under way, so nobody can say yet if passwords can be shown.
+    var isStarting: Bool { isEnabled && (status == .off || status == .starting) }
 
     private var windowRequester: VaultRequester? {
         guard isReady, isWindowUnlocked, let proof else { return nil }
