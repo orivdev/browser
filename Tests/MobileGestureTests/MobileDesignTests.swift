@@ -10,7 +10,7 @@ import XCTest
 @MainActor final class MobileDesignTests: XCTestCase {
     private var unmount: (() -> Void)?
 
-    override func setUp() async throws { AccessibilityTree.enable() }
+    override func setUp() async throws { try AccessibilityTree.enable() }
     override func tearDown() async throws { unmount?(); unmount = nil }
 
     /// Shows a view on its own and returns what holds it.
@@ -22,16 +22,21 @@ import XCTest
     private func element(_ identifier: String, in host: UIViewController,
                          file: StaticString = #filePath, line: UInt = #line) async throws -> NSObject {
         var found: NSObject?
-        try await eventually("the element \(identifier)", file: file, line: line) {
-            found = AccessibilityTree.first(identifier, in: host.view.window)
-            return found != nil
+        do {
+            try await eventually("the element \(identifier)", file: file, line: line) {
+                found = AccessibilityTree.first(identifier, in: host.view.window)
+                return found != nil
+            }
+        } catch {
+            print("Elements on screen: \(AccessibilityTree.identifiers(in: host.view.window))")
+            throw error
         }
         return try XCTUnwrap(found, file: file, line: line)
     }
     private func press(_ identifier: String, in host: UIViewController,
                        file: StaticString = #filePath, line: UInt = #line) async throws {
         let button = try await element(identifier, in: host, file: file, line: line)
-        XCTAssertTrue(button.accessibilityActivate(), "\(identifier) didn't answer a press", file: file, line: line)
+        XCTAssertTrue(AccessibilityTree.press(button), "\(identifier) didn't answer a press", file: file, line: line)
     }
     /// The question on screen, from `confirmationDialog`.
     private func question(over host: UIViewController,
@@ -129,19 +134,17 @@ import XCTest
     func testClearingHistoryAsksFirstAndSaysWhatGoes() async throws {
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
-        try await seedHistory(controller)
+        // Bookmarks and history arrive the way Sync brings them: no page has to load.
+        try controller.session.applyContinuity(bookmarks: [], history: [
+            HistoryEntry(title: "Example", url: URL(string: "https://history.example/")!)
+        ])
+        XCTAssertEqual(controller.session.historyCount, 1)
         let host = try show(NavigationStack { MobileSavedPages(controller: controller, history: true) })
         try await press("clearHistory", in: host)
         let ask = try await question(over: host)
         XCTAssertEqual(ask.title, "Clear all browsing history?")
         for word in ["Recently Closed", "Earlier tabs", "Sync"] { XCTAssertTrue(ask.message?.contains(word) == true, "It must name \(word)") }
-        XCTAssertGreaterThan(controller.session.historyCount, 0)
-    }
-
-    private func seedHistory(_ controller: MobileController) async throws {
-        let tab = controller.session.addTab(url: URL(string: "http://127.0.0.1:8768/two")!)
-        try await waitForFixtureCondition("the page is in History", timeout: 20) { controller.session.historyCount > 0 }
-        XCTAssertFalse(tab.isPrivate)
+        XCTAssertEqual(controller.session.historyCount, 1, "Nothing goes before the answer")
     }
 
     // MARK: Notices
@@ -208,30 +211,55 @@ import XCTest
 /// Walks what VoiceOver would, in this process only.
 @MainActor private enum AccessibilityTree {
     /// SwiftUI builds its accessibility elements only while something is there to read them.
-    static func enable() {
-        guard let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-              let symbol = dlsym(library, "_AXSSetAutomationEnabled") else { return }
-        unsafeBitCast(symbol, to: (@convention(c) (Bool) -> Void).self)(true)
+    static func enable() throws {
+        let path = "/usr/lib/libAccessibility.dylib"
+        let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
+        let library = try XCTUnwrap(dlopen(root + path, RTLD_NOW) ?? dlopen(path, RTLD_NOW), "No accessibility library to turn on")
+        let symbol = try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled"), "Accessibility can't be turned on")
+        unsafeBitCast(symbol, to: (@convention(c) (Int32) -> Void).self)(1)
     }
 
     static func first(_ identifier: String, in window: UIWindow?) -> NSObject? {
         guard let window else { return nil }
         var seen: Set<ObjectIdentifier> = []
-        return search(window, identifier, &seen)
+        return search(window, &seen) { Self.identifier(of: $0) == identifier }
     }
 
-    private static func search(_ item: NSObject, _ identifier: String, _ seen: inout Set<ObjectIdentifier>) -> NSObject? {
-        guard seen.insert(ObjectIdentifier(item)).inserted else { return nil }
-        if (item as? UIAccessibilityIdentification)?.accessibilityIdentifier == identifier || (item as? UIAccessibilityElement)?.accessibilityIdentifier == identifier {
-            return item
+    /// For a failed search: everything that could have been found.
+    static func identifiers(in window: UIWindow?) -> [String] {
+        guard let window else { return ["no window"] }
+        var seen: Set<ObjectIdentifier> = [], list: [String] = []
+        _ = search(window, &seen) { item in
+            if let name = Self.identifier(of: item) ?? item.accessibilityLabel, !name.isEmpty { list.append("\(type(of: item)) \(name)") }
+            return false
         }
+        return list
+    }
+
+    /// UIKit's own buttons, in a navigation bar, take a press as an action.
+    static func press(_ item: NSObject) -> Bool {
+        if item.accessibilityActivate() { return true }
+        guard let control = item as? UIControl, control.isEnabled else { return false }
+        control.sendActions(for: .primaryActionTriggered)
+        return true
+    }
+
+    private static func identifier(of item: NSObject) -> String? {
+        let name = #selector(getter: UIAccessibilityIdentification.accessibilityIdentifier)
+        guard item.responds(to: name) else { return nil }
+        return item.perform(name)?.takeUnretainedValue() as? String
+    }
+
+    private static func search(_ item: NSObject, _ seen: inout Set<ObjectIdentifier>, _ matches: (NSObject) -> Bool) -> NSObject? {
+        guard seen.insert(ObjectIdentifier(item)).inserted else { return nil }
+        if matches(item) { return item }
         var children: [NSObject] = (item.accessibilityElements ?? []).compactMap { $0 as? NSObject }
         let count = item.accessibilityElementCount()
         if children.isEmpty, count > 0, count != NSNotFound {
             children = (0..<count).compactMap { item.accessibilityElement(at: $0) as? NSObject }
         }
         if let view = item as? UIView { children += view.subviews }
-        for child in children { if let found = search(child, identifier, &seen) { return found } }
+        for child in children { if let found = search(child, &seen, matches) { return found } }
         return nil
     }
 
