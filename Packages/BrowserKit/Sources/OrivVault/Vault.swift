@@ -122,8 +122,9 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public private(set) var unreadableCount = 0
     public private(set) var isLocked = true
     /// Counts locks and unlocks, so a read in the background can tell whether it was overtaken.
-    @ObservationIgnored private var lockChanges = 0 { didSet { reading?.cancel(); reading = nil } }
-    @ObservationIgnored private var reading: Task<Result<Opening, any Error>, Never>?
+    /// Each stops the reads under way, however many there are.
+    @ObservationIgnored private var lockChanges = 0 { didSet { for reading in readings.values { reading.cancel() }; readings = [:] } }
+    @ObservationIgnored private(set) var readings: [UUID: Task<Result<Opening, any Error>, Never>] = [:]
     /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
     /// Kept in memory only, like the passwords themselves.
     var leakedHashes: Set<String> = [] { didSet { knownIssues = nil } }
@@ -151,7 +152,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     }
 
     /// What one read of the storage opened.
-    private struct Opening: Sendable {
+    struct Opening: Sendable {
         var items: [UUID: VaultItem] = [:]
         var skipped = 0
         var otherKey = 0
@@ -175,12 +176,12 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     /// out of date or no longer wanted, so it stops, what it has is dropped and the answer is false.
     public func unlockInBackground(with key: VaultKey) async throws -> Bool {
         guard isLocked else { return false }
-        let started = lockChanges, storage = storage
+        let started = lockChanges, storage = storage, id = UUID()
         let reading = Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key) } }
-        self.reading = reading
+        readings[id] = reading
+        defer { readings[id] = nil }
         let read = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
         guard lockChanges == started, !Task.isCancelled else { return false }
-        self.reading = nil
         try open(read.get(), with: key, readOnly: false)
         return true
     }
