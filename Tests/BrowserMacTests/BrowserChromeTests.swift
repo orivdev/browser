@@ -64,6 +64,90 @@ import XCTest
         XCTAssertFalse(chrome.isDark)
     }
 
+    /// Until a page is ready, every frame that adds an element is looked at. Only a change of colour needs a message.
+    func testLoadingPageSendsOnlyColourChanges() async throws {
+        let web = makeWebView(), chrome = PageChrome()
+        // Treat this page as visible, as in a real window. A window that's on no screen still gets no
+        // frames, so the test supplies them to the colour script.
+        let occlusion = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        try XCTSkipUnless(web.responds(to: occlusion))
+        typealias Set = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
+        unsafeBitCast(web.method(for: occlusion), to: Set.self)(web, occlusion, false)
+        web.configuration.userContentController.addUserScript(WKUserScript(source: """
+            window.requestAnimationFrame = frame => setTimeout(() => frame(performance.now()), 16);
+            window.cancelAnimationFrame = clearTimeout;
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .world(name: "OrivPageChrome")))
+        let window = samplingWindow(web); defer { chrome.observe(nil); window.close() }
+        chrome.observe(web)
+        web.loadHTMLString("""
+            <style>body{margin:0;background:#6600cc}</style><main id="feed">Feed</main>
+            <script>const add = () => { document.querySelector('#feed').append(document.createElement('p'));
+                window.added = (window.added || 0) + 1; setTimeout(add, 16); }; add();
+                window.recolour = () => document.body.insertAdjacentHTML('afterbegin',
+                    '<header style="position:fixed;top:0;width:100%;height:64px;background:#008844"></header>')</script>
+            <script src="/chrome-slow-image?delay=2.5"></script>
+            """, baseURL: URL(string: "http://127.0.0.1:8768/loading-colour"))
+        func colour() -> NSColor { NSColor(chrome.color).usingColorSpace(.sRGB)! }
+        try await wait { abs(colour().blueComponent - 0.8) < 0.002 }
+        XCTAssertTrue(web.isLoading, "The first colour arrives before the page is ready")
+        let messages = chrome.edgeMessageCount
+        try await Task.sleep(for: .milliseconds(900))
+        let sent = chrome.edgeMessageCount - messages
+        let frames = try await web.evaluateJavaScript("window.added") as? Int ?? 0
+        print("ORIV_CHROME_LOADING_MESSAGES \(sent) frames=\(frames)")
+        XCTAssertGreaterThan(frames, 10, "The page must keep changing while it loads")
+        XCTAssertLessThanOrEqual(sent, 3)
+        _ = try await web.evaluateJavaScript("window.recolour()")
+        try await wait { abs(colour().greenComponent - 136.0 / 255) < 0.002 }
+        XCTAssertTrue(web.isLoading, "A header that appears during the load is followed at once")
+    }
+
+    /// A tab opened in the background has the script but nobody to tell. It must not search the page
+    /// for headers all the same, and must catch up as soon as the tab is shown.
+    func testUnwatchedPageDoesNoColourWorkAndCatchesUpWhenShown() async throws {
+        let web = makeWebView(), chrome = PageChrome()
+        let window = samplingWindow(web); defer { chrome.observe(nil); window.close() }
+        PageChrome.install(on: web)
+        web.loadHTMLString("<style>body{margin:0;height:4000px;background:white}</style><div style='height:250px'></div>", baseURL: nil)
+        try await wait { !web.isLoading && web.url != nil }
+        let world = WKContentWorld.world(name: "OrivPageChrome")
+        _ = try await web.callAsyncJavaScript("""
+            const original = window.getComputedStyle;
+            window.orivStyles = 0;
+            window.getComputedStyle = (...args) => { ++window.orivStyles; return original.apply(window, args); };
+            """, arguments: [:], in: nil, contentWorld: world)
+        _ = try await web.evaluateJavaScript("""
+            const band = document.createElement('div');
+            band.style = 'position:sticky;top:0;height:80px;background:#6600cc'; document.body.append(band);
+            setInterval(() => document.body.append(document.createElement('p')), 100);
+            """)
+        try await Task.sleep(for: .milliseconds(1500))
+        let styles = try await web.callAsyncJavaScript("return window.orivStyles", arguments: [:], in: nil, contentWorld: world) as? Int
+        XCTAssertEqual(styles, 0)
+        chrome.observe(web)
+        try await wait { chrome.sampleCount > 0 && !chrome.isDark }
+        _ = try await web.evaluateJavaScript("window.scrollTo(0,300);window.dispatchEvent(new Event('scroll'))")
+        try await eventually("the header added while unwatched is known") { abs((chrome.sampledTop?.blue ?? -1) - 0.8) < 0.002 }
+    }
+
+    /// A page that was open before Oriv watched it gets the observer by a script call, which can fail.
+    func testObserverIsInstalledAgainAfterTheFirstTryFails() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        try RefusingWebView.prepare()
+        let web = RefusingWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        let chrome = PageChrome(), window = samplingWindow(web)
+        defer { chrome.observe(nil); window.close() }
+        web.loadHTMLString("<body style='margin:0;background:#6600cc'>Page</body>", baseURL: nil)
+        try await wait { !web.isLoading && web.url != nil }
+        web.refusals = 1
+        chrome.observe(web)
+        XCTAssertEqual(web.refusals, 0, "the first try was refused")
+        try await wait { chrome.edgeMessageCount > 0 }
+        _ = try await web.evaluateJavaScript("document.body.style.background='#008844'")
+        try await wait { abs(NSColor(chrome.color).usingColorSpace(.sRGB)!.greenComponent - 136.0 / 255) < 0.002 }
+    }
+
     func testForcedLifecycleSamplesAndReattachmentBypassEdgeDeduplication() async throws {
         let web = makeWebView(), chrome = PageChrome()
         let window = samplingWindow(web); defer { chrome.observe(nil); window.close() }
@@ -834,6 +918,24 @@ import XCTest
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTFail("Chrome observation did not settle", file: file, line: line)
+    }
+}
+
+/// Refuses the next script calls, as WebKit does while a page's process is going away.
+private final class RefusingWebView: WKWebView {
+    var refusals = 0
+    @MainActor static func prepare() throws {
+        let selector = NSSelectorFromString("evaluateJavaScript:inFrame:inContentWorld:completionHandler:")
+        let method = try XCTUnwrap(class_getInstanceMethod(WKWebView.self, selector))
+        typealias Reply = @convention(block) (Any?, (any Error)?) -> Void
+        typealias Evaluate = @convention(c) (WKWebView, Selector, NSString, WKFrameInfo?, WKContentWorld, Reply?) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Evaluate.self)
+        let refusing: @convention(block) (WKWebView, NSString, WKFrameInfo?, WKContentWorld, Reply?) -> Void = { view, script, frame, world, reply in
+            guard let view = view as? RefusingWebView, view.refusals > 0 else { return original(view, selector, script, frame, world, reply) }
+            view.refusals -= 1
+            reply?(nil, WKError(.webContentProcessTerminated))
+        }
+        class_replaceMethod(RefusingWebView.self, selector, imp_implementationWithBlock(refusing), method_getTypeEncoding(method))
     }
 }
 

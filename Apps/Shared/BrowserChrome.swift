@@ -489,7 +489,12 @@ private typealias PlatformColor = UIColor
     private func installObserver(_ web: WKWebView) {
         guard !installed, let source = Self.observerSource(isPrivate: privatePage) else { return }
         installed = true
-        web.evaluateJavaScript(source, in: nil, in: Self.contentWorld) { _ in }
+        let request = generation
+        web.evaluateJavaScript(source, in: nil, in: Self.contentWorld) { [weak self, weak web] result in
+            // Without the observer this page's colours would stay as they are. The next sample tries again.
+            guard case .failure = result, let self, self.webView === web, self.generation == request else { return }
+            self.installed = false
+        }
     }
 
     #if os(iOS)
@@ -519,10 +524,18 @@ private typealias PlatformColor = UIColor
         #else
         let paintSignal = ""
         #endif
+        #if os(iOS)
+        let skipsHidden = "true"
+        #else
+        // A Mac window that's covered counts as hidden, but its colours show again the moment it's uncovered.
+        let skipsHidden = "false"
+        #endif
         return """
         (() => {
             if (window.__orivChromeStop) { window.__orivChromeSend?.(); return; }
-            let timer, deadline, frame, forceFrame = false, initial = true;
+            let timer, deadline, frame, forceFrame = false, initial = true, missed = false;
+            // Nobody is looking: a hidden page, or a Mac tab in the background, which has no listener.
+            const unwatched = () => !window.webkit?.messageHandlers?.chromeEdge || (\(skipsHidden) && document.hidden);
             let lastPosted, lastScrollBucket;
             // Match both the native hysteresis and initial-paint boundary exactly.
             const scrollBucket = y => y <= \(ChromeScrollState.leaveOffset) ? 0 : y <= \(ChromeScrollState.enterOffset) ? 1 : 2;
@@ -536,7 +549,7 @@ private typealias PlatformColor = UIColor
                 if (!Number.isFinite(edge.scrollY) || edge.scrollY < 0) return;
                 const bucket = scrollBucket(edge.scrollY);
                 const key = JSON.stringify([edge.edge, edge.body, edge.html, edge.dimming, edge.initialComplete, edge.href, bucket]);
-                if (!force && !initial && key === lastPosted) return;
+                if (!force && key === lastPosted) return;
                 window.webkit?.messageHandlers?.chromeEdge?.postMessage({edge});
                 lastPosted = key; lastScrollBucket = bucket;
             };
@@ -546,6 +559,7 @@ private typealias PlatformColor = UIColor
                 if (!frame) frame = requestAnimationFrame(() => { frame = null; const force = forceFrame; forceFrame = false; sendEdge(force); });
             };
             const changed = () => {
+                if (unwatched()) { missed = true; pendingRoots.clear(); return; }
                 if (initial) { nextPaint(); return; }
                 clearTimeout(timer); timer = setTimeout(send, 220);
                 if (!deadline) deadline = setTimeout(send, 1000);
@@ -621,7 +635,15 @@ private typealias PlatformColor = UIColor
                 for (const el of ancestors) if (el && !candidates.has(el)) attributes.observe(el, filter);
                 for (const el of candidates) attributes.observe(el, {...filter, subtree:true});
             };
-            const ready = () => { sendEdge(true); nextPaint(true); };
+            const ready = () => {
+                if (missed && !unwatched()) {
+                    missed = false;
+                    if (document.body) pendingRoots.add(document.body);
+                    discover();
+                }
+                sendEdge(true); nextPaint(true);
+            };
+            const shown = () => { if (missed && !document.hidden) ready(); };
             const painted = () => { sendEdge(true); \(paintSignal) nextPaint(true); };
             const loaded = () => {
                 // DOM readiness must end the initial phase even when a hidden
@@ -666,6 +688,7 @@ private typealias PlatformColor = UIColor
             window.addEventListener('load', loaded, {once:true});
             if (document.readyState === 'complete') loaded();
             media.addEventListener('change', ready);
+            document.addEventListener('visibilitychange', shown);
             window.__orivChromeSend = ready;
             window.__orivChromeStop = () => {
                 clearTimeout(timer); clearTimeout(deadline); cancelAnimationFrame(frame);
@@ -673,7 +696,7 @@ private typealias PlatformColor = UIColor
                 window.removeEventListener('scroll', scroll, true); window.removeEventListener('wheel', scroll, true); window.removeEventListener('resize', ready);
                 window.removeEventListener('pageshow', ready); window.removeEventListener('popstate', ready);
                 window.removeEventListener('hashchange', ready); document.removeEventListener('DOMContentLoaded', loaded);
-                document.removeEventListener('load', changed, true); window.removeEventListener('load', loaded); media.removeEventListener('change', ready);
+                document.removeEventListener('load', changed, true); window.removeEventListener('load', loaded); media.removeEventListener('change', ready); document.removeEventListener('visibilitychange', shown);
                 delete window.__orivChromeStop; delete window.__orivChromeSend;
             };
             ready();

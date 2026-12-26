@@ -288,7 +288,7 @@ struct PasswordsWindowView: View {
             }
         }
         .onChange(of: state.importRequested) { _, _ in takeRequests() }
-        .onChange(of: PasswordsExchange.shared.hasPending) { _, _ in takeRequests() }
+        .onChange(of: PasswordsExchange.shared.pendingCount) { _, _ in takeRequests() }
         .onChange(of: PasswordsCodeSetup.shared.pending != nil) { _, _ in takeRequests() }
         // A setup link that arrived during an edit waits for it to finish.
         .onChange(of: state.editID == nil) { _, finished in if finished { takeRequests() } }
