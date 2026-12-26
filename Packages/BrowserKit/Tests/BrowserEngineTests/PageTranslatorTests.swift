@@ -231,6 +231,39 @@ import XCTest
         }
     }
 
+    func testTextThatMovesWhileItIsTranslatedDoesntStopThePage() async throws {
+        let view = try await open("<p id=one>Le bateau <b>part</b></p><p id=two>Le vieux port</p><p id=other></p>")
+        @MainActor @Sendable func move() async {
+            _ = try? await view.callAsyncJavaScript("const b = one.querySelector('b'); if (b) other.append(b)", arguments: [:], in: nil, contentWorld: .page)
+        }
+        let page = translator(view) { block in
+            if block.parts.count == 2 {
+                await move()
+            }
+            return Self.capitals(block)
+        }
+        defer { page.detach() }
+        try await wait("everything is translated where it is now") {
+            try await self.js("[one, two, other].map(e => e.textContent.trim()).join('|')", view) == "LE BATEAU|LE VIEUX PORT|PART"
+        }
+        XCTAssertEqual(page.state, .translated)
+    }
+
+    func testTextTheSiteShowsAgainAfterShowOriginalIsTheOriginal() async throws {
+        let view = try await open("<p>\(Self.sentence)</p><div id=away><p id=back>Le <a href=/a>vieux</a> port</p></div>")
+        let page = translator(view) { block in
+            guard block.parts.count == 3 else { return Self.capitals(block) }
+            return [.init(part: 1, text: "OLD"), .init(part: 0, text: " THE "), .init(part: 2, text: "PORT")]
+        }
+        defer { page.detach() }
+        try await wait("translated") { try await self.js("away.textContent", view) == "OLD THE PORT" }
+        _ = try await view.callAsyncJavaScript("window.held = back; back.remove()", arguments: [:], in: nil, contentWorld: .page)
+        page.restore()
+        try await wait("the rest is the original") { try await self.js("document.querySelector('p').textContent", view) == Self.sentence }
+        _ = try await view.callAsyncJavaScript("away.append(held)", arguments: [:], in: nil, contentWorld: .page)
+        try await wait("so is what came back") { try await self.js("away.textContent", view) == "Le vieux port" }
+    }
+
     func testPageDisappearsBetweenLanguageCheckAndTranslation() async throws {
         let view = try await open("<p>\(Self.sentence)</p>")
         let page = PageTranslator(webView: view, target: english) { _, _ in

@@ -299,14 +299,15 @@ public final class PageTranslator {
 
     // A translated block is kept while its text or ours is on the page. What a site took away holds its own
     // block, through `home`, so it can still go back if the site shows it again, and leaves memory with it.
-    // A block still waiting goes as soon as any of its text changes, and is then looked at afresh.
+    // A block still waiting goes as soon as any of its text changes or moves elsewhere, and is then looked at afresh.
     const isCurrent = b => b.before
         ? b.nodes.some(n => n.isConnected && state.home.get(n) === b) || b.added?.some(n => n.isConnected)
-        : b.nodes.every(n => n.isConnected && state.seen.get(n) === n.data);
+        : b.nodes.every(n => b.holder.isConnected && b.holder.contains(n) && state.seen.get(n) === n.data);
     const tidy = () => {
         for (const [id, b] of state.blocks) {
             if (isCurrent(b)) continue;
             state.blocks.delete(id);
+            if (b.before) state.away = true;
             if (!b.before) b.nodes.forEach(n => state.seen.delete(n));
         }
     };
@@ -408,7 +409,7 @@ public final class PageTranslator {
 
     const apply = ({ id, runs }) => {
         const b = state.blocks.get(id);
-        if (!b || !b.nodes.every(n => n.isConnected && state.seen.get(n) === n.data)) { state.dirty = true; return; }
+        if (!b || b.before || !isCurrent(b)) { state.dirty = true; return; }
         const texts = b.nodes.map(() => '');
         const inOrder = runs.every((r, i) => !i || r.part >= runs[i - 1].part);
         for (const r of runs) texts[r.part] += r.text;
@@ -460,13 +461,22 @@ public final class PageTranslator {
         if (restore) {
             // Something translated may have come back since the last look.
             if (state.source && state.dirty && document.documentElement) scan();
-            for (const b of [...state.blocks.values()].sort((a, b) => b.id - a.id)) {
-                if (!b.before) continue;
+            const undo = b => {
+                if (!b.before) return;
                 b.added?.forEach(n => n.remove());
                 // Text the site has changed since belongs to a later block.
                 b.nodes.forEach((n, i) => { if (state.home.get(n) === b && state.seen.get(n) === n.data) n.data = b.before[i]; });
                 b.order?.forEach(n => { if (n.parentNode === b.holder) b.holder.appendChild(n); });
-            }
+                b.before = null;
+            };
+            [...state.blocks.values()].sort((a, b) => b.id - a.id).forEach(undo);
+            // What the site holds on to right now goes back when it's shown again.
+            if (state.away) new MutationObserver(records => {
+                for (const record of records) for (const added of record.addedNodes) {
+                    const w = document.createTreeWalker(added, NodeFilter.SHOW_TEXT);
+                    for (let n = added.nodeType === 3 ? added : w.nextNode(); n; n = w.nextNode()) if (state.home.has(n)) undo(state.home.get(n));
+                }
+            }).observe(document.documentElement, { childList: true, subtree: true });
             if (state.lang !== null) { if (state.lang) document.documentElement.lang = state.lang; else document.documentElement.removeAttribute('lang'); }
         }
         delete globalThis.orivTranslation;
