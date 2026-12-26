@@ -214,6 +214,34 @@ import XCTest
         }
     }
 
+    /// A page's request to hide its banner can be answered after another page has taken its place.
+    func testHidingRulesReachOnlyThePageThatAskedForThem() async throws {
+        let settings = BrowserSettings()
+        settings.privacy.setEnabled(true, .cookieBanners)
+        settings.privacy.setCookieBannerMode(.reject)
+        let tab = BrowserTab(dataStore: .nonPersistent(), adBlocker: nil, settings: settings)
+        defer { tab.close() }
+        let webView = tab.webView
+        CookieConsent.update(webView.configuration.userContentController, enabled: true)
+        webView.loadHTMLString("<!doctype html><body><main>Page</main></body>", baseURL: URL(string: "https://clean.example.test/"))
+        func sheets() async -> Int {
+            (try? await webView.callAsyncJavaScript("return document.adoptedStyleSheets.length", arguments: [:],
+                                                    in: nil, contentWorld: CookieConsent.world)) as? Int ?? 0
+        }
+        let clock = ContinuousClock(), deadline = clock.now + .seconds(10)
+        while await sheets() == 0, clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+        let own = await sheets()
+        XCTAssertEqual(own, 1, "the page's own request")
+        for (message, expected) in [("{type: 'hide', doc: 'earlier-page'}", 1), ("{type: 'hide'}", 1), ("{type: 'hide', doc: ''}", 1),
+                                    ("{type: 'hide', doc: window.__orivConsentDoc}", 2)] {
+            // The reply comes once the request has been dealt with.
+            _ = try await webView.callAsyncJavaScript("return await webkit.messageHandlers.orivConsent.postMessage(\(message))",
+                                                      arguments: [:], in: nil, contentWorld: CookieConsent.world)
+            let now = await sheets()
+            XCTAssertEqual(now, expected, message)
+        }
+    }
+
     /// A first-party ConsentManager or an inlined Cookiebot has no DOM hint before its banner
     /// renders; the page-global check still finds it.
     func testPageGlobalsProbeFindsCookiebotAndConsentManagerWithoutDOMHints() async throws {

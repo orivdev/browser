@@ -164,7 +164,12 @@ private typealias PlatformColor = UIColor
 
     func setEmptyPageColor(_ color: ChromeColor) {
         emptyPageColor = color
-        if webView?.url == nil, lastMeasured == nil { apply(color) }
+        guard lastMeasured == nil else { return }
+        if webView?.url == nil { apply(color) }
+        #if os(iOS)
+        // The page has no colour of its own yet, so it still shows this one.
+        if webView?.url != nil, navigationPainting, stableBand.value == nil, !privatePage { refresh() }
+        #endif
     }
 
     var foreground: Color { isDark ? .white : .black }
@@ -275,7 +280,6 @@ private typealias PlatformColor = UIColor
 
     private func refresh() {
         guard let webView, webView.url != nil else { apply(emptyPageColor); return }
-        let canvas = ChromeColor(0, 0, 0)
         installObserver(webView)
         #if os(macOS)
         var neutral = ChromeColor(0.94, 0.94, 0.94)
@@ -291,11 +295,11 @@ private typealias PlatformColor = UIColor
             #if os(iOS)
             // A new tab starts on the home canvas until its first real band.
             // underPageBackgroundColor is frequently a provisional white here.
-            if !privatePage { apply(canvas); return }
+            if !privatePage { apply(emptyPageColor); return }
             #endif
         }
         let selected = ChromeColorSelection.select(edge:sampledTop, body:bodyBackground, html:htmlBackground, isDimming:dimmingLayer,
-            underPage:stableBand.value != nil ? stableBand.value?.underPage : Self.rgba(webView.underPageBackgroundColor), neutral:privatePage ? canvas : neutral, isPrivate:privatePage)
+            underPage:stableBand.value != nil ? stableBand.value?.underPage : Self.rgba(webView.underPageBackgroundColor), neutral:privatePage ? ChromeColor(0, 0, 0) : neutral, isPrivate:privatePage)
         if navigationPainting, !privatePage, let key = cacheKey(webView.url) {
             if navigationSeed?.key != key { navigationSeed = remembered[key].map { (key,$0) } }
             // Revisited pages can paint a near-identical placeholder header before
@@ -559,7 +563,15 @@ private typealias PlatformColor = UIColor
                 if (!frame) frame = requestAnimationFrame(() => { frame = null; const force = forceFrame; forceFrame = false; sendEdge(force); });
             };
             const changed = () => {
-                if (unwatched()) { missed = true; pendingRoots.clear(); return; }
+                if (unwatched()) {
+                    missed = true;
+                    // Later the whole page is looked at, but only so far into a large one. Remember
+                    // what was added last, a few elements at most.
+                    for (const root of pendingRoots) { missedRoots.delete(root); missedRoots.add(root); }
+                    pendingRoots.clear();
+                    for (const root of missedRoots) { if (missedRoots.size <= 64) break; missedRoots.delete(root); }
+                    return;
+                }
                 if (initial) { nextPaint(); return; }
                 clearTimeout(timer); timer = setTimeout(send, 220);
                 if (!deadline) deadline = setTimeout(send, 1000);
@@ -581,6 +593,7 @@ private typealias PlatformColor = UIColor
             const candidates = new Set();
             const sticky = new Map();
             const pendingRoots = new Set();
+            const missedRoots = new Set();
             const hitLine = () => Math.min((visualViewport?.offsetTop || 0) + 1, innerHeight - 1);
             const coversLine = (el, y) => {
                 const rect = el.getBoundingClientRect();
@@ -638,6 +651,9 @@ private typealias PlatformColor = UIColor
             const ready = () => {
                 if (missed && !unwatched()) {
                     missed = false;
+                    pendingRoots.clear();
+                    for (const root of missedRoots) if (root !== document.body && root !== document.documentElement) pendingRoots.add(root);
+                    missedRoots.clear();
                     if (document.body) pendingRoots.add(document.body);
                     discover();
                 }

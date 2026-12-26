@@ -201,6 +201,9 @@ import os
     @ObservationIgnored private let progress = OSAllocatedUnfairLock(initialState: WaitingProgress())
     private struct WaitingProgress: Sendable {
         var values: [UUID: (received: Int64, total: Int64)] = [:]
+        /// The attempt each download is on. A resumed or retried download has a new one, and a late
+        /// value from the attempt before it counts for nothing.
+        var attempts: [UUID: UUID] = [:]
         var isScheduled = false
     }
     private static let progressInterval: Duration = .milliseconds(125)
@@ -229,16 +232,26 @@ import os
     }
     private func track(_ download: WKDownload, id: UUID, destination: URL?) {
         active[ObjectIdentifier(download)] = (download, id, destination); download.delegate = self
+        let attempt = beginAttempt(id)
         observations[id] = [download.progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak self] value, _ in
-            self?.progressed(id, received: value.completedUnitCount, total: value.totalUnitCount)
+            self?.progressed(id, attempt: attempt, received: value.completedUnitCount, total: value.totalUnitCount)
         }, download.progress.observe(\.totalUnitCount, options: [.initial, .new]) { [weak self] value, _ in
-            self?.progressed(id, received: value.completedUnitCount, total: value.totalUnitCount)
+            self?.progressed(id, attempt: attempt, received: value.completedUnitCount, total: value.totalUnitCount)
         }]
+    }
+    func beginAttempt(_ id: UUID) -> UUID {
+        let attempt = UUID()
+        progress.withLock { $0.attempts[id] = attempt; $0.values[id] = nil }
+        return attempt
+    }
+    private func endAttempt(_ id: UUID) {
+        progress.withLock { $0.attempts[id] = nil; $0.values[id] = nil }
     }
     /// WebKit calls this on any thread, far more often than the list needs. Shows the first value
     /// at once, then the newest one about eight times a second. The last value is always shown.
-    nonisolated func progressed(_ id: UUID, received: Int64, total: Int64) {
+    nonisolated func progressed(_ id: UUID, attempt: UUID, received: Int64, total: Int64) {
         let starts = progress.withLock { waiting in
+            guard waiting.attempts[id] == attempt else { return false }
             waiting.values[id] = (max(0, received), max(0, total))
             defer { waiting.isScheduled = true }
             return !waiting.isScheduled
@@ -263,7 +276,7 @@ import os
     }
     /// The download stopped: shows where it got to without waiting for the next round.
     private func showFinalProgress(_ download: WKDownload, _ id: UUID) {
-        progress.withLock { $0.values[id] = nil }
+        endAttempt(id)
         let received = max(0, download.progress.completedUnitCount), total = max(0, download.progress.totalUnitCount)
         update(id) { $0.bytesReceived = received; $0.totalBytes = total }
     }
@@ -379,6 +392,7 @@ import os
         if let pair = active.first(where: { $0.value.1 == id }) {
             pair.value.0.cancel { _ in }; active.removeValue(forKey: pair.key); observations[id] = nil
         }
+        endAttempt(id)
         removePartial(id)
         update(id) { $0.status = "Cancelled"; $0.isActive = false; $0.canResume = false; $0.canRetry = false }
     }
