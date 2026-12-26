@@ -33,7 +33,7 @@ struct ToolbarDownloadsButton: View {
         .buttonStyle(ToolbarButtonStyle(active: true))
         .accessibilityLabel(indicator.accessibilityLabel ?? "Downloads")
         .accessibilityIdentifier("downloadsButton")
-        .help(indicator == .completed ? "View downloads" : "View downloads in progress")
+        .help(indicator == .completed ? "View Downloads" : "View Downloads in Progress")
         .browserGeometryMarker("toolbarDownloads")
     }
 }

@@ -94,3 +94,24 @@ private struct FullRowAddress: ViewModifier {
         else { content }
     }
 }
+
+/// The menu of a saved page's row, the same in every Library list. Each list passes what it can do.
+struct PageRowMenu: View {
+    let url: URL
+    @Binding var notice: OrivNotice?
+    /// Nil when the page is open already and the row shows it.
+    var openInNewTab: (() -> Void)?
+    var removeTitle = ""
+    var remove: (() -> Void)?
+    var forget: (() -> Void)?
+
+    var body: some View {
+        if let openInNewTab { Button("Open in New Tab", systemImage: "plus.square.on.square", action: openInNewTab) }
+        Button(OrivStrings.copyLink, systemImage: "link") {
+            if PrivacyPasteboard.copy(url) { notice = OrivNotice(message: OrivStrings.linkCopied) }
+        }
+        if remove != nil || forget != nil { Divider() }
+        if let remove { Button(removeTitle, systemImage: "xmark", role: .destructive, action: remove) }
+        if let forget { Button("Forget This Site…", systemImage: "trash", role: .destructive, action: forget) }
+    }
+}

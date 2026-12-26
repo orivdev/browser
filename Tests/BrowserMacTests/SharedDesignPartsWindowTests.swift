@@ -87,6 +87,27 @@ private struct NoticePage: View {
         }
     }
 
+    func testDoneAnswersToEscAndReturnButNotWhileSomethingUsesReturn() async throws {
+        for role in [OrivButtonRole.secondary, .primary] {
+            var closed = 0
+            let window = show(NSSize(width: 300, height: 100), OrivSheetDone(role: role) { closed += 1 })
+            defer { window.close() }
+            func press(_ characters: String, _ code: UInt16) throws -> Bool {
+                window.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+            }
+            try await eventually("Esc closes") { _ = try press("\u{1b}", 53); return closed > 0 }
+            let before = closed
+            try await eventually("Return closes") { _ = try press("\r", 36); return closed > before }
+        }
+        XCTAssertTrue(OrivSheetDone.usesReturn(NSTextView()))
+        XCTAssertTrue(OrivSheetDone.usesReturn(NSTextField()))
+        XCTAssertTrue(OrivSheetDone.usesReturn(NSTableView()))
+        XCTAssertFalse(OrivSheetDone.usesReturn(NSView()))
+        XCTAssertFalse(OrivSheetDone.usesReturn(nil))
+    }
+
     func testAConfirmationLeavesByItselfAndANewOneReplacesIt() async throws {
         let model = PartsModel()
         let window = show(NSSize(width: 400, height: 200), NoticePage(model: model))
