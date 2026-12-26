@@ -155,6 +155,32 @@ import SwiftUI
         XCTAssertEqual(nameField(in: window)?.stringValue, "Travel")
     }
 
+    func testABookmarkImportEndsWithItsProfile() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profiles = BrowserProfiles(rootDirectory: root, testing: true)
+        defer { profiles.shutdown() }
+        let work = try profiles.create(name: "Work", color: .fern, symbol: .work)
+        try profiles.select(work.id)
+        let file = root.appendingPathComponent("bookmarks.html")
+        try Data("<DL><p><DT><A HREF=\"https://example.com/a\">A</A></DL>".utf8).write(to: file)
+        let controller = profiles.controller
+        await controller.importBookmarks(from: file) { _ in
+            do { try profiles.select(BrowserProfile.personalID); try profiles.archive(work.id) }
+            catch { XCTFail("It can't be archived: \(error)") }
+            return true
+        }
+        XCTAssertNil(controller.browserNotice, "It said the bookmarks were added")
+        XCTAssertNotNil(controller.browserError)
+        XCTAssertEqual(controller.session.bookmarks, [])
+        // Left before the file was read: nothing to answer.
+        await controller.importBookmarks(from: file) { _ in XCTFail("It asked about a profile that's gone"); return true }
+
+        await profiles.controller.importBookmarks(from: file) { _ in true }
+        XCTAssertEqual(profiles.controller.session.bookmarks.map(\.title), ["A"])
+        XCTAssertNotNil(profiles.controller.browserNotice)
+    }
+
     func testProfilePersistenceMigrationAndRecoverableArchive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
