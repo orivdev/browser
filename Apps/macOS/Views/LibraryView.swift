@@ -418,9 +418,11 @@ struct BookmarkUndoBanner: View {
 
     var body: some View {
         if let offer = session.bookmarkUndoOffer {
-            OrivBanner(message: "Bookmark removed", timing: .undo(offer) { session.endBookmarkUndoOffer() },
-                       dismiss: { session.endBookmarkUndoOffer() }) {
-                Button(OrivStrings.undo) { session.undoBookmarkRemoval() }.orivButton(.link)
+            // An old banner can still be pressed, or run out, just after a newer removal.
+            let isCurrent = { session.bookmarkUndoOffer == offer }
+            OrivBanner(message: "Bookmark removed", timing: .undo(offer) { if isCurrent() { session.endBookmarkUndoOffer() } },
+                       dismiss: { if isCurrent() { session.endBookmarkUndoOffer() } }) {
+                Button(OrivStrings.undo) { if isCurrent() { session.undoBookmarkRemoval() } }.orivButton(.link)
             }
             .browserGeometryMarker("bookmarkUndoBanner")
             if separatorBelow { Divider() }

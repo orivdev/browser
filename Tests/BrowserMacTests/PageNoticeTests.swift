@@ -169,6 +169,44 @@ import XCTest
         XCTAssertTrue(controller.session.canUndoBookmarkRemoval)
     }
 
+    /// The banner on screen can still be the old one just after a second bookmark is removed.
+    func testAnOldBookmarkOfferNeitherUndoesNorEndsANewerOne() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let first = Bookmark(title: "Atlas", url: URL(string: "https://example.test/atlas")!)
+        let second = Bookmark(title: "Garden", url: URL(string: "https://example.test/garden")!)
+        session.importBookmarks([first, second])
+        let window = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: LibraryView(controller: controller, section: .bookmarks).browserAppearance(.light))
+        BackgroundUIMode.show(window, key: true)
+        func undoButton() -> NSButton? {
+            guard let banner = marker("bookmarkUndoBanner", in: window), let root = window.contentView else { return nil }
+            let frame = banner.convert(banner.bounds, to: nil)
+            return descendants(root).compactMap { $0 as? NSButton }.first {
+                let button = $0.convert($0.bounds, to: nil)
+                return !button.isEmpty && frame.contains(NSPoint(x: button.midX, y: button.midY))
+            }
+        }
+
+        session.removeBookmark(first.id)
+        try await eventually("Undo is offered") { undoButton() != nil }
+        let old = try XCTUnwrap(undoButton()), started = ContinuousClock.now
+        try await Task.sleep(for: .seconds(2))
+        session.removeBookmark(second.id)
+        let offer = try XCTUnwrap(session.bookmarkUndoOffer)
+        old.performClick(nil)
+        XCTAssertTrue(session.bookmarks.isEmpty, "The old Undo was for the other bookmark")
+        XCTAssertEqual(session.bookmarkUndoOffer, offer)
+
+        // The first offer's time runs out here. The second still has its own.
+        try await Task.sleep(until: started + OrivNoticeLifetime.undo + .milliseconds(700), clock: .continuous)
+        XCTAssertEqual(session.bookmarkUndoOffer, offer)
+        try XCTUnwrap(undoButton()).performClick(nil)
+        XCTAssertEqual(session.bookmarks.map(\.id), [second.id])
+        XCTAssertNil(session.bookmarkUndoOffer)
+    }
+
     func testANoticeShowsOverThePageAndLeaves() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let window = makeWindow(controller); defer { window.close() }
