@@ -17,14 +17,14 @@
 | Stop every AI agent | ⌥⌘. |
 | Print or save as PDF | ⌘P |
 | Capture an area of the page | ⇧⌘S |
-| Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
+| Reload Without Cache | ⌘⇧R or ⌥⌘R |
 | Open Location | ⌘L |
-| AutoFill Password… (focused login field) | ⌥⇧⌘P |
+| AutoFill from Passwords (focused login field) | ⌥⇧⌘P |
 | Find in Page | ⌘F |
-| Search Settings (in the Settings window) | ⌘F |
+| Search Settings, Library, Website data or Passwords (in that window) | ⌘F |
 | Find Next / Find Previous | ⌘G / ⇧⌘G, or Return / Shift-Return in the find field |
 | Use Selection for Find | ⌘E |
-| Close the find bar and its highlights | Escape |
+| Close the find bar, then the translation controls or the summary, or finish hiding parts | Escape |
 | Select profile 1–9 in Profiles menu order | ⌃1…9 |
 | Previous / next profile, wrapping | ⌥⌘← / ⌥⌘→ |
 | Show Web Inspector (Develop menu) | ⌥⌘I |
@@ -123,7 +123,7 @@ Ctrl+Tab goes through the window's tabs in the order you last used them, as ⌘T
 - Tabs you haven't opened since Oriv started come after the others, in sidebar order.
 
 To step through tabs in sidebar order instead, choose **Sidebar order** in Settings → General →
-Tabs → Control-Tab order. ⌘⇧] and ⌘⇧[ always follow sidebar order.
+Tabs → ⌃Tab order. ⌘⇧] and ⌘⇧[ always follow sidebar order.
 
 Ctrl+Tab works in web content and the address field. Other windows, Settings,
 and sheets retain their own keyboard handling. Oriv leaves ⇧⌘\ unassigned.

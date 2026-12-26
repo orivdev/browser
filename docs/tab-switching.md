@@ -30,7 +30,7 @@ every profile on this Mac.
   when you choose a time. A tab's last-used time is saved with the session, so time while
   Oriv was closed counts. Tabs saved before this setting existed start counting from the
   first launch with it.
-- **Finding archived tabs:** Library → Archived Tabs lists them, newest first. Click one
+- **Finding archived tabs:** Library → Archived tabs lists them, newest first. Click one
   to reopen it, remove one, or clear them all. In the command bar, typing finds archived
   tabs under "Archived tabs"; Return reopens one and ⌘Return reopens it behind the current
   tab. The archive keeps the newest 200 tabs and doesn't add to Recently Closed.
