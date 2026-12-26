@@ -58,13 +58,13 @@ import WebKit
         }
     }
 
-    /// Adds "Hide This Part…" to the page's own menu, before Inspect Element.
+    /// Adds "Hide Part of Page…" to the page's own menu, before Inspect Element.
     var hidePart: ((CGPoint) -> Void)?
     private var hidePoint = CGPoint.zero
     private func offerHiding(in menu: NSMenu, at point: CGPoint) {
         guard hidePart != nil else { return }
         hidePoint = point
-        let item = NSMenuItem(title: "Hide This Part…", action: #selector(hideThisPart), keyEquivalent: "")
+        let item = NSMenuItem(title: OrivStrings.hidePart, action: #selector(hideThisPart), keyEquivalent: "")
         item.target = self
         let inspect = menu.items.firstIndex { $0.identifier?.rawValue == "WKMenuItemIdentifierInspectElement" }
         menu.insertItem(item, at: inspect ?? menu.numberOfItems)

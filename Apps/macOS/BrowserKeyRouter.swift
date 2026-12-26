@@ -71,7 +71,8 @@ struct BrowserKeyRouter: NSViewRepresentable {
                 }
                 return true
             }
-            if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r", session.frontTab?.url != nil {
+            // ⇧⌘R is in the menu. ⌥⌘R, which other browsers use, stays as a second way.
+            if flags == [.command, .shift] || flags == [.command, .option], event.charactersIgnoringModifiers?.lowercased() == "r", session.frontTab?.url != nil {
                 session.frontTab?.reloadFromOrigin(); return true
             }
             if event.keyCode == 53, flags.isEmpty, controller?.commandBarPresented == false,

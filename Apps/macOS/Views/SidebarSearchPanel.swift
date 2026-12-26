@@ -22,8 +22,8 @@ struct SidebarSearchPanel: View {
         VStack(alignment: .leading, spacing: OrivSpacing.medium) {
             Text(OrivStrings.searchTabs).font(OrivType.title)
             SidebarSearchScope(controller: controller)
-            OrivSearchField(text: $controller.tabSearch, focused: focused, onClear: { focused = true }) {
-                TextField("Search titles and hosts", text: $controller.tabSearch)
+            OrivSearchField(text: $controller.tabSearch, focused: focused, focus: $focused) {
+                TextField(OrivStrings.search("tabs"), text: $controller.tabSearch)
                     .focused($focused)
                     .accessibilityIdentifier("railTabSearchField")
                     .onExitCommand(perform: dismiss)
@@ -34,7 +34,7 @@ struct SidebarSearchPanel: View {
             Text(SidebarTabs.countLabel(results.count))
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary).accessibilityIdentifier("tabSearchResultCount")
             if results.isEmpty {
-                BrowserEmptyState("No matching tabs").frame(maxHeight: .infinity)
+                BrowserEmptyState(noResultsFor: controller.tabSearch).frame(maxHeight: .infinity)
             } else {
                 ScrollViewReader { reader in
                     ScrollView {

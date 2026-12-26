@@ -61,12 +61,13 @@ struct PageItemPickerBar: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: OrivSpacing.small)
             HStack(spacing: .zero) { smaller; larger }
-            undo; hide; done
+            undo; hide; done.help("Done (Esc)")
         }
+        .onExitCommand { picker.finish() }
         .browserGeometryMarker("pageItemPickerBar")
     }
     private func step(_ label: String, _ symbol: String, id: String, enabled: Bool, _ action: @escaping () async -> Void) -> some View {
-        ToolbarButton(label: label, symbol: symbol, help: symbol == "plus" ? "Larger part (↑)" : "Smaller part (↓)", identifier: id) {
+        ToolbarButton(label: label, symbol: symbol, help: symbol == "plus" ? "Larger Part (↑)" : "Smaller Part (↓)", identifier: id) {
             Task { @MainActor in await action() }
         }
         .disabled(!enabled)

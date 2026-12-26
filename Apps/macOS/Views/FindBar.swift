@@ -38,9 +38,9 @@ struct FindBar: View {
                     .browserGeometryMarker("browserFindStatus")
             }
             Toggle("Match case", isOn: $caseSensitive).toggleStyle(.checkbox)
-            ToolbarButton(label: "Find previous", symbol: "chevron.up", identifier: "findPreviousButton") { search(true) }
+            ToolbarButton(label: "Find previous", symbol: "chevron.up", help: "Find Previous (⇧⌘G)", identifier: "findPreviousButton") { search(true) }
                 .disabled(text.isEmpty)
-            ToolbarButton(label: "Find next", symbol: "chevron.down", identifier: "findNextButton") { search(false) }
+            ToolbarButton(label: "Find next", symbol: "chevron.down", help: "Find Next (⌘G)", identifier: "findNextButton") { search(false) }
                 .disabled(text.isEmpty)
         }
         // Matches update as you type, as in Safari, Chrome and Firefox.

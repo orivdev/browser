@@ -60,7 +60,7 @@ struct CommandBarPanel: View {
             } else if model.rows.isEmpty {
                 // Results arrive a moment after opening; only typed text can have none.
                 if !model.query.isEmpty {
-                    BrowserEmptyState("No matching results")
+                    BrowserEmptyState(noResultsFor: model.query)
                         .padding(.vertical, OrivMacV3.StartLayout.emptyStatePaddingVertical)
                 }
             } else {

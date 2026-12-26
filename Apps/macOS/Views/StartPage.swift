@@ -363,18 +363,11 @@ private struct MacStartPageSites: View {
 
     private var emptyState: some View {
         let shape = RoundedRectangle(cornerRadius: OrivMacV3.Radius.startCard, style: .continuous)
-        return VStack(spacing: OrivSpacing.small) {
-            Text("Bookmarks and frequently visited sites appear here.")
-                .font(OrivMacV3.Typography.startBody)
-                .foregroundStyle(OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Type an address or search query above to get started.")
-                .font(OrivMacV3.Typography.detail)
-                .foregroundStyle(OrivMacV3.StartPage.footerInk(mode, increasedContrast: increasedContrast))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        return Text("Bookmarks and sites you visit often appear here.")
+            .font(OrivMacV3.Typography.startBody)
+            .foregroundStyle(OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, OrivMacV3.StartLayout.emptyStatePaddingVertical)
         .padding(.horizontal, OrivMacV3.StartLayout.emptyStatePaddingHorizontal)
         .frame(maxWidth: .infinity)
@@ -411,7 +404,7 @@ private struct MacStartPageSites: View {
             count: bookmarkColumnCount
         )
         return VStack(alignment: .leading, spacing: OrivMacV3.StartLayout.sectionContentTopGap) {
-            sectionHeader("Bookmarks", showAll: showBookmarks)
+            sectionHeader(OrivStrings.bookmarks, showAll: showBookmarks)
             LazyVGrid(columns: columns, alignment: .leading, spacing: OrivMacV3.StartLayout.bookmarkGap) {
                 ForEach(bookmarks, id: \.url) { bookmark in
                     StartBookmarkTile(
@@ -437,7 +430,7 @@ private struct MacStartPageSites: View {
             count: frequentColumnCount
         )
         return VStack(alignment: .leading, spacing: OrivMacV3.StartLayout.sectionContentTopGap) {
-            sectionHeader("Frequently Visited", showAll: showHistory)
+            sectionHeader("Frequently visited", showAll: showHistory)
             LazyVGrid(columns: columns, alignment: .leading, spacing: OrivMacV3.StartLayout.frequentCardRowGap) {
                 ForEach(entries, id: \.url) { entry in
                     StartFrequentRow(

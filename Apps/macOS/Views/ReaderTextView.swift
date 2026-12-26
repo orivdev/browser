@@ -20,7 +20,7 @@ struct ReaderTextView: View {
         } actions: {
             Button("Smaller Text", systemImage: "textformat.size.smaller") { size = max(14, size - 2) }.labelStyle(.iconOnly).orivButton(.secondary)
             Button("Larger Text", systemImage: "textformat.size.larger") { size = min(30, size + 2) }.labelStyle(.iconOnly).orivButton(.secondary)
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            OrivSheetDone { dismiss() }
         }
     }
 }
