@@ -13,6 +13,7 @@ enum OrivStrings {
     static let searchPrivateTabs = "Search private tabs"
     #endif
     static let pageError = "This page couldn’t load"
+    static let recoveryKeyNotConfirmed = "Oriv couldn’t save your answer, so it would replace this key the next time it opens. Free up some storage, then try again."
     static let recoveryKeyReplacesEarlier = "This is a new key. If you saved an earlier one, throw it away: it no longer works."
     static let pageErrorRecovery = "Check the address or your connection."
     static let tryAgain = "Try Again"

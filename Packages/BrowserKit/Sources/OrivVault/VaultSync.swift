@@ -19,7 +19,7 @@ struct VaultSyncState: Codable, Equatable {
     /// The fingerprint of each item as iCloud last had it. An item whose local fingerprint differs
     /// needs uploading, which survives a crash between saving and uploading.
     var uploaded: [UUID: String] = [:]
-    /// Digests of the recovery copies made here since the person last confirmed saving a recovery key.
+    /// Digests of the recovery copies made here whose key nobody has said they saved.
     /// Each is of ciphertext that iCloud has anyway. Missing in files from 1.7.6 or older.
     var unconfirmedRecovery: Set<Data>?
 }
@@ -27,7 +27,7 @@ struct VaultSyncState: Codable, Equatable {
 /// Keeps the vault and iCloud in step: downloads changes and merges them field by field, then
 /// uploads what changed here. A remote deletion only removes items that are already in
 /// Recently Deleted here; anything else is uploaded again, so no device can wipe another.
-@MainActor public final class VaultSync {
+@MainActor public final class VaultSync: RecoveryCopies {
     static let maximumRounds = 3
 
     private let vault: Vault
@@ -36,6 +36,7 @@ struct VaultSyncState: Codable, Equatable {
     private var state: VaultSyncState
     /// True from the start of a sync to its end, which can come late if it was cancelled during a wait.
     public private(set) var isRunning = false
+    private let keyTurns = VaultKeyTurns()
     /// The backup under way, if any. What iCloud sends can replace the only old copy of a passkey, so it
     /// goes into the vault only once that copy is safe or the backup has failed. Nothing may wait between
     /// the last look at this and the change, or another backup could begin.
@@ -54,15 +55,19 @@ struct VaultSyncState: Codable, Equatable {
     /// The Apple account this vault syncs with, once it has synced.
     public var accountIdentifier: String? { state.account }
 
-    /// Setup and recovery can read or write keys before the vault is unlocked.
-    public func checkedKeyManager(keychain: any VaultKeychain) async throws -> VaultKeyManager {
+    /// Setup and recovery can read or write keys before the vault is unlocked. They change no key once
+    /// `isWanted` says no or their task is cancelled.
+    public func checkedKeyManager(keychain: any VaultKeychain, isWanted: @escaping @MainActor () -> Bool = { true }) async throws -> VaultKeyManager {
         _ = try await checkedAccount()
-        return VaultKeyManager(keychain: keychain, cloud: transport, isUnconfirmed: { [self] in
-            state.unconfirmedRecovery?.contains(Self.digest($0)) == true
-        }, willSave: { [self] in
-            state.unconfirmedRecovery = (state.unconfirmedRecovery ?? []).union([Self.digest($0)])
-            try saveState()
-        })
+        return VaultKeyManager(keychain: keychain, cloud: transport, copies: self, turns: keyTurns, isWanted: isWanted)
+    }
+
+    func isUnconfirmed(_ copy: WrappedVaultKey) -> Bool { state.unconfirmedRecovery?.contains(Self.digest(copy)) == true }
+
+    func willSave(_ copy: WrappedVaultKey) throws {
+        var next = state
+        next.unconfirmedRecovery = (state.unconfirmedRecovery ?? []).union([Self.digest(copy)])
+        try save(next)
     }
 
     private static func digest(_ wrapped: WrappedVaultKey) -> Data { Data(SHA256.hash(data: wrapped.ciphertext)) }
@@ -70,11 +75,12 @@ struct VaultSyncState: Codable, Equatable {
     /// The recovery key made last isn't the first one the person could have seen.
     public var replacesRecoveryKey: Bool { (state.unconfirmedRecovery?.count ?? 0) > 1 }
 
-    /// The person has saved the recovery key, so it stays.
-    public func confirmRecoveryKey() {
-        guard state.unconfirmedRecovery != nil else { return }
-        state.unconfirmedRecovery = nil
-        try? saveState()
+    /// The person has the key to this copy, so it stays. If that can't be saved, the copy still counts as unconfirmed.
+    public func confirmRecoveryKey(to copy: WrappedVaultKey) throws {
+        guard isUnconfirmed(copy) else { return }
+        var next = state
+        next.unconfirmedRecovery?.remove(Self.digest(copy))
+        try save(next)
     }
 
     private func checkedAccount() async throws -> String {
@@ -86,7 +92,7 @@ struct VaultSyncState: Codable, Equatable {
     /// Forgets the sync position and account, so the next sync starts over. Used after the person
     /// confirms what to do about an account change.
     public func reset() throws {
-        state = VaultSyncState()
+        state = VaultSyncState(unconfirmedRecovery: state.unconfirmedRecovery)
         try saveState()
     }
 
@@ -106,7 +112,7 @@ struct VaultSyncState: Codable, Equatable {
         let unreadable: Set<UUID>
         do { unreadable = try await pull(keyID, &report) }
         catch VaultSyncError.remoteReset {
-            state = VaultSyncState(account: account)
+            state = VaultSyncState(account: account, unconfirmedRecovery: state.unconfirmedRecovery)
             try saveState()
             unreadable = try await pull(keyID, &report)
         }
@@ -219,9 +225,11 @@ struct VaultSyncState: Codable, Equatable {
         guard vault.keyIdentifier == keyID else { throw VaultError.locked }
     }
 
-    private func saveState() throws {
-        guard let stateURL else { return }
+    private func saveState() throws { try save(state) }
+    private func save(_ next: VaultSyncState) throws {
+        guard let stateURL else { state = next; return }
         try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
+        try JSONEncoder().encode(next).write(to: stateURL, options: .atomic)
+        state = next
     }
 }

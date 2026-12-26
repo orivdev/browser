@@ -244,6 +244,7 @@ struct PasswordsAutoFillRow: View {
     static let shared = RecoveryKeyPresenter(passwords: .shared)
     private let passwords: OrivPasswords
     private var window: NSWindow?
+    private var shown: RecoveryKey?
     /// The browser's appearance; set by the app.
     var appearance: () -> BrowserAppearance = { .system }
 
@@ -259,9 +260,11 @@ struct PasswordsAutoFillRow: View {
     }
 
     private func update() {
-        guard let key = passwords.newRecoveryKey else { window?.close(); window = nil; return }
-        guard window == nil else { return }
-        let view = RecoveryKeyView(recoveryKey: key.displayString, replacesEarlier: passwords.recoveryKeyReplacesEarlier) { [weak self] in self?.passwords.newRecoveryKey = nil }
+        guard let key = passwords.newRecoveryKey else { window?.close(); window = nil; shown = nil; return }
+        guard window == nil || shown != key else { return }
+        window?.close()
+        shown = key
+        let view = RecoveryKeyView(recoveryKey: key.displayString, replacesEarlier: passwords.recoveryKeyReplacesEarlier) { [weak self] in self?.passwords.confirm(key) }
             .browserAppearance(appearance())
         let window = BackgroundUIMode.Window(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentViewController = NSHostingController(rootView: view)
@@ -277,8 +280,10 @@ struct RecoveryKeyView: View {
     @Environment(\.browserTheme) private var theme
     let recoveryKey: String
     var replacesEarlier = false
-    let done: () -> Void
+    /// Says what went wrong, or nil when the key can go.
+    let done: () -> String?
     @State private var saved = false
+    @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.large) {
@@ -316,9 +321,10 @@ struct RecoveryKeyView: View {
             Divider()
             Toggle("I’ve saved my recovery key", isOn: $saved)
                 .accessibilityIdentifier("recoveryKeySaved")
+            if let problem { OrivErrorLabel(problem) }
             HStack {
                 Spacer()
-                OrivSheetDone(role: .primary, identifier: "recoveryKeyDone", action: done)
+                OrivSheetDone(role: .primary, identifier: "recoveryKeyDone", action: { problem = done() })
                     .disabled(!saved)
             }
         }

@@ -1093,6 +1093,18 @@ import XCTest
         }
     }
 
+    /// An answer that can't be saved would let the next start replace the key.
+    func testTheRecoveryKeyStaysUntilTheAnswerIsSaved() async throws {
+        var problems: [String?] = [OrivStrings.recoveryKeyNotConfirmed, nil]
+        let host = try show(MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345") { problems.removeFirst() }.browserAppearance(.light))
+        try await press("recoveryKeySaved", in: host)
+        try await press("recoveryKeyDone", in: host)
+        _ = try await element(OrivStrings.recoveryKeyNotConfirmed, in: host)
+        try await press("recoveryKeyDone", in: host)
+        try await eventually("the problem has gone") { AccessibilityTree.first(OrivStrings.recoveryKeyNotConfirmed, in: host.view.window) == nil }
+        XCTAssertTrue(problems.isEmpty)
+    }
+
     /// The app switcher keeps the last picture of the screen. The key can't be shown twice, so it's there again after.
     func testTheRecoveryKeyIsCoveredWhileOrivIsntInFront() async throws {
         func settled(_ window: UIWindow) async throws -> Data {
@@ -1106,7 +1118,7 @@ import XCTest
         }
         var open: [Data] = [], covered: [Data] = []
         for key in ["ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345", "2345-WXYZ-STUV-NPQR-JKLM-EFGH-ABCD"] {
-            let host = try show(MobileRecoveryKeyView(recoveryKey: key) {}.browserAppearance(.light)), window = try XCTUnwrap(host.view.window)
+            let host = try show(MobileRecoveryKeyView(recoveryKey: key) { nil }.browserAppearance(.light)), window = try XCTUnwrap(host.view.window)
             try await press("recoveryKeySaved", in: host)
             let before = try await settled(window)
             NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: UIApplication.shared)
@@ -1158,6 +1170,14 @@ import XCTest
         try await eventually("the preview has gone") { preview.viewIfLoaded?.window == nil }
         try await eventually("the key is shown again") { isShown() }
         XCTAssertEqual(AccessibilityTree.presented(over: host).count, 1)
+        // Only the newest key opens the copy in iCloud.
+        let next = RecoveryKey.generate()
+        passwords.newRecoveryKey = next
+        try await eventually("the newer key takes its place") {
+            // The page under it is in no window while it's covered.
+            let screen = AccessibilityTree.presented(over: host).last?.viewIfLoaded?.window
+            return isShown() && (AccessibilityTree.first("recoveryKeyText", in: screen)?.accessibilityValue ?? "") == next.displayString.map(String.init).joined(separator: " ")
+        }
         passwords.newRecoveryKey = nil
         try await eventually("the key has gone") { AccessibilityTree.presented(over: host).isEmpty }
         try await stays("The page without it") { AccessibilityTree.presented(over: host).isEmpty }

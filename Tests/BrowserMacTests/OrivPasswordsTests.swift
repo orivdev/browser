@@ -251,7 +251,7 @@ private final class LeakRequests: @unchecked Sendable {
         let shown = try XCTUnwrap(passwords.newRecoveryKey)
         XCTAssertEqual(try shown.unwrap(XCTUnwrap(cloud.recovery)).identifier, cloud.key?.identifier)
         XCTAssertEqual(onMain.withLock { $0 }, [true])
-        passwords.newRecoveryKey = nil
+        XCTAssertNil(passwords.confirm(shown))
         passwords.isEnabled = false
         passwords.isEnabled = true
         try await eventually("vault opens again") { passwords.isReady }
@@ -1136,12 +1136,39 @@ private final class LeakRequests: @unchecked Sendable {
         for text in [shown.displayString, shown.displayString.replacingOccurrences(of: "-", with: "")] {
             XCTAssertFalse(files.contains { $0.range(of: Data(text.utf8)) != nil }, "The key itself is never written down")
         }
-        // Done.
-        second.newRecoveryKey = nil
+        XCTAssertNil(second.confirm(unseen))
+        XCTAssertEqual(second.newRecoveryKey, shown, "The answer was about another key")
+        // Done, but the disk is full.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        XCTAssertEqual(second.confirm(shown), OrivStrings.recoveryKeyNotConfirmed)
+        XCTAssertEqual(second.newRecoveryKey, shown, "It stays on screen")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        XCTAssertNil(second.confirm(shown))
+        XCTAssertNil(second.newRecoveryKey)
         let third = try await launch()
         XCTAssertNil(third.newRecoveryKey)
         XCTAssertEqual(cloud.recovery, held)
         for passwords in [first, second, third] { passwords.isEnabled = false }
+    }
+
+    func testASetupFromBeforeTurningOffNeverReplacesTheKeyOnScreen() async throws {
+        restoreFormsAfterTest()
+        let cloud = MemoryCloud(), passwords = OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence()))
+        defer { passwords.isEnabled = false }
+        // iCloud can answer long after nobody waits for it.
+        var answer: CheckedContinuation<Void, Never>?
+        cloud.atNextKeySave = { await withCheckedContinuation { answer = $0 } }
+        passwords.isEnabled = true
+        try await eventually("the first setup waits for iCloud") { answer != nil }
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        // Long enough for the second to finish, if it didn't take turns.
+        try await Task.sleep(for: .milliseconds(200))
+        answer?.resume()
+        try await eventually("a key to save, and a sync") { if case .synced = passwords.syncStatus { passwords.newRecoveryKey != nil } else { false } }
+        // And for the first to end, however late it goes on.
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(try passwords.newRecoveryKey?.unwrap(XCTUnwrap(cloud.recovery)).identifier, cloud.key?.identifier)
     }
 
     func testTurningOffWhileICloudTakesTheRecoveryCopyLeavesAKeyToMake() async throws {
@@ -1827,6 +1854,7 @@ private final class LeakRequests: @unchecked Sendable {
     func delete(_ ids: [UUID]) async throws { ids.forEach { items[$0] = nil } }
     func fetchKey() async throws -> VaultKey? { keyReads += 1; try checkAvailability(); return key }
     func saveKeyIfAbsent(_ key: VaultKey) async throws -> VaultKey {
+        if let hold = atNextKeySave { atNextKeySave = nil; await hold() }
         keySaveAttempts += 1
         try checkAvailability()
         if let existing = self.key { return existing }
@@ -1835,6 +1863,8 @@ private final class LeakRequests: @unchecked Sendable {
     }
     var onRecovery: (() -> Void)?
     var onRecoverySaved: (() -> Void)?
+    /// Runs once, when the next setup saves its key.
+    var atNextKeySave: (() async -> Void)?
     func fetchRecovery() async throws -> WrappedVaultKey? { keyReads += 1; onRecovery?(); return recovery }
     func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
         if let recovery { return recovery }
