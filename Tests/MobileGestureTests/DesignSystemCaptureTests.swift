@@ -1,7 +1,7 @@
 import SwiftUI
 import XCTest
 import BrowserCore
-import BrowserEngine
+@testable import BrowserEngine
 import WebKit
 @testable import OrivMobile
 
@@ -113,6 +113,15 @@ import WebKit
             }
         }
         let session = controller.session
+        // Profiles of their own, because making one switches to it.
+        let sampleProfiles = MobileProfiles(forceEphemeral: true)
+        defer { sampleProfiles.current.shutdown(); sampleProfiles.continuity.shutdown() }
+        for name in ["Work", "Reading"] { try sampleProfiles.saveName(name, for: nil) }
+        let reading = try XCTUnwrap(sampleProfiles.profiles.first { $0.name == "Reading" })
+        sampleProfiles.select(.personal)
+        try sampleProfiles.archive(reading.id)
+        func profilesScreen() -> some View { MobileProfileChooser(controller: sampleProfiles.current, profiles: sampleProfiles) }
+        let source = PageSource(url: URL(string: "https://docs.example/")!, title: "Example", markup: ChromeVisualFixture.html(dark: false, card: 0), isTruncated: false)
         func mode(_ dark: Bool) async throws {
             window.overrideUserInterfaceStyle = dark ? .dark : .light
             controller.appearance = dark ? .dark : .light
@@ -179,6 +188,23 @@ import WebKit
             try await present("\(p)-15-downloads", controller) { MobileDownloadsView(downloads: controller.downloads) }
             try await present("\(p)-16-continuity", controller, bottom: true) { ContinuitySettingsView(continuity: profiles.continuity) }
             try await present("\(p)-17-delete-profile", controller) { DeleteProfileConfirmation(profile: BrowserProfile(name: "Work"), confirm: {}) }
+            try await present("\(p)-50-profiles", controller) { profilesScreen() }
+            if let work = sampleProfiles.profiles.first(where: { $0.name == "Work" }) {
+                try await present("\(p)-51-profile", controller) {
+                    MobileProfileDetails(id: work.id, profiles: sampleProfiles, archive: { _ in }, delete: { _ in })
+                }
+            }
+            try await present("\(p)-52-page-source", controller) { MobilePageSource(source: source) }
+            // Undo in the list, then the same offer and a notice over the page.
+            if let bookmark = session.bookmarks.dropFirst().first {
+                session.removeBookmark(bookmark.id)
+                try await sheet("\(p)-53-bookmark-undo", controller, .bookmarks)
+                session.undoBookmarkRemoval(); session.removeBookmark(bookmark.id)
+                controller.notice = OrivNotice(message: "Downloading annual-report.pdf…", tone: .info, symbol: "arrow.down.circle",
+                                               action: .init(title: "Open") {})
+                try await shot("\(p)-54-notices-over-page", wait: 700)
+                controller.notice = nil; session.undoBookmarkRemoval()
+            }
             // Private mode.
             if let secret = session.tabs.first(where: \.isPrivate) {
                 session.selectTab(secret.id)
@@ -220,6 +246,9 @@ import WebKit
         try await present("light-34-ax-appearance", controller) {
             MobileAppearanceSettings(appearance: .constant(controller.appearance), profileName: "Personal")
         }
+        try await sheet("light-55-ax-history", controller, .history)
+        try await sheet("light-56-ax-site-privacy", controller, .site, bottom: true)
+        try await present("light-57-ax-profiles", controller) { profilesScreen() }
         let blank = session.addTab()
         try await shot("light-35-ax-start", wait: 1500)
         controller.addressFocusRequest += 1
