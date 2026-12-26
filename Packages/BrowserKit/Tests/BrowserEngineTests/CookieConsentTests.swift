@@ -151,6 +151,69 @@ import XCTest
         XCTAssertEqual(groupFailures, 0, "Every grouped probe selector list must parse cleanly in WebKit")
     }
 
+    /// Matching runs away from the main thread, so it must give the same answer there.
+    func testMatchingAwayFromTheMainThreadGivesTheSameRules() async throws {
+        let rules = await CookieConsent.preparedFallbackRules()
+        for address in ["https://example.test/page", "https://www.bbc.co.uk/news", "https://www.zakzak.co.jp/article/1",
+                        "https://sub.nutmeg.com/invest", "https://www.spiegel.de/politik"] {
+            let url = try XCTUnwrap(URL(string: address)), host = try XCTUnwrap(AdBlocker.host(for: url))
+            let here = rules.selectors(for: url, host: host)
+            let elsewhere = await withTaskGroup(of: [String].self) { group in
+                for _ in 0..<4 { group.addTask { rules.selectors(for: url, host: host) } }
+                var results: [[String]] = []
+                for await result in group { results.append(result) }
+                return results
+            }
+            XCTAssertFalse(here.isEmpty, address)
+            XCTAssertEqual(elsewhere, Array(repeating: here, count: 4), address)
+        }
+    }
+
+    /// Hiding a banner needs only the stylesheet. Whether anything was hidden matters to the privacy popover alone.
+    func testHidingABannerDoesNotSearchThePageForEveryRule() async throws {
+        let settings = BrowserSettings()
+        settings.privacy.setEnabled(true, .cookieBanners)
+        settings.privacy.setCookieBannerMode(.reject)
+        let rules = await CookieConsent.preparedFallbackRules()
+        let url = try XCTUnwrap(URL(string: "https://clean.example.test/"))
+        let simple = try XCTUnwrap(rules.selectors(for: url, host: "clean.example.test").flatMap { $0.split(separator: ",") }
+            .last { $0.wholeMatch(of: /#[A-Za-z][A-Za-z0-9_-]*/) != nil })
+        for (hasBanner, label) in [(true, "Hidden only"), (false, nil as String?)] {
+            let tab = BrowserTab(dataStore: .nonPersistent(), adBlocker: nil, settings: settings)
+            defer { tab.close() }
+            let webView = tab.webView, controller = webView.configuration.userContentController
+            // Counts the searches in the script's own world.
+            controller.addUserScript(WKUserScript(source: """
+                window.orivSearches = 0;
+                const search = Document.prototype.querySelector;
+                Document.prototype.querySelector = function(...args) { ++window.orivSearches; return search.apply(this, args); };
+                """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: CookieConsent.world))
+            CookieConsent.update(controller, enabled: true)
+            webView.loadHTMLString("<!doctype html><body><main>Page</main>\(hasBanner ? "<div id='\(simple.dropFirst())'>Cookies?</div>" : "")</body>", baseURL: url)
+            func number(_ script: String) async -> Int {
+                (try? await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: CookieConsent.world)) as? Int ?? 0
+            }
+            let clock = ContinuousClock(), deadline = clock.now + .seconds(10)
+            while await number("return document.adoptedStyleSheets.length") == 0, clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let hidden = await number("return document.adoptedStyleSheets[0]?.cssRules.length ?? 0")
+            XCTAssertGreaterThan(hidden, 400)
+            if hasBanner {
+                let display = try await webView.callAsyncJavaScript("return getComputedStyle(document.getElementById(id)).display",
+                    arguments: ["id": String(simple.dropFirst())], in: nil, contentWorld: CookieConsent.world) as? String
+                XCTAssertEqual(display, "none")
+            }
+            let groups = await CookieConsent.preparedBundle()?.probe.genericSelectorGroups.count ?? 0
+            let searches = await number("return window.orivSearches")
+            print("COOKIE_BANNER_SEARCHES \(searches) probeGroups=\(groups) rules=\(hidden) banner=\(hasBanner)")
+            // Two passes of the probe for known platforms, and the scroll restoration's two.
+            XCTAssertLessThanOrEqual(searches, groups * 2 + 10)
+            await tab.checkCookieBanner()
+            XCTAssertEqual(tab.cookieBannerResult, label)
+        }
+    }
+
     /// A first-party ConsentManager or an inlined Cookiebot has no DOM hint before its banner
     /// renders; the page-global check still finds it.
     func testPageGlobalsProbeFindsCookiebotAndConsentManagerWithoutDOMHints() async throws {
