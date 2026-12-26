@@ -73,6 +73,38 @@ private struct CompletionFixture: View {
         XCTAssertEqual(Array(editor.string.utf16), Array(typed.utf16))
     }
 
+    func testKeysTypedRightAfterFocusAreKept() async throws {
+        let state = CompletionState()
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 600, height: 100),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: CompletionFixture(state: state))
+        BackgroundUIMode.show(window)
+        func field(in view: NSView) -> FocusAwareAddressField? {
+            (view as? FocusAwareAddressField) ?? view.subviews.lazy.compactMap { field(in: $0) }.first
+        }
+        var found: FocusAwareAddressField?
+        try await eventually("the address field") { found = window.contentView.flatMap(field); return found != nil }
+        // A quick typist's first key can be handled in the same moment the field gets its focus.
+        XCTAssertTrue(window.makeFirstResponder(found))
+        let editor = try XCTUnwrap(window.firstResponder as? PrivacyAddressEditor)
+        editor.insertText("e", replacementRange: editor.selectedRange())
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0), "The typed letter must not be selected")
+        editor.insertText("x", replacementRange: editor.selectedRange())
+        XCTAssertEqual(state.text, "ex")
+        state.completion = "example.test"
+        try await eventually("suffix offered") { editor.inlineCompletionRange == NSRange(location: 2, length: 10) }
+
+        // Without a key in between, the whole address is still selected.
+        window.makeFirstResponder(nil)
+        state.completion = nil
+        try await eventually("editing ended") { found?.currentEditor() == nil }
+        XCTAssertTrue(window.makeFirstResponder(found))
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(found?.currentEditor()?.selectedRange, NSRange(location: 0, length: 2))
+    }
+
     func testInlineSuffixSelectionAcceptanceAndDeletionSuppression() async throws {
         let state = CompletionState()
         let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0,y: 0,width: 600,height: 100), styleMask: [.titled], backing: .buffered, defer: false)

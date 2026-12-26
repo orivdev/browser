@@ -23,6 +23,7 @@ No new features. Oriv's Mac and iPhone screens now look and work the same way ev
 **Fixes**
 
 - **Clearing history.** If saving fails at that moment, the next save that works also removes the old backup of your tabs.
+- **Typing right after opening the address bar.** On Mac, a very quick first letter could be replaced by the next one, and the suggested ending didn't appear.
 - **Locking Oriv Passwords** stops a check for leaked passwords from starting more requests.
 - **The iPhone toolbar** no longer goes through everything sync has saved each time it updates.
 

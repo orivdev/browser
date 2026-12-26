@@ -283,12 +283,14 @@ final class FocusAwareAddressField: NSTextField {
         alignment = .natural
         let accepted = super.becomeFirstResponder()
         if accepted {
+            let shown = currentEditor()?.string
             DispatchQueue.main.async { [weak self] in
                 // A toolbar update can finish editing before this callback runs.
                 // Never restore the editing state after the responder has left.
                 guard let self, let editor = self.currentEditor() else { return }
                 self.focusBegan?()
-                editor.selectAll(nil)
+                // A key can come first. Selecting what it typed would make the next key replace it.
+                if editor.string == shown { editor.selectAll(nil) }
             }
         }
         return accepted
