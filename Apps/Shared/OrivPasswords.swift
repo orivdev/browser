@@ -204,6 +204,7 @@ enum PasswordDevice {
     /// The item files, when they're on disk. The vault changes them only through this.
     @ObservationIgnored private let itemFiles: DirectoryVaultStorage?
     @ObservationIgnored private var backup: Task<Void, Never>?
+    @ObservationIgnored private var hasClearedBackups = false
     var isBackingUp: Bool { backup != nil }
     @ObservationIgnored private var proof: PresenceProof?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
@@ -330,9 +331,13 @@ enum PasswordDevice {
             switch setup {
             case .needsRecoveryKey:
                 status = .needsRecoveryKey
-            case .ready(let key, let recovery):
-                guard try await unlock(with: key) else { return }
-                if let recovery { newRecoveryKey = recovery }
+            case .ready(let key, let recovery?):
+                // The very first setup. Nothing else can show this key again, so nothing may come between.
+                try vault.unlock(with: key)
+                vaultDidOpen()
+                newRecoveryKey = recovery
+            case .ready(let key, nil):
+                _ = try await unlock(with: key)
             }
         } catch {
             guard isEnabled, !Task.isCancelled else { return }
@@ -343,6 +348,11 @@ enum PasswordDevice {
     /// False if Oriv Passwords was turned off, or opened by something else, during the read.
     private func unlock(with key: VaultKey) async throws -> Bool {
         guard try await vault.unlockInBackground(with: key) else { return false }
+        vaultDidOpen()
+        return true
+    }
+
+    private func vaultDidOpen() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
@@ -358,7 +368,6 @@ enum PasswordDevice {
         absorbInbox()
         trackEntriesForAutoFill()
         syncSoon(delay: 0)
-        return true
     }
 
     /// The backup day is UTC. With iCloud, pull first so a recent restore can beat expiry.
@@ -369,14 +378,20 @@ enum PasswordDevice {
         guard maintenanceDay != day else { return false }
         if !cloudPrepared { _ = try? vault.purgeExpired() }
         guard backup == nil else { return false }
-        if let directory = configuration.directory, let itemFiles {
+        if let backups = configuration.directory?.appendingPathComponent("Backups", isDirectory: true), let itemFiles {
+            if !hasClearedBackups {
+                hasClearedBackups = true
+                let leftovers = VaultBackup.leftovers(in: backups)
+                Task.detached(priority: .utility) { for folder in leftovers { try? FileManager.default.removeItem(at: folder) } }
+            }
             do {
-                if let copy = try VaultBackup.begin(itemFiles, backups: directory.appendingPathComponent("Backups", isDirectory: true), now: now) {
+                if let copy = try VaultBackup.begin(itemFiles, backups: backups, now: now) {
                     finishBackup(copy, day: day)
                     return true
                 }
             } catch {
-                // Retry on the next maintenance pass instead of waiting until tomorrow.
+                // Retry on the next maintenance pass instead of waiting until tomorrow. An empty vault
+                // may have something by then.
                 return false
             }
         }
@@ -460,6 +475,7 @@ enum PasswordDevice {
             }
             let report = try await sync.sync()
             syncStatus = report.tooLarge > 0 ? .partial(Self.sizeWarning(report.tooLarge)) : .synced(configuration.now())
+            maintainVault()  // the first sync may have filled an empty vault
         } catch is CancellationError {
             syncStatus = .waiting
         } catch {

@@ -73,16 +73,60 @@ import XCTest
         // Oriv quits here. The next launch has a storage of its own.
         XCTAssertEqual(VaultBackup.snapshots(in: backups).map(\.lastPathComponent), [yesterday.lastPathComponent])
         XCTAssertEqual(try files(yesterday), saved)
-        let abandoned = try XCTUnwrap(hidden().first)
-        try FileManager.default.setAttributes([.creationDate: Date.now.addingTimeInterval(-2 * 60 * 60)],
-                                              ofItemAtPath: backups.appendingPathComponent(abandoned).path)
-        let recent = backups.appendingPathComponent(".partial-recent")
-        try FileManager.default.createDirectory(at: recent, withIntermediateDirectories: true)
+        let leftovers = VaultBackup.leftovers(in: backups)
+        XCTAssertEqual(leftovers.map(\.lastPathComponent), try hidden())
+        XCTAssertEqual(leftovers.count, 1)
+        for folder in leftovers { try FileManager.default.removeItem(at: folder) }
         let relaunched = DirectoryVaultStorage(directory: storage.directory)
         let made = try XCTUnwrap(VaultBackup.begin(relaunched, backups: backups, now: today)).finish()
         XCTAssertEqual(try files(made), saved)
         XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 2)
-        XCTAssertEqual(try hidden(), [recent.lastPathComponent], "What an earlier launch left is removed")
+        XCTAssertEqual(try hidden(), [])
+    }
+
+    func testAnEmptyVaultIsNoBackup() throws {
+        XCTAssertThrowsError(try VaultBackup.begin(storage, backups: backups, now: day))
+        try FileManager.default.createDirectory(at: storage.directory, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try VaultBackup.begin(storage, backups: backups, now: day))
+        XCTAssertEqual(try hidden(), [])
+        _ = try openVault(items: 1)
+        XCTAssertNotNil(try VaultBackup.begin(storage, backups: backups, now: day)?.finish())
+    }
+
+    /// Deleting stops part way here, as it does when Oriv quits.
+    func testAnOldBackupIsNeverFoundHalfDeleted() throws {
+        _ = try openVault(items: 3)
+        for index in 0..<VaultBackup.keepCount { try VaultBackup.begin(storage, backups: backups, now: day.addingTimeInterval(86400 * Double(index)))?.finish() }
+        let oldest = try XCTUnwrap(VaultBackup.snapshots(in: backups).last), stuck = oldest.appendingPathComponent("stuck")
+        try FileManager.default.createDirectory(at: stuck, withIntermediateDirectories: true)
+        try Data([1]).write(to: stuck.appendingPathComponent("file"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
+        defer {
+            for folder in [stuck] + VaultBackup.leftovers(in: backups).map({ $0.appendingPathComponent("stuck") }) {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            }
+        }
+        let today = day.addingTimeInterval(86400 * Double(VaultBackup.keepCount))
+        let made = try XCTUnwrap(VaultBackup.begin(storage, backups: backups, now: today)).finish()
+        let found = VaultBackup.snapshots(in: backups)
+        XCTAssertEqual(found.first?.lastPathComponent, made.lastPathComponent)
+        XCTAssertEqual(found.count, VaultBackup.keepCount)
+        XCTAssertFalse(found.contains { $0.lastPathComponent == oldest.lastPathComponent })
+        XCTAssertEqual(VaultBackup.leftovers(in: backups).count, 1, "The next launch deletes the rest")
+    }
+
+    func testACopyIsAsProtectedAsItsOriginal() throws {
+        _ = try openVault(items: 2)
+        let names = try files(storage.directory).keys
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storage.directory.appendingPathComponent(XCTUnwrap(names.first)).path)
+        let made = try XCTUnwrap(VaultBackup.begin(storage, backups: backups, now: day)).finish()
+        func permissions(_ url: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
+        XCTAssertEqual(try permissions(made), try permissions(storage.directory))
+        for name in names {
+            let original = try XCTUnwrap(permissions(storage.directory.appendingPathComponent(name)))
+            XCTAssertEqual(try permissions(made.appendingPathComponent(name)), original)
+        }
+        XCTAssertEqual(try permissions(made.appendingPathComponent(XCTUnwrap(names.first))), 0o600)
     }
 
     func testOnlyOneRunsAtATime() throws {

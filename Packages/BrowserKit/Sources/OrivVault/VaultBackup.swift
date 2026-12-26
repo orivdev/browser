@@ -7,7 +7,7 @@ import Synchronization
 public enum VaultBackup {
     public static let keepCount = 7
 
-    enum Failure: Error { case alreadyRunning }
+    enum Failure: Error { case alreadyRunning, nothingToCopy }
 
     /// One process keeps one set of backups. Putting one in place and removing old ones never
     /// happens while another is read.
@@ -17,12 +17,14 @@ public enum VaultBackup {
     /// older copies. Returns the new folder, or nil if today's copy already existed.
     @discardableResult
     public static func snapshotIfNeeded(items: URL, backups: URL, now: Date = .now, keep: Int = keepCount) throws -> URL? {
-        try begin(DirectoryVaultStorage(directory: items), backups: backups, now: now, keep: keep)?.finish()
+        do { return try begin(DirectoryVaultStorage(directory: items), backups: backups, now: now, keep: keep)?.finish() }
+        catch Failure.nothingToCopy { return nil }
     }
 
     /// Settles what today's backup holds: every item in `storage` as it is now. That's quick, so it
     /// can happen between two changes. `finish` does the copying, on any thread, while the vault is
-    /// used, locked or changed through `storage`. Nil if today's backup exists or there's nothing to copy.
+    /// used, locked or changed through `storage`. Nil if today's backup exists. An empty vault throws: it may
+    /// still be filled today, by the first sync for example, and that is to be backed up.
     public static func begin(_ storage: DirectoryVaultStorage, backups: URL, now: Date = .now, keep: Int = keepCount) throws -> Copy? {
         let manager = FileManager.default
         try manager.createDirectory(at: backups, withIntermediateDirectories: true)
@@ -30,7 +32,7 @@ public enum VaultBackup {
         guard !manager.fileExists(atPath: destination.path) else { return nil }
         // Copy into a hidden folder first so a half-written backup never looks complete.
         let partial = backups.appendingPathComponent(partialPrefix + UUID().uuidString, isDirectory: true)
-        guard try storage.beginBackup(into: partial) > 0 else { return nil }
+        guard try storage.beginBackup(into: partial) > 0 else { throw Failure.nothingToCopy }
         return Copy(storage: storage, partial: partial, destination: destination, keep: keep)
     }
 
@@ -51,30 +53,30 @@ public enum VaultBackup {
                 try? manager.removeItem(at: partial)
                 throw error
             }
-            try VaultBackup.folders.withLock { _ in
+            let old = try VaultBackup.folders.withLock { _ in
                 do { try manager.moveItem(at: partial, to: destination) }
                 catch {
                     try? manager.removeItem(at: partial)
                     throw error
                 }
-                removeAbandoned(in: backups)
-                for old in snapshots(in: backups).dropFirst(keep) { try manager.removeItem(at: old) }
+                // Hidden first, so that one can never be found half deleted.
+                return snapshots(in: backups).dropFirst(keep).compactMap { old in
+                    let hidden = backups.appendingPathComponent(oldPrefix + UUID().uuidString, isDirectory: true)
+                    return (try? manager.moveItem(at: old, to: hidden)).map { hidden }
+                }
             }
+            for folder in old { try? manager.removeItem(at: folder) }
             return destination
         }
     }
 
-    private static let partialPrefix = ".partial-"
+    private static let partialPrefix = ".partial-", oldPrefix = ".old-"
 
-    /// Quitting part way leaves a hidden folder that nothing will complete.
-    private static func removeAbandoned(in backups: URL) {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        for folder in folders where folder.lastPathComponent.hasPrefix(partialPrefix) {
-            // Another copy of Oriv may be filling a recent one.
-            guard let made = try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate,
-                  made < .now.addingTimeInterval(-60 * 60) else { continue }
-            try? FileManager.default.removeItem(at: folder)
-        }
+    /// Hidden folders that an earlier launch left: a copy that never became whole, or an old backup not
+    /// quite deleted. Only right before the first copy of a launch, as later ones are in use.
+    public static func leftovers(in backups: URL) -> [URL] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)) ?? []
+        return folders.filter { $0.lastPathComponent.hasPrefix(partialPrefix) || $0.lastPathComponent.hasPrefix(oldPrefix) }
     }
 
     /// Backup folders, newest first.
