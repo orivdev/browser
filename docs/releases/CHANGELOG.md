@@ -2,6 +2,30 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.5 (2026-12-26)
+
+No new features. Oriv's Mac and iPhone screens now look and work the same way everywhere, and it's harder to lose something by accident.
+
+**One design**
+
+- **The same buttons, rows, notices and wording** in the Library, Settings, Site Privacy, Oriv Passwords and AutoFill, on Mac and iPhone.
+- **Easier to click and read.** Small Mac buttons answer over a larger area without looking bigger. On iPhone, search fields and buttons keep their words whole at the largest text sizes.
+- **Library is in the iPhone page menu,** and every iPhone sheet has Done, also on the screens inside it.
+- **Copy Link and Share** are in the menu of start page tiles on iPhone.
+
+**Safer to change things**
+
+- **Undo where you are.** Removing a bookmark or a password offers Undo on that screen, and it only takes back that removal.
+- **Clear Finished and Delete All** remove only what you were asked about, even if something new arrives while the question is open.
+- **Unsaved password edits.** On Mac, Oriv asks before closing the window or starting an import loses them.
+- **Site settings.** Oriv says exactly what clearing them removes. After you change a site's protection, Site Privacy offers to reload until the page has loaded with the change.
+
+**Fixes**
+
+- **Clearing history** also removes the old backup of your tabs if saving failed the first time.
+- **Locking Oriv Passwords** stops a check for leaked passwords before it sends anything more.
+- **Your other devices** are listed without going through everything sync has saved, which makes the iPhone toolbar quicker to update.
+
 ## 1.7.4 (2026-12-26)
 
 No new features. Oriv does less work in the background, and a crash at a bad moment can no longer undo a change you made.
