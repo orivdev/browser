@@ -67,20 +67,21 @@ extension MobileController {
             else { try session.navigate(text) }
         }
     }
-    func share(_ items: [Any], sourceView: UIView? = nil, finished: (() -> Void)? = nil) {
+    /// `tab` is the page the items come from. The share sheet closes with it.
+    func share(_ items: [Any], of tab: UUID? = nil, sourceView: UIView? = nil, finished: (() -> Void)? = nil) {
         guard session.isProfileActive, sheet == nil else { finished?(); return }
-        if let presenter = MobileWebDelegate.idlePresenter { share(items, from: presenter, sourceView: sourceView, finished: finished); return }
+        if let presenter = MobileWebDelegate.idlePresenter { share(items, of: tab, from: presenter, sourceView: sourceView, finished: finished); return }
         // The menu that asked for this may still be closing.
         Task { @MainActor [weak self] in
             for _ in 0..<20 {
                 try? await Task.sleep(for: .milliseconds(50))
-                guard let self, session.isProfileActive, sheet == nil else { break }
-                if let presenter = MobileWebDelegate.idlePresenter { share(items, from: presenter, sourceView: sourceView, finished: finished); return }
+                guard let self, session.isProfileActive, sheet == nil, tab.map(isOpen) != false else { break }
+                if let presenter = MobileWebDelegate.idlePresenter { share(items, of: tab, from: presenter, sourceView: sourceView, finished: finished); return }
             }
             finished?()
         }
     }
-    private func share(_ items: [Any], from presenter: UIViewController, sourceView: UIView?, finished: (() -> Void)?) {
+    private func share(_ items: [Any], of tab: UUID?, from presenter: UIViewController, sourceView: UIView?, finished: (() -> Void)?) {
         let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
         var pending = finished
         let finish = { let callback = pending; pending = nil; callback?() }
@@ -89,6 +90,7 @@ extension MobileController {
         activity.popoverPresentationController?.sourceView = sourceView ?? presenter.view
         activity.popoverPresentationController?.sourceRect = sourceView?.bounds ?? CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
         presenter.present(activity, animated: !UIAccessibility.isReduceMotionEnabled)
+        pageCover = tab.map { MobilePageCover(tab: $0, controller: activity, closed: finish) }
         // UIKit opens this sheet a moment later, so only one that never opened is given up.
         Task { @MainActor [weak activity] in
             for _ in 0..<60 {
@@ -167,7 +169,7 @@ extension MobileController {
                 let file = folder.appending(path: Self.pictureName(title, ending: copy == .pdf ? "pdf" : "png"))
                 try data.write(to: file, options: [.atomic, .completeFileProtection])
                 // Nothing of the page stays behind once the sheet closes.
-                share([file]) { try? FileManager.default.removeItem(at: folder) }
+                share([file], of: tab.id) { try? FileManager.default.removeItem(at: folder) }
             } catch {
                 if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive {
                     fail(copy == .print ? "print the page" : "save the page", error)
@@ -273,7 +275,7 @@ struct MobileAddressMenuSource: UIViewRepresentable {
             item("Paste and Go", "doc.on.clipboard") { controller.pasteAddress() },
             item("Paste and Search", "magnifyingglass") { controller.pasteAddress(search: true) }
         ])]
-        var sharing: [UIMenuElement] = [item("Share", "square.and.arrow.up", disabled: tab?.url == nil) { if let url = tab?.url { controller.share([URLCleaner.clean(url)]) } }]
+        var sharing: [UIMenuElement] = [item("Share", "square.and.arrow.up", disabled: tab?.url == nil) { if let url = tab?.url { controller.share([URLCleaner.clean(url)], of: tab?.id) } }]
         if let tab {
             sharing.append(UIMenu(title: "Move to Profile", image: UIImage(systemName: "person.crop.circle"), children: profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }.map { profile in
                 item(profile.name, image: profile.displayIcon.uiImage(), disabled: tab.url == nil) { controller.move(tab, to: profile) }

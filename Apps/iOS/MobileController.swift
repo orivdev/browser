@@ -11,12 +11,20 @@ import WebKit
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
     var sheet: MobileSheet? {
-        // Both can hold something from a private page, so they go with their sheet.
+        // These can hold something from a private page, so they go with their sheet.
         didSet {
             if sheet != .images, pageImages != nil { pageImages = nil }
             if sheet != .source, pageSource != nil { pageSource = nil }
+            sharedAddress = sheet == .share ? session.selectedTab?.url.map { URLCleaner.clean($0) } : nil
+            sheetTab = sheet?.isAboutPage == true ? session.selectedTabID : nil
         }
     }
+    /// The tab the open sheet is about, whichever is selected later. The sheet closes with it.
+    var sheetTab: UUID?
+    var sheetPage: BrowserTab? { session.tabs.first { $0.id == sheetTab } }
+    private(set) var sharedAddress: URL?
+    /// What a page's own menus opened over the browser. It closes with the page too.
+    @ObservationIgnored var pageCover: MobilePageCover?
     var pageSource: PageSource?
     var pageImages: MobilePageImageList?
     var addressFocusRequest = 0
@@ -129,8 +137,7 @@ import WebKit
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
             self?.forgetNotices(of: id)
-            // A page can close itself while its pictures or source are on screen.
-            if let self, pageImages?.tab == id || pageSource?.tab == id { sheet = nil }
+            self?.closeWhatIsAbout(id)
             if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
             self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()
@@ -173,6 +180,13 @@ import WebKit
     private func page(of view: WKWebView?) -> OrivNotice.Page? {
         if let view, let tab = session.tabs.first(where: { $0.webViewIfLoaded === view }) { return .init(id: tab.id, isPrivate: tab.isPrivate) }
         return view?.configuration.websiteDataStore.isPersistent == true ? nil : .init(id: UUID(), isPrivate: true)
+    }
+    /// A page can close itself while something about it is open.
+    private func closeWhatIsAbout(_ tab: UUID) {
+        // What was picked in a share sheet, such as a message being written, is the person's own by then.
+        guard !MobileWebDelegate.isUsingSharedItem else { return }
+        if sheetTab == tab { sheet = nil }
+        if let cover = pageCover, cover.tab == tab { pageCover = nil; cover.close() }
     }
     private func forgetNotices(of tab: UUID) {
         if notice?.page?.id == tab { notice = nil }
@@ -320,6 +334,15 @@ import WebKit
 enum MobileSheet: String, Identifiable {
     case library, bookmarks, history, downloads, tabs, settings, profiles, sync, site, share, source, images, passwords
     var id: String { rawValue }
+    var isAboutPage: Bool { [.site, .share, .source, .images].contains(self) }
+}
+
+@MainActor struct MobilePageCover {
+    let tab: UUID
+    weak var controller: UIViewController?
+    var closed: () -> Void = {}
+    /// At once, since what it shows can't be emptied first.
+    func close() { controller?.presentingViewController?.dismiss(animated: false); closed() }
 }
 
 @MainActor private final class MobileMemoryObserver: NSObject {

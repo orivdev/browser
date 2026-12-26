@@ -1,6 +1,6 @@
 import AuthenticationServices
 import BrowserCore
-import BrowserEngine
+@testable import BrowserEngine
 import OrivVault
 import SwiftUI
 import WebKit
@@ -724,6 +724,144 @@ import XCTest
     }
 
     // MARK: Passwords
+
+    /// A page can close itself while something about it is open. What's open must not stay, and must not turn to
+    /// the page that takes its place.
+    func testSitePrivacyShareAndThePasswordPickerCloseWithTheirPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), assistant = MobilePasswordAssistant.shared
+        defer { assistant.picker = nil; profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        func isSharing() -> Bool {
+            func shares(_ controller: UIViewController) -> Bool { controller is UIActivityViewController || controller.children.contains(where: shares) }
+            return AccessibilityTree.presented(over: host).contains(where: shares)
+        }
+        for isPrivate in [true, false] {
+            for sheet in [MobileSheet.site, .share, .passwords] {
+                _ = try await page("next.example", in: session, isPrivate: isPrivate)
+                let other = session.addTab(isPrivate: isPrivate, select: false, load: false)
+                let tab = try await page("closing.example", in: session, isPrivate: isPrivate)
+                if sheet == .passwords { assistant.picker = .init(tabID: tab.id, origin: try XCTUnwrap(tab.url)) } else { controller.sheet = sheet }
+                func shows() -> Bool {
+                    switch sheet {
+                    case .site: AccessibilityTree.first("siteSettingsDone", in: host.view.window) != nil
+                    case .share: isSharing()
+                    default: controller.sheet == .passwords && !AccessibilityTree.presented(over: host).isEmpty
+                    }
+                }
+                try await waitForFixtureCondition("\(sheet) is open", timeout: 5) { shows() && AccessibilityTree.isStill(host) }
+                session.closeTab(other.id)
+                for _ in 0..<10 {
+                    try await Task.sleep(for: .milliseconds(30))
+                    XCTAssertTrue(controller.sheet == sheet && shows(), "Another tab has nothing to do with \(sheet)")
+                }
+                closeItself(tab)
+                XCTAssertNil(controller.sheet, "\(sheet) must close with its page")
+                if sheet == .site { try await eventually("nothing of it is left") { !shows() } }
+                try await eventually("\(sheet) has gone") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+                XCTAssertNil(assistant.picker)
+                controller.sheet = nil; assistant.picker = nil
+            }
+        }
+    }
+
+    /// The menus of a page open these over the browser, outside its own sheets.
+    func testWhatAPagesMenusOpenedClosesWithIt() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        for title in ["Share", "Load Preview"] {
+            _ = try await page("next.example", in: session, isPrivate: true)
+            let other = session.addTab(isPrivate: true, select: false, load: false)
+            let tab = try await page("closing.example", in: session, isPrivate: true)
+            let menu = try XCTUnwrap(tab.webView.uiDelegate as? MobileWebDelegate)
+                .linkActions(try XCTUnwrap(URL(string: "http://127.0.0.1:8768/two")), revision: tab.documentRevision)
+            UIControl().sendAction(try XCTUnwrap(menu.first { $0.title == title } as? UIAction))
+            try await eventually("\(title) is open") { !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+            session.closeTab(other.id)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertFalse(AccessibilityTree.presented(over: host).isEmpty, "Another tab has nothing to do with \(title)")
+            closeItself(tab)
+            do { try await eventually("\(title) has gone") { AccessibilityTree.presented(over: host).isEmpty } }
+            catch { host.dismiss(animated: false); try await eventually("the next one can open") { AccessibilityTree.presented(over: host).isEmpty } }
+        }
+    }
+
+    /// The shared file goes with the sheet, but a message being written from it is the person's own.
+    func testClosingAPageLeavesAMessageBeingWrittenFromShare() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = UIViewController()
+        unmount = try mountFixtureController(host)
+        for writes in [false, true] {
+            _ = session.addTab(isPrivate: true, select: true, load: false)
+            let tab = session.addTab(isPrivate: true, select: true, load: false), message = UIViewController()
+            var cleanups = 0
+            controller.share([try XCTUnwrap(URL(string: "https://closing.example/"))], of: tab.id) { cleanups += 1 }
+            try await eventually("Share is open") { host.presentedViewController is UIActivityViewController && AccessibilityTree.isStill(host) }
+            if writes {
+                host.presentedViewController?.present(message, animated: false)
+                try await eventually("the message is open") { AccessibilityTree.presented(over: host).last === message && AccessibilityTree.isStill(host) }
+            }
+            session.closeTab(tab.id)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(AccessibilityTree.presented(over: host).contains(message), writes)
+            XCTAssertEqual(AccessibilityTree.presented(over: host).isEmpty, !writes)
+            XCTAssertEqual(cleanups, writes ? 0 : 1)
+        }
+        host.dismiss(animated: false)
+    }
+
+    /// These belong to the page itself.
+    func testFindTranslationAndSummaryGoWithTheirPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        func isFinding() -> Bool { session.tabs.contains { $0.isInstantiated && $0.webView.findInteraction?.isFindNavigatorVisible == true } }
+        for part in ["find", "translation", "summary"] {
+            let next = try await page("next.example", in: session, isPrivate: true)
+            let tab = try await page("closing.example", in: session, isPrivate: true)
+            let find = try XCTUnwrap(tab.webView.findInteraction)
+            switch part {
+            case "find":
+                tab.showFind()
+                try await eventually("the find bar is open") { find.isFindNavigatorVisible }
+                find.searchText = "Harbour"
+            case "translation":
+                tab.makeTranslate = { _, _ in { blocks in blocks.map { _ in [TranslatedRun(part: 0, text: "Hafen")] } } }
+                tab.translatePage()
+                XCTAssertNotNil(tab.translator)
+            default:
+                tab.summaryModel = SummaryModel(availability: { .ready }, supports: { _ in true }) { _, _ in "A point about the harbour" }
+                tab.summarizePage()
+                XCTAssertNotNil(tab.summary)
+            }
+            closeItself(tab)
+            XCTAssertNil(tab.translator); XCTAssertNil(tab.summary)
+            try await eventually("\(part) has gone") { !find.isFindNavigatorVisible && !isFinding() }
+            XCTAssertTrue(session.selectedTab === next)
+            XCTAssertNil(next.translator); XCTAssertNil(next.summary)
+            try await eventually("the next page has its bar back") { AccessibilityTree.first("browserAddressDisplay", in: host.view.window) != nil }
+        }
+    }
+
+    private func page(_ name: String, in session: BrowserSession, isPrivate: Bool) async throws -> BrowserTab {
+        let tab = session.addTab(isPrivate: isPrivate, select: true, load: false), url = try XCTUnwrap(URL(string: "https://\(name)/"))
+        try await waitForWebFixture(tab, at: url, timeout: 40) {
+            tab.webView.loadHTMLString("<html lang=de><title>\(name)</title><p>\(String(repeating: "Harbour news from the old pier. ", count: 40))", baseURL: url)
+        }
+        return tab
+    }
+    /// What window.close() leads to.
+    private func closeItself(_ tab: BrowserTab) {
+        (tab.webView.uiDelegate as? MobileWebDelegate)?.webViewDidClose(tab.webView)
+    }
 
     /// The largest text on a short screen, such as an iPhone on its side.
     func testAFailedImportCanAlwaysBeClosed() async throws {

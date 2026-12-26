@@ -25,6 +25,16 @@ import os
         while let presented = controller?.presentedViewController { controller = presented }
         return controller
     }
+    /// Something opened from a share sheet is on screen, such as a message.
+    static var isUsingSharedItem: Bool {
+        func shares(_ controller: UIViewController) -> Bool { controller is UIActivityViewController || controller.children.contains(where: shares) }
+        var controller = presenter?.presentingViewController
+        while let current = controller {
+            if shares(current) { return true }
+            controller = current.presentingViewController
+        }
+        return false
+    }
     private weak var pendingDialog: WebsiteDialog?
     isolated deinit { cancelDialog() }
     static var idlePresenter: UIViewController? {
