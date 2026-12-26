@@ -1184,11 +1184,16 @@ import BrowserCore
     func testProtectionWarmupCompletesBeforeFirstNavigationWithoutRecompiling() async throws {
         let c = MobileController(); defer { c.session.shutdown() }
         c.warmProtection()
-        try await wait { !c.session.adBlocker.isPreparing && c.session.adBlocker.compilationMeasurements.count >= 5 }
-        let before = c.session.adBlocker.compilationMeasurements.count, started = ProcessInfo.processInfo.systemUptime
+        let blocker = c.session.adBlocker, used = Set(try blocker.usedLists())
+        func prepared() -> [String] { blocker.compilationMeasurements.map(\.component) }
+        XCTAssertFalse(used.isEmpty)
+        try await wait { !blocker.isPreparing && used.isSubset(of: prepared()) }
+        let started = ProcessInfo.processInfo.systemUptime
         try c.session.navigate("http://127.0.0.1:8768/two")
         try await wait { c.session.selectedTab?.title == "Second page" && c.session.selectedTab?.isLoading == false }
-        XCTAssertEqual(c.session.adBlocker.compilationMeasurements.count,before)
+        // The lists of the other modes can still be on their way, in the background.
+        XCTAssertEqual(prepared().filter(used.contains).sorted(), used.sorted(), "Each list the page uses was prepared once, before it")
+        XCTAssertEqual(Set(prepared()).count, prepared().count)
         print("POLISH_PREWARM navigationMs=\((ProcessInfo.processInfo.systemUptime-started)*1000) recompilations=0")
     }
 
