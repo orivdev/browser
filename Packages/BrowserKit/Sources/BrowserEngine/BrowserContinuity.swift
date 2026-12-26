@@ -23,7 +23,7 @@ import Observation
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored public var didOpenRequest: ((UUID, UUID) -> Void)?
     @ObservationIgnored private let store: (any ContinuityReplicaStore)?
-    @ObservationIgnored private let writer = OrderedFileWriter()
+    @ObservationIgnored let writer = OrderedFileWriter()
     /// Changes that keep coming, like a page renaming itself every second, can't hold these back for long.
     @ObservationIgnored private(set) lazy var persistenceDelay = ChangeDelay(pause: .seconds(2), limit: .seconds(10)) { [weak self] in
         guard let self else { return }
@@ -37,9 +37,17 @@ import Observation
     @ObservationIgnored private var stopRetry: (@MainActor () -> Void)?
     @ObservationIgnored private var failedUploads = 0
     @ObservationIgnored private var replicaTouched = false
-    @ObservationIgnored private var cyclePersisted = false
     /// The file on disk may still hold received records marked as not applied yet. A relaunch replays them.
     @ObservationIgnored private var unfinishedJournal = false
+    /// The last change to the records that is on disk, with the session it describes. Changes that don't
+    /// count there, like another device's tabs or the account, are numbered in `otherChanges`.
+    @ObservationIgnored private var savedCounter: Int64 = 0
+    @ObservationIgnored private var otherChanges = 0
+    @ObservationIgnored private var savedOtherChanges = 0
+    /// A session tells of a change before it saves it, so a write made here meanwhile can be ahead of it.
+    @ObservationIgnored private var isHearingChange = false
+    /// Erased history that is in `state` and still listed in its session's database.
+    @ObservationIgnored private var recordedErasures: [UUID: Set<UUID>] = [:]
     @ObservationIgnored private var pendingProfiles: Set<UUID> = []
     @ObservationIgnored private var captured: [UUID: BrowserSnapshot] = [:]
     @ObservationIgnored private var capturedPreferences: [UUID: [String: String]] = [:]
@@ -85,6 +93,7 @@ import Observation
         do { if let saved = try store?.load() { initial = saved; replicaTouched = true; unfinishedJournal = saved.pendingApplication } }
         catch { canSave = false; status = error.localizedDescription }
         state = initial
+        savedCounter = initial.counter
         updateMaintenance()
         if canSave && !isConfigured { status = ContinuityError.unavailable.localizedDescription }
     }
@@ -116,6 +125,8 @@ import Observation
         foreground = active; timer?.cancel(); timer = nil
         if active {
             if state.enabled { requestPushRegistration(); requestSync(immediate: true) }
+            // Sync won't run while it's paused, so finish what a crash interrupted before more is changed here.
+            else if state.pendingApplication { refreshLocal() }
             scheduleForegroundPoll()
         } else {
             for source in sources.values { source.session.saveNow(); source.session.flushPersistence() }
@@ -236,7 +247,8 @@ import Observation
         let previous = state
         do {
             try state.deleteProfile(id)
-            try persistPrivacyChange()
+            // Journal the deletion before the profile's data goes, so a crash can't bring it back.
+            try writeAndWait()
         } catch {
             state = previous
             throw error
@@ -256,6 +268,7 @@ import Observation
         observedSources.remove(id)
         captured.removeValue(forKey: id)
         capturedPreferences.removeValue(forKey: id)
+        recordedErasures.removeValue(forKey: id)
     }
 
     public func profilesChanged() {
@@ -293,7 +306,7 @@ import Observation
             pendingProfiles.insert(profile.id)
             observeSource(profile.id)
         }
-        if state.pendingApplication { try applyIncoming() }
+        if state.pendingApplication { try applyIncoming(); try writeAndWait() }
     }
     private func observePreferences(_ profile: UUID) {
         guard let source = sources[profile] else { return }
@@ -305,28 +318,33 @@ import Observation
         guard let source = sources[id] else { return }
         source.session.onContinuitySnapshotChange = { [weak self] in self?.localChanged(id) }
         source.session.onContinuityChange = { [weak self] in self?.localChanged(id) }
-        source.session.onContinuityHistoryRemoved = { [weak self] entry in
+        source.session.onContinuityHistoryRemoved = { [weak self] _ in
             guard let self, !self.applying else { return }
-            self.perform { try self.state.removeHistory(profile: id, id: entry); try self.persistPrivacyChange(); self.requestSync() }
+            // The database has listed the deletion already, so a crash before this write can't undo it.
+            self.hearChange { try self.captureErasures(id); try self.writeAndWait(); self.requestSync() }
         }
-        source.session.onContinuityHistoryCleared = { [weak self] since in
+        source.session.onContinuityHistoryCleared = { [weak self] _ in
             guard let self, !self.applying else { return }
-            self.perform { try self.state.clearHistory(profile: id, since: since); try self.persistPrivacyChange(); self.requestSync() }
+            self.hearChange { try self.captureErasures(id); try self.writeAndWait(); self.requestSync() }
         }
         if observedSources.insert(id).inserted { observePreferences(id) }
     }
     private func localChanged(_ id: UUID, preferencesChanged: Bool = false) {
         guard !applying, canSave, state.enabled || state.accountID != nil, let profile = getProfiles().first(where: { $0.id == id }) else { return }
-        perform {
+        hearChange {
             let before = state.counter
             try capture(profile, readPreferences: preferencesChanged)
-            if state.counter != before { schedulePersistence(); requestSync() }
+            guard state.counter != before else { return }
+            schedulePersistence(); requestSync()
+            // The session is about to save this change. A relaunch replays the journal on disk, which would
+            // undo it, so the journal has to know first.
+            if unfinishedJournal { try writeAndWait() }
         }
     }
     private func capture(_ profile: BrowserProfile, readPreferences: Bool = true) throws {
         guard let source = sources[profile.id] else { return }
         guard source.session.canPersist else { throw ContinuityError.invalidData }
-        try state.captureSiteHistoryDeletions(profile: profile.id, deletions: source.session.siteHistoryDeletions)
+        try captureErasures(profile.id)
         let snapshot = source.session.continuitySnapshot()
         let preferences = readPreferences ? source.preferences() : (capturedPreferences[profile.id] ?? source.preferences())
         // Selection and receipt changes are local-only and do not dirty continuity records.
@@ -334,11 +352,36 @@ import Observation
         if previous?.tabs == snapshot.tabs, previous?.bookmarks == snapshot.bookmarks,
            previous?.history == snapshot.history, capturedPreferences[profile.id] == preferences,
            state.records[ContinuityRecord.profileKey(profile.id)]?.payload == .profile(ContinuityProfile(profile)) { return }
+        // Received earlier, but not yet noted as being in this session.
+        let observed = Set(state.observedBookmarks[profile.id, default: []].map(\.id))
+        let isBehind = previous?.bookmarks != snapshot.bookmarks && snapshot.bookmarks.contains {
+            !observed.contains($0.id) && state.records[ContinuityRecord.bookmarkKey(profile.id, $0.id)]?.payload != nil
+        }
         try state.capture(profile: profile, bookmarks: snapshot.bookmarks, history: snapshot.history,
                           regularTabs: snapshot.tabs, preferences: preferences, previous: previous,
                           previousPreferences: capturedPreferences[profile.id])
         captured[profile.id] = snapshot; capturedPreferences[profile.id] = preferences
         pendingProfiles.remove(profile.id)
+        // Without that note, deleting one of them later would look like it never arrived.
+        if isBehind { try writeAndWait() }
+    }
+    /// Takes over the history a session erased. Its database lists every deletion until the replica has it,
+    /// so one that a crash, a failed write or a pause kept from sync is found here.
+    private func captureErasures(_ id: UUID) throws {
+        guard let session = sources[id]?.session else { return }
+        try state.captureSiteHistoryDeletions(profile: id, deletions: session.siteHistoryDeletions)
+        let erased = session.historyDeletions.filter { recordedErasures[id]?.contains($0.key) != true }
+        guard !erased.isEmpty else { return }
+        if state.observedBookmarks[id] == nil {
+            // Erased before this profile joined sync, which must not erase the other devices' history.
+            let before = state.counter
+            try state.dropErasedHistory(profile: id, deletions: erased)
+            if state.counter != before { try writeAndWait() }
+            try session.finishHistoryDeletions(Set(erased.keys))
+        } else {
+            try state.captureHistoryDeletions(profile: id, deletions: erased)
+            recordedErasures[id, default: []].formUnion(erased.keys)
+        }
     }
     private func captureHeartbeat() throws {
         if Date.now >= nextHeartbeat {
@@ -378,8 +421,6 @@ import Observation
             }
         }
         let epoch = generation
-        cyclePersisted = false
-        var receivedChanges = false
         status = "Syncing with iCloud…"
         do {
             persistenceDelay.cancel()
@@ -400,10 +441,8 @@ import Observation
             // No-change cycles need only this lookup; validate again before importing or uploading.
             let account = try await transport.accountIdentifier()
             guard state.enabled, generation == epoch else { return }
-            let bindingChanged = state.accountID == nil
+            if state.accountID == nil { otherChanges += 1 }
             try state.bindAccount(account); accountVerified = true
-            // The first account this device syncs with. Never risk joining a second one after a crash.
-            receivedChanges = bindingChanged
             pushHealth.bind(account)
             if let pushProof, pushProof.account == account { pushHealth.receivedPush(account: account, at: pushProof.date) }
             let remote = try await transport.fetch(allowZoneCreation: state.lastSync == nil)
@@ -416,27 +455,33 @@ import Observation
             catch { subscriptionSaved = false }
             guard state.enabled, generation == epoch else { return }
             pushHealth.subscription(subscriptionSaved)
-            guard !remote.isEmpty || !state.dirtyKeys.isEmpty || state.pendingApplication || bindingChanged || hasReadyOpenRequests ||
+            guard !remote.isEmpty || !state.dirtyKeys.isEmpty || state.pendingApplication || hasReadyOpenRequests ||
+                    otherChanges != savedOtherChanges || unfinishedJournal ||
                     Date.now >= nextHeartbeat || nextExpiry.map({ Date.now >= $0 }) == true else {
                 state.lastSync = .now; status = "Up to date"; pushResult = .noData; return
             }
+            var needsApplying = !remote.isEmpty, reachesSessions = false
             if !remote.isEmpty {
                 // The account may change while a fetch is in flight. Validate before importing its data.
                 let fetchedAccount = try await transport.accountIdentifier()
                 guard state.enabled, generation == epoch else { return }
                 try state.bindAccount(fetchedAccount)
-                // iCloud also returns this device's own uploads, which bring nothing new.
-                if remote.contains(where: { state.records[$0.id] != $0 }) { receivedChanges = true }
-                try state.merge(remote)
+                reachesSessions = try merge(remote)
             }
             try captureHeartbeat(); try state.expireOpenRequests()
-            if state.pendingApplication || hasReadyOpenRequests { receivedChanges = true }
-            var shouldApply = !remote.isEmpty || state.pendingApplication || hasReadyOpenRequests
-            state.pendingApplication = shouldApply && receivedChanges
+            // Applied before the upload, so while iCloud answers, the files agree with what is on screen.
+            if reachesSessions || state.pendingApplication || hasReadyOpenRequests { try applyReceived(); needsApplying = false }
             let uploaded = state.dirtyRecords
             var uploadError: (any Error)?
             var conflicts: [ContinuityRecord] = []
             if !uploaded.isEmpty {
+                // Whatever iCloud has from this device, and the account it went to, must be on disk here
+                // first. Otherwise a crash could forget that an item was sent, and iCloud would bring it
+                // back after it's deleted, or send everything again to another account.
+                if state.counter != savedCounter || otherChanges != savedOtherChanges || unfinishedJournal {
+                    try await save(confirmingSessions: true)
+                    guard state.enabled, generation == epoch else { return }
+                }
                 // Check the account again immediately before uploading.
                 let uploadAccount = try await transport.accountIdentifier()
                 guard state.enabled, generation == epoch else { return }
@@ -445,21 +490,31 @@ import Observation
                 catch { uploadError = error }
                 guard state.enabled, generation == epoch else { return }
                 if uploadError == nil {
+                    // Not worth a write: the download after a relaunch shows what iCloud has.
                     let conflictedKeys = Set(conflicts.map(\.id))
                     state.acknowledge(uploaded.filter { !conflictedKeys.contains($0.id) })
                 }
             }
             if !conflicts.isEmpty {
-                receivedChanges = true
-                try state.merge(conflicts); try state.expireOpenRequests(); shouldApply = true
+                needsApplying = true
+                reachesSessions = try merge(conflicts); try state.expireOpenRequests()
+                if reachesSessions { try applyReceived(); needsApplying = false }
             }
-            if uploadError == nil, conflicts.isEmpty { state.seedKeys = []; state.lastSync = .now }
-            // Keep this journal durable before any session application. It intentionally remains
-            // pending on disk until the next write: replay is idempotent, including open receipts.
-            state.pendingApplication = shouldApply && receivedChanges
-            try persistCycle(waiting: receivedChanges)
-            guard state.enabled, generation == epoch else { return }
-            if shouldApply { state.pendingApplication = true; try applyIncoming(allowOpenRequests: true) }
+            if uploadError == nil, conflicts.isEmpty {
+                if state.lastSync == nil { otherChanges += 1 }
+                state.seedKeys = []; state.lastSync = .now
+            }
+            if needsApplying {
+                // Nothing new, unless a profile was archived when something arrived for it.
+                let observed = state.observedBookmarks
+                state.pendingApplication = true; try applyIncoming(allowOpenRequests: true)
+                if state.observedBookmarks != observed { try writeAndWait() }
+            }
+            // Changes made meanwhile are saved with the next upload.
+            if otherChanges != savedOtherChanges || unfinishedJournal {
+                try await save()
+                guard state.enabled, generation == epoch else { return }
+            }
             updateMaintenance()
             if let uploadError { retryUploadLater(); throw uploadError }
             failedUploads = 0
@@ -469,7 +524,15 @@ import Observation
 
         } catch {
             guard generation == epoch else { return }
-            if !cyclePersisted { do { try persistCycle(waiting: receivedChanges) } catch { status = error.localizedDescription; accountVerified = false; return } }
+            // Received changes whose journal couldn't be written are tried again by the next sync. Until then
+            // the older file is the one that agrees with the sessions, and it finds local changes again.
+            let isUnapplied = state.pendingApplication && !unfinishedJournal
+            if !isUnapplied, state.counter != savedCounter || otherChanges != savedOtherChanges || unfinishedJournal {
+                var saveError: (any Error)?
+                do { try await save() } catch { saveError = error }
+                guard generation == epoch else { return }
+                if let saveError { status = saveError.localizedDescription; accountVerified = false; return }
+            }
             status = error.localizedDescription
             accountVerified = false
             if case ContinuityError.accountChanged = error {
@@ -477,6 +540,27 @@ import Observation
             }
             if case ContinuityError.remoteReset = error { pushHealth.subscription(false); transport?.invalidatePushSubscription() }
         }
+    }
+    /// Returns whether a session has to change. Other devices' tabs and names are only listed here, and
+    /// iCloud also returns this device's own uploads.
+    private func merge(_ records: [ContinuityRecord]) throws -> Bool {
+        let news = records.filter { record in
+            guard let known = state.records[record.id] else { return true }
+            return known != record && (state.seedKeys.contains(record.id) || record.supersedes(known))
+        }
+        if !news.isEmpty { otherChanges += 1 }
+        try state.merge(records)
+        return news.contains { !$0.id.hasPrefix("tab.") && !$0.id.hasPrefix("device.") }
+    }
+    /// Received changes are a transaction. They're on disk before they reach a session, or a crash in
+    /// between could leave a page the session has and the replica doesn't know, or the reverse, which
+    /// reads as a deletion. Until they're marked done on disk, a relaunch applies them again, which would
+    /// undo changes made since. So the main actor waits for both writes and admits no changes meanwhile.
+    private func applyReceived() throws {
+        state.pendingApplication = true
+        try writeAndWait()
+        try applyIncoming(allowOpenRequests: true)
+        try writeAndWait(confirmingSessions: true)
     }
     private func applyIncoming(allowOpenRequests: Bool = false) throws {
         guard !applying else { return }
@@ -487,6 +571,8 @@ import Observation
             if sources[profile.id] == nil, let source = try obtainSource(profile) { sources[profile.id] = source }
             guard let source = sources[profile.id] else { continue }
             guard source.session.canPersist else { throw ContinuityError.invalidData }
+            try captureErasures(profile.id)
+            if !allowOpenRequests { try captureAdditions(profile, from: source.session) }
             let changes = state.historyChanges(for: profile.id)
             try source.session.applyContinuity(bookmarks: state.bookmarks(for: profile.id), history: state.history(for: profile.id),
                                                removedIDs: changes.removed, clearRanges: changes.cleared,
@@ -512,10 +598,17 @@ import Observation
         // Newly received profiles get normal observers and a baseline for incremental capture.
         for profile in getProfiles() {
             guard let source = sources[profile.id] else { continue }
+            guard allowOpenRequests else {
+                // After a relaunch, closed tabs and later visits are still to be compared.
+                captured[profile.id] = nil; capturedPreferences[profile.id] = nil
+                pendingProfiles.insert(profile.id)
+                observeSource(profile.id)
+                continue
+            }
             let snapshot = source.session.continuitySnapshot()
             let previous = captured[profile.id]
             captured[profile.id] = snapshot
-            if allowOpenRequests, previous?.tabs != snapshot.tabs {
+            if previous?.tabs != snapshot.tabs {
                 try state.capture(profile: profile, bookmarks: snapshot.bookmarks, history: snapshot.history,
                                   regularTabs: snapshot.tabs, preferences: source.preferences(), previous: previous,
                                   previousPreferences: capturedPreferences[profile.id])
@@ -523,6 +616,15 @@ import Observation
             capturedPreferences[profile.id] = source.preferences()
             observeSource(profile.id)
         }
+    }
+    /// Bookmarks and visits the interrupted journal doesn't know were added since. Replaying keeps them.
+    private func captureAdditions(_ profile: BrowserProfile, from session: BrowserSession) throws {
+        var snapshot = session.continuitySnapshot(), previous = snapshot
+        previous.bookmarks = state.observedBookmarks[profile.id, default: []]; previous.history = []
+        snapshot.bookmarks = previous.bookmarks + snapshot.bookmarks.filter { state.records[ContinuityRecord.bookmarkKey(profile.id, $0.id)] == nil }
+        snapshot.history.removeAll { state.records[ContinuityRecord.historyKey(profile.id, $0.id)] != nil }
+        try state.capture(profile: profile, bookmarks: snapshot.bookmarks, history: snapshot.history, regularTabs: snapshot.tabs,
+                          preferences: [:], previous: previous, previousPreferences: [:])
     }
     private func persist() throws {
         // Explicit controls and sends are independent transactions, including in-flight sync.
@@ -533,49 +635,44 @@ import Observation
         writer.enqueue { try store.save(snapshot) }
     }
     private func schedulePersistence() {
-        guard !isSyncing, !state.enabled else { return }
+        guard !state.enabled else { return }
         persistenceDelay.schedule()
     }
-    private func persistPrivacyChange() throws {
-        // The session is about to erase its history. Journal the deletion first so a
-        // crash during the debounce cannot restore the old cloud history on relaunch.
-        replicaTouched = true
-        guard let store else { return }
-        try writeAndWait(to: store)
-    }
-    /// Encoding and IO run on the worker, as do receipts.
-    private func writeAndWait(to store: any ContinuityReplicaStore) throws {
-        let snapshot = state
-        try writer.writeAndWait(replacingPrevious: true) { try store.save(snapshot) }
-        unfinishedJournal = snapshot.pendingApplication
-    }
-    /// Received records are a transaction: they must be on disk before they reach a session, or a
-    /// crash in between could leave a page the session has and the replica doesn't know, or the
-    /// reverse, which reads as a deletion. So those cycles wait, and admit no local edits meanwhile.
-    /// The next write waits too, because until it lands a relaunch replays that journal, and the
-    /// replay would drop bookmarks added since.
+    /// One write of the replica as it is now. Encoding and IO run on the worker, as do receipts.
     ///
-    /// A cycle that received nothing new has nothing to order. If a crash loses its write, the older
-    /// replica still differs from the sessions in the same way and finds the same changes again. It
-    /// also downloads everything after a relaunch, because the change token is never stored. A crash
-    /// just before this write always had that result. Later writes stay behind it in the queue.
-    private func persistCycle(waiting: Bool) throws {
+    /// The sessions' own saves go first. A replica ahead of a session would take a bookmark whose save
+    /// was still queued for a deleted one. `finish` runs once the write is on disk.
+    private func preparedWrite(confirmingSessions: Bool) -> (write: @Sendable () throws -> Void, finish: @MainActor () -> Void) {
         replicaTouched = true
-        cyclePersisted = true
-        guard let store else { return }
-        if waiting || unfinishedJournal || state.pendingApplication { try writeAndWait(to: store); return }
-        let snapshot = state
-        let epoch = generation
-        writer.enqueue { [weak self] in
-            do { try store.save(snapshot) }
-            catch {
-                Task { @MainActor in
-                    guard let self, self.generation == epoch else { return }
-                    self.status = error.localizedDescription; self.accountVerified = false
-                }
-                throw error
+        let store = store, snapshot = state, others = otherChanges, erasures = recordedErasures
+        let isAhead = isHearingChange, sessions = sources.values.compactMap(\.session.writer), confirmed = SessionsConfirmed()
+        return ({
+            do {
+                for session in sessions { try session.confirmLatest() }
+                confirmed.value = !isAhead
+            } catch { if confirmingSessions { throw error } }
+            try store?.save(snapshot)
+        }, { [self] in
+            unfinishedJournal = snapshot.pendingApplication
+            if confirmed.value { savedCounter = snapshot.counter; savedOtherChanges = others }
+            for (id, ids) in erasures {
+                guard let session = sources[id]?.session, (try? session.finishHistoryDeletions(ids)) != nil else { continue }
+                recordedErasures[id]?.subtract(ids)
             }
-        }
+        })
+    }
+    private func writeAndWait(confirmingSessions: Bool = false) throws {
+        let prepared = preparedWrite(confirmingSessions: confirmingSessions)
+        try writer.writeAndWait(replacingPrevious: true, prepared.write)
+        prepared.finish()
+    }
+    /// Waits for the disk without holding up the main actor, where changes go on meanwhile. A relaunch would
+    /// undo those while an unfinished journal is on disk, so finishing one does hold it up.
+    private func save(confirmingSessions: Bool = false) async throws {
+        if state.pendingApplication || unfinishedJournal { return try writeAndWait(confirmingSessions: confirmingSessions) }
+        let prepared = preparedWrite(confirmingSessions: confirmingSessions)
+        try await writer.write(replacingPrevious: true, prepared.write)
+        prepared.finish()
     }
     /// Lets a test look at the file after a cycle that didn't wait for it.
     func waitForWrites() throws { try writer.flush() }
@@ -583,10 +680,14 @@ import Observation
         guard canSave, replicaTouched || state.enabled || state.accountID != nil else { return }
         persistenceDelay.cancel()
         perform {
-            // Also commit post-application tombstones and the completed journal marker.
-            if let store { try writeAndWait(to: store) }
-            else { try writer.flush() }
+            // Also commit what iCloud has acknowledged.
+            try writeAndWait()
         }
+    }
+    private func hearChange(_ action: () throws -> Void) {
+        let outer = isHearingChange
+        isHearingChange = true; defer { isHearingChange = outer }
+        perform(action)
     }
     private func perform(_ action: () throws -> Void) {
         do { try action() } catch { status = error.localizedDescription }
@@ -607,3 +708,6 @@ import Observation
     /// Handoff is on, but sync hasn't confirmed the iCloud account yet, as just after launch.
     public var awaitsHandoffAccount: Bool { state.enabled && state.handoffEnabled && isConfigured && canSave && !accountVerified }
 }
+
+/// Written on the writer's queue, and read only after that write.
+private final class SessionsConfirmed: @unchecked Sendable { var value = false }

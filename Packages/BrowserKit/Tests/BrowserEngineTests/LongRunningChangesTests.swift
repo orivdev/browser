@@ -210,7 +210,7 @@ import XCTest
     /// Random use of several tabs, checked after every step against what history should hold.
     func testRandomBrowsingKeepsHistoryAndTitlesRight() throws {
         let seed = UInt64(20_261_226)
-        var random = SplitMix(state: seed)
+        var random = SeededNumbers(state: seed)
         let session = session(file())
         defer { session.shutdown() }
         var expected: [UUID: String] = [:], current: [UUID: (visit: UUID, url: URL)] = [:]
@@ -246,32 +246,37 @@ import XCTest
 
     // MARK: Sync writes
 
-    func testSendingChangesDoesNotWaitForTheDisk() async throws {
+    func testSendingChangesWaitsForTheDiskWithoutHoldingUpTheApp() async throws {
         let store = BlockingReplicaStore(), session = session(), cloud = EchoingTransport(), sync = sync(session, cloud, store: store)
         defer { store.release(); sync.shutdown(); session.shutdown() }
         sync.setEnabled(true); await sync.syncNow()
-        // The first cycles also finish the journal of the first download.
         for number in 0..<2 {
             session.importBookmarks([Bookmark(title: "Page", url: url("first-\(number)"))]); await sync.syncNow()
         }
         try sync.waitForWrites()
-        let pushes = cloud.pushes
+        let pushes = cloud.pushes, saves = store.saves
         // If the main actor does wait, this fails instead of hanging.
         store.whenHeld = { [store] in Thread.sleep(forTimeInterval: 5); store.release() }
         store.block()
         session.importBookmarks([Bookmark(title: "Page", url: url("sent"))])
-        await sync.syncNow()
-        // Reached only if the main actor didn't wait for the write, which can't finish until released.
-        XCTAssertEqual(cloud.pushes, pushes + 1)
-        XCTAssertFalse(sync.isSyncing)
+        let cycle = Task { await sync.syncNow() }
         try await wait(for: "the write to begin") { store.isHeld }
-        XCTAssertTrue(sync.accountVerified)
+        // The main actor is here, so it isn't waiting, and iCloud has nothing the disk hasn't.
+        XCTAssertTrue(sync.isSyncing)
+        XCTAssertEqual(cloud.pushes, pushes)
+        session.importBookmarks([Bookmark(title: "Page", url: url("meanwhile"))])
         store.release()
+        await cycle.value
+        XCTAssertEqual(cloud.pushes, pushes + 1)
+        XCTAssertTrue(sync.accountVerified)
         try sync.waitForWrites()
+        XCTAssertEqual(store.saves - saves, 1)
         XCTAssertTrue(try XCTUnwrap(store.load()).bookmarks(for: BrowserProfile.personalID).contains { $0.url == url("sent") })
+        await sync.syncNow()
+        XCTAssertTrue(sync.state.dirtyKeys.isEmpty)
     }
 
-    func testReceivedChangesAreOnDiskBeforeTheyReachTheSession() async throws {
+    func testReceivedChangesAreOnDiskBeforeAndMarkedDoneAfterTheyReachTheSession() async throws {
         let store = BlockingReplicaStore(), session = session(), cloud = EchoingTransport(), sync = sync(session, cloud, store: store)
         defer { store.release(); sync.shutdown(); session.shutdown() }
         sync.setEnabled(true); await sync.syncNow(); await sync.syncNow()
@@ -279,6 +284,7 @@ import XCTest
         let received = Bookmark(title: "Received", url: url("received"))
         cloud.receive(ContinuityRecord(id: ContinuityRecord.bookmarkKey(BrowserProfile.personalID, received.id), counter: 5_000, writer: UUID(),
                                        payload: .bookmark(BrowserProfile.personalID, received)))
+        let saves = store.saves
         store.block()
         let main = MainTurn()
         // While the write is held up, nothing else may run on the main actor.
@@ -290,19 +296,28 @@ import XCTest
         }
         await sync.syncNow()
         XCTAssertEqual(session.bookmarks, [received])
-        let journal = try XCTUnwrap(store.load())
-        XCTAssertTrue(journal.pendingApplication)
-        XCTAssertEqual(journal.bookmarks(for: BrowserProfile.personalID), [received])
-        // Until the next write lands, a relaunch replays that journal, so that write waits as well.
-        store.whenHeld = { [store] in
-            XCTAssertTrue(Thread.isMainThread == false)
-            store.release()
-        }
-        store.block()
-        session.importBookmarks([Bookmark(title: "Page", url: url("sent"))])
-        await sync.syncNow()
-        XCTAssertFalse(store.isHeld)
+        let written = store.log.dropFirst(saves).prefix(2)
+        XCTAssertEqual(written.map(\.pendingApplication), [true, false])
+        XCTAssertEqual(written.map { $0.bookmarks(for: BrowserProfile.personalID) }, [[received], [received]])
         XCTAssertFalse(try XCTUnwrap(store.load()).pendingApplication)
+    }
+
+    func testAnotherDevicesTabsDoNotHoldUpTheApp() async throws {
+        let store = BlockingReplicaStore(), session = session(), cloud = EchoingTransport(), sync = sync(session, cloud, store: store)
+        defer { store.release(); sync.shutdown(); session.shutdown() }
+        sync.setEnabled(true); await sync.syncNow(); await sync.syncNow()
+        try sync.waitForWrites()
+        let device = UUID(), tab = TabRecord(title: "Elsewhere", url: url("elsewhere"))
+        cloud.receive(ContinuityRecord(id: ContinuityRecord.tabKey(BrowserProfile.personalID, device, tab.id), counter: 5_000, writer: device,
+                                       payload: .tab(BrowserProfile.personalID, device: device, tab: tab, position: 0)))
+        store.whenHeld = { [store] in Thread.sleep(forTimeInterval: 5); store.release() }
+        store.block()
+        let cycle = Task { await sync.syncNow() }
+        try await wait(for: "the write to begin") { store.isHeld }
+        store.release()
+        await cycle.value
+        XCTAssertEqual(sync.state.tabs(for: BrowserProfile.personalID, device: device).map(\.id), [tab.id])
+        XCTAssertEqual(try XCTUnwrap(store.load()).tabs(for: BrowserProfile.personalID, device: device).map(\.id), [tab.id])
     }
 
     func testACrashThatLosesASentWriteLosesNoChanges() async throws {
@@ -366,6 +381,7 @@ import XCTest
 
     // MARK: Restored tabs
 
+    #if DEBUG
     func testRestoredTabsSetUpTheirPagesWhenFirstNeeded() throws {
         let store = SessionFileStore(fileURL: directory.appendingPathComponent("session.json"))
         let records = (0..<100).map { TabRecord(title: "Tab \($0)", url: url("\($0)")) }
@@ -383,6 +399,7 @@ import XCTest
         session.closeTab(session.tabs[50].id)
         XCTAssertEqual(BrowserTab.configurationCount - before, 1, "Closing a tab that never loaded sets nothing up")
     }
+    #endif
 
     func testAPageSetUpLateHasTheSamePolicies() throws {
         for isPrivate in [false, true] {
@@ -411,10 +428,14 @@ import XCTest
             XCTAssertEqual(actual.mediaTypesRequiringUserActionForPlayback, expected.mediaTypesRequiringUserActionForPlayback)
         }
         let closed = BrowserTab(record: TabRecord(title: "Page", url: url("page")), dataStore: .nonPersistent())
+        #if DEBUG
         let before = BrowserTab.configurationCount
+        #endif
         closed.close(); _ = closed.webView
         XCTAssertNil(closed.websiteDataStore)
+        #if DEBUG
         XCTAssertEqual(BrowserTab.configurationCount, before, "A closed tab can't be set up again")
+        #endif
     }
 }
 
@@ -442,7 +463,7 @@ import XCTest
     }
 }
 
-private struct SplitMix: RandomNumberGenerator {
+struct SeededNumbers: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
@@ -491,9 +512,10 @@ private struct SplitMix: RandomNumberGenerator {
 private final class BlockingReplicaStore: ContinuityReplicaStore, @unchecked Sendable {
     private let condition = NSCondition()
     private var state: ContinuityReplica?
-    private var count = 0, blocked = false, held = false, failing = false
+    private var written: [ContinuityReplica] = [], blocked = false, held = false, failing = false
     private var action: (@Sendable () -> Void)?
-    var saves: Int { condition.withLock { count } }
+    var saves: Int { condition.withLock { written.count } }
+    var log: [ContinuityReplica] { condition.withLock { written } }
     var isHeld: Bool { condition.withLock { held } }
     var fails: Bool { get { condition.withLock { failing } } set { condition.withLock { failing = newValue } } }
     /// Runs away from the main thread once a write is held up.
@@ -507,7 +529,7 @@ private final class BlockingReplicaStore: ContinuityReplicaStore, @unchecked Sen
         held = blocked
         if blocked, let action { DispatchQueue.global(qos: .userInitiated).async(execute: action) }
         while blocked { condition.wait() }
-        held = false; state = value; count += 1
+        held = false; state = value; written.append(value)
     }
 }
 

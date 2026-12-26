@@ -135,7 +135,7 @@ public final class BrowserSession {
     @ObservationIgnored private let store: (any BrowserSessionStore)?
     @ObservationIgnored private var lastQueuedSnapshot: BrowserSnapshot?
     @ObservationIgnored private var lastSavedSnapshot: BrowserSnapshot?
-    @ObservationIgnored private let writer: OrderedSessionWriter?
+    @ObservationIgnored let writer: OrderedSessionWriter?
     /// A crash loses what isn't saved yet, so a page that never stops changing can't hold a save back for long.
     @ObservationIgnored private(set) lazy var saveDelay = ChangeDelay(pause: .milliseconds(350), limit: .seconds(2)) { [weak self] in self?.saveNow() }
     /// Some pages change their title every second. Everything after a page's first title waits here
@@ -154,6 +154,8 @@ public final class BrowserSession {
     @ObservationIgnored private var appliedHistoryClears = Set<ClosedRange<Date>>()
     @ObservationIgnored private var appliedSiteHistoryDeletions = Set<SiteHistoryDeletion>()
     @ObservationIgnored private(set) var siteHistoryDeletions: [UUID: SiteHistoryDeletion] = [:]
+    /// History erased here that sync hasn't saved yet. The database has the same list.
+    @ObservationIgnored private(set) var historyDeletions: [UUID: HistoryDeletion] = [:]
     private var forgettingSite: BrowserSite?
     public private(set) var forgottenSiteRevision = 0
     @ObservationIgnored public var didResetSiteTab: ((UUID) -> Void)?
@@ -227,6 +229,7 @@ public final class BrowserSession {
                 let historyStore = try VisitHistoryStore(fileURL: fileURL)
                 self.historyStore = historyStore
                 siteHistoryDeletions = try historyStore.siteHistoryDeletions()
+                historyDeletions = try historyStore.historyDeletions()
                 try historyStore.migrate((result?.snapshot?.history ?? []).filter { historyAllows($0.url) })
                 sharedHistory = try historyStore.sharedHistory().map { var entry = $0; entry.typedCount = 0; return entry }
                 if result?.recoveredFromBackup == true { persistenceNotice = "Your last valid session was recovered from a backup." }
@@ -1282,7 +1285,8 @@ public final class BrowserSession {
     public func clearHistory(since date: Date = .distantPast) {
         guard let historyStore else { return }
         do {
-            try historyStore.clear(since: date)
+            let cleared = try historyStore.clear(since: date)
+            historyDeletions[cleared.id] = .range(cleared.range)
             let index = suggestionIndex
             Task(priority: .utility) { await index.refreshHistory(from: historyStore) }
             livePages.forEach { $0.cancelPendingHistory() }; previewVisits = []
@@ -1299,12 +1303,22 @@ public final class BrowserSession {
     }
     public func removeHistory(_ id: UUID) {
         do {
-            if let url = try historyStore?.remove(id) { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
+            if let historyStore {
+                let url = try historyStore.remove(id)
+                historyDeletions[id] = .visit
+                if let url { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
+            }
             refreshSharedHistory()
             historyRevision += 1; historyRemovals += 1
             onContinuityHistoryRemoved?(id)
             saveNow(discardPrevious: true)
         } catch { persistenceNotice = error.localizedDescription }
+    }
+
+    /// Sync has saved these deletions, so the database needn't keep them.
+    func finishHistoryDeletions(_ ids: Set<UUID>) throws {
+        try historyStore?.forgetHistoryDeletions(ids)
+        for id in ids { historyDeletions[id] = nil }
     }
 
     public func forgettableSite(for tab: BrowserTab?) -> BrowserSite? {

@@ -1,0 +1,743 @@
+#if os(macOS) && DEBUG
+import AppKit
+@testable import BrowserCore
+@testable import BrowserEngine
+import WebKit
+import XCTest
+
+/// Oriv keeps a session, a history database and a sync replica in separate files, and iCloud is a
+/// fourth copy. These tests stop Oriv between any two writes, open it again from exactly the files
+/// there were, and check that nothing deleted comes back and nothing added is lost.
+@MainActor final class SyncCrashTests: XCTestCase {
+    override func setUp() async throws { _ = NSApplication.shared }
+    override func tearDown() async throws { OrderedFileWriter.probe = nil }
+
+    private func world() async -> CrashWorld {
+        let world = CrashWorld()
+        addTeardownBlock { @MainActor in world.finish() }
+        await world.join()
+        return world
+    }
+
+    // MARK: Uploads
+
+    func testWhatIsDeletedAfterItsUploadStaysDeleted() async throws {
+        let kinds: [(String, (CrashWorld) -> () -> Void)] = [
+            ("bookmark", { world in let id = world.addBookmark(); return { world.removeBookmark(id) } }),
+            ("visit", { world in let id = world.visit(); return { world.removeVisit(id) } }),
+            ("tab", { world in let id = world.openTab(); return { world.session.closeTab(id) } }),
+            ("preference", { world in world.setPreference("first"); return { world.setPreference("second") } }),
+        ]
+        for (name, add) in kinds {
+            let world = await world()
+            world.context = name
+            let delete = add(world)
+            world.session.saveNow(); world.land(.session)
+            // Leaves the replica's next write waiting for the disk.
+            await world.cycle(landingReplica: false)
+            delete()
+            world.session.saveNow(); world.land(.session); world.settle("deleted")
+            world.land(.replica)
+            await world.cycle()
+            try await world.check()
+            world.finish()
+        }
+    }
+
+    func testAnUploadedBookmarkIsInTheSavedSession() async throws {
+        let world = await world()
+        world.addBookmark()
+        // The session's own write is still waiting for the disk.
+        await world.cycle()
+        world.land(.replica); world.settle("sent")
+        try await world.check()
+    }
+
+    // MARK: Received changes
+
+    func testChangesMadeAfterReceivingSurvive() async throws {
+        let world = await world()
+        let received = world.cloud.remoteBookmark()
+        world.cloud.remotePreference()
+        await world.cycle(landingReplica: false)
+        world.addBookmark()
+        world.land(.session); world.settle("added")
+        world.removeBookmark(received)
+        world.land(.session); world.settle("removed")
+        world.setPreference("mine"); world.settle("chosen")
+        try await world.check()
+    }
+
+    func testChangesSurviveWhenTheReceivedOnesCouldNotBeSaved() async throws {
+        // Before they're applied, and when they should be marked as done.
+        for failing in [FailingReplicaStore.Failing.first, .second] {
+            let world = await world()
+            world.context = "\(failing)"
+            world.setPreference("theirs"); await world.cycle()
+            let received = world.cloud.remoteBookmark()
+            world.replica.failing = failing
+            await world.cycle()
+            world.replica.failing = .none
+            world.setPreference("mine"); world.addBookmark(); world.visit()
+            world.land(.session); world.settle("added")
+            await world.cycle()
+            XCTAssertTrue(world.session.bookmarks.contains { $0.id == received })
+            try await world.check()
+            world.finish()
+        }
+    }
+
+    // MARK: Erased history
+
+    func testErasedHistoryStaysErased() async throws {
+        let world = await world()
+        let removed = world.visit()
+        for _ in 0..<3 { world.visit() }
+        await world.cycle(); world.land(.replica)
+        world.removeVisit(removed); world.settle("removed")
+        world.session.clearHistory(); world.settle("cleared")
+        try await world.check()
+    }
+
+    func testErasedHistoryStaysErasedWhenTheReplicaCannotBeSaved() async throws {
+        let world = await world()
+        let removed = world.visit()
+        for _ in 0..<3 { world.visit() }
+        await world.cycle(); world.land(.replica)
+        world.replica.failing = .always
+        world.removeVisit(removed); world.settle("removed")
+        world.session.clearHistory(); world.settle("cleared")
+        world.replica.failing = .none
+        try await world.check()
+    }
+
+    func testHistoryErasedWhileSyncIsPausedStaysErasedAfterARelaunch() async throws {
+        let world = await world()
+        for _ in 0..<3 { world.visit() }
+        await world.cycle()
+        world.sync.setEnabled(false); world.settle("paused")
+        // Nothing has asked sync about this session yet.
+        await world.relaunch()
+        world.session.removeHistory(try XCTUnwrap(world.session.history.first).id); world.settle("removed")
+        world.session.clearHistory(); world.settle("cleared")
+        await world.relaunch(); world.settle("relaunched")
+        try await world.check()
+    }
+
+    func testClearingHistoryBeforeJoiningLeavesOtherDevicesAlone() async throws {
+        let world = CrashWorld()
+        addTeardownBlock { @MainActor in world.finish() }
+        let other = world.cloud.remoteVisit()
+        world.visit(); world.session.clearHistory()
+        await world.join()
+        await world.cycle()
+        XCTAssertEqual(world.session.history.map(\.id), [other])
+        XCTAssertNotNil(world.cloud.records[ContinuityRecord.historyKey(BrowserProfile.personalID, other)]?.payload)
+    }
+
+    // MARK: Accounts, pausing and failures
+
+    func testTheAccountIsOnDiskBeforeAnythingIsSentToIt() async throws {
+        let world = CrashWorld()
+        addTeardownBlock { @MainActor in world.finish() }
+        world.addBookmark(); world.visit(); world.land(.session); world.settle("start")
+        await world.join()
+        try await world.check(onAnotherAccount: true)
+    }
+
+    func testNothingIsSentWhenTheAccountCannotBeSaved() async throws {
+        let world = CrashWorld()
+        addTeardownBlock { @MainActor in world.finish() }
+        world.addBookmark()
+        world.replica.failing = .always
+        await world.join()
+        XCTAssertTrue(world.cloud.records.isEmpty)
+        XCTAssertFalse(world.sync.accountVerified)
+        world.replica.failing = .none
+        await world.cycle()
+        XCTAssertFalse(world.cloud.records.isEmpty)
+        XCTAssertTrue(world.sync.accountVerified)
+    }
+
+    func testAChangeMadeAfterPausingDuringASyncIsJournaled() async throws {
+        let world = await world()
+        var bookmark: UUID?
+        world.cloud.during = { stage in
+            guard stage == .fetch, bookmark == nil else { return }
+            world.sync.setEnabled(false)
+            bookmark = world.addBookmark()
+        }
+        await world.cycle()
+        world.cloud.during = nil
+        world.clock.advance(by: .seconds(10))
+        world.land(.replica)
+        let saved = try XCTUnwrap(ContinuityStore(url: world.folder.appendingPathComponent("continuity/replica.json")).load())
+        XCTAssertEqual(saved.bookmarks(for: BrowserProfile.personalID).map(\.id), [try XCTUnwrap(bookmark)])
+    }
+
+    func testAnOlderFailedWriteDoesNotHideANewerGoodOne() async throws {
+        let world = await world()
+        world.replica.failing = .first
+        world.addBookmark(); await world.cycle(landingReplica: false)
+        world.addBookmark(); await world.cycle(landingReplica: false)
+        world.land(.replica)
+        await world.idle()
+        world.clock.advance(by: .seconds(2)); await world.idle()
+        XCTAssertTrue(world.sync.accountVerified, world.sync.status)
+        XCTAssertNotEqual(world.sync.status, CocoaError(.fileWriteOutOfSpace).localizedDescription)
+    }
+
+    // MARK: Everything together
+
+    /// Random use, stopped at every write. Each stop is a relaunch, so a run checks a sample of them.
+    /// SYNC_CRASH_SEEDS tries more after a change to sync.
+    func testStoppingAtAnyWriteLosesAndRestoresNothing() async throws {
+        let start = ContinuousClock.now
+        let seeds = ProcessInfo.processInfo.environment["SYNC_CRASH_SEEDS"].flatMap(UInt64.init) ?? 10
+        var stops = 0, checked = 0, failed = 0
+        for seed in UInt64(20_261_226)..<20_261_226 + seeds {
+            let world = CrashWorld(), random = Dice(seed: seed)
+            world.context = "seed \(seed)"
+            await world.join(during: random)
+            for _ in 0..<45 { await world.step(random) }
+            await world.cycle(during: random)
+            stops += world.recorder.points.count
+            checked += try await world.check(sample: 16, random)
+            world.finish()
+            if world.hasFailed { failed += 1 }
+            if failed == 6 { break }
+        }
+        print("SYNC_CRASHES seeds=\(seeds) failed=\(failed) stops=\(stops) relaunched=\(checked) time=\(start.duration(to: .now))")
+    }
+}
+
+// MARK: - World
+
+/// One device with real files, a second device that changes iCloud, and a disk that writes only when told to.
+@MainActor private final class CrashWorld {
+    let root = URL.temporaryDirectory.appendingPathComponent("SyncCrashTests-\(UUID().uuidString)")
+    let cloud = CrashCloud(), recorder = Recorder(), held = HeldWrites()
+    /// Timers end with the process that set them.
+    private(set) var clock = ManualClock()
+    private(set) var folder: URL
+    private(set) var session: BrowserSession!, sync: BrowserContinuity!, replica: FailingReplicaStore!
+    private var launches = 0, number = 0, lastRemoved: UUID?
+    private var transport: CrashTransport?
+    private var retired: [(BrowserContinuity, BrowserSession)] = []
+    var context = "", hasFailed = false
+    private let hosts = ["example.test", "example.com", "example.org"]
+    private let profile = BrowserProfile.personalID
+
+    init() {
+        folder = root
+        recorder.cloud = cloud.box
+        held.landed = { [recorder] in recorder.capture() }
+        OrderedFileWriter.probe = held
+        launch()
+    }
+
+    private var isFinished = false
+    func finish() {
+        guard !isFinished else { return }
+        isFinished = true
+        held.releaseAll()
+        for (sync, session) in retired + [(sync!, session!)] { sync.shutdown(); session.shutdown() }
+        retired = []
+        OrderedFileWriter.probe = nil
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// Opens Oriv on the files in a new folder, which hold what the last one had on disk.
+    private func launch(_ files: [String: Data] = [:], held isHeld: Bool = true) {
+        launches += 1; clock = ManualClock(); lastRemoved = nil
+        folder = root.appendingPathComponent("\(launches)")
+        for (name, data) in files {
+            let file = folder.appendingPathComponent(name)
+            try! FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! data.write(to: file)
+        }
+        try! FileManager.default.createDirectory(at: folder.appendingPathComponent("continuity"), withIntermediateDirectories: true)
+        replica = FailingReplicaStore(folder.appendingPathComponent("continuity/replica.json"))
+        session = BrowserSession(store: SessionFileStore(fileURL: folder.appendingPathComponent("session.json")), dataStore: .nonPersistent(),
+                                 adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
+        session.setProfileActive(false)
+        session.saveDelay.timer = clock.timer; session.titleDelay.timer = clock.timer
+        transport?.isOver = true
+        let transport = cloud.transport(), session = session!, recorder = recorder
+        self.transport = transport
+        sync = BrowserContinuity(root: nil, deviceName: "Test device", transportFactory: { transport }, replicaStore: replica)
+        sync.syncDelay.timer = clock.timer; sync.persistenceDelay.timer = clock.timer; sync.retryTimer = clock.timer
+        sync.configure(profiles: { [.personal] }, source: { _ in
+            ContinuitySource(session: session, preferences: { recorder.preferences }, applyPreferences: { recorder.preferences.merge($0) { _, new in new } })
+        }, importProfiles: { _ in })
+        recorder.folder = isHeld ? folder : nil
+        if isHeld { held.hold(session: session.writer!.writer, replica: sync.writer) }
+    }
+
+    /// The process ends now. What it had on disk stays; what it still had to write is lost.
+    func relaunch() async {
+        settle("relaunch")
+        let point = recorder.points.last!
+        retired.append((sync, session))
+        held.releaseAll()
+        launch(point.files)
+        // As both apps do at launch, before anyone can change anything.
+        sync.setForeground(true)
+        if sync.state.pendingApplication { await idle() }
+        settle("relaunched")
+    }
+
+    func join(during random: Dice? = nil) async {
+        recorder.label = "join"
+        sync.setEnabled(true)
+        await cycle(during: random)
+        settle("joined")
+    }
+
+    // MARK: This device
+
+    @discardableResult func addBookmark() -> UUID {
+        number += 1
+        let bookmark = Bookmark(title: "Bookmark \(number)", url: page("bookmark"))
+        session.importBookmarks([bookmark]); return bookmark.id
+    }
+    func removeBookmark(_ id: UUID) { recorder.removed.insert(id); session.removeBookmark(id); lastRemoved = id }
+    @discardableResult func visit() -> UUID {
+        number += 1
+        let entry = HistoryEntry(title: "Visit \(number)", url: page("visit"), visitedAt: .now)
+        session.selectedTab?.recordHistoryVisit?(entry, true)
+        recorder.visits[entry.id] = entry
+        return entry.id
+    }
+    func removeVisit(_ id: UUID) { session.removeHistory(id) }
+    @discardableResult func openTab() -> UUID { number += 1; return session.addTab(url: page("tab"), load: false).id }
+    func setPreference(_ value: String) {
+        recorder.preferences["appearance"] = value
+        sync.refreshLocal(profileID: profile)
+    }
+    private func page(_ kind: String) -> URL { URL(string: "https://\(hosts[number % 3])/\(kind)/\(number)")! }
+    private func clearHistory(since date: Date) {
+        recorder.localClears.append((nil, date, .distantFuture))
+        session.clearHistory(since: date)
+        recorder.localClears[recorder.localClears.count - 1].through = .now
+    }
+
+    // MARK: Disk
+
+    func land(_ kind: HeldWrites.Kind) {
+        // The main actor waits here, so the files don't change while they're looked at.
+        try? (kind == .replica ? sync.writer : session.writer!.writer).afterQueued {}
+    }
+
+    /// Runs a sync to its end. While it waits for the disk or iCloud, the person goes on using Oriv.
+    func cycle(landingReplica: Bool = true, during random: Dice? = nil) async {
+        if let random { cloud.during = { [unowned self] _ in if random.roll(35) { self.use(random) } } }
+        defer { if random != nil { cloud.during = nil } }
+        var finished = false
+        Task { await sync.syncNow(); finished = true }
+        await run(landingReplica: landingReplica, during: random) { finished && !self.sync.isSyncing }
+        settle("synced")
+    }
+    func idle() async {
+        for _ in 0..<20 { await Task.yield() }
+        await run(landingReplica: true, during: nil) { !self.sync.isSyncing }
+    }
+    private func run(landingReplica: Bool, during random: Dice?, until finished: () -> Bool) async {
+        let start = ContinuousClock.now
+        while !finished() {
+            guard start.duration(to: .now) < .seconds(20) else { hasFailed = true; return XCTFail("\(context): sync never finished") }
+            if held.isHeld(.replica), sync.isSyncing {
+                if let random, random.roll(50) { use(random) }
+                if !landingReplica { return }
+                land(.replica)
+            }
+            try? await Task.sleep(for: .microseconds(100))
+        }
+    }
+
+    /// Ends a step: what the person sees now decides what every stop since the last step must keep.
+    func settle(_ label: String) {
+        recorder.visits.merge(cloud.visits) { known, _ in known }
+        recorder.capture()
+        recorder.settle(bookmarks: Set(session.bookmarks.map(\.id)), visits: Set(session.history.map(\.id)), label: "\(context) \(label)")
+    }
+
+    // MARK: Random use
+
+    /// Something a person can do at any moment, also in the middle of a sync.
+    private func use(_ random: Dice) {
+        settle("before use")
+        let label: String
+        switch random.next(100) {
+        case 0..<24: label = "add bookmark"; addBookmark()
+        case 24..<36: label = "remove bookmark"; if let bookmark = random.pick(session.bookmarks) { removeBookmark(bookmark.id) }
+        case 36..<39: label = "undo"; if let lastRemoved, !recorder.gone.contains(lastRemoved) { session.undoBookmarkRemoval() }
+        case 39..<56: label = "visit"; visit()
+        case 56..<63: label = "remove visit"; if let visit = random.pick(session.history) { removeVisit(visit.id) }
+        case 63..<66: label = "clear history"; clearHistory(since: .distantPast)
+        case 66..<69: label = "clear recent history"; if let visit = random.pick(session.history) { clearHistory(since: visit.visitedAt) }
+        case 69..<77: label = "open tab"; openTab()
+        case 77..<82: label = "close tab"; if session.tabs.count > 1, let tab = random.pick(session.tabs) { session.closeTab(tab.id) }
+        case 82..<90: label = "preference"; number += 1; setPreference("choice \(number)")
+        case 90..<92: label = "pause"; sync.setEnabled(false)
+        default: label = "save"; session.saveNow(); land(.session)
+        }
+        settle(label)
+    }
+
+    func step(_ random: Dice) async {
+        switch random.next(100) {
+        case 0..<40: use(random)
+        case 40..<56: remote(random)
+        case 56..<78: await cycle(during: random)
+        case 78..<82: land(.session); settle("session saved")
+        case 82..<85: land(.replica); settle("replica saved")
+        case 85..<89:
+            clock.advance(by: .seconds(random.next(12)))
+            await idle(); settle("time passes")
+        case 89..<92: await relaunch()
+        case 92..<94: sync.setForeground(false); settle("background")
+        case 94..<96: replica.failing = random.roll(50) ? .first : .second
+        case 96:
+            cloud.switchAccount("other"); await cycle(during: random)
+            cloud.switchAccount("main"); await idle(); settle("account changed and back")
+        case 97:
+            let site = BrowserSite(host: hosts[random.next(3)])!
+            recorder.localClears.append((site, .distantPast, .distantFuture))
+            try? await session.forgetSite(site)
+            recorder.localClears[recorder.localClears.count - 1].through = .now
+            settle("forget site")
+        default: break
+        }
+        if !sync.state.enabled, random.roll(40) { sync.setEnabled(true); await idle(); settle("resume") }
+    }
+
+    private func remote(_ random: Dice) {
+        settle("before remote")
+        switch random.next(100) {
+        case 0..<35: cloud.remoteBookmark()
+        case 35..<50:
+            // One both devices have, and that this device isn't also deleting.
+            let shared = session.bookmarks.filter { cloud.isAlive(ContinuityRecord.bookmarkKey(profile, $0.id)) }
+            if let bookmark = random.pick(shared) { recorder.gone.insert(bookmark.id); cloud.remoteDelete(ContinuityRecord.bookmarkKey(profile, bookmark.id)) }
+        case 50..<70: cloud.remoteVisit()
+        case 70..<78:
+            let shared = session.history.filter { cloud.isAlive(ContinuityRecord.historyKey(profile, $0.id)) }
+            if let visit = random.pick(shared) { recorder.gone.insert(visit.id); cloud.remoteDelete(ContinuityRecord.historyKey(profile, visit.id)) }
+        case 78..<81: cloud.remoteClear()
+        case 81..<84: cloud.remoteForget(hosts[random.next(3)])
+        case 84..<92: cloud.remotePreference()
+        default: cloud.remoteHeartbeat()
+        }
+        settle("remote change")
+    }
+
+    // MARK: Checking
+
+    /// Relaunches from each recorded stop, or a sample of them, and lets sync finish.
+    @discardableResult func check(sample: Int = .max, _ random: Dice? = nil, onAnotherAccount: Bool = false) async throws -> Int {
+        recorder.isRecording = false
+        retired.append((sync, session)); held.releaseAll()
+        var points = recorder.points
+        if let random, points.count > sample { points = (0..<sample).map { _ in random.pick(points)! } }
+        let live = cloud.state
+        for (index, point) in points.enumerated() {
+            if onAnotherAccount || index % 8 == 7 { await checkAnotherAccount(point) }
+            cloud.state = point.cloud; cloud.state.account = "main"
+            recorder.preferences = point.preferences
+            launch(point.files, held: false)
+            let savedBookmarks = Set(session.bookmarks.map(\.id)), savedVisits = Set(session.history.map(\.id))
+            await converge()
+            let problems = problems(at: point, savedBookmarks, savedVisits)
+            if !problems.isEmpty { hasFailed = true; XCTFail("\(point.label), stop \(index): \(problems.joined(separator: "; "))") }
+            sync.shutdown(); session.shutdown()
+            // The first of a random run is enough to look into.
+            if !problems.isEmpty, random != nil { break }
+        }
+        cloud.state = live
+        launch(held: false)
+        return points.count
+    }
+    private func converge() async {
+        if !sync.state.enabled { sync.setEnabled(true) }
+        for _ in 0..<4 {
+            await sync.syncNow()
+            while sync.isSyncing { await Task.yield() }
+        }
+    }
+
+    private func problems(at point: Recorder.Point, _ savedBookmarks: Set<UUID>, _ savedVisits: Set<UUID>) -> [String] {
+        var problems: [String] = []
+        let records = point.cloud.accounts["main", default: [:]]
+        func alive(_ records: [String: ContinuityRecord], _ kind: String) -> Set<UUID> {
+            Set(records.values.compactMap { $0.payload != nil && $0.id.hasPrefix("\(kind).") ? UUID(uuidString: String($0.id.split(separator: ".").last!)) : nil })
+        }
+        func compare(_ name: String, now: Set<UUID>, cloud: Set<UUID>, must: Set<UUID>, mustNot: Set<UUID>) {
+            for id in must.subtracting(now) {
+                let saved = try? JSONDecoder().decode(ContinuityReplica.self, from: point.files["continuity/replica.json"] ?? Data())
+                let record = saved?.records.values.first { $0.id.hasSuffix(id.uuidString) }
+                problems.append("""
+                    \(name) lost one: in the session file \((savedBookmarks.union(savedVisits)).contains(id)), on screen \(point.after.bookmarks.union(point.after.visits).contains(id)), \
+                    in iCloud \(records.values.contains { $0.payload != nil && $0.id.hasSuffix(id.uuidString) }), \
+                    in the replica \(record.map { $0.payload == nil ? "deleted" : "yes" } ?? "no"), \
+                    observed \(saved?.observedBookmarks[profile]?.contains { $0.id == id } == true), journal pending \(saved?.pendingApplication == true)
+                    """)
+            }
+            if !mustNot.isDisjoint(with: now) { problems.append("\(name) came back: \(mustNot.intersection(now).count)") }
+            if now != cloud { problems.append("\(name) differ from iCloud by \(now.symmetricDifference(cloud).count)") }
+        }
+        let bookmarks = alive(records, "bookmark"), history = alive(records, "history")
+        compare("Bookmarks", now: Set(session.bookmarks.map(\.id)), cloud: alive(cloud.records, "bookmark"),
+                must: savedBookmarks.intersection(point.after.bookmarks)
+                    // An undo is only as good as the session file: before that has it, the deletion stands.
+                    .union(bookmarks.filter { point.after.bookmarks.contains($0) || !point.seenBookmarks.contains($0) }.subtracting(point.removed))
+                    .subtracting(point.gone),
+                mustNot: point.seenBookmarks.subtracting(savedBookmarks).subtracting(point.after.bookmarks).union(point.gone))
+        let clears = records.values.compactMap { record -> (BrowserSite?, Date, Date)? in
+            switch record.payload {
+            case .historyClear(_, let since, let through): (nil, since, through)
+            case .siteHistoryClear(_, let domain, let through): (BrowserSite(host: domain), .distantPast, through)
+            default: nil
+            }
+        }
+        func covered(_ id: UUID, by clears: [(site: BrowserSite?, since: Date, through: Date)]) -> Bool {
+            guard let visit = point.visits[id] else { return false }
+            return clears.contains { $0.since <= visit.visitedAt && visit.visitedAt <= $0.through && ($0.site?.contains(visit.url) ?? true) }
+        }
+        let gone = point.gone.union(point.visits.keys.filter { covered($0, by: clears) })
+        compare("Visits", now: Set(session.history.map(\.id)), cloud: alive(cloud.records, "history"),
+                must: savedVisits.intersection(point.after.visits)
+                    .union(history.filter { point.after.visits.contains($0) || (!point.seenVisits.contains($0) && !covered($0, by: point.localClears)) })
+                    .subtracting(gone),
+                mustNot: point.seenVisits.subtracting(savedVisits).subtracting(point.after.visits).union(gone))
+        let tabs = Set(session.tabs.filter { $0.url != nil }.map(\.id))
+        if tabs != alive(cloud.records, "tab") { problems.append("Tabs differ from iCloud by \(tabs.symmetricDifference(alive(cloud.records, "tab")).count)") }
+        for key in ["appearance", "searchEngine"] {
+            guard let expected = key == "appearance" ? point.preferences[key] : (records[ContinuityRecord.preferenceKey(profile, key)]?.payload.flatMap(Self.value) ?? point.preferences[key]) else { continue }
+            let shared = cloud.records[ContinuityRecord.preferenceKey(profile, key)]?.payload.flatMap(Self.value)
+            if recorder.preferences[key] != expected || shared != expected {
+                let saved = try? JSONDecoder().decode(ContinuityReplica.self, from: point.files["continuity/replica.json"] ?? Data())
+                problems.append("journal pending \(saved?.pendingApplication == true), replica has \(saved?.preferences(for: profile)[key] ?? "none"), iCloud had \(records[ContinuityRecord.preferenceKey(profile, key)]?.payload.flatMap(Self.value) ?? "none"): \(key) is \(recorder.preferences[key] ?? "missing"), \(shared ?? "missing") in iCloud, not \(expected)")
+            }
+        }
+        return problems
+    }
+    private static func value(_ payload: ContinuityPayload) -> String? {
+        if case .preference(_, _, let value) = payload { value } else { nil }
+    }
+
+    /// The iCloud account changed while Oriv was closed. Nothing sent to the first may reach the second.
+    private func checkAnotherAccount(_ point: Recorder.Point) async {
+        let sent = point.cloud.accounts["main", default: [:]].values.contains { $0.writer != CrashCloud.otherDevice }
+        guard sent else { return }
+        cloud.state = point.cloud; cloud.state.account = "second"
+        recorder.preferences = point.preferences
+        launch(point.files, held: false)
+        await converge()
+        if !cloud.records.isEmpty { hasFailed = true; XCTFail("\(point.label): sent \(cloud.records.count) records to a second account") }
+        sync.shutdown(); session.shutdown()
+    }
+}
+
+/// The files at each stop, and what a relaunch from them must keep.
+/// Used only while the main actor is the one running, or is waiting for the writer that is.
+private final class Recorder: @unchecked Sendable {
+    struct Point {
+        var files: [String: Data], cloud: CrashCloud.State, preferences: [String: String]
+        var gone: Set<UUID>, removed: Set<UUID>, localClears: [(site: BrowserSite?, since: Date, through: Date)]
+        var label = "", visits: [UUID: HistoryEntry] = [:]
+        var after: (bookmarks: Set<UUID>, visits: Set<UUID>) = ([], [])
+        var seenBookmarks: Set<UUID> = [], seenVisits: Set<UUID> = []
+        func hasSameDisk(as other: Point) -> Bool {
+            files == other.files && preferences == other.preferences && cloud.version == other.cloud.version && cloud.account == other.cloud.account
+        }
+    }
+    private(set) var points: [Point] = []
+    private var settled = 0
+    var folder: URL?, isRecording = true, label = ""
+    var cloud: CrashCloud.StateBox!
+    var preferences = ["appearance": "initial"]
+    /// Deleted by the other device.
+    var gone: Set<UUID> = []
+    /// Deleted here at some time, and perhaps undone.
+    var removed: Set<UUID> = []
+    var localClears: [(site: BrowserSite?, since: Date, through: Date)] = []
+    var visits: [UUID: HistoryEntry] = [:]
+    private var seenBookmarks: Set<UUID> = [], seenVisits: Set<UUID> = []
+
+    func capture() {
+        guard isRecording, let folder else { return }
+        var files: [String: Data] = [:]
+        for name in ["session.json", "session.json.backup", "history.sqlite", "history.sqlite-journal", "continuity/replica.json"] {
+            files[name] = try? Data(contentsOf: folder.appendingPathComponent(name))
+        }
+        let point = Point(files: files, cloud: cloud.value, preferences: preferences, gone: gone, removed: removed, localClears: localClears)
+        if settled < points.count, let last = points.last, last.hasSameDisk(as: point) { return }
+        points.append(point)
+    }
+    func settle(bookmarks: Set<UUID>, visits: Set<UUID>, label: String) {
+        seenBookmarks.formUnion(bookmarks); seenVisits.formUnion(visits)
+        for index in settled..<points.count {
+            points[index].after = (bookmarks, visits); points[index].label = label; points[index].visits = self.visits
+            points[index].seenBookmarks = seenBookmarks; points[index].seenVisits = seenVisits
+        }
+        // The same files are worth another relaunch only if more is now deleted or added.
+        if settled > 0, points.count == settled + 1, points[settled].hasSameDisk(as: points[settled - 1]),
+           points[settled].after == points[settled - 1].after { points.removeLast() }
+        settled = points.count
+    }
+}
+
+/// Holds each write until something waits for it or the test lets it through.
+private final class HeldWrites: OrderedFileWriter.Probe, @unchecked Sendable {
+    enum Kind { case session, replica }
+    private let condition = NSCondition()
+    private var waiters: [Kind: Int] = [:], holding: [Kind: Int] = [:], writers: [ObjectIdentifier: Kind] = [:]
+    var landed: (() -> Void)?
+
+    func hold(session: OrderedFileWriter, replica: OrderedFileWriter) {
+        condition.withLock { writers = [ObjectIdentifier(session): .session, ObjectIdentifier(replica): .replica] }
+    }
+    /// The writers of a process that has ended. Their files are no longer looked at.
+    func releaseAll() { condition.withLock { writers = [:]; condition.broadcast() } }
+    func isHeld(_ kind: Kind) -> Bool { condition.withLock { holding[kind, default: 0] > 0 } }
+    func run(_ writer: OrderedFileWriter, _ operation: () throws -> Void) throws {
+        let id = ObjectIdentifier(writer)
+        condition.lock()
+        guard let kind = writers[id] else { condition.unlock(); return try operation() }
+        holding[kind, default: 0] += 1
+        while waiters[kind, default: 0] == 0, writers[id] != nil { condition.wait() }
+        holding[kind, default: 0] -= 1
+        let isLive = writers[id] != nil
+        condition.unlock()
+        if isLive { landed?() }
+        defer { if isLive { landed?() } }
+        try operation()
+    }
+    func waiting(_ writer: OrderedFileWriter, _ wait: () -> Void) {
+        condition.lock()
+        let kind = writers[ObjectIdentifier(writer)]
+        if let kind { waiters[kind, default: 0] += 1; condition.broadcast() }
+        condition.unlock()
+        wait()
+        if let kind { condition.withLock { waiters[kind, default: 0] -= 1 } }
+    }
+}
+
+private final class FailingReplicaStore: ContinuityReplicaStore, @unchecked Sendable {
+    enum Failing: Sendable { case none, first, second, always }
+    private let store: ContinuityStore, lock = NSLock()
+    private var state = Failing.none
+    var failing: Failing { get { lock.withLock { state } } set { lock.withLock { state = newValue } } }
+    init(_ url: URL) { store = ContinuityStore(url: url) }
+    func load() throws -> ContinuityReplica? { try store.load() }
+    func save(_ value: ContinuityReplica) throws {
+        let fails = lock.withLock { () -> Bool in
+            switch state {
+            case .none: return false
+            case .first: state = .none; return true
+            case .second: state = .first; return false
+            case .always: return true
+            }
+        }
+        if fails { throw CocoaError(.fileWriteOutOfSpace) }
+        try store.save(value)
+    }
+}
+
+// MARK: - iCloud and the other device
+
+@MainActor private final class CrashCloud {
+    struct State: Sendable { var accounts: [String: [String: ContinuityRecord]] = [:], account = "main", version = 0 }
+    final class StateBox: @unchecked Sendable { var value = State() }
+    enum Stage { case fetch, push, pushed }
+    static let otherDevice = UUID()
+    let box = StateBox()
+    var state: State { get { box.value } set { box.value = newValue } }
+    var records: [String: ContinuityRecord] { state.accounts[state.account, default: [:]] }
+    var during: ((Stage) -> Void)?
+    private(set) var visits: [UUID: HistoryEntry] = [:]
+    private var transports: [CrashTransport] = [], number = 0
+    private let profile = BrowserProfile.personalID
+
+    func transport() -> CrashTransport {
+        let transport = CrashTransport(cloud: self)
+        transports.append(transport); return transport
+    }
+    func isAlive(_ key: String) -> Bool { records[key]?.payload != nil }
+    func accept(_ values: [ContinuityRecord]) {
+        for value in values { state.accounts[state.account, default: [:]][value.id] = value }
+        state.version += 1
+        for transport in transports { transport.unread.formUnion(values.map(\.id)) }
+    }
+    func switchAccount(_ name: String) { state.account = name; for transport in transports where !transport.isOver { transport.accountChanged?() } }
+
+    private func put(_ key: String, _ payload: ContinuityPayload?) {
+        // The other device has seen everything here, so its change is the latest.
+        accept([ContinuityRecord(id: key, counter: (records.values.map(\.counter).max() ?? 0) + 1, writer: Self.otherDevice, payload: payload)])
+    }
+    @discardableResult func remoteBookmark() -> UUID {
+        number += 1
+        let bookmark = Bookmark(title: "Received \(number)", url: URL(string: "https://example.com/received/\(number)")!)
+        put(ContinuityRecord.bookmarkKey(profile, bookmark.id), .bookmark(profile, bookmark)); return bookmark.id
+    }
+    @discardableResult func remoteVisit() -> UUID {
+        number += 1
+        let visit = HistoryEntry(title: "Received \(number)", url: URL(string: "https://example.org/received/\(number)")!, visitedAt: .now)
+        visits[visit.id] = visit
+        put(ContinuityRecord.historyKey(profile, visit.id), .history(profile, visit)); return visit.id
+    }
+    func remoteDelete(_ key: String) { put(key, nil) }
+    func remotePreference() { number += 1; put(ContinuityRecord.preferenceKey(profile, "searchEngine"), .preference(profile, key: "searchEngine", value: "engine \(number)")) }
+    func remoteHeartbeat() { put(ContinuityRecord.deviceKey(Self.otherDevice), .device(ContinuityDevice(id: Self.otherDevice, name: "Other device"))) }
+    func remoteClear() {
+        let now = Date.now
+        put("clear.\(profile).\(UUID())", .historyClear(profile, since: .distantPast, through: now))
+        for record in records.values { if case .history = record.payload { put(record.id, nil) } }
+    }
+    func remoteForget(_ host: String) {
+        let site = BrowserSite(host: host)!
+        put("clear.\(profile).\(UUID())", .siteHistoryClear(profile, domain: site.domain, through: .now))
+        for record in records.values { if case .history(_, let visit) = record.payload, site.contains(visit.url) { put(record.id, nil) } }
+    }
+}
+
+@MainActor private final class CrashTransport: ContinuityTransport {
+    private unowned let cloud: CrashCloud
+    var unread: Set<String>, accountChanged: (@MainActor () -> Void)?
+    /// Its process has ended, so nothing it still does reaches iCloud.
+    var isOver = false
+    private var isFirst = true
+    init(cloud: CrashCloud) { self.cloud = cloud; unread = [] }
+    func watchAccountChanges(_ handler: @escaping @MainActor () -> Void) { accountChanged = handler }
+    func accountIdentifier() async throws -> String {
+        if isOver { throw CancellationError() }
+        return cloud.state.account
+    }
+    func fetch(allowZoneCreation: Bool) async throws -> [ContinuityRecord] {
+        if isOver { throw CancellationError() }
+        // A new process has no change token, so its first fetch returns everything.
+        let changed = isFirst ? Array(cloud.records.values) : unread.compactMap { cloud.records[$0] }
+        isFirst = false; unread = []
+        cloud.during?(.fetch)
+        return changed
+    }
+    func push(_ values: [ContinuityRecord]) async throws -> [ContinuityRecord] {
+        if isOver { throw CancellationError() }
+        cloud.during?(.push)
+        let conflicts = values.compactMap { value in cloud.records[value.id].flatMap { $0.supersedes(value) ? $0 : nil } }
+        let refused = Set(conflicts.map(\.id))
+        cloud.accept(values.filter { !refused.contains($0.id) })
+        cloud.during?(.pushed)
+        return conflicts
+    }
+}
+
+@MainActor private final class Dice {
+    private var generator: SeededNumbers
+    init(seed: UInt64) { generator = SeededNumbers(state: seed) }
+    func next(_ limit: Int) -> Int { Int.random(in: 0..<limit, using: &generator) }
+    func roll(_ percent: Int) -> Bool { next(100) < percent }
+    func pick<T>(_ values: [T]) -> T? { values.randomElement(using: &generator) }
+}
+#endif
