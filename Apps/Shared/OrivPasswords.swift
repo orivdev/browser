@@ -995,18 +995,21 @@ enum PasswordDevice {
         return true
     }
 
-    /// Removes an item in Recently Deleted for good, here and on every device.
+    /// Removes an item in Recently Deleted for good, here and on every device. It stays if it was
+    /// recovered or deleted again since `entry` was shown.
     @discardableResult
     func deletePermanently(_ entry: VaultEntry) -> Bool {
-        guard windowRequester != nil, (try? vault.deletePermanently(entry.id)) != nil else { return false }
+        guard windowRequester != nil, (try? vault.deletePermanently(entry.id, deletedAt: entry.deletedAt)) != nil else { return false }
         syncSoon()
         return true
     }
 
-    /// `ids` are the items the person was asked about. One that synced in meanwhile stays.
+    /// `entries` are the ones the person was asked about. One that synced in meanwhile stays, and so
+    /// does one deleted again since.
     @discardableResult
-    func emptyRecentlyDeleted(_ ids: Set<UUID>? = nil) -> Bool {
-        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(ids)) != nil else { return false }
+    func emptyRecentlyDeleted(_ entries: [VaultEntry]? = nil) -> Bool {
+        let asked = entries.map { Dictionary($0.compactMap { entry in entry.deletedAt.map { (entry.id, $0) } }) { first, _ in first } }
+        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(asked)) != nil else { return false }
         syncSoon()
         return true
     }
@@ -1042,15 +1045,19 @@ enum PasswordDevice {
         leakTask = Task { [weak self] in
             var ranges: [String: Set<String>] = [:]
             var failed: Set<String> = []
-            let lookup: @Sendable (String) async -> (String, Set<String>?) = { prefix in
-                (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
+            // Nil when Passwords locked before the request began. The next check asks for those.
+            let lookup: @Sendable (String) async -> (String, Set<String>?)? = { [weak self] prefix in
+                guard await self?.leakCheckStopped == false else { return nil }
+                return (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
             }
-            await withTaskGroup(of: (String, Set<String>?).self) { group in
+            await withTaskGroup(of: (String, Set<String>?)?.self) { group in
                 var pending = prefixes.sorted().makeIterator()
                 // A few requests at a time.
                 for _ in 0..<6 { if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
-                for await (prefix, suffixes) in group {
-                    if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
+                for await answer in group {
+                    if let (prefix, suffixes) = answer {
+                        if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
+                    }
                     if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } }
                 }
             }

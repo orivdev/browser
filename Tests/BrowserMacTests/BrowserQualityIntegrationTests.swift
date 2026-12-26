@@ -176,6 +176,71 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: destination), original)
         XCTAssertNil(item.temporaryURL)
     }
+    /// Hands over the download `view` starts, once the web view itself has gone.
+    private func downloadOutlivingItsView(_ view: () -> WKWebView, close: () -> Void, received: @escaping (WKDownload) -> Void) async throws {
+        var arrived = false
+        weak var gone: WKWebView?
+        autoreleasepool {
+            let view = view()
+            gone = view
+            view.startDownload(using: URLRequest(url: base.appendingPathComponent("download"))) { download in
+                XCTAssertNil(download.webView, "The web view had gone before WebKit reported the download")
+                received(download)
+                arrived = true
+            }
+            close()
+        }
+        try await wait("WebKit reports the download") { arrived }
+        XCTAssertNil(gone)
+    }
+
+    func testAPrivateDownloadStaysPrivateWhenItsTabClosesBeforeItIsReported() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        controller.downloads.chooseDestination = { _ in directory.appendingPathComponent("download.bin") }
+        let tab = controller.session.addTab(isPrivate: true, load: false)
+        try await downloadOutlivingItsView({ tab.webView }, close: { controller.session.closeTab(tab.id) }) { tab.onDownload?($0) }
+        let item = try XCTUnwrap(controller.downloads.items.first)
+        XCTAssertTrue(item.isPrivate)
+        try await wait("The notice appears") { controller.pageNotice != nil }
+        XCTAssertEqual(item.name, "browser-test.txt")
+        for page in [nil, controller.session.selectedTabID, tab.id] {
+            XCTAssertEqual(controller.pageNotice?.message(over: page), OrivStrings.downloadingAFile)
+        }
+    }
+
+    func testADownloadFromAnUnknownPageIsNotNamed() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        controller.downloads.chooseDestination = { _ in directory.appendingPathComponent("download.bin") }
+        try await downloadOutlivingItsView({ WKWebView(frame: .zero, configuration: WKWebViewConfiguration()) }, close: {}) {
+            controller.downloads.begin($0)
+        }
+        try await wait("The notice appears") { controller.pageNotice != nil }
+        XCTAssertEqual(controller.downloads.items.first?.name, "browser-test.txt")
+        XCTAssertEqual(controller.pageNotice?.message(over: nil), OrivStrings.downloadingAFile)
+        XCTAssertEqual(controller.pageNotice?.message(over: controller.session.selectedTabID), OrivStrings.downloadingAFile)
+    }
+
+    /// The same way in, with everything known: an ordinary download is still named.
+    func testAnOrdinaryDownloadIsNamed() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        controller.downloads.chooseDestination = { _ in directory.appendingPathComponent("download.bin") }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        tab.webView.startDownload(using: URLRequest(url: base.appendingPathComponent("download"))) { tab.onDownload?($0) }
+        try await wait("The notice appears") { controller.pageNotice != nil }
+        XCTAssertEqual(controller.downloads.items.first?.isPrivate, false)
+        XCTAssertEqual(controller.pageNotice?.message(over: nil), "Downloading browser-test.txt…")
+        XCTAssertNil(controller.session.downloadOrigin, "Known only while the download is handed over")
+    }
+
     func testDownloadPauseAndResumeWithRangeServer() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

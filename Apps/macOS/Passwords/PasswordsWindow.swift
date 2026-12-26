@@ -234,7 +234,7 @@ struct PasswordsWindowView: View {
     @State private var scope: PasswordsScope
     @State private var pendingRemoval: VaultEntry?
     @State private var confirmsEmpty = false
-    @State private var emptying: Set<UUID> = []
+    @State private var emptying: [VaultEntry] = []
 
     /// The Add Verification Codes sheet, with what a setup link brought, if anything.
     struct CodesRequest: Identifiable {
@@ -460,7 +460,7 @@ struct PasswordsWindowView: View {
                 if scope != .all {
                     PasswordsScopeHeader(scope: scope, back: { scope = .all }) {
                         if scope == .deleted, !deletedEntries.isEmpty {
-                            Button("Delete All…", role: .destructive) { emptying = Set(deletedEntries.map(\.id)); confirmsEmpty = true }
+                            Button("Delete All…", role: .destructive) { emptying = deletedEntries; confirmsEmpty = true }
                                 .orivButton(.destructive).controlSize(.small)
                                 .help("Delete Everything Now")
                                 .accessibilityIdentifier("passwordsEmptyDeleted")

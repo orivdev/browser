@@ -376,10 +376,9 @@ final class BrowserController {
             self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }
         session.handleDownload = { [weak self] download in
-            let page = self?.session.windowPages.first { $0.webViewIfLoaded === download.webView }
             // Left unclaimed, WebKit declines the download itself.
-            guard let self, self.session.isRunning(page) else { return }
-            self.downloads.begin(download)
+            guard let self, self.session.isRunning(self.session.downloadOrigin) else { return }
+            self.downloads.begin(download, from: self.session.downloadOrigin)
         }
         session.extensions?.openPage = { [weak session] item, url, configuration in
             if let session { ExtensionPageWindow.show(item, url: url, configuration: configuration, session: session) }

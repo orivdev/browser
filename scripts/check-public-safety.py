@@ -7,6 +7,7 @@ matched values so a failed CI run does not repeat private content in its logs.
 """
 
 import argparse
+from itertools import zip_longest
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
@@ -209,8 +210,11 @@ def scan_range(revision_range, denylist, findings):
         # Scan additions, deletions and context, including multi-line plist keys.
         content = "\n".join(line[1:] if line.startswith(("+", "-", " ")) else line for line in patch.splitlines())
         check_text(f"{commit[:12]} patch", content, denylist, findings)
-    for (label, name, _), raw in zip(files, blobs([oid for _, _, oid in files]), strict=True):
-        check_file(label, name, raw, denylist, findings)
+    # Runs on Python 3.9, which has no zip(strict=True). Reading to the end also checks git's exit code.
+    for file, raw in zip_longest(files, blobs([oid for _, _, oid in files])):
+        if file is None or raw is None:
+            raise ValueError("Unreadable blob")
+        check_file(file[0], file[1], raw, denylist, findings)
     return f"{len(commits)} outgoing commits (full trees, patches, messages and identities)"
 
 

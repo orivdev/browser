@@ -115,6 +115,8 @@ public final class BrowserSession {
     #endif
     @ObservationIgnored public var configureWebView: ((WKWebView, BrowserTab) -> Void)?
     @ObservationIgnored public var handleDownload: ((WKDownload) -> Void)?
+    /// The tab a download began in, while `handleDownload` runs. The download's own web view can be gone by then.
+    @ObservationIgnored public private(set) weak var downloadOrigin: BrowserTab?
     @ObservationIgnored public var handleExternalURL: ((URL) -> Void)?
     @ObservationIgnored public var shouldSelectTab: ((BrowserTab) -> Bool)?
     @ObservationIgnored public var didSelectTab: ((BrowserTab) -> Void)?
@@ -1731,7 +1733,9 @@ public final class BrowserSession {
         }
         tab.onDownload = { [weak self, weak tab] download in
             guard let self else { return }
+            self.downloadOrigin = tab
             self.handleDownload?(download)
+            self.downloadOrigin = nil
             // A link that turned out to be a file leaves nothing to preview.
             guard let tab, !tab.hasRenderedContent else { return }
             if self.isPreview(tab) { self.closePreview() }

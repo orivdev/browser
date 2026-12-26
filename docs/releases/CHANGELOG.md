@@ -9,8 +9,8 @@ No new features. Oriv's Mac and iPhone screens now look and work the same way ev
 **One design**
 
 - **The same buttons, rows, notices and wording** in the Library, Settings, Site Privacy, Oriv Passwords and AutoFill, on Mac and iPhone.
-- **Easier to click and read.** Small Mac buttons answer over a larger area without looking bigger. On iPhone, search fields and buttons keep their words whole at the largest text sizes.
-- **Library is in the iPhone page menu,** and every iPhone sheet has Done, also on the screens inside it.
+- **Easier to click and read.** Small Mac buttons answer over a larger area without looking bigger. On iPhone, search fields show their hint at the largest text sizes.
+- **Library is in the iPhone page menu,** and Library, Settings and Oriv Passwords on iPhone have Done on every screen inside them.
 - **Copy Link and Share** are in the menu of start page tiles on iPhone.
 
 **Safer to change things**
@@ -22,9 +22,9 @@ No new features. Oriv's Mac and iPhone screens now look and work the same way ev
 
 **Fixes**
 
-- **Clearing history** also removes the old backup of your tabs if saving failed the first time.
-- **Locking Oriv Passwords** stops a check for leaked passwords before it sends anything more.
-- **Your other devices** are listed without going through everything sync has saved, which makes the iPhone toolbar quicker to update.
+- **Clearing history.** If saving fails at that moment, the next save that works also removes the old backup of your tabs.
+- **Locking Oriv Passwords** stops a check for leaked passwords from starting more requests.
+- **The iPhone toolbar** no longer goes through everything sync has saved each time it updates.
 
 ## 1.7.4 (2026-12-26)
 
