@@ -166,6 +166,36 @@ import WebKit
         try await wait("cleared text") { !recorder.edited }
     }
 
+    func testAFormPutBackHiddenCountsOnceItIsShown() async throws {
+        let (view, recorder) = try await page("<style>.busy form { display: none }</style>" + swappedForm)
+        for (hide, show) in [("sent.style.display = 'none'", "sent.style.display = ''"), ("place.className = 'busy'", "place.className = ''")] {
+            try await type("Draft reply", into: "message", in: view)
+            try await wait("typed text") { recorder.edited }
+            try await run("form.requestSubmit()", in: view)
+            try await wait("the form gone") { !recorder.edited }
+            try await run("\(hide); place.append(sent)", in: view)
+            // Past the look at 1750 ms. The next one comes at 3750.
+            try await Task.sleep(for: .milliseconds(1700))
+            XCTAssertFalse(recorder.edited, "Still hidden")
+            try await run(show, in: view)
+            try await wait("the form shown", timeout: .seconds(1)) { recorder.edited }
+            try await type("", into: "message", in: view)
+            try await wait("cleared text") { !recorder.edited }
+        }
+    }
+
+    func testAFormThatStaysAwayIsForgottenWhileOtherTextIsThere() async throws {
+        let (view, recorder) = try await page("<textarea id=other></textarea>" + swappedForm, limit: 600)
+        for id in ["other", "message"] { try await type("Draft", into: id, in: view) }
+        try await wait("typed text") { recorder.edited }
+        try await run("form.requestSubmit()", in: view)
+        try await Task.sleep(for: .seconds(2))
+        try await run("place.append(sent)", in: view)
+        try await type("", into: "other", in: view)
+        try await settle(view); try await settle(view)
+        XCTAssertFalse(recorder.edited, "Only the other text was still counted")
+    }
+
     func testAFormThatStaysAwayIsForgotten() async throws {
         let (view, recorder) = try await page(swappedForm, limit: 600)
         try await type("Draft reply", into: "message", in: view)
