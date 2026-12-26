@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct VaultSyncReport: Sendable, Equatable {
@@ -18,6 +19,9 @@ struct VaultSyncState: Codable, Equatable {
     /// The fingerprint of each item as iCloud last had it. An item whose local fingerprint differs
     /// needs uploading, which survives a crash between saving and uploading.
     var uploaded: [UUID: String] = [:]
+    /// Digests of the recovery copies made here since the person last confirmed saving a recovery key.
+    /// Each is of ciphertext that iCloud has anyway. Missing in files from 1.7.6 or older.
+    var unconfirmedRecovery: Set<Data>?
 }
 
 /// Keeps the vault and iCloud in step: downloads changes and merges them field by field, then
@@ -53,7 +57,24 @@ struct VaultSyncState: Codable, Equatable {
     /// Setup and recovery can read or write keys before the vault is unlocked.
     public func checkedKeyManager(keychain: any VaultKeychain) async throws -> VaultKeyManager {
         _ = try await checkedAccount()
-        return VaultKeyManager(keychain: keychain, cloud: transport)
+        return VaultKeyManager(keychain: keychain, cloud: transport, isUnconfirmed: { [self] in
+            state.unconfirmedRecovery?.contains(Self.digest($0)) == true
+        }, willSave: { [self] in
+            state.unconfirmedRecovery = (state.unconfirmedRecovery ?? []).union([Self.digest($0)])
+            try saveState()
+        })
+    }
+
+    private static func digest(_ wrapped: WrappedVaultKey) -> Data { Data(SHA256.hash(data: wrapped.ciphertext)) }
+
+    /// The recovery key made last isn't the first one the person could have seen.
+    public var replacesRecoveryKey: Bool { (state.unconfirmedRecovery?.count ?? 0) > 1 }
+
+    /// The person has saved the recovery key, so it stays.
+    public func confirmRecoveryKey() {
+        guard state.unconfirmedRecovery != nil else { return }
+        state.unconfirmedRecovery = nil
+        try? saveState()
     }
 
     private func checkedAccount() async throws -> String {

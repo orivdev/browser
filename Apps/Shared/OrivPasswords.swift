@@ -142,8 +142,13 @@ enum PasswordDevice {
     let vault: Vault
     private(set) var status: Status = .off
     private(set) var syncStatus: SyncStatus
-    /// Shown once after setup, then forgotten.
-    var newRecoveryKey: RecoveryKey?
+    /// Shown after setup until the person confirms they saved it, which sets it to nil. Quitting or turning
+    /// Oriv Passwords off is no answer: the next start makes a new key.
+    var newRecoveryKey: RecoveryKey? {
+        didSet { if oldValue != nil, newRecoveryKey == nil, isEnabled { sync?.confirmRecoveryKey() } }
+    }
+    /// An earlier key may have been seen too, and no longer works.
+    var recoveryKeyReplacesEarlier: Bool { sync?.replacesRecoveryKey == true }
     private(set) var neverSave: [String]
     private(set) var prompts: [UUID: SavePrompt] = [:]
     var isEnabled: Bool {
@@ -343,7 +348,7 @@ enum PasswordDevice {
             case .needsRecoveryKey:
                 status = .needsRecoveryKey
             case .ready(let key, let recovery?):
-                // The very first setup. Nothing else can show this key again, so nothing may come between.
+                // The very first setup, or one nobody finished. Nothing else can show this key again, so nothing may come between.
                 try vault.unlock(with: key)
                 vaultDidOpen()
                 newRecoveryKey = recovery
@@ -489,11 +494,12 @@ enum PasswordDevice {
             if !cloudPrepared {
                 // A Mac that opened its vault offline finishes iCloud setup now: it puts its key
                 // where other devices find it, and gets a recovery key if none exists yet.
-                switch try await sync.checkedKeyManager(keychain: configuration.keychain).prepare() {
+                let setup = try await sync.checkedKeyManager(keychain: configuration.keychain).prepare()
+                guard self.session == session else { return }
+                switch setup {
                 case .ready(_, let recovery): if let recovery { newRecoveryKey = recovery }
                 case .needsRecoveryKey: throw VaultSyncError.keyMismatch
                 }
-                guard self.session == session else { return }
                 cloudPrepared = true
             }
             let report = try await sync.sync()

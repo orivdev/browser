@@ -14,11 +14,18 @@ public enum VaultKeySetup: Sendable {
 @MainActor public final class VaultKeyManager {
     private let keychain: any VaultKeychain
     private let cloud: (any VaultCloudTransport)?
+    private let isUnconfirmed: (WrappedVaultKey) -> Bool
+    private let willSave: (WrappedVaultKey) throws -> Void
 
-    /// Without `cloud` the vault stays on this device and has no recovery key.
-    public init(keychain: any VaultKeychain, cloud: (any VaultCloudTransport)?) {
+    /// Without `cloud` the vault stays on this device and has no recovery key. `willSave` notes a recovery
+    /// copy made here, and `isUnconfirmed` finds one whose key nobody has said they saved.
+    public init(keychain: any VaultKeychain, cloud: (any VaultCloudTransport)?,
+                isUnconfirmed: @escaping (WrappedVaultKey) -> Bool = { _ in false },
+                willSave: @escaping (WrappedVaultKey) throws -> Void = { _ in }) {
         self.keychain = keychain
         self.cloud = cloud
+        self.isUnconfirmed = isUnconfirmed
+        self.willSave = willSave
     }
 
     public func prepare() async throws -> VaultKeySetup {
@@ -54,17 +61,21 @@ public enum VaultKeySetup: Sendable {
         return key
     }
 
-    /// Creates the recovery copy if iCloud has none for this key. Returns the code to show only
-    /// when this device's copy is the one iCloud kept.
+    /// Creates the recovery copy if iCloud has none for this key, or one that may open for nobody. Returns
+    /// the code to show only when this device's copy is the one iCloud kept.
     private func ensureRecovery(for key: VaultKey) async throws -> RecoveryKey? {
         guard let cloud else { return nil }
-        if let existing = try await cloud.fetchRecovery() {
+        let existing = try await cloud.fetchRecovery()
+        if let existing {
             guard existing.keyID == key.identifier else { throw VaultSyncError.keyMismatch }
-            return nil
+            guard isUnconfirmed(existing) else { return nil }
         }
         let recovery = RecoveryKey.generate()
         let wrapped = try recovery.wrap(key)
-        let held = try await cloud.saveRecoveryIfAbsent(wrapped)
+        // First, because Oriv can quit at any moment from here until the person has the key.
+        try willSave(wrapped)
+        let held = if let existing { try await cloud.replaceRecovery(existing, with: wrapped) }
+            else { try await cloud.saveRecoveryIfAbsent(wrapped) }
         guard held.keyID == key.identifier else { throw VaultSyncError.keyMismatch }
         return held == wrapped ? recovery : nil
     }

@@ -69,7 +69,7 @@ struct MobilePasswordsLifecycle: ViewModifier {
             }
             return
         }
-        let view = MobileRecoveryKeyView(recoveryKey: key.displayString) { [weak self] in self?.passwords.newRecoveryKey = nil }
+        let view = MobileRecoveryKeyView(recoveryKey: key.displayString, replacesEarlier: passwords.recoveryKeyReplacesEarlier) { [weak self] in self?.passwords.newRecoveryKey = nil }
             .browserAppearance(appearance())
         let hosting = Screen(rootView: AnyView(view))
         // What lies under it can close with its page and take it along. Only the person's own answer ends it.

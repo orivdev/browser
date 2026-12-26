@@ -141,7 +141,7 @@ import Foundation
         let record = CKRecord(recordType: Self.keyType, recordID: keyRecordID)
         record.encryptedValues["key"] = key.rawRepresentation
         record["keyID"] = key.identifier
-        if let current = try await saveIfAbsent(record) {
+        if let current = try await saveIfUnchanged(record) {
             guard let raw = current.encryptedValues["key"] as? Data else { throw VaultSyncError.needsRecoveryKey }
             return try VaultKey(rawRepresentation: raw)
         }
@@ -157,7 +157,16 @@ import Foundation
         _ = try await ensureZone(itemsZone)
         let record = CKRecord(recordType: Self.recoveryType, recordID: recoveryRecordID)
         record["wrapped"] = try JSONEncoder().encode(wrapped)
-        if let current = try await saveIfAbsent(record) { return try Self.wrappedKey(from: current) }
+        if let current = try await saveIfUnchanged(record) { return try Self.wrappedKey(from: current) }
+        return wrapped
+    }
+
+    public func replaceRecovery(_ old: WrappedVaultKey, with wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
+        guard let record = try await existingRecord(recoveryRecordID) else { return try await saveRecoveryIfAbsent(wrapped) }
+        let held = try Self.wrappedKey(from: record)
+        guard held == old else { return held }
+        record["wrapped"] = try JSONEncoder().encode(wrapped)
+        if let current = try await saveIfUnchanged(record) { return try Self.wrappedKey(from: current) }
         return wrapped
     }
 
@@ -184,8 +193,8 @@ import Foundation
         }
     }
 
-    /// Saves a new record, or returns the one already there.
-    private func saveIfAbsent(_ record: CKRecord) async throws -> CKRecord? {
+    /// Saves a new record, or one just fetched. Returns the one in iCloud if that is another by now.
+    private func saveIfUnchanged(_ record: CKRecord) async throws -> CKRecord? {
         let result = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: true)
         switch result.saveResults[record.recordID] {
         case .success: return nil

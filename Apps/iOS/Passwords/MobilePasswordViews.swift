@@ -222,6 +222,7 @@ struct MobileRecoveryKeyView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
     let recoveryKey: String
+    var replacesEarlier = false
     let done: () -> Void
     @State private var saved = false
     @State private var finished = 0
@@ -242,6 +243,11 @@ struct MobileRecoveryKeyView: View {
                         .font(OrivType.body).foregroundStyle(theme.textSecondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                    if replacesEarlier {
+                        Text(OrivStrings.recoveryKeyReplacesEarlier).font(OrivType.body).foregroundStyle(theme.text)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Text(Self.lines(recoveryKey, groupsPerLine: typeSize.isAccessibilitySize ? 2 : 4))
                     .font(OrivType.title.monospaced())
