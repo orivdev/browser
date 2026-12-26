@@ -8,13 +8,13 @@ No new features. Oriv has less to wait for after an install and when it opens, a
 
 **Speed**
 
-- **The first page after an install or a block list update** waits only for the lists your settings use. The others follow in the background.
+- **The first page after an install or a block list update** waits for fewer lists with Balanced or Strict blocking. The others follow in the background.
 - **Oriv Passwords opens in the background.** With a thousand saved items, that used to stop Oriv for about a fifth of a second at each launch.
 - **The daily backup of your passwords** is made in the background too. With a thousand items, it used to stop Oriv for over a third of a second.
 
 **iPhone**
 
-- **Site Privacy, Share, link previews and the password list** now close when their page closes itself. A password, note, message or longer text you're writing stays until you're done.
+- **Site Privacy, Share, link previews and the password list** now close when their page closes itself. A password, note, message or longer text you're writing stays until you're done, except after the last page of a private window from another app closes.
 - **Scanning a verification code** from a login field's editor reads only that page.
 
 **Fixes**

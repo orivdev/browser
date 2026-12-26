@@ -1483,6 +1483,15 @@ private final class LeakRequests: @unchecked Sendable {
         let picked = try XCTUnwrap(passwords.entries(for: origin).last)
         _ = try await page(tab, "document.querySelector('[name=username]').focus()")
         try await eventually("logins offered", scaleForWebKit: true) { assistant.panel.model.items.count == 2 }
+        // The same when the field gets its focus while the vault is still opening.
+        let field = try XCTUnwrap(tab.passwordForms.focus)
+        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        XCTAssertFalse(passwords.isReady)
+        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+        XCTAssertFalse(assistant.panel.isVisible)
+        try await eventually("logins offered once it's open") { assistant.panel.isVisible && assistant.panel.model.items.count == 2 }
         assistant.panel.model.choose(.login(picked))
         try await waitForFixtureCondition("user name filled", timeout: 10) {
             (try? await self.page(tab, "return document.querySelector('[name=username]').value") as? String) == picked.username

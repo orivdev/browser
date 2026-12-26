@@ -139,6 +139,32 @@ import XCTest
         XCTAssertFalse(assistant.isShowing(in: tab))
     }
 
+    func testAFieldFocusedWhileTheVaultOpensIsOfferedItsLogins() async throws {
+        let passwords = try await makePasswords()
+        try save(passwords, "me@example.com", "pw")
+        let assistant = MobilePasswordAssistant(passwords: passwords)
+        assistant.install()
+        let (_, tab, close) = try await loginTab(Self.login)
+        defer { close() }
+        _ = try await page(tab, "document.querySelector('input[type=email]').focus()")
+        try await eventually("strip shows", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+        let field = try XCTUnwrap(tab.passwordForms.focus)
+        for types in [false, true] {
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
+            passwords.isEnabled = false
+            passwords.isEnabled = true
+            XCTAssertFalse(passwords.isReady)
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+            XCTAssertFalse(assistant.isShowing(in: tab))
+            if types { assistant.passwordFormsDidType(tab.passwordForms, in: tab) }
+            try await eventually("opened") { passwords.isReady }
+            if types {
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertFalse(assistant.isShowing(in: tab), "Typing needs no suggestions")
+            } else { try await eventually("strip shows") { assistant.isShowing(in: tab) } }
+        }
+    }
+
     func testStrongPasswordFillsEveryNewFieldAndIsSavedButNeverInPrivateTabs() async throws {
         let passwords = try await makePasswords()
         let assistant = MobilePasswordAssistant(passwords: passwords)

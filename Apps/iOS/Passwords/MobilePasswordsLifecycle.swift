@@ -71,10 +71,20 @@ struct MobilePasswordsLifecycle: ViewModifier {
         }
         let view = MobileRecoveryKeyView(recoveryKey: key.displayString) { [weak self] in self?.passwords.newRecoveryKey = nil }
             .browserAppearance(appearance())
-        let hosting = UIHostingController(rootView: view)
+        let hosting = Screen(rootView: AnyView(view))
+        // What lies under it can close with its page and take it along. Only the person's own answer ends it.
+        hosting.wentAway = { [weak self] in self?.controller = nil; self?.update() }
         hosting.modalPresentationStyle = .fullScreen
         hosting.isModalInPresentation = true
         presenter.present(hosting, animated: true)
         controller = hosting
+    }
+
+    private final class Screen: UIHostingController<AnyView> {
+        var wentAway: () -> Void = {}
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            if presentingViewController == nil { wentAway() }
+        }
     }
 }
