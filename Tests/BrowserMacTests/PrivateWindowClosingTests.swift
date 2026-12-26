@@ -120,4 +120,80 @@ import XCTest
         alone.requestClose()
         XCTAssertEqual(questions.count, 2); XCTAssertTrue(profiles.smallWindows.open.isEmpty)
     }
+
+    func testAPausedOrUnsavedPrivateDownloadCounts() throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let (_, context) = try open(profiles), message = "Private downloads that aren’t saved yet will be deleted. "
+        for state in [\DownloadItem.isPaused, \.needsSaveLocation] {
+            questions = []
+            let item = download(in: context)
+            item.isFinished = true; item[keyPath: state] = true
+            XCTAssertFalse(context.confirmEndingSession())
+            XCTAssertEqual(questions.map(\.informativeText), [message])
+            let quitting = UnfinishedWork(in: profiles.allControllers)
+            XCTAssertFalse(quitting.isEmpty); XCTAssertEqual(quitting.message(quitting: true), message)
+            item[keyPath: state] = false
+            XCTAssertTrue(context.confirmEndingSession())
+
+            // Oriv keeps a regular one for the next launch.
+            let kept = DownloadItem(); kept.isFinished = true; kept[keyPath: state] = true
+            profiles.controller.downloads.items.append(kept)
+            XCTAssertTrue(UnfinishedWork(in: profiles.allControllers).isEmpty)
+            kept[keyPath: state] = false
+        }
+        let small = try openAlone(profiles)
+        questions = []
+        let item = download(in: small.controller)
+        item.isFinished = true; item.needsSaveLocation = true
+        small.requestClose()
+        XCTAssertEqual(questions.map(\.informativeText), [message])
+        XCTAssertEqual(profiles.smallWindows.open.count, 1)
+        item.needsSaveLocation = false
+        small.requestClose()
+        XCTAssertTrue(profiles.smallWindows.open.isEmpty)
+    }
+
+    /// A small window with a private session of its own.
+    private func openAlone(_ profiles: BrowserProfiles) throws -> SmallWindow {
+        profiles.openExternalLinksPrivately = true; profiles.opensLinksInSmallWindow = true
+        profiles.handleIncomingURL(URL(string: "http://127.0.0.1:8768/tab-switch")!)
+        let small = try XCTUnwrap(profiles.smallWindows.open.last)
+        small.controller.askBeforeClosing = { [unowned self] in questions.append($0); return answer }
+        return small
+    }
+    private func closeItself(_ tab: BrowserTab) {
+        let view = tab.webView
+        view.uiDelegate?.webViewDidClose?(view)
+    }
+
+    func testAPageThatClosesItselfLeavesTheDownloadRunning() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let (_, context) = try open(profiles)
+        let popup = try XCTUnwrap(context.session.selectedTab), item = download(in: context)
+        closeItself(popup)
+        let left = try XCTUnwrap(context.session.selectedTab)
+        XCTAssertFalse(left === popup); XCTAssertNil(left.url); XCTAssertTrue(left.isPrivate)
+        XCTAssertEqual(context.session.tabs.count, 1); XCTAssertTrue(questions.isEmpty)
+        context.requestCloseTab(left.id)
+        XCTAssertEqual(questions.count, 1, "Closing what's left asks")
+        item.isFinished = true
+        closeItself(left)
+        XCTAssertTrue(context.session.tabs.isEmpty, "With nothing to lose, the window goes with its page")
+
+        // A small window goes with its page, so its session moves to a full window.
+        let small = try openAlone(profiles), running = download(in: small.controller), windows = profiles.privateWindows.count
+        try await eventually("the link loads", timeout: 15) { !small.tab.isLoading && small.tab.hasRenderedContent }
+        closeItself(small.tab)
+        try await eventually("the small window closes") { profiles.smallWindows.open.isEmpty }
+        XCTAssertEqual(profiles.privateWindows.count, windows + 1)
+        XCTAssertTrue(profiles.privateWindows.values.contains { $0 === small.controller })
+        XCTAssertEqual(small.controller.session.tabs.count, 1); XCTAssertFalse(running.isFinished)
+
+        let idle = try openAlone(profiles)
+        try await eventually("the link loads", timeout: 15) { !idle.tab.isLoading && idle.tab.hasRenderedContent }
+        closeItself(idle.tab)
+        try await eventually("the small window closes") { profiles.smallWindows.open.isEmpty }
+        XCTAssertEqual(profiles.privateWindows.count, windows + 1, "Nothing to keep")
+        running.isFinished = true
+    }
 }

@@ -16,9 +16,10 @@ import WebKit
     }
 
     /// Script-made events stand in for typing here; the real tracker ignores them (see below).
-    private func page(_ body: String) async throws -> (WKWebView, Recorder) {
+    private func page(_ body: String, limit: Int = 120000) async throws -> (WKWebView, Recorder) {
         let guardLine = "if (!event.isTrusted) return;"
         XCTAssertTrue(BrowserTab.editedTextScript.contains(guardLine))
+        if limit != 120000 { XCTAssertTrue(BrowserTab.editedTextScript.contains("< 120000")) }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         // Timers run as they do in a page on screen.
@@ -27,7 +28,7 @@ import WebKit
         let recorder = Recorder()
         configuration.userContentController.add(recorder, contentWorld: world, name: "editedField")
         configuration.userContentController.addUserScript(WKUserScript(
-            source: BrowserTab.editedTextScript.replacingOccurrences(of: guardLine, with: ""),
+            source: BrowserTab.editedTextScript.replacingOccurrences(of: guardLine, with: "").replacingOccurrences(of: "< 120000", with: "< \(limit)"),
             injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 400), configuration: configuration)
         view.loadHTMLString("<!doctype html><title>Fixture</title><body>\(body)<p id=ready>ready</p></body>",
@@ -141,6 +142,41 @@ import WebKit
             XCTAssertTrue(recorder.edited, "Not sent yet")
             try await wait("\(form) sent") { !recorder.edited }
         }
+    }
+
+    /// A site that shows a spinner in the form's place while it sends.
+    private let swappedForm = """
+        <div id=place><form id=form><textarea id=message></textarea></form></div>
+        <script>
+        const sent = form;
+        form.addEventListener('submit', event => { event.preventDefault(); sent.remove(); });
+        </script>
+        """
+
+    func testAFormTakenAwayWhileSendingAndPutBackKeepsAsking() async throws {
+        let (view, recorder) = try await page(swappedForm)
+        try await type("Draft reply", into: "message", in: view)
+        try await wait("typed text") { recorder.edited }
+        try await run("form.requestSubmit()", in: view)
+        try await wait("the form gone") { !recorder.edited }
+        try await Task.sleep(for: .milliseconds(700))
+        try await run("place.append(sent)", in: view)
+        try await wait("the failed form is back", timeout: .seconds(3)) { recorder.edited }
+        try await type("", into: "message", in: view)
+        try await wait("cleared text") { !recorder.edited }
+    }
+
+    func testAFormThatStaysAwayIsForgotten() async throws {
+        let (view, recorder) = try await page(swappedForm, limit: 600)
+        try await type("Draft reply", into: "message", in: view)
+        try await wait("typed text") { recorder.edited }
+        try await run("form.requestSubmit()", in: view)
+        try await wait("the form gone") { !recorder.edited }
+        // The looks at 750 and 1750 ms come after its time is up.
+        try await Task.sleep(for: .seconds(2))
+        try await run("place.append(sent)", in: view)
+        try await settle(view); try await settle(view)
+        XCTAssertFalse(recorder.edited, "Nothing holds on to the old form")
     }
 
     func testTextAreaAsksUntilTheSiteSendsIt() async throws {

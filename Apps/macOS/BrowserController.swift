@@ -334,6 +334,7 @@ final class BrowserController {
             PageChrome.install(on: view, isPrivate: tab.isPrivate)
             guard let self else { return }
             let adapter = MacWebUIDelegate(session: self.session, tab: tab)
+            adapter.closeTab = { [weak self] in self?.closeByPage($0) }
             self.adapters[tab.id] = adapter
             SessionFactory.attach(adapter, to: view, tab: tab)
             self.privacyMenus.removeValue(forKey: tab.id)?.invalidate()

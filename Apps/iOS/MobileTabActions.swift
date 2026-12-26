@@ -20,21 +20,26 @@ extension MobileController {
     }
     func close(_ ids: [UUID], keeping kept: UUID? = nil, confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
-        var seen = Set<UUID>()
-        let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
+        let open = Set(session.tabs.map(\.id))
+        var closing = Set<UUID>()
+        let ids = ids.filter { open.contains($0) && closing.insert($0).inserted }
         guard !ids.isEmpty else { completion?(); return }
-        let privateTabs = session.tabs.contains { ids.contains($0.id) && $0.isPrivate }
+        let privateTabs = session.tabs.contains { closing.contains($0.id) && $0.isPrivate }
         let risk = session.closeRisk(ids)
         let operation = { [weak self] in
             guard let self else { return }
             let finish = { [weak self] in
                 guard let self, ifStillValid?() != false else { cancelled?(); return }
+                // While the question was open, the tab that stays can have closed itself, and others been pinned.
+                let others = kept.map { Set(self.session.otherTabIDs($0)) }
+                let ids = ids.filter { others?.contains($0) != false }
+                guard !ids.isEmpty else { cancelled?(); return }
                 finishClosing(ids, keeping: kept)
                 completion?()
             }
             if let animation { animation(finish) } else { finish() }
         }
-        guard closeNeedsConfirmation(ids, confirmAll: confirmAll) else { operation(); return }
+        guard confirmAll || risk != nil else { operation(); return }
         guard closeConfirmation == nil, let presenter = MobileWebDelegate.presenter,
               !(presenter is UIAlertController) else { cancelled?(); return }
         let title = confirmAll ? (privateTabs ? "Close All Private Tabs?" : "Close All Tabs?") : risk?.title ?? "Close Tabs?"

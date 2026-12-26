@@ -24,7 +24,7 @@ Settings → General → Tabs → **Archive unused tabs** closes tabs you haven'
 every profile on this Mac.
 
 - **What stays open:** the selected tab, pinned tabs, private tabs, blank tabs, pages whose
-  address can't be reopened (such as a `data:` page), and tabs
+  address can't be reopened (such as a `data:` page), pages a site made from a form you sent, and tabs
   that are playing audio, using the camera, microphone or screen sharing, downloading, or
   holding text you typed and haven't sent.
 - **When it runs:** about 30 seconds after Oriv starts, then every 5 minutes, and at once

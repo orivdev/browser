@@ -689,7 +689,7 @@ public final class BrowserSession {
     /// the archive can reopen, with nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
         !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id
-            && tab.url.map(AddressResolver.isWebURL) == true && !isBusy(tab)
+            && tab.record.url != nil && tab.reopensFromAddress && !isBusy(tab)
     }
 
     /// Something on the page would be lost or interrupted by closing it.
@@ -1235,7 +1235,7 @@ public final class BrowserSession {
 
     /// What closing these tabs would lose that the person can't get back, or nil when nothing would be.
     public func closeRisk(_ ids: [UUID]) -> CloseRisk? {
-        let closing = tabs.filter { ids.contains($0.id) }
+        let ids = Set(ids), closing = tabs.filter { ids.contains($0.id) }
         let edited = closing.filter(\.hasEditedFields)
             + (linkPreview.map { ids.contains($0.opener) && $0.tab.hasEditedFields ? [$0.tab] : [] } ?? [])
         if !edited.isEmpty { return .unsentText(pages: edited.map(\.displayTitle)) }

@@ -377,6 +377,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
     }
 
+    /// Whether its address brings an open page back. What a site answered to a sent form can't be asked for again.
+    var reopensFromAddress: Bool {
+        backingWebView == nil || !pendingNavigationHasBody && !committedNavigationHasBody
+            && [pendingNavigationMethod, committedNavigationMethod].allSatisfy { ($0 ?? "GET") == "GET" }
+    }
     public var record: TabRecord {
         let restorableURL = url.flatMap { url -> URL? in
             #if os(macOS)
@@ -1470,7 +1475,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         const lineTypes = new Set(['text', 'email', 'tel', 'url', 'number']);
         const searchWords = /search|query|filter|find/i;
         const before = new WeakMap();
-        const touched = new Set(), rich = new WeakSet(), submitted = new WeakSet();
+        const touched = new Set(), rich = new WeakSet(), submitted = new WeakMap();
         let edited = false, timer = 0, following = 0, observer = null;
         function post(value) { window.webkit.messageHandlers.editedField.postMessage({frame, edited: value}); }
         function host(node) {
@@ -1505,27 +1510,31 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         }
         function measure() {
             clearTimeout(timer); timer = 0;
-            let lines = 0, text = false;
+            let lines = 0, text = false, away = false;
             for (const element of touched) {
-                if (!element.isConnected) { touched.delete(element); continue; }
+                if (!element.isConnected) {
+                    // A site can take a form away while it sends and put it back when that fails.
+                    if (performance.now() - submitted.get(element) < 120000) away = true; else touched.delete(element);
+                    continue;
+                }
                 const type = kind(element);
                 if (!type || !changed(element) || submitted.has(element) && !element.checkVisibility()) continue;
                 if (type === 'text') { text = true; break; }
                 lines += 1;
             }
-            update(text || lines >= 2);
+            update(text || lines >= 2, away);
         }
-        function update(value) {
+        function update(value, away) {
+            // Only a page with unsent text is watched, so a site that empties, removes or returns it is noticed.
+            if ((value || away) && !observer) {
+                observer = new MutationObserver(() => schedule());
+                observer.observe(document, {childList: true, subtree: true, characterData: true});
+            } else if (!value && !away && observer) {
+                observer.disconnect(); observer = null;
+            }
             if (value === edited) return;
             edited = value;
             post(value);
-            // Only a page with unsent text is watched, so a site that empties or removes it is noticed.
-            if (value && !observer) {
-                observer = new MutationObserver(() => schedule());
-                observer.observe(document, {childList: true, subtree: true, characterData: true});
-            } else if (!value && observer) {
-                observer.disconnect(); observer = null;
-            }
         }
         function schedule() { if (!timer) timer = setTimeout(measure, 250); }
         function recheck() { if (edited) { schedule(); setTimeout(schedule, 1500); } }
@@ -1546,7 +1555,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         function sent(event) {
             const form = event.target;
             for (const element of touched) {
-                if (element.form === form || form.contains(element)) submitted.add(element);
+                if (element.form === form || form.contains(element)) submitted.set(element, performance.now());
             }
             follow(250);
         }
