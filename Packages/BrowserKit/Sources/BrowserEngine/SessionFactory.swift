@@ -59,7 +59,8 @@ import WebKit
             dataStore: dataStore, adBlocker: AdBlocker(defaults: defaults),
             settings: BrowserSettings(defaults: defaults, privateTabIsolation:
                 privateTabIsolation ?? PrivateTabIsolation(defaults: testing ? nil : .standard)), externalPrivate: profile == nil,
-            faviconDirectory: profileDirectory?.appendingPathComponent("Favicons", isDirectory: true)
+            faviconDirectory: profileDirectory?.appendingPathComponent("Favicons", isDirectory: true),
+            reopensEveryTab: profile.map { UpdateRelaunch.reopens($0.id) } ?? false
         )
         #if os(macOS)
         if let profile, let profileDirectory {

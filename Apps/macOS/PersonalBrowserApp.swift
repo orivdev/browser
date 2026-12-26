@@ -160,7 +160,7 @@ struct PersonalBrowserApp: App {
     func applicationWillFinishLaunching(_ notification: Notification) { BackgroundUIMode.installAtLaunch() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Starts Sparkle in Developer ID builds; a no-op everywhere else.
-        _ = AppUpdater.shared
+        AppUpdater.shared.openProfiles = { [weak self] in self?.profiles?.openProfileIDs ?? [] }
         #if DEBUG
         if SyncTimingProbe.requested {
             Task {
@@ -192,8 +192,6 @@ struct PersonalBrowserApp: App {
         startPasswords()
         // Labels web content processes with their sites in Oriv Pulse, only while Pulse runs.
         PulseSiteSharing.shared.start()
-        // Profiles opened later in this run follow the user's own restore setting again.
-        Task { try? await Task.sleep(for: .seconds(60)); UpdateRelaunch.clear() }
     }
     private func startPasswords() {
         PasswordAssistant.shared.install()

@@ -201,7 +201,7 @@ public final class BrowserSession {
 
     public init(store: (any BrowserSessionStore)? = nil, dataStore: WKWebsiteDataStore = .default(),
                 adBlocker: AdBlocker = AdBlocker(), settings: BrowserSettings = BrowserSettings(), externalPrivate: Bool = false, faviconDirectory: URL? = nil,
-                recordsQAFixtureHistory: Bool = false) {
+                recordsQAFixtureHistory: Bool = false, reopensEveryTab: Bool = false) {
         siteIcons = SiteIconStore(directory: externalPrivate ? nil : faviconDirectory)
         isExternalPrivate = externalPrivate
         self.recordsQAFixtureHistory = recordsQAFixtureHistory
@@ -223,7 +223,7 @@ public final class BrowserSession {
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
                     appliedJournal = snapshot.appliedJournal
                     bookmarks = snapshot.bookmarks
-                    tabs = (settings.restoresAllTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
+                    tabs = (settings.restoreTabs || reopensEveryTab ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
                     // A tab with no saved time counts as used now, so an update never archives at once.
                     let activity = snapshot.tabLastActive ?? [:]
                     for tab in tabs { if let date = activity[tab.id.uuidString] { tab.lastActiveAt = date } }

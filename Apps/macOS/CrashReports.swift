@@ -103,8 +103,7 @@ final class RunMarker: @unchecked Sendable {
               env["ORIV_A11Y_AUDIT"] == nil, env["XCTestBundlePath"] == nil,
               !ProcessInfo.processInfo.arguments.contains("--oriv-sync-timing") else { return }
         started = true
-        let updating = UpdateRelaunch.isRecent(defaults)
-        marker.start(in: URL.cachesDirectory.appendingPathComponent("Oriv"), updating: updating) { [weak self] unexpected in
+        marker.start(in: URL.cachesDirectory.appendingPathComponent("Oriv"), updating: UpdateRelaunch.isThisLaunch) { [weak self] unexpected in
             guard let self, unexpected, asks, !openedReport else { return }
             notice = true
         }
