@@ -27,11 +27,15 @@ import WebKit
     }
 
     /// The text of the QR codes in view on the open page, and the site showing them. Nil when no
-    /// tab has a web page open.
+    /// tab has a web page open, or the page went or moved on while its picture was read: the next one can
+    /// show another account's code.
     static func textsOnCurrentPage(_ page: (() -> WKWebView?)? = nil) async -> (texts: [String], site: String, url: URL)? {
-        guard let webView = (page ?? currentPage)(), let url = webView.url, url.scheme == "https" || url.scheme == "http" else { return nil }
+        let page = page ?? { [webView = currentPage()] in webView }
+        guard let webView = page(), let url = webView.url, url.scheme == "https" || url.scheme == "http" else { return nil }
         let site = url.host(percentEncoded: false).map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? url.absoluteString
-        guard let image = try? await webView.takeSnapshot(configuration: nil), let picture = cgImage(image) else { return ([], site, url) }
+        let picture = (try? await webView.takeSnapshot(configuration: nil)).flatMap(cgImage)
+        guard page() === webView, webView.url == url else { return nil }
+        guard let picture else { return ([], site, url) }
         return (await Task.detached(priority: .userInitiated) { texts(in: picture) }.value, site, url)
     }
 
