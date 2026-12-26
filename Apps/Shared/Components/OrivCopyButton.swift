@@ -86,7 +86,12 @@ struct OrivCopyButton: View {
     }
 
     private func face(_ title: String, copied: Bool) -> some View {
+        #if os(macOS)
         Label { Text(copied ? OrivStrings.copied : title) } icon: { symbol(copied: copied) }
+        #else
+        // Not a Label: in a List it reports too little width, and its words would wrap or vanish.
+        HStack(spacing: OrivSpacing.xs) { symbol(copied: copied); Text(copied ? OrivStrings.copied : title).lineLimit(1) }
+        #endif
     }
 
     @ViewBuilder private func symbol(copied: Bool) -> some View {
