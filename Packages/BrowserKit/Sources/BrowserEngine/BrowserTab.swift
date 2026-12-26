@@ -377,6 +377,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
     }
 
+    /// Whether its address brings an open page back. What a site answered to a sent form can't be asked for again.
+    var reopensFromAddress: Bool {
+        backingWebView == nil || !pendingNavigationHasBody && !committedNavigationHasBody
+            && [pendingNavigationMethod, committedNavigationMethod].allSatisfy { ($0 ?? "GET") == "GET" }
+    }
     public var record: TabRecord {
         let restorableURL = url.flatMap { url -> URL? in
             #if os(macOS)

@@ -1,6 +1,7 @@
 import XCTest
 import BrowserCore
 @testable import BrowserEngine
+import WebKit
 #if os(macOS)
 import AppKit
 #endif
@@ -221,4 +222,34 @@ import AppKit
         XCTAssertEqual(s.tabs.count, 3)
         XCTAssertEqual(s.snapshot().sanitized().archivedTabs?.map(\.id), [web.id])
     }
+
+    func testAPageThatCannotBeAskedForAgainIsNeverArchived() throws {
+        let s = session("web.test"), old = Date(timeIntervalSince1970: 0)
+        func open(_ page: String, method: String = "GET", body: Data? = nil) -> BrowserTab {
+            let tab = s.addTab(url: url(page), select: false, load: false)
+            tab.createWebView = { OpenPage(url: self.url(page), configuration: $0) }
+            var request = URLRequest(url: url(page)); request.httpMethod = method; request.httpBody = body
+            let view = tab.webView
+            tab.recordAllowedMainFrameNavigation(request)
+            tab.webView(view, didStartProvisionalNavigation: nil); tab.webView(view, didCommit: nil)
+            tab.lastActiveAt = old
+            return tab
+        }
+        let results = open("shop.test/results", method: "POST")
+        let body = open("shop.test/search", body: Data("q=1".utf8))
+        let article = open("news.test/article")
+        let draft = s.addTab(url: try XCTUnwrap(URL(string: "https://github.com/orivdev/browser/issues/new?title=Oriv%20closed%20unexpectedly%20on%20Mac&body=Oriv%20for%20Mac")), select: false, load: false)
+        draft.lastActiveAt = old
+        XCTAssertNil(draft.record.url, "Its record leaves the report out")
+        XCTAssertEqual(s.archiveIdleTabs(unusedFor: 3600), [article.id])
+        for tab in [results, body, draft] { XCTAssertTrue(s.tabs.contains { $0 === tab }) }
+    }
+}
+
+@MainActor private final class OpenPage: WKWebView {
+    private let page: URL
+    init(url: URL, configuration: WKWebViewConfiguration) { page = url; super.init(frame: .zero, configuration: configuration) }
+    required init?(coder: NSCoder) { nil }
+    override var url: URL? { page }
+    override var isLoading: Bool { false }
 }

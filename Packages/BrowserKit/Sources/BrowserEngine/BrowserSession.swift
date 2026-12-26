@@ -689,7 +689,7 @@ public final class BrowserSession {
     /// the archive can reopen, with nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
         !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id
-            && tab.url.map(AddressResolver.isWebURL) == true && !isBusy(tab)
+            && tab.record.url != nil && tab.reopensFromAddress && !isBusy(tab)
     }
 
     /// Something on the page would be lost or interrupted by closing it.
