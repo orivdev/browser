@@ -64,6 +64,15 @@ import XCTest
         XCTAssertEqual(load(work), [3, 1])
     }
 
+    func testTheNewVersionIsThatRelaunchHoweverLongItTookToInstall() {
+        UpdateRelaunch.mark(profiles: [work.id], defaults, now: launch, version: "1")
+        UpdateRelaunch.begin(profiles: [work.id], defaults, now: launch.addingTimeInterval(3600), version: "2")
+        XCTAssertTrue(UpdateRelaunch.isThisLaunch)
+        XCTAssertEqual(load(work), [3, 1])
+        UpdateRelaunch.begin(profiles: [work.id], defaults, now: launch.addingTimeInterval(3700), version: "3")
+        XCTAssertFalse(UpdateRelaunch.isThisLaunch, "Only once")
+    }
+
     func testAnOrdinaryLaunchFollowsTheSetting() {
         UpdateRelaunch.begin(profiles: [personal.id], defaults, now: launch)
         XCTAssertFalse(UpdateRelaunch.isThisLaunch)

@@ -283,6 +283,7 @@ struct PersonalBrowserApp: App {
     }
     func applicationWillTerminate(_ notification: Notification) {
         SecretPasteboard.clearOnQuit()
+        AppUpdater.shared.willQuit()
         profiles?.crashReports.finish()
         PulseSiteSharing.shared.stop()
         if let profiles { profiles.saveAll(terminating: true); profiles.shutdown() }
