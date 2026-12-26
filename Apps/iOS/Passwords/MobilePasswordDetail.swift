@@ -3,6 +3,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import WebKit
 
 /// One login or note. Passwords stay hidden until the person asks, and hide again after a
 /// minute or when Oriv leaves the screen.
@@ -371,6 +372,8 @@ struct MobilePasswordEditor: View {
     @ScaledMetric(relativeTo: .body) private var labelWidth: CGFloat = 96
     @State var draft: PasswordDraft
     let passwords: OrivPasswords
+    /// The page this was opened from, while it's there. Without one, a scan reads the page in the current tab.
+    var page: (() -> WKWebView?)? = nil
     let finished: (Bool) -> Void
     @State private var showsPassword = false
     @State private var replacedPassword = false
@@ -469,6 +472,7 @@ struct MobilePasswordEditor: View {
                                 Button(PasswordsCodeText.scanPicture, systemImage: "photo") { choosesPicture = true }
                                     .accessibilityIdentifier("passwordsScanPicture")
                                 Button("On the Current Page", systemImage: "safari", action: scan)
+                                    .disabled(pageHasGone)
                                     .accessibilityIdentifier("passwordsScanCodeButton")
                             } label: {
                                 Label("Scan QR Code", systemImage: "qrcode.viewfinder")
@@ -591,6 +595,7 @@ struct MobilePasswordEditor: View {
     }
 
     private static let failureRow = "failure"
+    private var pageHasGone: Bool { page.map { $0() == nil } ?? false }
 
     private var passkeyFirst: Bool { draft.entry.map(PasswordsPasskeyText.isPasskeyOnly) == true }
 
@@ -916,12 +921,15 @@ struct MobilePasswordsImport: View {
 }
 
 extension MobilePasswordEditor {
-    /// Reads the setup QR code from the page open in the current tab.
+    /// Reads the setup QR code from the page this was opened from, or the one open in the current tab.
     fileprivate func scan() {
         scanning = true
         Task {
             defer { scanning = false }
-            let outcome = await PasswordsCodeScan.fromCurrentPage()
+            guard !pageHasGone else { return }
+            let outcome = await PasswordsCodeScan.fromCurrentPage(page)
+            // The page can go, or move on, while its picture is read.
+            guard !pageHasGone else { return }
             if case .found(let link, _) = outcome {
                 draft.oneTimeCode = link
                 showsCode = false

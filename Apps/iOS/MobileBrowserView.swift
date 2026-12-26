@@ -298,6 +298,8 @@ struct MobileBrowserView: View {
                 guard let picker = passwordAssistant.picker else { return }
                 // Its page can have closed, or belong to another profile's screen.
                 guard controller.session.isProfileActive, controller.isOpen(picker.tabID) else { return }
+                // An editor lost with an earlier screen may not have said so.
+                passwordAssistant.isEditing = false
                 controller.sheet = .passwords; controller.sheetTab = picker.tabID
             }
     }
@@ -324,7 +326,7 @@ struct MobileBrowserView: View {
                             MobilePasswordsView(passwords: passwordAssistant.passwords, picker: passwordAssistant.picker, fill: { entry in
                                 guard let picker = passwordAssistant.picker else { return false }
                                 return await passwordAssistant.fill(entry, from: picker, in: controller.session.tabs)
-                            }, editing: { passwordAssistant.isEditing = $0 }, open: { controller.route($0) })
+                            }, page: controller.sheetWebView, editing: { passwordAssistant.isEditing = $0 }, open: { controller.route($0) })
                         }
                     }
                 }.browserAppearance(controller.appearance)

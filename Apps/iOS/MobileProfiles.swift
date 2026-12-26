@@ -9,7 +9,6 @@ import BrowserEngine
     private var storedProfiles: [BrowserProfile]
     var profiles: [BrowserProfile] { storedProfiles.filter { !continuity.state.isProfileDeleted($0.id) } }
     @ObservationIgnored private var deleting: Set<UUID> = []
-    @ObservationIgnored private var waitingForOwnWork: Task<Void, Never>?
     private(set) var externalPrivate: MobileController?
     private(set) var lastRegularProfileID: UUID
     var externalBannerVisible = true
@@ -89,9 +88,6 @@ import BrowserEngine
     }
     /// Profiles another device deleted.
     func finishDeletedProfiles() {
-        let going = storedProfiles.filter { continuity.state.isProfileDeleted($0.id) }.compactMap { controllers[$0.id] }
-        going.forEach { $0.closeWhatIsAbout() }
-        guard going.isEmpty || !(going + [current]).contains(where: \.hasOwnWork) else { finishAfterOwnWork(); return }
         if continuity.state.isProfileDeleted(lastRegularProfileID) { select(.personal) }
         for profile in storedProfiles where continuity.state.isProfileDeleted(profile.id) {
             controllers.removeValue(forKey: profile.id)?.shutdown()
@@ -259,18 +255,8 @@ import BrowserEngine
         target.session.addTab(url: url, isPrivate: isPrivate, load: false)
         select(profile)
     }
-    /// Leaving a profile rebuilds the screen, and what the person is writing over it would be lost.
-    private func finishAfterOwnWork() {
-        guard waitingForOwnWork == nil else { return }
-        waitingForOwnWork = Task { [weak self] in
-            repeat { try? await Task.sleep(for: .milliseconds(500)) } while self?.openControllers.contains(where: \.hasOwnWork) == true
-            self?.waitingForOwnWork = nil
-            self?.finishDeletedProfiles(); self?.finishExternalGroupIfEmpty()
-        }
-    }
     func finishExternalGroupIfEmpty() {
         guard let context = externalPrivate, context.session.tabs.isEmpty else { return }
-        guard !context.hasOwnWork else { finishAfterOwnWork(); return }
         if let profile = profiles.first(where: { $0.id == lastRegularProfileID }) { select(profile) }
         context.session.shutdown(); externalPrivate = nil
     }
