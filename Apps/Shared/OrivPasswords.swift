@@ -161,7 +161,7 @@ enum PasswordDevice {
         didSet {
             guard leakCheckEnabled != oldValue else { return }
             defaults?.set(leakCheckEnabled, forKey: Self.leakCheckKey)
-            leakTask?.cancel(); leakTask = nil
+            stopLeakCheck()
             if leakCheckEnabled { checkForLeaks() } else { vault.clearLeakCheck(); leakCheck = .idle }
         }
     }
@@ -185,6 +185,10 @@ enum PasswordDevice {
 
     @ObservationIgnored private let configuration: Configuration
     @ObservationIgnored private var leakTask: Task<Void, Never>?
+    /// Passwords changed during a check, so it's followed by another for the ones it missed.
+    @ObservationIgnored private var leakCheckAgain = false
+    /// Prefixes the service last gave no answer for. Only the person's own actions ask again.
+    @ObservationIgnored private var failedLeakPrefixes: Set<String> = []
     @ObservationIgnored private var defaults: UserDefaults? { configuration.defaults }
     private let sync: VaultSync?
     @ObservationIgnored private var cloudPrepared = false
@@ -278,7 +282,7 @@ enum PasswordDevice {
         usernames = [:]
         lockWindow()
         PasswordsExchange.shared.passwordsTurnedOff()
-        leakTask?.cancel(); leakTask = nil
+        stopLeakCheck()
         leakCheck = .idle
         newRecoveryKey = nil
         status = .off
@@ -432,6 +436,8 @@ enum PasswordDevice {
             }
             let report = try await sync.sync()
             syncStatus = report.tooLarge > 0 ? .partial(Self.sizeWarning(report.tooLarge)) : .synced(configuration.now())
+            // Another device may have sent a password nobody has checked.
+            if report.received > 0, isWindowUnlocked { checkForLeaks(retryingFailed: false) }
         } catch is CancellationError {
             syncStatus = .waiting
         } catch {
@@ -987,9 +993,12 @@ enum PasswordDevice {
 
     /// Checks passwords not yet checked this session. Each request names only a 5-character
     /// hash prefix shared by many passwords; matching happens inside the vault.
-    func checkForLeaks() {
-        guard leakCheckEnabled, isReady, leakTask == nil else { return }
-        let prefixes = vault.leakCheckPrefixes()
+    func checkForLeaks(retryingFailed: Bool = true) {
+        guard leakCheckEnabled, isReady else { return }
+        guard leakTask == nil else { leakCheckAgain = true; return }
+        var prefixes = vault.leakCheckPrefixes()
+        failedLeakPrefixes = retryingFailed ? [] : failedLeakPrefixes.intersection(prefixes)
+        prefixes.subtract(failedLeakPrefixes)
         guard !prefixes.isEmpty else {
             if leakCheck == .idle { leakCheck = .checked(configuration.now()) }
             return
@@ -998,7 +1007,7 @@ enum PasswordDevice {
         let fetch = configuration.leakRange
         leakTask = Task { [weak self] in
             var ranges: [String: Set<String>] = [:]
-            var failed = false
+            var failed: Set<String> = []
             let lookup: @Sendable (String) async -> (String, Set<String>?) = { prefix in
                 (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
             }
@@ -1007,7 +1016,7 @@ enum PasswordDevice {
                 // A few requests at a time.
                 for _ in 0..<6 { if let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
                 for await (prefix, suffixes) in group {
-                    if let suffixes { ranges[prefix] = suffixes } else { failed = true }
+                    if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
                     if let prefix = pending.next() { group.addTask { await lookup(prefix) } }
                 }
             }
@@ -1015,8 +1024,18 @@ enum PasswordDevice {
             leakTask = nil
             guard leakCheckEnabled, isReady else { return }
             vault.recordLeakCheck(ranges)
-            leakCheck = failed ? .failed : .checked(configuration.now())
+            failedLeakPrefixes.formUnion(failed)
+            leakCheck = failedLeakPrefixes.isEmpty ? .checked(configuration.now()) : .failed
+            guard leakCheckAgain else { return }
+            leakCheckAgain = false
+            checkForLeaks(retryingFailed: false)
         }
+    }
+
+    private func stopLeakCheck() {
+        leakTask?.cancel(); leakTask = nil
+        leakCheckAgain = false
+        failedLeakPrefixes = []
     }
 }
 
