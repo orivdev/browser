@@ -10,7 +10,7 @@ No new features. Oriv's Mac and iPhone screens now look and work the same way ev
 
 - **The same buttons, rows, notices and wording** in the Library, Settings, Site Privacy, Oriv Passwords and AutoFill, on Mac and iPhone.
 - **Easier to click and read.** Small Mac buttons answer over a larger area without looking bigger. On iPhone, search fields show their hint at the largest text sizes.
-- **Library is in the iPhone page menu,** and Library, Settings and Oriv Passwords on iPhone have Done on every screen inside them.
+- **Library is in the iPhone page menu,** and Library, Settings and Oriv Passwords on iPhone have Done on the lists and pages inside them, not only on the first screen.
 - **Copy Link and Share** are in the menu of start page tiles on iPhone.
 
 **Safer to change things**
