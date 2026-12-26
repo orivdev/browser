@@ -221,6 +221,12 @@ private struct ThemedList: View {
     private var waitsForVault = false
     private var lastFill: PasswordFillMemory?
     private var watcher: Timer?
+    /// Whether typing goes to this page. Tests answer for windows that are never in front.
+    var hasKeyboard: (WKWebView) -> Bool = { webView in
+        guard let window = webView.window, window.isKeyWindow, NSApp.isActive, !webView.isHiddenOrHasHiddenAncestor,
+              let responder = window.firstResponder as? NSView else { return false }
+        return responder === webView || responder.isDescendant(of: webView)
+    }
 
     init(passwords: OrivPasswords) {
         self.passwords = passwords
@@ -254,7 +260,8 @@ private struct ThemedList: View {
         passwords.whenReady { [weak self] in
             guard let self else { return }
             waitsForVault = false
-            if !dismissed, !panel.isVisible { present(automatic: true) }
+            // The person can be typing somewhere else by now.
+            if !dismissed, !panel.isVisible, let webView = self.tab?.webViewIfLoaded, hasKeyboard(webView) { present(automatic: true) }
         }
     }
 
@@ -358,10 +365,7 @@ private struct ThemedList: View {
         watcher = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
             MainActor.assumeIsolated {
-                guard self.panel.isVisible, let webView = self.tab?.webViewIfLoaded, let window = webView.window,
-                      window.isKeyWindow, NSApp.isActive, !webView.isHiddenOrHasHiddenAncestor,
-                      let responder = window.firstResponder as? NSView,
-                      responder === webView || responder.isDescendant(of: webView) else { self.hide(); return }
+                guard self.panel.isVisible, let webView = self.tab?.webViewIfLoaded, self.hasKeyboard(webView) else { self.hide(); return }
             }
         }
     }
