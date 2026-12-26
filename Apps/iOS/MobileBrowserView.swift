@@ -309,11 +309,11 @@ struct MobileBrowserView: View {
                     case .downloads: NavigationStack { MobileDownloadsView(downloads: controller.downloads) }
                     case .profiles: NavigationStack { MobileProfileChooser(controller: controller, profiles: profiles) }
                     case .sync: NavigationStack { ContinuitySettingsView(continuity: profiles.continuity).modifier(MobileSheetDone()) }
-                    case .images: NavigationStack { MobilePageImages(list: controller.pageImages) }
+                    case .images: NavigationStack { MobilePageImages(list: controller.pageImages, isOpen: controller.isOpen) }
                     case .settings: NavigationStack { MobileSettingsView(controller: controller, profiles: profiles) }
                     case .site: if let tab { NavigationStack { MobileSiteSettings(session: controller.session, tab: tab) } }
                     case .share: if let tab, let url = tab.url { MobilePageShare(webView: tab.webView, url: URLCleaner.clean(url)) }
-                    case .source: NavigationStack { MobilePageSource(source: controller.pageSource) }
+                    case .source: NavigationStack { MobilePageSource(source: controller.pageSource, isOpen: controller.isOpen) }
                     case .passwords:
                         NavigationStack {
                             MobilePasswordsView(passwords: .shared, picker: passwordAssistant.picker, fill: { entry in

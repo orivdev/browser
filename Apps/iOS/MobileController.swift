@@ -129,7 +129,8 @@ import WebKit
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
             self?.forgetNotices(of: id)
-            if self?.pageImages?.tab == id { self?.pageImages = nil }
+            // A page can close itself while its pictures or source are on screen.
+            if let self, pageImages?.tab == id || pageSource?.tab == id { sheet = nil }
             if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
             self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()

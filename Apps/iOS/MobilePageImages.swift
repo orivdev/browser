@@ -22,9 +22,16 @@ struct MobilePageImages: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     /// Its own, because the controller lets go of the list before the sheet has slid away.
-    @State private var list: MobilePageImageList?
+    @State private var copy: MobilePageImageList?
+    private let isOpen: (UUID) -> Bool
 
-    init(list: MobilePageImageList?) { _list = State(initialValue: list) }
+    init(list: MobilePageImageList?, isOpen: @escaping (UUID) -> Bool) {
+        _copy = State(initialValue: list)
+        self.isOpen = isOpen
+    }
+
+    /// Nothing of a closed tab stays on screen, not even while the sheet slides away.
+    private var list: MobilePageImageList? { copy.flatMap { isOpen($0.tab) ? $0 : nil } }
 
     var body: some View {
         Group {
@@ -39,10 +46,13 @@ struct MobilePageImages: View {
                     .listRowBackground(theme.surfaceRaised)
                 }
                 .orivListStyle(theme)
-            } else {
+            } else if list != nil {
                 BrowserEmptyState("No images on this page.").frame(maxHeight: .infinity).background(theme.surface)
+            } else {
+                theme.surface
             }
         }
+        .onChange(of: list == nil) { _, gone in if gone { copy = nil } }
         .navigationTitle("Images on this page").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }

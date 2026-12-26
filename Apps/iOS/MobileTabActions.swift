@@ -194,6 +194,8 @@ extension MobileController {
         return (safe.isEmpty ? "Page" : String(safe.prefix(80))) + "." + ending
     }
 
+    func isOpen(_ tab: UUID) -> Bool { session.tabs.contains { $0.id == tab } }
+
     /// Show Page Source: the selected page's current markup, read on this iPhone and kept in memory.
     @discardableResult func showPageSource() -> Task<Void, Never>? {
         guard let tab = session.selectedTab else { return nil }

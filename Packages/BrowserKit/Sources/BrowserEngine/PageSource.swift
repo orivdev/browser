@@ -10,6 +10,8 @@ public struct PageSource: Identifiable, Sendable {
     public let markup: String
     /// True when the page was longer than `PageSourceService.limit` characters and the end was left out.
     public let isTruncated: Bool
+    /// The tab it was read from, so it can go when that tab closes.
+    public var tab: UUID? = nil
 }
 
 public enum PageSourceService {
@@ -29,7 +31,7 @@ public enum PageSourceService {
               let markup = result["markup"] as? String else {
             throw ReaderError.unavailable("The page changed while Oriv read its source. Try again.")
         }
-        return PageSource(url: url, title: tab.displayTitle, markup: markup, isTruncated: result["truncated"] as? Bool ?? false)
+        return PageSource(url: url, title: tab.displayTitle, markup: markup, isTruncated: result["truncated"] as? Bool ?? false, tab: tab.id)
     }
 
     static let script = #"""

@@ -5,9 +5,16 @@ import UIKit
 struct MobilePageSource: View {
     @Environment(\.browserTheme) private var theme
     /// Its own, because the controller lets go of the source before the sheet has slid away.
-    @State private var source: PageSource?
+    @State private var copy: PageSource?
+    private let isOpen: (UUID) -> Bool
 
-    init(source: PageSource?) { _source = State(initialValue: source) }
+    init(source: PageSource?, isOpen: @escaping (UUID) -> Bool = { _ in true }) {
+        _copy = State(initialValue: source)
+        self.isOpen = isOpen
+    }
+
+    /// Nothing of a closed tab stays on screen, not even while the sheet slides away.
+    private var source: PageSource? { copy.flatMap { $0.tab.map(isOpen) == false ? nil : $0 } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.small) {
@@ -17,12 +24,14 @@ struct MobilePageSource: View {
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 .padding(.horizontal)
         }
+        .onChange(of: source == nil) { _, gone in if gone { copy = nil } }
         .navigationTitle("Page source").navigationBarTitleDisplayMode(.inline)
         .modifier(MobileSheetDone())
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
                 OrivCopyButton(name: "Copy page source", role: .link, announcement: "Page source copied") {
-                    UIPasteboard.general.string = source?.markup
+                    guard let source else { return false }
+                    UIPasteboard.general.string = source.markup
                     return true
                 }
                 .accessibilityIdentifier("copyPageSource")

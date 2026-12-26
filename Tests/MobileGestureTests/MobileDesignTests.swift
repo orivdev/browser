@@ -598,6 +598,60 @@ import XCTest
         XCTAssertNil(controller.failure)
     }
 
+    /// A page can close itself while the sheet about it is open.
+    func testPageImagesAndSourceLeaveTheScreenWithTheirTab() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session, url = try XCTUnwrap(URL(string: "https://example.com/"))
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        func texts(in view: UIView) -> [String] { ((view as? UITextView).map { [$0.text ?? ""] } ?? []) + view.subviews.flatMap(texts) }
+        func seesImages() -> Bool { AccessibilityTree.first("Harbour, Part of the page", in: host.view.window) != nil }
+        func seesSource() -> Bool { host.view.window.map(texts)?.contains { $0.contains("Harbour") } == true }
+        for (kind, sees) in [(MobileSheet.images, seesImages), (.source, seesSource)] {
+            let tab = session.addTab(isPrivate: true, select: true, load: false)
+            try await waitForWebFixture(tab, at: url, timeout: 40) {
+                tab.webView.loadHTMLString("<title>Example</title><img alt='Harbour' src='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='>", baseURL: url)
+            }
+            let other = session.addTab(isPrivate: true, select: false, load: false)
+            if kind == .images { controller.showPageImages() } else { await controller.showPageSource()?.value }
+            try await waitForFixtureCondition("the \(kind) sheet shows the page", timeout: 5) { sees() && AccessibilityTree.isStill(host) }
+
+            session.closeTab(other.id)
+            try await eventually("the other tab is gone") { !session.tabs.contains { $0.id == other.id } }
+            for _ in 0..<10 {
+                try await Task.sleep(for: .milliseconds(30))
+                XCTAssertTrue(controller.sheet == kind && sees(), "Another tab has nothing to do with this sheet")
+            }
+
+            // What window.close() leads to.
+            let delegate = try XCTUnwrap(tab.webView.uiDelegate as? MobileWebDelegate)
+            delegate.webViewDidClose(tab.webView)
+            try await eventually("the page has closed itself") { !session.tabs.contains { $0.id == tab.id } }
+            XCTAssertNil(controller.sheet)
+            XCTAssertNil(controller.pageImages); XCTAssertNil(controller.pageSource)
+            try await eventually("nothing of it is on screen") { !sees() }
+            try await eventually("the sheet has gone") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        }
+    }
+
+    /// The content must not even stay while the sheet slides away, and nothing may put it back.
+    func testAPageSheetEmptiesItselfWhenItsTabCloses() async throws {
+        let open = OpenTabs(), tab = UUID()
+        open.ids = [tab]
+        let list = MobilePageImageList(tab: tab, items: [.init(id: 0, title: "Harbour", image: URL(string: "https://example.com/harbour.png")!, link: nil)]) { _ in }
+        let host = try show(NavigationStack { MobilePageImages(list: list, isOpen: { open.ids.contains($0) }) })
+        _ = try await element("Harbour, example.com", in: host)
+        open.ids = [UUID()]
+        try await eventually("the pictures are gone") { AccessibilityTree.first("Harbour, example.com", in: host.view.window) == nil }
+        XCTAssertNil(AccessibilityTree.first("No images on this page.", in: host.view.window), "That would be wrong about the page")
+        open.ids = [tab]
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(AccessibilityTree.first("Harbour, example.com", in: host.view.window), "It has let go of them")
+    }
+
+    // MARK: Passwords
+
     func testOnlyInsecurePagesAndCaptureMarkTheAddressCapsule() {
         func cue(_ scheme: String, secure: Bool = false, recording: Bool = false) -> ConnectionCue {
             ConnectionCue(scheme: scheme, secure: secure, onlySecureContent: secure, loading: false, recording: recording)
@@ -633,6 +687,7 @@ private struct HeldDownload {
 }
 
 @MainActor private final class Counter { var value = 0 }
+@MainActor @Observable private final class OpenTabs { var ids: Set<UUID> = [] }
 
 private struct ForgetFixture: View {
     @State var site: BrowserSite?
