@@ -94,8 +94,12 @@ extension MobileController {
     /// iPhone has no Edit menu, so the offer is the only way back and takes the bookmark with it.
     var bookmarkUndo: MobileUndoOffer? {
         guard let id = session.bookmarkUndoOffer else { return nil }
-        return MobileUndoOffer(id: id, message: "Bookmark removed", undo: { [session] in session.undoBookmarkRemoval() },
-                               end: { [session] in session.dismissBookmarkUndo() })
+        // A press or the end of its time can arrive after another bookmark was removed.
+        func whileCurrent(_ act: @escaping (BrowserSession) -> Void) -> () -> Void {
+            { [session] in if session.bookmarkUndoOffer == id { act(session) } }
+        }
+        return MobileUndoOffer(id: id, message: "Bookmark removed", undo: whileCurrent { $0.undoBookmarkRemoval() },
+                               end: whileCurrent { $0.dismissBookmarkUndo() })
     }
 
     func copyLink(_ url: URL, original: Bool = false) {
