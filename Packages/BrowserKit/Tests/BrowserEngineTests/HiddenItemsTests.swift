@@ -206,6 +206,7 @@ import XCTest
         let bytes = full.tiles.prefix(3).reduce(0) { $0 + $1.png.count }
         let shot = try await PageShot.whole(tab.webView, tileByteLimit: bytes)
         XCTAssertTrue(shot.isCutShort)
+        XCTAssertFalse(shot.isTooWide)
         XCTAssertEqual(shot.size, CGSize(width: 1100, height: 500))
         XCTAssertEqual(shot.tiles.count, 2)
         XCTAssertFalse(try shot.pdf(paper: nil, margin: 0, title: "Test").isEmpty)
@@ -215,6 +216,14 @@ import XCTest
         } catch PageShot.Failure.unreadable {}
         let y = try await tab.webView.evaluateJavaScript("scrollY") as? Double
         XCTAssertEqual(y, 0)
+    }
+
+    func testAVeryWidePageIsntCalledTooLong() async throws {
+        let html = "<!doctype html><style>*{margin:0}div{height:300px;width:6600px;background:#0a0}</style><div></div>"
+        let tab = try await open(settings: BrowserSettings(defaults: defaults), html: html)
+        let shot = try await PageShot.whole(tab.webView)
+        XCTAssertEqual(shot.size.width, 6_000)
+        XCTAssertTrue(shot.isCutShort && shot.isTooWide)
     }
 
     func testAVeryLongPictureIsCutShortInsteadOfBecomingUnreadable() async throws {

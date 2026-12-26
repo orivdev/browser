@@ -180,16 +180,20 @@ extension MobileController {
         guard isCutShort else { try open(data, as: copy, of: tab.id, title: title); return }
         // Only the picture is too short when the page itself was read to its end.
         let hasWholePDF = !shot.isCutShort
-        let alert = UIAlertController(title: "Only the top of this page", message: hasWholePDF
+        let part = shot.isTooWide ? "left" : "top"
+        let alert = UIAlertController(title: "Only the \(part) of this page", message: hasWholePDF
             ? "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page."
-            : "This page is very long, so only its top part can be \(copy == .print ? "printed" : "saved").", preferredStyle: .alert)
+            : "This page is very \(shot.isTooWide ? "wide" : "long"), so only its \(part) part can be \(copy == .print ? "printed" : "saved").", preferredStyle: .alert)
         func choice(_ title: String, _ action: @escaping @MainActor (MobileController) async throws -> Void) {
             alert.addAction(UIAlertAction(title: title, style: .default) { [weak self, weak tab] _ in
                 Task { @MainActor in
                     // The alert has to be gone before anything else opens.
                     for _ in 0..<20 where MobileWebDelegate.idlePresenter == nil { try? await Task.sleep(for: .milliseconds(50)) }
                     guard let self, let tab, self.session.selectedTab === tab, self.session.isProfileActive else { return }
-                    do { try await action(self) } catch { self.fail(copy == .print ? "print the page" : "save the page", error) }
+                    let task = copy == .print ? "print the page" : "save the page"
+                    guard tab.documentRevision == revision else { self.fail(task, "The page changed in the meantime. Try again."); return }
+                    guard self.sheet == nil, MobileWebDelegate.idlePresenter != nil else { return }
+                    do { try await action(self) } catch { self.fail(task, error) }
                 }
             })
         }
@@ -198,12 +202,13 @@ extension MobileController {
                 guard let tab, !controller.isMakingPicture else { return }
                 controller.isMakingPicture = true
                 defer { controller.isMakingPicture = false }
-                try await controller.handOver(shot, as: .pdf, of: tab, revision: tab.documentRevision, title: title)
+                try await controller.handOver(shot, as: .pdf, of: tab, revision: revision, title: title)
             }
         }
-        choice(copy == .print ? "Print Top Part" : "Save Top Part") { [id = tab.id] in try $0.open(data, as: copy, of: id, title: title) }
+        choice("\(copy == .print ? "Print" : "Save") \(part.capitalized) Part") { [id = tab.id] in try $0.open(data, as: copy, of: id, title: title) }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
+        pageCover = MobilePageCover(tab: tab.id, controller: alert)
     }
     /// The share sheet, or iOS's print screen.
     private func open(_ data: Data, as copy: PageCopy, of tab: UUID, title: String) throws {

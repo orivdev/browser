@@ -78,7 +78,8 @@ import UniformTypeIdentifiers
         Task {
             guard let picture = await picture(shot) else { return }
             save(picture.png, as: .png, "png", "Save as Picture",
-                 message: picture.isCutShort ? "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page." : nil)
+                 message: shot.isTooWide ? "This page is very wide, so the picture holds its left part."
+                    : picture.isCutShort ? "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page." : nil)
         }
     }
     func copyPicture() {
@@ -221,7 +222,7 @@ struct PagePreviewSheet: View {
             }
             Spacer(minLength: 0)
             if preview.shot?.isCutShort == true, preview.look == .screen {
-                Text("This page is very long, so only its top part is here. Choose For paper to get all of it.")
+                Text("This page is very \(preview.shot?.isTooWide == true ? "wide, so only its left part" : "long, so only its top part") is here. Choose For paper to get all of it.")
                     .font(OrivType.caption).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
             }
             if let count {

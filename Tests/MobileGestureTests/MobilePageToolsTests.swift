@@ -230,6 +230,53 @@ import BrowserCore
         }
     }
 
+    func testTheQuestionAboutALongPageGoesWithThePage() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        try await controller.session.adBlocker.prepare()
+        let tab = controller.session.addTab(url: URL(string: "https://example.test"), load: false), host = UIViewController()
+        let detach = try mountFixtureController(host)
+        defer { host.dismiss(animated: false); detach() }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 80)).pngData { $0.fill(CGRect(x: 0, y: 0, width: 40, height: 80)) }
+        let size = CGSize(width: 400, height: 800)
+        func ask(wide: Bool = false) async throws -> UIAlertController {
+            let shot = PageShot(size: size, isCutShort: true, tiles: [.init(frame: CGRect(origin: .zero, size: size), png: png)], words: .init(), isTooWide: wide)
+            try await controller.handOver(shot, as: .picture, of: tab, revision: tab.documentRevision, title: "Long page")
+            return try XCTUnwrap(host.presentedViewController as? UIAlertController)
+        }
+        // Something else opened before the answer arrived.
+        var alert = try await ask(wide: true)
+        XCTAssertEqual(alert.message, "This page is very wide, so only its left part can be saved.")
+        XCTAssertEqual(buttons(alert), ["Save Left Part", "Cancel"])
+        alert.dismiss(animated: false)
+        try await wait("the question closes") { host.presentedViewController == nil }
+        let other = UIViewController()
+        host.present(other, animated: false)
+        XCTAssertTrue(host.presentedViewController === other)
+        try choose("Save Left Part", in: alert)
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertTrue(host.presentedViewController === other)
+        XCTAssertNil(sharedFile("png"), "It went on under another screen")
+        host.dismiss(animated: false)
+        try await wait("it closes") { host.presentedViewController == nil }
+
+        // The tab went on to another page.
+        alert = try await ask()
+        let revision = tab.documentRevision
+        tab.webView.loadHTMLString("<title>Next</title>", baseURL: URL(string: "https://example.test/next"))
+        try await wait("the next page loads") { tab.title == "Next" && !tab.isLoading }
+        XCTAssertNotEqual(tab.documentRevision, revision)
+        try choose("Save Top Part", in: alert)
+        try await wait("it says so") { controller.failure != nil }
+        XCTAssertNil(sharedFile("png"), "It saved the page before this one")
+        XCTAssertNil(host.presentedViewController)
+
+        // The tab closed.
+        alert = try await ask()
+        controller.session.closeTab(tab.id)
+        try await wait("the question goes too") { host.presentedViewController == nil }
+    }
+
     func testBusySheetDeclinesSharingAndReleasesTheExport() throws {
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
