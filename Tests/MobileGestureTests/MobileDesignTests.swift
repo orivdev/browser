@@ -1,3 +1,4 @@
+import AuthenticationServices
 import BrowserCore
 import BrowserEngine
 import OrivVault
@@ -651,6 +652,61 @@ import XCTest
     }
 
     // MARK: Passwords
+
+    /// The largest text on a short screen, such as an iPhone on its side.
+    func testAFailedImportCanAlwaysBeClosed() async throws {
+        let exchange = PasswordsExchange(), closes = Counter()
+        // Without a token there is nothing to read, only something to say.
+        exchange.receive(NSUserActivity(activityType: ASCredentialExchangeActivity))
+        let request = try XCTUnwrap(exchange.next())
+        let state = UIHostingController(rootView: NavigationStack {
+            MobilePasswordsExchangeImport(passwords: OrivPasswords(.testing(presence: NoPresence())), exchange: exchange, request: request) { closes.value += 1 }
+        })
+        let root = UIViewController()
+        root.addChild(state); root.view.addSubview(state.view); state.didMove(toParent: root)
+        unmount = try mountFixtureController(root)
+        let window = try XCTUnwrap(root.view.window)
+        func room() -> CGRect? {
+            func find(_ controller: UIViewController) -> UINavigationController? {
+                (controller as? UINavigationController) ?? controller.children.lazy.compactMap(find).first
+            }
+            guard let view = find(state)?.topViewController?.view else { return nil }
+            return view.convert(view.safeAreaLayoutGuide.layoutFrame, to: nil)
+        }
+        func frame(_ name: String) -> CGRect? { AccessibilityTree.first(name, in: window)?.accessibilityFrame }
+        func lay(out height: CGFloat) { state.view.frame = CGRect(x: 0, y: 120, width: root.view.bounds.width, height: height); root.view.layoutIfNeeded() }
+
+        // With room to spare it stays in the middle, as it always was.
+        lay(out: 560)
+        var middle = CGFloat.nan, expected = CGFloat.nan
+        try await eventually("the failure is laid out") {
+            guard AccessibilityTree.isStill(root), let title = frame("Couldn’t import passwords"), let done = frame("Done"), let room = room() else { return false }
+            // The emblem and the padding around the column aren't spoken.
+            let top = title.minY - OrivSpacing.large - 48 - OrivSpacing.xl, bottom = done.maxY + OrivSpacing.xl
+            let new = (top + bottom) / 2
+            defer { middle = new; expected = room.midY }
+            return new == middle && expected == room.midY
+        }
+        XCTAssertEqual(middle, expected, accuracy: 2, "It belongs in the middle")
+
+        let usual = try XCTUnwrap(frame("Done")).height
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        lay(out: 320)
+        try await eventually("the largest text doesn't fit") {
+            guard AccessibilityTree.isStill(root), let title = frame("Couldn’t import passwords"), let done = frame("Done"), let room = room() else { return false }
+            return done.height > usual && done.maxY - title.minY > room.height
+        }
+        try await eventually("Done can be scrolled into view") {
+            func scrolls(in view: UIView) -> [UIScrollView] { ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrolls) }
+            for scroll in scrolls(in: state.view) where scroll.contentSize.height > scroll.bounds.height {
+                scroll.contentOffset.y = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            }
+            guard let done = frame("Done"), let room = room(), done.height > 0 else { return false }
+            return room.insetBy(dx: -1, dy: -1).contains(done)
+        }
+        try await press("Done", in: root)
+        XCTAssertEqual(closes.value, 1)
+    }
 
     func testOnlyInsecurePagesAndCaptureMarkTheAddressCapsule() {
         func cue(_ scheme: String, secure: Bool = false, recording: Bool = false) -> ConnectionCue {

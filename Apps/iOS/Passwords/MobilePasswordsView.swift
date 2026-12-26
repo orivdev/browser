@@ -178,18 +178,15 @@ struct MobilePasswordsView: View {
     }
 
     private var emptyVault: some View {
-        ScrollView {
-            BrowserOnboardingState(symbol: "key.fill", title: "No passwords yet",
-                                   message: "Save logins as you browse, add one here, or import them from another password manager.",
-                                   primary: .init(title: "New Password", symbol: "plus", identifier: "passwordsEmptyNew") {
-                                       editor = EditorRequest(draft: PasswordDraft(kind: .login))
-                                   },
-                                   secondary: .init(title: "Import…", symbol: "square.and.arrow.down", identifier: "passwordsEmptyImport") {
-                                       importing = true
-                                   })
-            .containerRelativeFrame(.vertical, alignment: .center)
-        }
-        .defaultScrollAnchor(.center, for: .alignment)
+        // It scrolls by itself when it doesn't fit.
+        BrowserOnboardingState(symbol: "key.fill", title: "No passwords yet",
+                               message: "Save logins as you browse, add one here, or import them from another password manager.",
+                               primary: .init(title: "New Password", symbol: "plus", identifier: "passwordsEmptyNew") {
+                                   editor = EditorRequest(draft: PasswordDraft(kind: .login))
+                               },
+                               secondary: .init(title: "Import…", symbol: "square.and.arrow.down", identifier: "passwordsEmptyImport") {
+                                   importing = true
+                               })
         .background(theme.surface)
         .safeAreaInset(edge: .bottom, spacing: .zero) { MobilePasswordsSyncBar(passwords: passwords) }
     }
