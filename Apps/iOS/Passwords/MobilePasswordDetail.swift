@@ -20,14 +20,11 @@ struct MobilePasswordDetail: View {
     @State private var revealed: String?
     @State private var history: [Int: String] = [:]
     @State private var historyExpanded = false
-    @State private var copied: Copied?
+    @State private var notice: OrivNotice?
     @State private var revealCount = 0
     @State private var clearsHistory = false
     @State private var sharing = false
-    @State private var copies = 0
     @State private var presence = PasswordDevice.presence
-
-    private enum Copied: Equatable { case username, password, code, history(Int) }
 
     private var entry: VaultEntry? { passwords.vault.entries.first { $0.id == id } }
 
@@ -44,12 +41,6 @@ struct MobilePasswordDetail: View {
             try? await Task.sleep(for: .seconds(Vault.presenceLifetime - 5))
             if !Task.isCancelled { mask() }
         }
-        .task(id: copied) {
-            guard copied != nil else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = nil }
-        }
-        .sensoryFeedback(.impact(weight: .light), trigger: copies)
     }
 
     private func content(_ entry: VaultEntry) -> some View {
@@ -103,7 +94,7 @@ struct MobilePasswordDetail: View {
                         .textSelection(.enabled)
                         .contextMenu {
                             if !notes.isEmpty {
-                                Button("Copy Notes", systemImage: "doc.on.doc") { SecretPasteboard.copy(notes, secret: true); copies += 1 }
+                                Button("Copy Notes", systemImage: "doc.on.doc") { SecretPasteboard.copy(notes, secret: true); show("Notes copied") }
                             }
                         }
                 }
@@ -122,8 +113,7 @@ struct MobilePasswordDetail: View {
                 .listRowBackground(theme.surfaceRaised)
             }
             Section {
-                Button(PasswordsPasskeyText.deleteLabel(entry), role: .destructive) { delete(entry) }
-                    .foregroundStyle(theme.danger)
+                DestructiveRow(title: PasswordsPasskeyText.deleteLabel(entry), symbol: "trash") { delete(entry) }
                     .accessibilityIdentifier("passwordsDeleteButton")
             } footer: {
                 if let details {
@@ -143,12 +133,13 @@ struct MobilePasswordDetail: View {
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
+        .orivNotice($notice)
         .sheet(isPresented: $sharing) {
             NavigationStack { MobileShareLoginView(entry: entry, passwords: passwords) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
         .confirmationDialog("Clear the password history for “\(entry.displayTitle)”?", isPresented: $clearsHistory, titleVisibility: .visible) {
-            Button("Clear History", role: .destructive) { if passwords.clearHistory(entry) { mask() } }
+            Button(PasswordsSharingText.clearHistory, role: .destructive) { if passwords.clearHistory(entry) { mask() } }
                 .accessibilityIdentifier("passwordsConfirmClearHistory")
         } message: { Text(PasswordsSharingText.clearHistoryDetail) }
         .toolbar {
@@ -162,27 +153,28 @@ struct MobilePasswordDetail: View {
                 .accessibilityIdentifier("passwordsEditButton")
             }
         }
+        .modifier(MobileSheetDone())
     }
 
     // MARK: Rows
 
     private func username(_ entry: VaultEntry) -> some View {
-        field("User Name") {
+        field(OrivStrings.userName) {
             Text(entry.username.isEmpty ? "Not set" : entry.username)
                 .font(OrivType.body).foregroundStyle(entry.username.isEmpty ? theme.textTertiary : theme.text)
                 .textSelection(.enabled)
         } actions: {
             if !entry.username.isEmpty {
-                copyButton(.username, label: "Copy user name") {
+                OrivCopyButton(name: "Copy user name", title: nil, announcement: "User name copied") {
                     SecretPasteboard.copy(entry.username, secret: false)
-                    announce("User name copied")
+                    return true
                 }
                 .accessibilityIdentifier("passwordsCopyUsername")
             }
         }
         .contextMenu {
             if !entry.username.isEmpty {
-                Button("Copy User Name", systemImage: "person") { SecretPasteboard.copy(entry.username, secret: false); copies += 1 }
+                Button("Copy User Name", systemImage: "person") { SecretPasteboard.copy(entry.username, secret: false); show("User name copied") }
             }
         }
     }
@@ -207,16 +199,11 @@ struct MobilePasswordDetail: View {
             }
         } actions: {
             if entry.hasPassword {
-                Button { if revealed == nil { Task { await reveal(entry) } } else { revealed = nil } } label: {
-                    Image(systemName: revealed == nil ? "eye" : "eye.slash")
-                        .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
-                        .contentShape(Rectangle())
+                RevealButton(shown: revealed != nil, name: "password") {
+                    if revealed == nil { Task { await reveal(entry) } } else { revealed = nil }
                 }
-                .orivButton(.quiet)
-                .foregroundStyle(theme.textSecondary)
-                .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
                 .accessibilityIdentifier("passwordsRevealButton")
-                copyButton(.password, label: "Copy password") { copyPassword(entry) }
+                OrivCopyButton(name: "Copy password", title: nil, announcement: "Password copied") { await copyPassword(entry) }
                     .accessibilityIdentifier("passwordsCopyPassword")
             }
         }
@@ -225,28 +212,26 @@ struct MobilePasswordDetail: View {
                 Button(revealed == nil ? "Show Password" : "Hide Password", systemImage: revealed == nil ? "eye" : "eye.slash") {
                     if revealed == nil { Task { await reveal(entry) } } else { revealed = nil }
                 }
-                Button("Copy Password", systemImage: "doc.on.doc") { copyPassword(entry) }
+                Button("Copy Password", systemImage: "doc.on.doc") { Task { if await copyPassword(entry) { show("Password copied") } } }
             }
         }
     }
 
     private func code(_ entry: VaultEntry) -> some View {
-        field("Verification Code") {
+        field(OrivStrings.verificationCode) {
             OneTimeCodeView(entry: entry, passwords: passwords)
         } actions: {
-            checkedCopyButton(.code, label: "Copy verification code") { copyCode(entry) }
+            OrivCopyButton(name: "Copy verification code", title: nil, announcement: "Verification code copied") { copyCode(entry) }
                 .accessibilityIdentifier("passwordsCopyCode")
         }
         .contextMenu {
-            Button("Copy Verification Code", systemImage: "doc.on.doc") { copyCode(entry) }
+            Button("Copy Verification Code", systemImage: "doc.on.doc") { if copyCode(entry) { show("Verification code copied") } }
         }
     }
 
-    @discardableResult
     private func copyCode(_ entry: VaultEntry) -> Bool {
         guard let code = passwords.oneTimeCode(entry) else { return false }
         SecretPasteboard.copy(code.code, secret: true)
-        announce("Verification code copied")
         return true
     }
 
@@ -256,7 +241,9 @@ struct MobilePasswordDetail: View {
                 Text(PasswordDraft.display(site)).font(OrivType.body).foregroundStyle(theme.text)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.up.forward.square").foregroundStyle(theme.textSecondary).accessibilityHidden(true)
+                // As wide as the copy buttons above it, so the symbols line up.
+                Image(systemName: "arrow.up.forward.square").foregroundStyle(theme.textSecondary)
+                    .frame(width: OrivTarget.touch.width).accessibilityHidden(true)
             }
             .frame(minHeight: OrivTarget.touch.height)
             .contentShape(Rectangle())
@@ -264,7 +251,7 @@ struct MobilePasswordDetail: View {
         .accessibilityLabel("Open \(PasswordDraft.display(site)) in Oriv")
         .contextMenu {
             Button("Open in Oriv", systemImage: "safari") { if let url = URL(string: site) { open(url) } }
-            Button("Copy Website", systemImage: "doc.on.doc") { SecretPasteboard.copy(site, secret: false); copies += 1 }
+            Button("Copy Website", systemImage: "doc.on.doc") { SecretPasteboard.copy(site, secret: false); show("Website copied") }
         }
     }
 
@@ -282,19 +269,19 @@ struct MobilePasswordDetail: View {
                     }
                     Spacer(minLength: 0)
                     if let password = history[index] {
-                        copyButton(.history(index), label: "Copy the password replaced \(date.formatted(date: .abbreviated, time: .omitted))") {
+                        OrivCopyButton(name: "Copy the password replaced \(date.formatted(date: .abbreviated, time: .omitted))", title: nil,
+                                       announcement: "Password copied") {
                             SecretPasteboard.copy(password, secret: true)
-                            announce("Password copied")
+                            return true
                         }
                     }
                 }
             }
-            Button("Clear History…", role: .destructive) { clearsHistory = true }
-                .foregroundStyle(theme.danger)
+            DestructiveRow(title: OrivStrings.clearPasswordHistory) { clearsHistory = true }
                 .accessibilityIdentifier("passwordsClearHistory")
         } label: {
             HStack(spacing: OrivSpacing.small) {
-                Text("Password History").font(OrivType.body).foregroundStyle(theme.text)
+                Text(OrivStrings.passwordHistory).font(OrivType.body).foregroundStyle(theme.text)
                 Spacer(minLength: OrivSpacing.small)
                 Text("\(changes.count)").font(OrivType.body.monospacedDigit()).foregroundStyle(theme.textSecondary)
             }
@@ -317,27 +304,6 @@ struct MobilePasswordDetail: View {
         }
     }
 
-    private func copyButton(_ kind: Copied, label: String, action: @escaping () -> Void) -> some View {
-        checkedCopyButton(kind, label: label) { action(); return true }
-    }
-
-    /// Shows the checkmark only when something was copied.
-    private func checkedCopyButton(_ kind: Copied, label: String, action: @escaping () -> Bool) -> some View {
-        Button {
-            guard action() else { return }
-            copied = kind
-            copies += 1
-        } label: {
-            // Trailing, so the glyph lines up with the open-website arrow below it.
-            Image(systemName: copied == kind ? "checkmark" : "doc.on.doc")
-                .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height, alignment: .trailing)
-                .contentShape(Rectangle())
-        }
-        .orivButton(.quiet)
-        .foregroundStyle(theme.textSecondary)
-        .accessibilityLabel(copied == kind ? "Copied" : label)
-    }
-
     // MARK: Actions
 
     private func mask() {
@@ -352,14 +318,10 @@ struct MobilePasswordDetail: View {
         revealCount += 1
     }
 
-    private func copyPassword(_ entry: VaultEntry) {
-        Task {
-            guard let password = await passwords.reveal(entry) else { return }
-            SecretPasteboard.copy(password, secret: true)
-            copied = .password
-            copies += 1
-            announce("Password copied")
-        }
+    private func copyPassword(_ entry: VaultEntry) async -> Bool {
+        guard let password = await passwords.reveal(entry) else { return false }
+        SecretPasteboard.copy(password, secret: true)
+        return true
     }
 
     private func revealHistory(_ entry: VaultEntry, count: Int) async {
@@ -373,18 +335,36 @@ struct MobilePasswordDetail: View {
         revealCount += 1
     }
 
-    private func announce(_ text: String) {
-        UIAccessibility.post(notification: .announcement, argument: text)
+    /// For a copy from a menu, which has no button to say it worked.
+    private func show(_ message: String) { notice = OrivNotice(message: message) }
+}
+
+/// Shows or hides a secret beside its field.
+private struct RevealButton: View {
+    @Environment(\.browserTheme) private var theme
+    let shown: Bool
+    let name: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: shown ? "eye.slash" : "eye")
+                .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
+                .contentShape(Rectangle())
+        }
+        .orivButton(.quiet)
+        .foregroundStyle(theme.textSecondary)
+        .accessibilityLabel(shown ? "Hide \(name)" : "Show \(name)")
     }
 }
 
 // MARK: Editing
 
-/// Adds or edits a login or note. Nothing is saved until Save or Done.
+/// Adds or edits a login or note. Nothing is saved until Save.
 struct MobilePasswordEditor: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
-    // oriv:raw-metric Lines up the fields after the longest label, “User Name”, at any text size.
+    // oriv:raw-metric Lines up the fields after the longest label, “User name”, at any text size.
     @ScaledMetric(relativeTo: .body) private var labelWidth: CGFloat = 96
     @State var draft: PasswordDraft
     let passwords: OrivPasswords
@@ -392,7 +372,7 @@ struct MobilePasswordEditor: View {
     @State private var showsPassword = false
     @State private var replacedPassword = false
     @State private var confirmDiscard = false
-    @State private var failed = false
+    @State private var failures = 0
     @State private var suggestions = 0
     @State private var scanNote: PasswordsScanNote?
     /// The saved setup key is as secret as a password, so it starts hidden.
@@ -405,7 +385,13 @@ struct MobilePasswordEditor: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { form in
             Form {
+                if failures > 0 {
+                    Section { OrivErrorLabel("Oriv couldn’t save this item. Try again.") }
+                        .listRowBackground(theme.surfaceRaised)
+                        .id(Self.failureRow)
+                }
                 Section {
                     labeled("Title") {
                         TextField("Title", text: $draft.title, prompt: Text(draft.kind == .note ? "Wi-Fi at home" : "GitHub"))
@@ -413,8 +399,8 @@ struct MobilePasswordEditor: View {
                             .accessibilityIdentifier("passwordsTitleField")
                     }
                     if draft.kind == .login {
-                        labeled("User Name") {
-                            TextField("User Name", text: $draft.username, prompt: Text("Optional"))
+                        labeled(OrivStrings.userName) {
+                            TextField(OrivStrings.userName, text: $draft.username, prompt: Text("Optional"))
                                 .textContentType(.username)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -430,14 +416,7 @@ struct MobilePasswordEditor: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .accessibilityIdentifier("passwordsPasswordField")
-                            Button { showsPassword.toggle() } label: {
-                                Image(systemName: showsPassword ? "eye.slash" : "eye")
-                                    .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(theme.textSecondary)
-                            .accessibilityLabel(showsPassword ? "Hide password" : "Show password")
+                            RevealButton(shown: showsPassword, name: "password") { showsPassword.toggle() }
                         }
                         Button {
                             replacedPassword = !draft.isNew && draft.entry?.hasPassword == true
@@ -459,8 +438,8 @@ struct MobilePasswordEditor: View {
                     Section {
                         HStack(spacing: OrivSpacing.small) {
                             Group {
-                                if showsCode { TextField("Verification Code", text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
-                                else { SecureField("Verification Code", text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
+                                if showsCode { TextField(OrivStrings.verificationCode, text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
+                                else { SecureField(OrivStrings.verificationCode, text: $draft.oneTimeCode, prompt: Text(PasswordsCodeText.fieldPrompt)) }
                             }
                             .font(OrivType.body.monospaced())
                             .textInputAutocapitalization(.never)
@@ -469,14 +448,7 @@ struct MobilePasswordEditor: View {
                             .frame(minHeight: OrivTarget.touch.height)
                             .accessibilityIdentifier("passwordsCodeField")
                             if !draft.oneTimeCode.isEmpty {
-                            Button { showsCode.toggle() } label: {
-                                Image(systemName: showsCode ? "eye.slash" : "eye")
-                                    .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(theme.textSecondary)
-                            .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
+                            RevealButton(shown: showsCode, name: "setup key") { showsCode.toggle() }
                             Button { draft.oneTimeCode = ""; scanNote = nil } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height)
@@ -506,7 +478,7 @@ struct MobilePasswordEditor: View {
                         }
                         .frame(minHeight: OrivTarget.touch.height)
                     } header: {
-                        Text("Verification Code")
+                        Text(OrivStrings.verificationCode)
                     } footer: {
                         Text(draft.invalidCode ? PasswordsCodeText.invalid : scanNote?.text ?? PasswordsCodeText.help)
                             .foregroundStyle(draft.invalidCode ? theme.danger : scanNote.map { $0.isProblem ? theme.warning : theme.success } ?? theme.textSecondary)
@@ -550,15 +522,12 @@ struct MobilePasswordEditor: View {
                         .accessibilityLabel("Notes")
                 }
                 .listRowBackground(theme.surfaceRaised)
-                if failed {
-                    Section {
-                        Text("Oriv couldn’t save this item. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
-                    }
-                    .listRowBackground(theme.surfaceRaised)
-                }
             }
             .orivListStyle(theme)
             .scrollDismissesKeyboard(.interactively)
+            // Save is in the bar, so the person may be far from the message at the top.
+            .onChange(of: failures) { _, _ in form.scrollTo(Self.failureRow, anchor: .top) }
+            }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -567,7 +536,7 @@ struct MobilePasswordEditor: View {
                         .accessibilityIdentifier("passwordsCancelButton")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(draft.isNew ? "Save" : "Done", action: save)
+                    Button("Save", action: save)
                         .disabled(!draft.canSave || !draft.invalidSites.isEmpty)
                         .accessibilityIdentifier("passwordsDoneButton")
                 }
@@ -589,7 +558,7 @@ struct MobilePasswordEditor: View {
             }
         }
         .sensoryFeedback(.selection, trigger: suggestions)
-        .sensoryFeedback(.error, trigger: failed) { _, now in now }
+        .sensoryFeedback(.error, trigger: failures)
         .sensoryFeedback(trigger: scanNote) { _, note in note.map { $0.isProblem ? .error : .success } }
         .onAppear {
             showsCode = draft.oneTimeCode.isEmpty
@@ -618,6 +587,8 @@ struct MobilePasswordEditor: View {
         }
     }
 
+    private static let failureRow = "failure"
+
     private var passkeyFirst: Bool { draft.entry.map(PasswordsPasskeyText.isPasskeyOnly) == true }
 
     private func passkeySection(_ passkey: VaultPasskeyInfo) -> some View {
@@ -627,7 +598,7 @@ struct MobilePasswordEditor: View {
                 Button("Keep Passkey") { draft.removesPasskey = false }
                     .frame(minHeight: OrivTarget.touch.height)
             } else {
-                Button(PasswordsPasskeyText.remove, role: .destructive) { draft.removesPasskey = true }
+                DestructiveRow(title: PasswordsPasskeyText.remove) { draft.removesPasskey = true }
                     .frame(minHeight: OrivTarget.touch.height)
                     .accessibilityIdentifier("passwordsRemovePasskey")
             }
@@ -662,9 +633,9 @@ struct MobilePasswordEditor: View {
 
     private func save() {
         if let entry = draft.entry {
-            guard passwords.update(entry, with: draft.edit) else { failed = true; return }
+            guard passwords.update(entry, with: draft.edit) else { failures += 1; return }
         } else {
-            guard passwords.add(draft.edit, kind: draft.kind) != nil else { failed = true; return }
+            guard passwords.add(draft.edit, kind: draft.kind) != nil else { failures += 1; return }
         }
         finished(true)
     }
@@ -728,10 +699,7 @@ struct MobilePasswordsImport: View {
 
     private func errorSection() -> some View {
         Section {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(OrivType.detail).foregroundStyle(theme.danger)
-            }
+            if let error { OrivErrorLabel(error) }
         }
         .listRowBackground(theme.surfaceRaised)
     }
@@ -868,8 +836,7 @@ struct MobilePasswordsImport: View {
                                 .font(OrivType.detail).foregroundStyle(theme.textSecondary)
                         }
                     } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme.warning) }
-                    Button("Delete Export File", systemImage: "trash", role: .destructive) { moveToTrash(file) }
-                        .foregroundStyle(theme.danger)
+                    DestructiveRow(title: "Delete Export File", symbol: "trash") { moveToTrash(file) }
                         .accessibilityIdentifier("passwordsImportTrashButton")
                 }
             }

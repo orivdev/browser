@@ -86,7 +86,7 @@ struct MobilePasswordsSecurityView: View {
                         .background(theme.fill, in: RoundedRectangle(cornerRadius: OrivTarget.touch.width * 0.27))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                        Text("Security Recommendations").font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
+                        Text(OrivStrings.securityRecommendations).font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
                             .accessibilityAddTraits(.isHeader)
                         Text(issues.isEmpty ? "No passwords need attention." : PasswordsSecurityText.count(issues))
                             .font(OrivType.detail).foregroundStyle(theme.textSecondary)
@@ -135,6 +135,7 @@ struct MobilePasswordsSecurityView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Security")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(MobileSheetDone())
     }
 }
 
@@ -144,21 +145,8 @@ struct MobilePasswordsSecurityRow: View {
     let issue: VaultSecurityIssue
 
     var body: some View {
-        HStack(spacing: OrivSpacing.medium) {
-            PasswordsItemIcon(entry: entry, size: OrivSpacing.xxl)
-            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                Text(entry.displayTitle).font(OrivType.body).foregroundStyle(theme.text).lineLimit(1)
-                Label {
-                    Text(issue.summary)
-                } icon: {
-                    Image(systemName: issue.symbol).foregroundStyle(issue.isLeaked ? theme.danger : theme.warning)
-                }
-                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                .labelStyle(.titleAndIcon)
-            }
-        }
-        .frame(minHeight: OrivTarget.touch.height)
-        .accessibilityElement(children: .combine)
+        PasswordsRow(entry: entry, detail: issue.summary,
+                     detailSymbol: (issue.symbol, issue.isLeaked ? theme.danger : theme.warning))
     }
 }
 
@@ -203,12 +191,14 @@ struct MobilePasswordsSecuritySection: View {
 struct MobilePasswordsDeletedView: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     let passwords: OrivPasswords
     @State private var chosen: VaultEntry?
     @State private var pendingRemoval: VaultEntry?
     @State private var confirmsEmpty = false
     @State private var feedback = 0
 
+    private var largeText: Bool { typeSize.isAccessibilitySize }
     private var deleted: [VaultEntry] {
         passwords.vault.recentlyDeleted.sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
     }
@@ -244,10 +234,11 @@ struct MobilePasswordsDeletedView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Recently Deleted")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(MobileSheetDone())
         .toolbar {
             if !deleted.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Delete All", role: .destructive) { confirmsEmpty = true }
+                    Button("Delete All…", role: .destructive) { confirmsEmpty = true }
                         .accessibilityIdentifier("passwordsEmptyDeleted")
                 }
             }
@@ -272,18 +263,11 @@ struct MobilePasswordsDeletedView: View {
     }
 
     private func row(_ entry: VaultEntry) -> some View {
-        HStack(spacing: OrivSpacing.medium) {
-            PasswordsItemIcon(entry: entry, size: OrivSpacing.xxl)
-            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                Text(entry.displayTitle).font(OrivType.body).foregroundStyle(theme.text).lineLimit(1)
-                Text("\(entry.subtitle) · \(entry.removalText())").font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            Spacer(minLength: 0)
+        // At large text sizes one line can't hold both, and how long is left matters most.
+        PasswordsRow(entry: entry, detail: largeText ? nil : "\(entry.subtitle) · \(entry.removalText())") {
+            if largeText { Text(entry.removalText()).font(OrivType.detail).foregroundStyle(theme.textSecondary) }
         }
-        .frame(minHeight: OrivTarget.touch.height)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(entry.displayTitle), \(entry.subtitle), \(entry.removalText())")
         .accessibilityHint("Shows Recover and Delete Now")
     }
 

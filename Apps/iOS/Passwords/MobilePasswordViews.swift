@@ -122,7 +122,7 @@ struct MobilePasswordStrip: View {
         switch item {
         case .login(let entry): entry.username.isEmpty ? "No user name" : entry.username
         case .strongPassword: "Use Strong Password"
-        case .code: "Verification Code"
+        case .code: OrivStrings.verificationCode
         }
     }
 
@@ -147,35 +147,19 @@ struct MobilePasswordSavePrompt: View {
     @State private var declined = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: OrivSpacing.medium) {
-            HStack(alignment: .top, spacing: OrivSpacing.medium) {
-                Image(systemName: "key.fill")
-                    .font(OrivType.body).foregroundStyle(theme.accent)
-                    .frame(width: OrivSpacing.xxl, height: OrivSpacing.xxl)
-                    .background(theme.fill, in: .circle)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                    Text(prompt.isUpdate ? "Update saved password?" : "Save this password?")
-                        .font(OrivType.headline).foregroundStyle(theme.text)
-                    Text(account).font(OrivType.detail).foregroundStyle(theme.text)
-                        .lineLimit(2).truncationMode(.middle)
-                    if prompt.saveFailed {
-                        Text("Oriv couldn’t save this password. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
-                    }
-                    Text(prompt.isUpdate ? "The old password moves to this login’s history."
-                         : passwords.hasCloud ? "Encrypted and kept in your iCloud." : "Encrypted and kept on this iPhone.")
-                        .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, OrivSpacing.xxs)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        // No ×: Not Now is right there.
+        PageOverlayCard(title: prompt.isUpdate ? "Update saved password?" : "Save this password?", subtitle: account, symbol: "key.fill") {
+            if prompt.saveFailed { OrivErrorLabel("Oriv couldn’t save this password. Try again.") }
+            Text(prompt.isUpdate ? "The old password moves to this login’s history."
+                 : passwords.hasCloud ? "Encrypted and kept in your iCloud." : "Encrypted and kept on this iPhone.")
+                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, OrivSpacing.xs)
             VStack(spacing: OrivSpacing.xs) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: OrivSpacing.small) { actions }
                     VStack(spacing: OrivSpacing.small) { actions }
                 }
-                .buttonBorderShape(.roundedRectangle(radius: OrivRadius.panel))
                 if !prompt.isUpdate {
                     Button { declined += 1; passwords.neverSave(for: prompt) } label: {
                         Text("Never for This Website").font(OrivType.detail)
@@ -188,11 +172,8 @@ struct MobilePasswordSavePrompt: View {
                 }
             }
         }
-        .padding(.horizontal, OrivSpacing.large)
-        .padding(.top, OrivSpacing.large)
-        // The quiet Never button already has a touch target's height of room under its text.
-        .padding(.bottom, prompt.isUpdate ? OrivSpacing.large : OrivSpacing.xs)
-        .modifier(OrivMaterial.overlay(radius: OrivRadius.thumbnail))
+        // The bar's own margin is already as wide as the card's.
+        .padding(.horizontal, -OrivSpacing.medium)
         .offset(y: max(0, drag))
         .gesture(DragGesture(minimumDistance: OrivSpacing.small)
             .onChanged { drag = $0.translation.height }
@@ -243,8 +224,6 @@ struct MobileRecoveryKeyView: View {
     let recoveryKey: String
     let done: () -> Void
     @State private var saved = false
-    @State private var copied = 0
-    @State private var showsCopied = false
     @State private var finished = 0
 
     var body: some View {
@@ -282,24 +261,13 @@ struct MobileRecoveryKeyView: View {
                     .accessibilityLabel("Recovery key")
                     .accessibilityValue(recoveryKey.map(String.init).joined(separator: " "))
                     .accessibilityIdentifier("recoveryKeyText")
-                Button {
+                OrivCopyButton(name: "Copy recovery key", title: "Copy Recovery Key", role: .secondary, announcement: "Recovery key copied") {
                     // Kept off Universal Clipboard, but not cleared, so there's time to store it.
                     SecretPasteboard.copy(recoveryKey, secret: true, expires: false)
-                    copied += 1
-                    showsCopied = true
-                    UIAccessibility.post(notification: .announcement, argument: "Recovery key copied")
-                } label: {
-                    Label(showsCopied ? "Copied" : "Copy Recovery Key", systemImage: showsCopied ? "checkmark" : "doc.on.doc")
-                        .frame(maxWidth: .infinity)
+                    return true
                 }
-                .orivButton(.secondary)
                 .controlSize(.large)
                 .accessibilityIdentifier("recoveryKeyCopy")
-                .task(id: copied) {
-                    guard copied > 0 else { return }
-                    try? await Task.sleep(for: .seconds(2))
-                    if !Task.isCancelled { showsCopied = false }
-                }
                 Text("Keep it somewhere safe and offline, such as written down with your important papers.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -327,7 +295,6 @@ struct MobileRecoveryKeyView: View {
             .background(theme.surface.ignoresSafeArea(edges: .bottom))
             .overlay(alignment: .top) { Divider() }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: copied)
         .sensoryFeedback(.success, trigger: finished)
         .interactiveDismissDisabled(true)
     }
