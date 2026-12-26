@@ -10,17 +10,28 @@ import SwiftUI
 @MainActor @Observable final class PasswordsExchange {
     static let shared = PasswordsExchange()
 
-    /// What another app sent, waiting for the person to review it.
-    var received: VaultImportFile?
-    /// Why the last import couldn't be read, for the person.
-    var receiveError: String?
+    /// One finished import: what the other app sent, or why it couldn't be read, for the person.
+    enum Arrival {
+        case file(VaultImportFile)
+        case problem(String)
+    }
+
+    /// Finished imports waiting to be shown, oldest first. A second export can finish before the
+    /// first is reviewed, and neither may replace the other.
+    private var arrivals: [Arrival] = []
+    private var importsInProgress = 0
     /// Whether an import is still on its way from the other app.
-    private(set) var isReceiving = false
-    /// Whether something waits to be shown.
-    var hasPending: Bool { received != nil || receiveError != nil }
+    var isReceiving: Bool { importsInProgress > 0 }
+    /// How many finished imports wait to be shown.
+    var pendingCount: Int { arrivals.count }
+    var hasPending: Bool { !arrivals.isEmpty }
     /// Set by the Mac app: opens the Passwords window so the person can review what arrived.
     /// iPhone shows a sheet from the browser instead.
     @ObservationIgnored var present: () -> Void = {}
+    /// Redeems a token for what the other app sent. Tests answer in its place.
+    @ObservationIgnored var importer: @MainActor (UUID) async throws -> VaultImportFile = { token in
+        try await VaultExchange.file(from: ASCredentialImportManager().importCredentials(token: token))
+    }
     /// Imports already taken. The system can hand the same activity over more than one route.
     @ObservationIgnored private var tokens: Set<UUID> = []
     private static let log = Logger(subsystem: "Oriv", category: "PasswordsExchange")
@@ -31,30 +42,26 @@ import SwiftUI
         guard let token = Self.token(in: activity.userInfo) else {
             let found = activity.userInfo?[ASCredentialImportToken].map { String(describing: type(of: $0)) } ?? "nothing"
             Self.log.error("Credential Exchange activity without a usable token: \(found, privacy: .public)")
-            received = nil
-            receiveError = "Oriv couldn’t receive the passwords. Export them again from the other app."
+            deliver(.problem("Oriv couldn’t receive the passwords. Export them again from the other app."))
             present()
             return
         }
         guard tokens.insert(token).inserted else { return }
         Self.log.notice("Receiving passwords with Credential Exchange")
-        isReceiving = true
+        importsInProgress += 1
         // Show the Passwords window now, so it can unlock while the other app sends.
         present()
         Task {
-            defer { isReceiving = false }
+            defer { importsInProgress -= 1 }
             do {
-                let data = try await ASCredentialImportManager().importCredentials(token: token)
-                received = try VaultExchange.file(from: data)
-                receiveError = nil
-                Self.log.notice("Received \(data.accounts.count, privacy: .public) accounts with Credential Exchange")
+                let file = try await importer(token)
+                deliver(.file(file))
+                Self.log.notice("Received \(file.records.count, privacy: .public) records with Credential Exchange")
             } catch VaultImportError.empty {
-                received = nil
-                receiveError = "The other app didn’t send any logins or notes Oriv Passwords can hold."
+                deliver(.problem("The other app didn’t send any logins or notes Oriv Passwords can hold."))
             } catch {
                 Self.log.error("Credential Exchange import failed: \(String(describing: error), privacy: .public)")
-                received = nil
-                receiveError = "Oriv couldn’t receive the passwords. Export them again from the other app."
+                deliver(.problem("Oriv couldn’t receive the passwords. Export them again from the other app."))
             }
         }
     }
@@ -68,10 +75,16 @@ import SwiftUI
         }
     }
 
-    /// Takes what arrived, once the person is looking at it.
+    func deliver(_ arrival: Arrival) { arrivals.append(arrival) }
+
+    /// Takes the import that arrived first, once the person is looking at it. The next one waits
+    /// for the following call.
     func take() -> (file: VaultImportFile?, error: String?) {
-        defer { received = nil; receiveError = nil }
-        return (received, receiveError)
+        guard !arrivals.isEmpty else { return (nil, nil) }
+        return switch arrivals.removeFirst() {
+        case .file(let file): (file, nil)
+        case .problem(let message): (nil, message)
+        }
     }
 
     /// Sends every login and note to the app the person picks in the system's sheet, after Touch

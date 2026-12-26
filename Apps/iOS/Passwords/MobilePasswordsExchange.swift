@@ -8,7 +8,10 @@ struct MobilePasswordsExchangeSheet: ViewModifier {
     @Environment(\.browserTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.siteIcons) private var siteIcons
+    private let exchange: PasswordsExchange
     @State private var arrival: Arrival?
+
+    init(exchange: PasswordsExchange = .shared) { self.exchange = exchange }
 
     struct Arrival: Identifiable {
         let id = UUID()
@@ -18,7 +21,7 @@ struct MobilePasswordsExchangeSheet: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: PasswordsExchange.shared.hasPending, initial: true) { _, _ in takePending() }
+            .onChange(of: exchange.pendingCount, initial: true) { _, _ in takePending() }
             .sheet(item: $arrival, onDismiss: takePending) { arrival in
                 NavigationStack { MobilePasswordsExchangeImport(passwords: .shared, arrival: arrival) }
                     .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
@@ -26,8 +29,8 @@ struct MobilePasswordsExchangeSheet: ViewModifier {
     }
 
     private func takePending() {
-        guard arrival == nil, PasswordsExchange.shared.hasPending else { return }
-        let (file, error) = PasswordsExchange.shared.take()
+        guard arrival == nil, exchange.hasPending else { return }
+        let (file, error) = exchange.take()
         arrival = Arrival(file: file, error: error)
     }
 }
