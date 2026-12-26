@@ -640,6 +640,8 @@ private final class LeakRequests: @unchecked Sendable {
         await service.release()
         let passwords = try await unlocked(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
         passwords.add(VaultEdit(sites: ["a.example"], password: "sample-long-1"), kind: .login)
+        let all = passwords.vault.leakCheckPrefixes()
+        XCTAssertEqual(all.count, 1)
         passwords.leakCheckEnabled = true
         passwords.lockWindow()
         try await eventually("it ends") { passwords.leakCheck != .checking }
@@ -649,7 +651,7 @@ private final class LeakRequests: @unchecked Sendable {
         _ = await passwords.unlockWindow()
         try await eventually("unlocking checks it") { if case .checked = passwords.leakCheck { true } else { false } }
         requests = await service.requests
-        XCTAssertEqual(Set(requests), passwords.vault.leakCheckPrefixes())
+        XCTAssertEqual(Set(requests), all)
     }
 
     func testDeleteNowNeedsTheUnlockedWindowAndOnlyTakesDeletedItems() async throws {
