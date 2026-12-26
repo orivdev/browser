@@ -141,6 +141,29 @@ import XCTest
         try await eventually("changing it back needs no reload") { self.marker("reloadToApplyRow", in: panel) == nil }
     }
 
+    /// The panel closes with a click anywhere else, long before the person gets around to reloading.
+    func testTheReloadOfferIsThereAgainWhenThePanelReopens() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        func showPanel() -> NSWindow {
+            let panel = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.contentViewController = NSHostingController(rootView: AdBlockingPopover(session: controller.session).browserAppearance(.light))
+            BackgroundUIMode.show(panel, key: true)
+            return panel
+        }
+        let first = showPanel()
+        try await eventually("the panel is drawn") { self.marker("sitePrivacyPanelGeometry", in: first) != nil }
+        controller.session.settings.privacy.setException(true, .linkCleaning, for: tab.url, isPrivate: false)
+        try await eventually("the row offers a reload") { self.marker("reloadToApplyRow", in: first) != nil }
+        first.close()
+        let second = showPanel(); defer { second.close() }
+        try await eventually("the page still needs one") { self.marker("reloadToApplyRow", in: second) != nil }
+        _ = try await openPage("<p>Two", in: controller)
+        try await eventually("the new page has the change") { self.marker("reloadToApplyRow", in: second) == nil }
+    }
+
     func testRemovingABookmarkInTheLibraryOffersUndoThereAndCommandFFindsTheSearchField() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let page = Bookmark(title: "Atlas", url: URL(string: "https://example.test/atlas")!)
