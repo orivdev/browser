@@ -22,6 +22,8 @@ import Observation
     public private(set) var notice: String?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored public var didOpenRequest: ((UUID, UUID) -> Void)?
+    /// Whether a page sent here is selected at once. If not, `didOpenRequest` selects it later.
+    @ObservationIgnored public var selectsOpenedPage: () -> Bool = { true }
     @ObservationIgnored private let store: (any ContinuityReplicaStore)?
     @ObservationIgnored let writer = OrderedFileWriter()
     /// Changes that keep coming, like a page renaming itself every second, can't hold these back for long.
@@ -659,9 +661,7 @@ import Observation
                 // an archived profile stays archived, with delivery pending until restored/expired.
                 guard getProfiles().contains(where: { $0.id == request.profileID }),
                       let source = sources[request.profileID] else { continue }
-                let opened = try source.session.applyOpenRequest(request)
-                try state.put(ContinuityRecord.openRequestKey(request.id), nil)
-                if opened, let tabID = source.session.selectedTabID { didOpenRequest?(request.profileID, tabID); showNotice("Opened from \(request.sourceDeviceName)") }
+                try open(request, in: source.session)
             }
         }
         state.pendingApplication = false; state.observedPreferences = nil
@@ -686,6 +686,11 @@ import Observation
             capturedPreferences[profile.id] = source.preferences()
             observeSource(profile.id)
         }
+    }
+    func open(_ request: ContinuityOpenRequest, in session: BrowserSession) throws {
+        let opened = try session.applyOpenRequest(request, select: selectsOpenedPage())
+        try state.put(ContinuityRecord.openRequestKey(request.id), nil)
+        if opened, let tab = session.tabs.last { didOpenRequest?(request.profileID, tab.id); showNotice("Opened from \(request.sourceDeviceName)") }
     }
     private func hasApplied(_ journal: UUID?, _ session: BrowserSession) -> Bool { journal != nil && session.appliedJournal == journal }
     /// Takes over what the person changed since the interrupted journal was written, so that replaying keeps it.

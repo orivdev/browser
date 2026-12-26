@@ -1046,14 +1046,18 @@ import XCTest
         profiles.continuity.setForeground(true)
         profiles.openExternalLinksPrivately = false
         let session = personal.session, link = try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one"))
-        let waiting = session.addTab(isPrivate: false, select: false, load: false)
+        let sent = ContinuityOpenRequest(targetDeviceID: profiles.continuity.state.deviceID, sourceDeviceID: UUID(), sourceDeviceName: "Test Mac",
+                                         url: try XCTUnwrap(URL(string: "http://127.0.0.1:8768/two")), title: "Two", profileID: BrowserProfile.personalID)
         let handoff = try XCTUnwrap(ContinuityPage(url: link, title: "One", profile: .personal, isPrivate: false))
         let host = try show(ProfileRoot(profiles: profiles))
         for way in ["Open on iPhone", "Handoff", "a link", "a private link"] {
             let tab = try await page("closing.example", in: session, isPrivate: false)
             let field = try await editPassword(from: tab, with: assistant, over: host)
             switch way {
-            case "Open on iPhone": profiles.continuity.didOpenRequest?(BrowserProfile.personalID, waiting.id)
+            case "Open on iPhone":
+                try profiles.continuity.open(sent, in: session)
+                XCTAssertEqual(session.tabs.last?.url, sent.url)
+                XCTAssertEqual(session.tabs.last?.isInstantiated, false, "Nothing loads behind the editor")
             case "Handoff": profiles.openContinuityPage(handoff)
             case "a link": profiles.route(link)
             default: profiles.openExternalLinksPrivately = true; profiles.route(link)
@@ -1064,7 +1068,7 @@ import XCTest
             try await discardDraft(in: host)
             try await eventually("\(way) is shown") {
                 let front = profiles.current.session.selectedTab
-                return front !== tab && (way == "Open on iPhone" ? front === waiting : front?.url == link)
+                return front !== tab && front?.url == (way == "Open on iPhone" ? sent.url : link)
             }
             XCTAssertEqual(profiles.current === personal, way != "a private link")
             try await eventually("nothing covers it") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
@@ -1091,6 +1095,40 @@ import XCTest
             AccessibilityTree.popToRoot(of: host)
             try await eventually("the list is back") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
         }
+    }
+
+    /// The setting, the profile in use or the profiles themselves can change before a waiting link opens.
+    func testAWaitingLinkKeepsItsProfileAndPrivacy() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), assistant = MobilePasswordAssistant.shared, link = try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one"))
+        defer { assistant.isEditing = false; profiles.externalPrivate?.shutdown(); profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
+        func arrive(privately: Bool) {
+            profiles.openExternalLinksPrivately = privately
+            profiles.current.sheet = .settings
+            assistant.isEditing = true
+            profiles.route(link)
+            profiles.openExternalLinksPrivately = !privately
+        }
+        let work = BrowserProfile(name: "Work"), gone = BrowserProfile(name: "Gone")
+        profiles.select(work)
+        arrive(privately: false)
+        profiles.select(.personal)
+        assistant.isEditing = false
+        try await eventually("the link opens") { profiles.current.session.selectedTab?.url == link }
+        XCTAssertEqual(profiles.current.profileID, work.id)
+
+        profiles.select(gone)
+        arrive(privately: false)
+        try profiles.continuity.deleteProfile(gone.id)
+        profiles.finishDeletedProfiles()
+        assistant.isEditing = false
+        try await eventually("the link opens without its profile") { profiles.current.session.selectedTab?.url == link }
+        XCTAssertEqual(profiles.current.profileID, BrowserProfile.personalID)
+        XCTAssertNil(profiles.externalPrivate)
+
+        arrive(privately: true)
+        assistant.isEditing = false
+        try await eventually("the link opens privately") { profiles.externalPrivate?.session.selectedTab?.url == link }
+        XCTAssertTrue(profiles.current === profiles.externalPrivate)
     }
 
     /// An answer that can't be saved would let the next start replace the key.

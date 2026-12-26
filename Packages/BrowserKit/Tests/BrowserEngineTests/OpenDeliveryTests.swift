@@ -87,6 +87,27 @@ import WebKit
         XCTAssertTrue(second.state.openRequests(targeting: second.state.deviceID).isEmpty)
         XCTAssertEqual(second.notice, "Opened from Test device")
     }
+    /// While something is being written, the app opens the page later. Until then it's only in the list.
+    func testAPageThatHasToWaitArrivesAsleepAndOnce() async throws {
+        let cloud = MemoryContinuityTransport(), mac = session(), phone = session()
+        let first = coordinator(cloud, session: mac), second = coordinator(cloud, session: phone)
+        defer { [first, second].forEach { $0.shutdown() }; [mac, phone].forEach { $0.shutdown() } }
+        phone.setProfileActive(true)
+        first.setEnabled(true); second.setEnabled(true)
+        await first.syncNow(); await second.syncNow(); await first.syncNow()
+        let page = try XCTUnwrap(ContinuityPage(url: URL(string: "https://example.test/sent"), title: "Sent page", profile: .personal, isPrivate: false))
+        let selected = phone.selectedTabID
+        var opened: [UUID] = []
+        second.selectsOpenedPage = { false }
+        second.didOpenRequest = { _, tab in opened.append(tab) }
+        XCTAssertTrue(first.sendPage(page, to: second.state.deviceID))
+        await first.syncNow(); await second.syncNow(); await second.syncNow()
+        let tab = try XCTUnwrap(phone.tabs.last)
+        XCTAssertEqual(tab.url, page.url); XCTAssertEqual(opened, [tab.id])
+        XCTAssertEqual(phone.selectedTabID, selected); XCTAssertFalse(tab.isInstantiated)
+        XCTAssertEqual(phone.snapshot().appliedOpenRequests?.count, 1)
+        XCTAssertTrue(second.state.openRequests(targeting: second.state.deviceID).isEmpty)
+    }
     func testSendRequiresVerifiedAccountKnownTargetAndRegularPage() async throws {
         let cloud = MemoryContinuityTransport(), local = session()
         let sync = coordinator(cloud, session: local)

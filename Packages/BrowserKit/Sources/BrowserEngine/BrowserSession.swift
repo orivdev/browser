@@ -1599,7 +1599,8 @@ public final class BrowserSession {
     /// Save the receipt atomically with the new regular tab, before activating its WebView.
     /// If the replica tombstone write fails, recovery observes this receipt and never opens a duplicate,
     /// even if the user has since closed the delivered tab or disabled session restoration.
-    @discardableResult public func applyOpenRequest(_ request: ContinuityOpenRequest) throws -> Bool {
+    /// Without `select` the tab stays asleep at the end of the list.
+    @discardableResult public func applyOpenRequest(_ request: ContinuityOpenRequest, select: Bool = true) throws -> Bool {
         _ = try request.validated()
         guard canPersist, !isExternalPrivate else { throw ContinuityError.invalidData }
         guard !appliedOpenRequests.contains(request.id) else { return false }
@@ -1608,7 +1609,8 @@ public final class BrowserSession {
         // must append a distinct tab, never create duplicate identities or replace that page.
         let tabID = tabs.contains { $0.id == request.id } ? UUID() : request.id
         let tab = makeTab(record: TabRecord(id: tabID, title: request.title, url: request.url))
-        tabs.append(tab); appliedOpenRequests.insert(request.id); selectedTabID = tab.id
+        tabs.append(tab); appliedOpenRequests.insert(request.id)
+        if select { selectedTabID = tab.id }
         do {
             let snapshot = snapshot()
             try writer?.saveAndWait(snapshot)
@@ -1617,7 +1619,7 @@ public final class BrowserSession {
             tabs.removeAll { $0 === tab }; appliedOpenRequests.remove(request.id); selectedTabID = previousSelection
             tab.close(); throw error
         }
-        if isProfileActive { tab.activate() }
+        if select, isProfileActive { tab.activate() }
         return true
     }
 
