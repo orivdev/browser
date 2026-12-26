@@ -260,6 +260,7 @@ struct PasswordEditor: View {
     @Environment(\.browserTheme) private var theme
     @Binding var draft: PasswordDraft
     let passwords: OrivPasswords
+    /// The window asks before an unsaved edit is lost, as it does for closing and importing.
     let cancel: () -> Void
     /// Called with the saved item's ID, or nil when nothing could be saved.
     let saved: (UUID?) -> Void
@@ -268,7 +269,6 @@ struct PasswordEditor: View {
     @State private var saving = false
     @State private var showsPassword = false
     @State private var replacedPassword = false
-    @State private var confirmDiscard = false
     @State private var failed = false
     @State private var scanNote: PasswordsScanNote?
     /// The saved setup key is as secret as a password, so it starts hidden.
@@ -311,7 +311,7 @@ struct PasswordEditor: View {
             HStack(spacing: OrivSpacing.small) {
                 if failed { OrivErrorLabel("Oriv couldn’t save this item. Try again.") }
                 Spacer(minLength: 0)
-                Button("Cancel") { if draft.isDirty { confirmDiscard = true } else { cancel() } }
+                Button("Cancel", action: cancel)
                     .orivButton(.secondary)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("passwordsCancelButton")
@@ -329,10 +329,6 @@ struct PasswordEditor: View {
             showsPassword = draft.isNew
             showsCode = draft.oneTimeCode.isEmpty
             if draft.isNew { titleFocused = true }
-        }
-        .confirmationDialog(OrivStrings.discardChanges, isPresented: $confirmDiscard) {
-            Button(OrivStrings.discard, role: .destructive, action: cancel)
-            Button(OrivStrings.keepEditing, role: .cancel) {}
         }
     }
 

@@ -696,6 +696,79 @@ extension PasswordsWindowTests {
         XCTAssertTrue(passwords.vault.entries.isEmpty)
     }
 
+    func testClosingTheWindowAsksBeforeAnUnsavedEditIsLost() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("unsaved", in: .password)
+        window.performClose(nil)
+        try await window.confirm("Keep Editing")
+        try await eventually("the question closes") { window.attachedSheet == nil }
+        XCTAssertTrue(presenter.window === window)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(window.field(.password)?.stringValue, "unsaved")
+
+        window.performClose(nil)
+        try await window.confirm("Discard")
+        try await eventually("the window closes") { presenter.window == nil && !window.isVisible }
+        XCTAssertNil(presenter.state.editID)
+        XCTAssertFalse(passwords.isWindowUnlocked)
+        XCTAssertTrue(passwords.vault.entries.isEmpty)
+    }
+
+    func testClosingTheWindowWithNothingToLoseDoesNotAsk() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        window.performClose(nil)
+        try await eventually("the window closes") { presenter.window == nil && !window.isVisible }
+        XCTAssertNil(window.attachedSheet)
+    }
+
+    func testImportAsksBeforeAnUnsavedEditIsLost() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        try window.type("unsaved", in: .password)
+        presenter.state.importRequested = true
+        try await window.confirm("Keep Editing")
+        try await eventually("the question closes") { window.attachedSheet == nil }
+        XCTAssertEqual(window.field(.password)?.stringValue, "unsaved")
+        XCTAssertFalse(presenter.state.importRequested, "The import doesn't come back by itself")
+
+        presenter.state.importRequested = true
+        try await window.confirm("Discard")
+        try await eventually("the import opens") {
+            window.field(.title) == nil && window.attachedSheet?.contentView.map { root in
+                !window.views(root).contains { ($0 as? NSButton)?.title == "Keep Editing" }
+            } == true
+        }
+        XCTAssertTrue(presenter.passwords.vault.entries.isEmpty)
+        try window.cancel()
+        try await eventually("import dismissed") { window.attachedSheet == nil }
+    }
+
+    /// Locking and turning the vault off never wait for an answer, not even with the question open.
+    func testLockingAndTurningOffDoNotWaitForTheQuestion() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("unsaved", in: .password)
+        window.performClose(nil)
+        try await eventually("the question is open") { window.attachedSheet != nil }
+        presenter.lock()
+        XCTAssertFalse(passwords.isWindowUnlocked)
+        XCTAssertNil(presenter.state.editID)
+        try await eventually("the question goes with the edit") { window.attachedSheet == nil && window.field(.password) == nil }
+
+        _ = await passwords.unlockWindow()
+        presenter.state.newItemRequest = .login
+        try await eventually("editing again") { window.field(.password) != nil }
+        try window.type("unsaved", in: .password)
+        passwords.isEnabled = false
+        XCTAssertFalse(passwords.isWindowUnlocked)
+        window.performClose(nil)
+        try await eventually("an off vault closes at once") { presenter.window == nil && !window.isVisible }
+    }
+
     func testDeleteWhileEditing() async throws {
         let presenter = try await openEditor(.login)
         let window = try XCTUnwrap(presenter.window)
@@ -975,6 +1048,7 @@ private enum EditorField: Equatable {
             return sites.dropFirst(index).first
         }
     }
+        try await window.confirm("Discard")
 
     @discardableResult
     func type(_ value: String, in id: EditorField) throws -> NSTextView {

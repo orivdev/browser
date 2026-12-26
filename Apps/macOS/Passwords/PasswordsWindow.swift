@@ -15,6 +15,11 @@ import SwiftUI
     private var draft: PasswordDraft?
     private(set) var editID: UUID?
 
+    /// What the person asked for that would lose an unsaved edit, while the window asks about it.
+    enum Leaving { case edit, window, forImport }
+    var leaving: Leaving?
+    var hasUnsavedEdit: Bool { draft?.isDirty == true }
+
     func beginEditing(_ draft: PasswordDraft) {
         self.draft = draft
         editID = UUID()
@@ -23,6 +28,7 @@ import SwiftUI
     func endEditing() {
         draft = nil
         editID = nil
+        leaving = nil
     }
 
     /// AppKit can finish a field and SwiftUI can update its bindings after dismissal.
@@ -148,6 +154,14 @@ import SwiftUI
         default: return false
         }
         return true
+    }
+
+    /// Closing asks about an unsaved edit first. Locking, quitting and turning Oriv Passwords off don't
+    /// come through here: they never wait.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard passwords.isReady, passwords.isWindowUnlocked, state.hasUnsavedEdit else { return true }
+        state.leaving = .window
+        return false
     }
 
     func windowDidResignKey(_ notification: Notification) { state.maskGeneration += 1 }
@@ -278,6 +292,11 @@ struct PasswordsWindowView: View {
         .alert(OrivStrings.couldNot("finish the export"), isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
+        .confirmationDialog(OrivStrings.discardChanges, isPresented: Binding { state.leaving != nil } set: { if !$0 { state.leaving = nil } },
+                            presenting: state.leaving) { leaving in
+            Button(OrivStrings.discard, role: .destructive) { finishLeaving(leaving) }
+            Button(OrivStrings.keepEditing, role: .cancel) {}
+        }
         .confirmDelete($pendingDelete, passwords: passwords, deleted: deleted)
         .modifier(PasswordsDeleteNowDialogs(pendingRemoval: $pendingRemoval, confirmsEmpty: $confirmsEmpty,
                                             everywhere: PasswordsSecurityText.everywhere(passwords),
@@ -303,7 +322,7 @@ struct PasswordsWindowView: View {
 
     private func takeRequests() {
         guard isOpen, !showImport, sharing == nil, codes == nil else { return }
-        if state.importRequested { state.importRequested = false; state.endEditing(); showImport = true }
+        if state.importRequested { state.importRequested = false; leaveEdit(.forImport) }
         if PasswordsExchange.shared.hasPending, !showImport, state.editID == nil {
             // Another app sent its passwords with Credential Exchange: review them like a file.
             // They're read now that nothing is in the way, so the first call may bring nothing yet.
@@ -322,6 +341,22 @@ struct PasswordsWindowView: View {
             codes = CodesRequest(collector: collector, step: PasswordsAddCodesSheet.step(for: collector, passwords: passwords))
         }
         if let kind = state.newItemRequest { state.newItemRequest = nil; startNew(kind) }
+    }
+
+    /// Every way out of an edit that would lose it asks the same question first.
+    private func leaveEdit(_ leaving: PasswordsWindowState.Leaving) {
+        if state.hasUnsavedEdit { state.leaving = leaving } else { finishLeaving(leaving) }
+    }
+
+    private func finishLeaving(_ leaving: PasswordsWindowState.Leaving) {
+        state.endEditing()
+        switch leaving {
+        case .edit: break
+        case .forImport: showImport = true
+        case .window:
+            // The question is still closing, and closing the window takes this view away.
+            Task { [weak window = state.window] in window?.close() }
+        }
     }
 
     /// Sends every login and note to the password manager the person picks in macOS's sheet.
@@ -348,7 +383,7 @@ struct PasswordsWindowView: View {
                 Button("New Secure Note", systemImage: "note.text") { startNew(.note) }
                 Button("Verification Codes…", systemImage: "qrcode.viewfinder") { codes = CodesRequest() }
                 Divider()
-                Button("Import…", systemImage: "square.and.arrow.down") { state.endEditing(); showImport = true }
+                Button("Import…", systemImage: "square.and.arrow.down") { leaveEdit(.forImport) }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             } label: { Label("Add", systemImage: "plus") }
             .tint(theme.text)
@@ -622,7 +657,7 @@ struct PasswordsWindowView: View {
 
     @ViewBuilder private var detail: some View {
         if let id = state.editID {
-            PasswordEditor(draft: state.binding(for: id), passwords: passwords, cancel: state.endEditing, saved: { id in
+            PasswordEditor(draft: state.binding(for: id), passwords: passwords, cancel: { leaveEdit(.edit) }, saved: { id in
                 state.endEditing()
                 if let id { selection = id; search = "" }
             }, delete: { entry in pendingDelete = entry }, window: state.window)
