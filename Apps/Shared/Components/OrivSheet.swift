@@ -76,6 +76,7 @@ struct OrivSheetDone: View {
     var role = OrivButtonRole.secondary
     var identifier = ""
     let action: () -> Void
+    @State private var host = HostView()
 
     var body: some View {
         let isPrimary = role == .primary
@@ -85,15 +86,29 @@ struct OrivSheetDone: View {
             .accessibilityIdentifier(identifier)
             .background {
                 // A button answers to one shortcut, so the other key has a button of its own.
-                Button("Done") { if isPrimary || !Self.keyboardIsInUse { action() } }
+                Button("Done") { if isPrimary || !Self.usesReturn(host.view?.window?.firstResponder) { action() } }
                     .keyboardShortcut(isPrimary ? .cancelAction : KeyboardShortcut(.return, modifiers: []))
                     .buttonStyle(.plain).focusable(false).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+                    .background { host.allowsHitTesting(false) }
             }
     }
 
-    @MainActor static var keyboardIsInUse: Bool { usesReturn(NSApp.keyWindow?.firstResponder) }
     static func usesReturn(_ responder: NSResponder?) -> Bool {
         responder is NSText || responder is NSTableView || responder is NSTextField
+    }
+
+    /// Finds the sheet this button is in, to ask what has its keyboard.
+    private struct HostView: NSViewRepresentable {
+        final class Box { weak var view: NSView? }
+        let box = Box()
+        @MainActor var view: NSView? { box.view }
+
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            box.view = view
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) {}
     }
 }
 #endif
