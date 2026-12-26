@@ -1131,6 +1131,15 @@ import XCTest
         XCTAssertTrue(profiles.current === profiles.externalPrivate)
     }
 
+    func testASetupLinkBelongsToThePageItIsOn() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), session = profiles.current.session, passwords = OrivPasswords.shared, isEnabled = passwords.isEnabled
+        defer { passwords.isEnabled = isEnabled; _ = PasswordsCodeSetup.shared.take(); profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let tab = session.addTab(url: try XCTUnwrap(URL(string: "https://setup.example/")), select: false, load: false)
+        passwords.isEnabled = true
+        session.handleExternalURL?(try XCTUnwrap(URL(string: "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP")), tab)
+        XCTAssertEqual(PasswordsCodeSetup.shared.take()?.page, tab.url)
+    }
+
     /// An answer that can't be saved would let the next start replace the key.
     func testTheRecoveryKeyStaysUntilTheAnswerIsSaved() async throws {
         var problems: [String?] = [OrivStrings.recoveryKeyNotConfirmed, nil]

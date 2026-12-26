@@ -3,6 +3,7 @@ import ImageIO
 import Observation
 import OrivVault
 import SwiftUI
+import WebKit
 
 /// Verification codes on their way into Oriv Passwords from a QR code, a picture, a setup link or
 /// another authenticator app. Nothing is saved until the person reviews where each code goes.
@@ -55,9 +56,9 @@ import SwiftUI
         }
     }
 
-    /// Reads the QR codes in view on the page open in Oriv.
-    func readCurrentPage() async {
-        guard let (texts, site, url) = await PasswordsCodeScan.textsOnCurrentPage() else {
+    /// Reads the QR codes in view on the page that was open in Oriv when the person asked.
+    func read(page webView: WKWebView?) async {
+        guard let (texts, site, url) = await PasswordsCodeScan.textsOnCurrentPage({ webView }) else {
             note = Note(text: PasswordsCodeText.noPage, isProblem: true)
             return
         }
