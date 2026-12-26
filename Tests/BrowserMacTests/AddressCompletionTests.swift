@@ -103,6 +103,17 @@ private struct CompletionFixture: View {
         XCTAssertTrue(window.makeFirstResponder(found))
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(found?.currentEditor()?.selectedRange, NSRange(location: 0, length: 2))
+
+        // The same letter again leaves the same text, but it was still typed.
+        window.makeFirstResponder(nil)
+        state.text = "e"
+        try await eventually("the short address is shown") { found?.currentEditor() == nil && found?.editingText == "e" }
+        XCTAssertTrue(window.makeFirstResponder(found))
+        let again = try XCTUnwrap(window.firstResponder as? PrivacyAddressEditor)
+        again.insertText("e", replacementRange: NSRange(location: 0, length: 1))
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(again.string, "e")
+        XCTAssertEqual(again.selectedRange(), NSRange(location: 1, length: 0), "The typed letter must not be selected")
     }
 
     func testInlineSuffixSelectionAcceptanceAndDeletionSuppression() async throws {

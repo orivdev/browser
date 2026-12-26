@@ -523,9 +523,13 @@ import XCTest
         tab.webView.startDownload(using: held.request) { controller.begin($0, from: tab) }
         try await waitForFixtureCondition("the download is under way", timeout: 20) { controller.activeDownloads == 1 && controller.downloads.entries.first?.name == HeldDownload.name }
         XCTAssertEqual(onScreen(), [tab.webView], "Its own page is enough")
+        let own = tab.webView
         session.selectTab(start.id); session.closeTab(tab.id)
         XCTAssertNil(session.selectedTab?.url)
-        try await waitForFixtureCondition("a blank page is on screen", timeout: 5) { onScreen().contains { $0 !== tab.webViewIfLoaded && !$0.isLoading } }
+        try await waitForFixtureCondition("a blank page is on screen", timeout: 5) { own.window == nil && onScreen().count == 1 }
+        let blank = try XCTUnwrap(onScreen().first)
+        XCTAssertEqual(blank.url?.absoluteString ?? "about:blank", "about:blank")
+        XCTAssertFalse(blank.configuration.websiteDataStore.isPersistent)
         try await held.finish()
         try await waitForFixtureCondition("the file has arrived", timeout: 20) { controller.finishedDownloads == 1 }
         try await eventually("the blank page goes") { onScreen().isEmpty }
@@ -997,6 +1001,22 @@ import XCTest
         }
     }
 
+    /// The list slides away behind a login's details. Saying then that nobody is editing could come after a quick
+    /// tap on Edit, and the draft went with its page.
+    func testTheListSaysNothingAboutEditingWhenADetailCoversIt() async throws {
+        let assistant = try await unlockedAssistant()
+        var reports: [Bool] = []
+        let field = MobilePasswordAssistant.Picker(tabID: UUID(), origin: try XCTUnwrap(URL(string: "https://closing.example")), page: { nil })
+        let host = try show(NavigationStack { MobilePasswordsView(passwords: assistant.passwords, picker: field, editing: { reports.append($0) }, open: { _ in }) })
+        try await press("Details for Harbour", in: host)
+        _ = try await element("passwordsEditButton", in: host)
+        try await stays("Silence about editing", for: .milliseconds(1500)) { reports.isEmpty }
+        try await press("passwordsEditButton", in: host)
+        try await eventually("the editor is reported") { reports == [true] }
+        try await press("passwordsCancelButton", in: host)
+        try await eventually("its end is reported") { reports == [true, false] }
+    }
+
     func testAnEditedLinkPreviewOutlivesItsPage() async throws {
         let profiles = MobileProfiles(forceEphemeral: true)
         defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
@@ -1077,11 +1097,14 @@ import XCTest
             controller.share([try XCTUnwrap(URL(string: "https://closing.example/"))], of: tab.id) { cleanups += 1 }
             // UIKit opens Share a moment after it was asked to.
             if !closesFirst { session.closeTab(tab.id) }
-            try await Task.sleep(for: .milliseconds(600))
-            XCTAssertTrue(AccessibilityTree.presented(over: host).isEmpty, closesFirst ? "The page had closed" : "The page closed while Share was opening")
+            if closesFirst { try await stays("The screen without Share") { AccessibilityTree.presented(over: host).isEmpty } }
+            else {
+                // On a slow machine Share can still come up, and then it goes at once.
+                try await Task.sleep(for: .milliseconds(600))
+                try await eventually("Share has gone with its page") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+                try await stays("The screen without Share") { AccessibilityTree.presented(over: host).isEmpty }
+            }
             XCTAssertEqual(cleanups, 1)
-            if !AccessibilityTree.presented(over: host).isEmpty { host.dismiss(animated: false) }
-            try await eventually("the next one can open") { AccessibilityTree.presented(over: host).isEmpty }
         }
     }
 

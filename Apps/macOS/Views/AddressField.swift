@@ -275,6 +275,11 @@ final class FocusAwareAddressField: NSTextField {
     var editingText = ""
     var editingFont: NSFont = AddressField.font
     var focusBegan: (() -> Void)?
+    private var edits = 0
+    override func textDidChange(_ notification: Notification) {
+        edits += 1
+        super.textDidChange(notification)
+    }
     override func becomeFirstResponder() -> Bool {
         // Restore the complete address before AppKit creates its field editor.
         // Merely selecting the compact host would make a click edit the wrong URL.
@@ -283,14 +288,14 @@ final class FocusAwareAddressField: NSTextField {
         alignment = .natural
         let accepted = super.becomeFirstResponder()
         if accepted {
-            let shown = currentEditor()?.string
+            let before = edits
             DispatchQueue.main.async { [weak self] in
                 // A toolbar update can finish editing before this callback runs.
                 // Never restore the editing state after the responder has left.
                 guard let self, let editor = self.currentEditor() else { return }
                 self.focusBegan?()
                 // A key can come first. Selecting what it typed would make the next key replace it.
-                if editor.string == shown { editor.selectAll(nil) }
+                if self.edits == before { editor.selectAll(nil) }
             }
         }
         return accepted

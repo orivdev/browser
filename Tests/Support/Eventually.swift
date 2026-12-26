@@ -25,9 +25,9 @@ func logSlowWebWait(_ description: String, started: ContinuousClock.Instant,
 }
 
 /// Looks until the predicate is true or the time is up. Nothing can happen while a busy machine freezes the app,
-/// so that time doesn't count. A wait never takes more than three times its limit.
+/// so that time doesn't count, up to twice the limit. With `exact`, only an answer within the limit counts.
 @MainActor func eventually(_ description: String, timeout: TimeInterval = 5,
-                           poll: Duration = .milliseconds(40), scaleForWebKit: Bool = false,
+                           poll: Duration = .milliseconds(40), scaleForWebKit: Bool = false, exact: Bool = false,
                            file: StaticString = #filePath, line: UInt = #line,
                            _ predicate: @MainActor () async throws -> Bool) async throws {
     let started = ContinuousClock.now
@@ -36,6 +36,7 @@ func logSlowWebWait(_ description: String, started: ContinuousClock.Instant,
     while true {
         looks += 1
         if try await predicate() {
+            if exact, started.duration(to: .now) > .seconds(limit) { break }
             if scaleForWebKit { logSlowWebWait(description, started: started, timeout: timeout, file: file, line: line) }
             if frozen > .zero, started.duration(to: .now) > .seconds(limit) {
                 print("ORIV_FROZEN_WAIT \(description) came after \(looks) looks and \(frozen) frozen")
@@ -47,7 +48,7 @@ func logSlowWebWait(_ description: String, started: ContinuousClock.Instant,
         try await Task.sleep(for: poll)
         let extra = slept.duration(to: .now) - poll
         // A limit under two seconds measures how fast something is, so it stays exact.
-        if timeout >= 2, extra > .milliseconds(250) { frozen += extra }
+        if !exact, timeout >= 2, extra > .milliseconds(250) { frozen += extra }
     }
     _ = try XCTUnwrap(nil as Bool?, "Timed out waiting for \(description) after \(limit)s, \(looks) looks and \(frozen) frozen", file: file, line: line)
 }

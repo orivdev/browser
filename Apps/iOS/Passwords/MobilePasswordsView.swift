@@ -115,7 +115,6 @@ struct MobilePasswordsView: View {
             if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; removal = nil }
         }
         .onChange(of: isEditing) { _, isEditing in editing(isEditing) }
-        .onDisappear { editing(false) }
         .sensoryFeedback(.success, trigger: feedback.success)
     }
 
