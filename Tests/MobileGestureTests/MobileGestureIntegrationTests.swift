@@ -481,7 +481,7 @@ extension MobileGestureIntegrationTests {
             XCTAssertNil(download.delegate)
             delivered = true
         }
-        old.session.handleExternalURL?(URL(string: "oriv-fixture://open")!)
+        old.session.handleExternalURL?(URL(string: "oriv-fixture://open")!, tab)
         try await waitForFixtureCondition("inactive profile download delivered to the guard", timeout: 25) { delivered }
         XCTAssertTrue(old.downloads.entries.isEmpty)
         XCTAssertNil(presenter.presentedViewController)

@@ -132,7 +132,7 @@ import XCTest
         let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
         defer { session.shutdown() }
         var received: [URL] = []
-        session.handleExternalURL = { received.append($0) }
+        session.handleExternalURL = { url, _ in received.append(url) }
         let tab = session.addTab(select: true, load: false)
         let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false) // oriv:raw-metric
         window.isReleasedWhenClosed = false

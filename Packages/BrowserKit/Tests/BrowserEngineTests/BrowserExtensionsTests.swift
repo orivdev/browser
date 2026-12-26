@@ -350,7 +350,7 @@ private final class LocalPage: @unchecked Sendable {
         extensions.openApp = { opened.append($1) }
         extensions.openPage = { _, _, _ in pages += 1 }
         extensions.presentPopup = { _, _ in true }
-        session.handleExternalURL = { outside.append($0) }
+        session.handleExternalURL = { url, _ in outside.append(url) }
         let tab = try XCTUnwrap(session.selectedTab)
         // Each page load makes it try everything.
         tab.reload()

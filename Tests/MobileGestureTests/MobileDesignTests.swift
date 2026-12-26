@@ -1121,6 +1121,23 @@ import XCTest
         XCTAssertEqual(covered[0], covered[1], "Nothing of the key shows through")
     }
 
+    /// Answering it later would leave Oriv for a page that is no longer there.
+    func testAQuestionAboutAnotherAppClosesWithItsPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let session = profiles.current.session, host = UIViewController()
+        unmount = try mountFixtureController(host)
+        _ = session.addTab(isPrivate: true, select: true, load: false)
+        let other = session.addTab(isPrivate: true, select: false, load: false), tab = session.addTab(isPrivate: true, select: true, load: false)
+        session.handleExternalURL?(try XCTUnwrap(URL(string: "oriv-fixture://open")), tab)
+        let alert = try await question(over: host)
+        XCTAssertEqual(alert.title, "Open another app?")
+        session.closeTab(other.id)
+        try await stays("The question", for: .milliseconds(300)) { AccessibilityTree.presented(over: host).last === alert }
+        session.closeTab(tab.id)
+        try await eventually("the question has gone") { AccessibilityTree.presented(over: host).isEmpty }
+    }
+
     /// A new recovery key can come up over anything. Nothing can show it again later.
     func testARecoveryKeyOutlivesThePreviewUnderIt() async throws {
         let profiles = MobileProfiles(forceEphemeral: true)

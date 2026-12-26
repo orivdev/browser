@@ -117,7 +117,8 @@ public final class BrowserSession {
     @ObservationIgnored public var handleDownload: ((WKDownload) -> Void)?
     /// The tab a download began in, while `handleDownload` runs. The download's own web view can be gone by then.
     @ObservationIgnored public private(set) weak var downloadOrigin: BrowserTab?
-    @ObservationIgnored public var handleExternalURL: ((URL) -> Void)?
+    /// A link for another app, and the page it's on.
+    @ObservationIgnored public var handleExternalURL: ((URL, BrowserTab) -> Void)?
     @ObservationIgnored public var shouldSelectTab: ((BrowserTab) -> Bool)?
     @ObservationIgnored public var didSelectTab: ((BrowserTab) -> Void)?
     public private(set) var linkPreview: LinkPreview?
@@ -1744,10 +1745,11 @@ public final class BrowserSession {
             else if self.isWindowPage(tab) { self.bringWindowPageForward?(tab) }
         }
         tab.onExternalURL = { [weak self, weak tab] url in
+            guard let tab else { return }
             #if os(macOS)
-            guard tab?.refusesForAgent != true else { return }
+            guard !tab.refusesForAgent else { return }
             #endif
-            self?.handleExternalURL?(url)
+            self?.handleExternalURL?(url, tab)
         }
         tab.onOpenLink = { [weak self, weak tab] url, select in
             guard let self, let tab else { return }

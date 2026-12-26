@@ -249,7 +249,8 @@ import WebKit
         return alert
     }
 
-    private func present(_ alert: NSAlert, on webView: WKWebView,
+    /// Asks over the page. The question is cancelled when the page closes.
+    func present(_ alert: NSAlert, on webView: WKWebView,
                          completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
         guard let window = presentationWindow(for: webView) else { completion(.cancel); return }
         let reply = WebsitePanel(window: window, sheet: alert.window, completion: completion)

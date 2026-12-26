@@ -91,6 +91,25 @@ import XCTest
         XCTAssertEqual(fake.starts, 0)
     }
 
+    /// Answering it later would leave Oriv for a page that is no longer there.
+    func testClosingTabDismissesItsQuestionAboutAnotherApp() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let (tab, window) = try await open(controller); defer { window.close() }
+        let other = controller.session.addTab(url: nil, select: false, load: false)
+        try await load(tab, "<a href='mailto:a@example.com'>Write</a><a target=_blank href='mailto:b@example.com'>Write in a new tab</a>")
+        _ = try await tab.webView.evaluateJavaScript("document.links[1].click(); 0")
+        try await answer(.alertSecondButtonReturn, in: window, text: "b@example.com")
+        XCTAssertTrue(controller.session.selectedTab === tab)
+        _ = try await tab.webView.evaluateJavaScript("document.links[0].click(); 0")
+        try await eventually("Oriv asks") { window.attachedSheet != nil }
+        let words = views(try XCTUnwrap(window.attachedSheet?.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }
+        XCTAssertTrue(words.contains("Open another application?"), "\(words)")
+        controller.session.closeTab(other.id)
+        XCTAssertNotNil(window.attachedSheet, "Another tab has nothing to do with it")
+        controller.session.closeTab(tab.id)
+        try await eventually("Closing the tab dismisses its question") { window.attachedSheet == nil }
+    }
+
     func testAPageGetsThePositionOnlyOnceAllowed() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let (tab, window) = try await open(controller); defer { window.close() }
