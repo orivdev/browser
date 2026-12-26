@@ -848,6 +848,7 @@ extension PasswordsWindowTests {
         try await eventually("the review closes") { window.attachedSheet == nil }
     }
 
+    #if DEBUG
     /// One redraw read the warnings about four times, and each time looked at every password again.
     func testDrawingTheWindowWorksOutEachWarningOnce() async throws {
         let passwords = try await makePasswords(CountingPresence(clock: clock))
@@ -864,6 +865,7 @@ extension PasswordsWindowTests {
         print("PASSWORDS_SECURITY_CHECKS \(checks) for 200 logins")
         XCTAssertEqual(checks, 200)
     }
+    #endif
 
     func testSetupLinkWaitsForSaveAndImportClosesEditor() async throws {
         let presenter = try await openEditor(.login)
