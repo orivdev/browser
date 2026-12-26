@@ -176,6 +176,55 @@ import XCTest
         XCTAssertEqual(controller.session.historyCount, 1, "Nothing goes before the answer")
     }
 
+    func testForgettingASiteAsksAtTheBottomLikeTheOthers() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let site = try XCTUnwrap(BrowserSite(url: URL(string: "https://history.example/")!))
+        let host = try show(ForgetFixture(site: site, session: controller.session))
+        let ask = try await question(over: host)
+        XCTAssertEqual(ask.preferredStyle, .actionSheet)
+        XCTAssertEqual(ask.title, "Forget \(site.domain)?")
+        XCTAssertTrue(ask.message?.contains("Sync") == true, ask.message ?? "no message")
+        XCTAssertEqual(ask.actions.filter { $0.style == .destructive }.map(\.title), ["Forget This Site"])
+        XCTAssertEqual(ask.actions.filter { $0.style == .cancel }.count, 1)
+    }
+
+    // MARK: Site Privacy
+
+    func testSitePrivacyOffersAReloadOnlyWhileSomethingIsChanged() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let session = controller.session, url = try XCTUnwrap(URL(string: "https://example.com/"))
+        let tab = session.addTab(url: url, load: false)
+        let host = try show(NavigationStack { MobileSiteSettings(session: session, tab: tab) })
+        func offers(_ expected: Bool, _ when: String) async throws {
+            try await eventually(when) { (AccessibilityTree.first("reloadToApply", in: host.view.window) != nil) == expected }
+        }
+        _ = try await element("siteSettingsDone", in: host)
+        try await offers(false, "no reload before a change")
+        session.settings.privacy.setException(true, .linkCleaning, for: url, isPrivate: false)
+        try await offers(true, "a reload after a protection changed")
+        session.settings.privacy.setException(false, .linkCleaning, for: url, isPrivate: false)
+        try await offers(false, "no reload once the change is undone")
+        var rule = SiteRule(); rule.allowsAutomaticPopups = true
+        session.settings.setRule(rule, for: url, isPrivate: false)
+        try await offers(true, "a reload after pop-ups changed")
+    }
+
+    func testResettingASitesPrivacyExceptionsLeavesTheOthers() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let session = controller.session
+        for host in ["one.example", "two.example"] {
+            for layer in [PrivacyLayer.linkCleaning, .cookieBanners] {
+                session.settings.privacy.setException(true, layer, for: URL(string: "https://\(host)/"), isPrivate: false)
+            }
+        }
+        XCTAssertEqual(session.settings.privacy.regularExceptions.keys.sorted(), ["one.example", "two.example"])
+        PrivacySettingsControls.resetExceptions(for: "one.example", in: session)
+        XCTAssertEqual(session.settings.privacy.regularExceptions.keys.sorted(), ["two.example"])
+    }
+
     // MARK: Notices
 
     func testADownloadSaysSoOnceAndLeavesTheCountRight() async throws {
@@ -236,6 +285,12 @@ import XCTest
 }
 
 @MainActor private final class Counter { var value = 0 }
+
+private struct ForgetFixture: View {
+    @State var site: BrowserSite?
+    let session: BrowserSession
+    var body: some View { Color.clear.forgetSiteAlert($site, session: session) { _ in } }
+}
 
 @MainActor private final class NoPresence: PasswordPresence {
     func verify(reason: String) async -> PresenceProof? { nil }

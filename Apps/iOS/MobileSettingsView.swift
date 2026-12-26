@@ -48,6 +48,16 @@ struct MobileSettingsView: View {
                     } label: { settingsDestination("Allowed sites", symbol: "checkmark.shield", detail: "\(controller.session.adBlocker.regularExceptions.count)") }
                         .accessibilityIdentifier("allowedSites")
                 }
+                if !settings.privacy.regularExceptions.isEmpty {
+                    NavigationLink {
+                        MobileSiteList(title: "Privacy site exceptions", sites: settings.privacy.regularExceptions.keys.sorted(),
+                                       footer: "Some protections are off on these sites. \(OrivStrings.reloadToApply)", action: "Reset",
+                                       spoken: { "Reset privacy exceptions for \($0)" }) { host in
+                            PrivacySettingsControls.resetExceptions(for: host, in: controller.session)
+                        }
+                    } label: { settingsDestination("Privacy site exceptions", symbol: "shield.slash", detail: "\(settings.privacy.regularExceptions.count)") }
+                        .accessibilityIdentifier("privacyExceptions")
+                }
                 if !settings.rules.isEmpty {
                     NavigationLink {
                         MobileSiteList(title: "Site permissions", sites: settings.rules.keys.sorted(),
@@ -181,7 +191,16 @@ struct MobileSiteSettings: View {
     @State private var siteToForget: BrowserSite?
     @State private var forgetError: String?
     @State private var changes = 0
+    /// What the page was loaded with, as far as this screen has seen.
+    @State private var loaded: PageRules?
     private var rule: SiteRule { session.settings.rule(for: tab.url, isPrivate: tab.isPrivate) }
+
+    /// Everything a page takes over only when it loads.
+    private struct PageRules: Equatable {
+        let protections: SiteProtections
+        let automaticPopups: Bool
+    }
+    private var rules: PageRules { PageRules(protections: SiteProtections(session, tab), automaticPopups: rule.allowsAutomaticPopups) }
 
     var body: some View {
         Form {
@@ -221,17 +240,25 @@ struct MobileSiteSettings: View {
                          : "Ask uses WebKit and iOS permission prompts.")
                 }.listRowBackground(theme.surfaceRaised)
                 Section {
-                    Button(OrivStrings.reloadPage) { tab.reload(); dismiss() }
                     DestructiveRow(title: OrivStrings.resetSite) { resetSite = true }.accessibilityIdentifier("resetSite")
                     if let site = session.forgettableSite(for: tab) {
                         DestructiveRow(title: "Forget This Site…") { siteToForget = site }
                     }
-                } footer: {
-                    Text("\(OrivStrings.reloadToApply) Text you typed on the page may be lost.")
                 }.listRowBackground(theme.surfaceRaised)
             }
         }.orivListStyle(theme).navigationTitle(OrivStrings.sitePrivacy).navigationBarTitleDisplayMode(.inline)
             .modifier(MobileSheetDone(identifier: "siteSettingsDone"))
+            // Docked, because the protections are longer than the screen and the row would appear out of sight.
+            .safeAreaInset(edge: .bottom, spacing: .zero) {
+                if let loaded, loaded != rules {
+                    ReloadToApplyRow(tab: tab) { tab.reload(); dismiss() }
+                        .padding(.horizontal, OrivSpacing.large).padding(.vertical, OrivSpacing.small)
+                        .background(theme.surface)
+                        .overlay(alignment: .top) { Divider() }
+                }
+            }
+            .onAppear { if loaded == nil { loaded = rules } }
+            .onChange(of: tab.documentRevision) { _, _ in loaded = rules }
             .confirmationDialog("Reset this site?", isPresented: $resetSite, titleVisibility: .visible, presenting: tab.url) { url in
                 Button("Reset Site", role: .destructive) { reset(url); changes += 1 }.accessibilityIdentifier("confirmResetSite")
             } message: { _ in

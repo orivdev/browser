@@ -4,19 +4,27 @@ import SwiftUI
 
 extension View {
     func forgetSiteAlert(_ selection: Binding<BrowserSite?>, session: BrowserSession, onError: @escaping (String) -> Void) -> some View {
-        alert(selection.wrappedValue.map { "Forget \($0.domain)?" } ?? "Forget This Site?",
-              isPresented: Binding(get: { selection.wrappedValue != nil }, set: { if !$0 { selection.wrappedValue = nil } }),
-              presenting: selection.wrappedValue) { site in
-            Button("Cancel", role: .cancel) {}
+        let title = selection.wrappedValue.map { "Forget \($0.domain)?" } ?? "Forget This Site?"
+        let isPresented = Binding(get: { selection.wrappedValue != nil }, set: { if !$0 { selection.wrappedValue = nil } })
+        let message = Text("Cookies, website data, and browsing history for this site will be removed from this profile. If Sync is on, the history deletion will reach your other devices.")
+        func forget(_ site: BrowserSite) -> some View {
             Button("Forget This Site", role: .destructive) {
                 Task {
                     do { try await session.forgetSite(site) }
                     catch { onError(error.localizedDescription) }
                 }
             }
-        } message: { _ in
-            Text("Cookies, website data, and browsing history for this site will be removed from this profile. If Sync is on, the history deletion will reach your other devices.")
         }
+        #if os(iOS)
+        // At the bottom, like every other question on iPhone before something goes. It has its own Cancel.
+        return confirmationDialog(title, isPresented: isPresented, titleVisibility: .visible, presenting: selection.wrappedValue,
+                                  actions: forget) { _ in message }
+        #else
+        return alert(title, isPresented: isPresented, presenting: selection.wrappedValue) { site in
+            Button("Cancel", role: .cancel) {}
+            forget(site)
+        } message: { _ in message }
+        #endif
     }
 }
 
@@ -59,24 +67,31 @@ struct PrivacySettingsControls: View {
                 ForEach(CookieBannerMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
             }
         }
+        // iPhone lists them on a screen of their own, like its other lists of sites.
+        #if os(macOS)
         if !session.settings.privacy.regularExceptions.isEmpty {
             DisclosureGroup("Privacy site exceptions (\(session.settings.privacy.regularExceptions.count))") {
                 ForEach(session.settings.privacy.regularExceptions.keys.sorted(), id: \.self) { host in
                     HStack {
                         Text(host).lineLimit(2)
                         Spacer()
-                        Button("Reset") {
-                            guard let url = URL(string: "https://" + host) else { return }
-                            for layer in PrivacyLayer.allCases { session.settings.privacy.setException(false, layer, for: url, isPrivate: false) }
-                        }.accessibilityLabel("Reset privacy exceptions for \(host)")
+                        Button("Reset") { Self.resetExceptions(for: host, in: session) }
+                            .accessibilityLabel("Reset privacy exceptions for \(host)")
                     }
                 }
             }
         }
+        #endif
     }
 }
 
 extension PrivacySettingsControls {
+    /// Every protection follows the profile's settings on this site again.
+    static func resetExceptions(for host: String, in session: BrowserSession) {
+        guard let url = URL(string: "https://" + host) else { return }
+        for layer in PrivacyLayer.allCases { session.settings.privacy.setException(false, layer, for: url, isPrivate: false) }
+    }
+
     /// The Mac shows the YouTube controls with ad blocking, which they depend on.
     #if os(macOS)
     static let showsYouTube = false
@@ -144,6 +159,7 @@ struct SiteProtections: Equatable {
 /// because that can lose text typed on the page.
 struct ReloadToApplyRow: View {
     @Environment(\.browserTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let tab: BrowserTab
     let reload: () -> Void
 
@@ -152,7 +168,9 @@ struct ReloadToApplyRow: View {
     }
 
     var body: some View {
-        HStack(spacing: OrivSpacing.small) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: OrivSpacing.small))
+            : AnyLayout(HStackLayout(spacing: OrivSpacing.small))
+        layout {
             Text(message).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

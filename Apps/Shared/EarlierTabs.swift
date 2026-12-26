@@ -60,6 +60,9 @@ struct EarlierTabsView: View {
                             Button { open(tab) } label: { row(tab, isOpen: isOpen, context: context) }
                                 .orivButton(.quiet)
                                 .accessibilityHint(isOpen ? "Shows this tab" : "Opens this page in a new tab")
+                                #if os(iOS)
+                                .listRowBackground(theme.surfaceRaised)
+                                #endif
                                 .contextMenu {
                                     if let url = tab.url {
                                         PageRowMenu(url: url, notice: $notice, openInNewTab: isOpen ? nil : { open(tab) })

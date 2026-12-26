@@ -85,7 +85,7 @@ reach the top safe area. Private tabs keep a glasses cue and a private-wash
 top band.
 
 Site Privacy shows the exact origin, connection state, protections and
-permissions. Reload Page applies changes. Reset This Site restores default
+permissions. A change offers Reload Page. Reset This Site restores default
 protections and permissions after confirmation. Forget This Site separately
 removes browsing data. Appearance uses a border and checkmark to indicate the
 selected choice, with one column at accessibility text sizes.
@@ -104,7 +104,7 @@ selected choice, with one column at accessibility text sizes.
 - An Undo banner stays for 6 seconds. A short confirmation stays for 2, or for 4 with an action. The time stops while the pointer or VoiceOver is on it, a new one replaces the old one, and closing it or leaving the screen ends it.
 - On Mac, Esc from the page closes what floats over it one at a time: Hide Part, Find, Translate, then Summary. A small window closes only when nothing is left. ⌘F goes to the search field of any window or sheet that has one.
 - **Done** on a Mac sheet (`OrivSheetDone`) answers to Esc and Return. Return is left alone while a field, a list or selected text has the keyboard. It is primary only when the sheet ends a task, such as an import.
-- Changing a protection in Mac Site Privacy shows one quiet row with **Reload Page**, never an alert, and the row goes when the change is undone.
+- Changing a protection in Site Privacy shows one quiet row with **Reload Page**, never an alert, and the row goes when the change is undone. On iPhone it is docked at the bottom, because the list is longer than the screen.
 - A profile's look applies as it's chosen on Mac, like Settings → Appearance. Its name and icon wait for **Save Changes**, and leaving with an unsaved one asks first.
 - Download feedback reports actual activity, bytes, completion or failure. Mobile downloads are temporary until saved or shared; their list is not restored across launches.
 - Success messages do not use error titles.

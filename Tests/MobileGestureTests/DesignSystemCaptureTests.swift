@@ -46,7 +46,8 @@ import WebKit
         host.dismiss(animated: false)
         try await Task.sleep(for: .milliseconds(500))
     }
-    private func sheet(_ name: String, _ controller: MobileController, _ sheet: MobileSheet, bottom: Bool = false, wait: Int = 1300) async throws {
+    private func sheet(_ name: String, _ controller: MobileController, _ sheet: MobileSheet, bottom: Bool = false, wait: Int = 1300,
+                       change: (() -> Void)? = nil) async throws {
         controller.sheet = sheet
         if sheet != .tabs {
             // The first one can still be sliding in when a busy Mac takes the picture.
@@ -55,6 +56,7 @@ import WebKit
                 return !shown.isBeingPresented && shown.transitionCoordinator == nil
             }
         }
+        if let change { try await Task.sleep(for: .milliseconds(400)); change() }
         try await shot(name, wait: wait)
         if sheet == .tabs, let selected = controller.session.selectedTab, selected.isPrivate {
             let grid = try XCTUnwrap(window.rootViewController.flatMap(findGrid))
@@ -304,12 +306,17 @@ import WebKit
                                            action: .init(title: "Open") {})
             try await shot("\(p)-54-notices-over-page", wait: 700)
             controller.notice = nil; session.undoBookmarkRemoval()
+            // A protection changed while the screen is open, which offers a reload.
+            try await sheet("\(p)-58-site-privacy-changed", controller, .site) { session.settings.privacy.setException(true, .linkCleaning, for: tab.url, isPrivate: false) }
+            session.settings.privacy.setException(false, .linkCleaning, for: tab.url, isPrivate: false)
         }
         window.overrideUserInterfaceStyle = .light
         controller.appearance = .light
         window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
         try await sheet("light-55-ax-history", controller, .history)
         try await sheet("light-56-ax-site-privacy", controller, .site, bottom: true)
+        let page = try XCTUnwrap(session.selectedTab?.url)
+        try await sheet("light-58-ax-site-privacy-changed", controller, .site) { session.settings.privacy.setException(true, .linkCleaning, for: page, isPrivate: false) }
         try await present("light-57-ax-profiles", controller) { MobileProfileChooser(controller: samples.current, profiles: samples) }
         #else
         throw XCTSkip("Design inventory is a simulator fixture.")
