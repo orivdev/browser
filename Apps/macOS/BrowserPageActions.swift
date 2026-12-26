@@ -17,9 +17,7 @@ extension BrowserController {
             guard await panel.begin() == .OK, let url = panel.url else { return }
             let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
             do {
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 5_000_000 else { throw BookmarkTransferError.tooLarge }
-                let parsed = try BookmarkTransfer.parse(Data(contentsOf: url))
+                let parsed = try await BookmarkTransfer.read(from: url)
                 let alert = NSAlert(); alert.messageText = "Import \(parsed.bookmarks.count) bookmark link\(parsed.bookmarks.count == 1 ? "" : "s")?"
                 alert.informativeText = "Links will be added to Bookmarks. Existing links are skipped. Folders, passwords, history and website data are not imported. \(parsed.skipped) invalid or duplicate entries were skipped."
                 alert.addButton(withTitle: "Import"); alert.addButton(withTitle: "Cancel")
