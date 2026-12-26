@@ -53,6 +53,12 @@ import UIKit
         }
     }
     private let base = URL(string: "http://127.0.0.1:18768")!
+    private static let allCoreLists: Set = ["cookies-cosmetics", "cookies-network", "cosmetics-light", "cosmetics-strict", "network", "original-strict"]
+    /// The kinds of list prepared so far, apart from the trackers'.
+    private func coreLists(_ blocker: AdBlocker) -> Set<String> {
+        Set(blocker.compilationMeasurements.map(\.component).filter { !$0.hasPrefix("network-cname") }
+            .map { $0.replacing(/-\d+$/, with: "") })
+    }
     #if os(macOS)
     private var fixtureWindows: [UUID: NSWindow] = [:]
     override func tearDown() async throws {
@@ -436,6 +442,9 @@ import UIKit
         let cold = AdBlocker(cacheNamespace: namespace)
         cold.setMode(.strict)
         try await cold.prepare()
+        // The other mode's lists follow before the trackers. They get a wait of their own.
+        try await waitForCNAME { cold.compilationMeasurements.contains { $0.component.hasPrefix("cosmetics-light") } }
+        XCTAssertEqual(coreLists(cold), Self.allCoreLists)
         try await waitForCNAME { !cold.isPreparingCNAME }
         XCTAssertNil(cold.cnamePreparationError)
         let warm = AdBlocker(cacheNamespace: namespace)
@@ -443,6 +452,8 @@ import UIKit
         try await warm.prepare()
         try await waitForCNAME { !warm.isPreparingCNAME }
         XCTAssertNil(warm.cnamePreparationError)
+        try await waitForCNAME { warm.compilationMeasurements.contains { $0.component.hasPrefix("cosmetics-light") } }
+        XCTAssertEqual(coreLists(warm), Self.allCoreLists)
         for (name, blocker) in [("first", cold), ("warm", warm)] {
             let data = try JSONEncoder().encode(blocker.compilationMeasurements)
             let text = String(decoding: data, as: UTF8.self)
@@ -550,6 +561,9 @@ import UIKit
         XCTAssertFalse(blocker.compilationMeasurements.contains { $0.component.hasPrefix("network-cname") })
         let balancedIdentifiers = try await cnameIdentifiers()
         XCTAssertEqual(balancedIdentifiers, [])
+        // The other mode's lists follow in the background, after the first page.
+        try await waitForCNAME { blocker.compilationMeasurements.contains { $0.component.hasPrefix("cosmetics-strict") } }
+        XCTAssertEqual(coreLists(blocker), Self.allCoreLists)
         let coreIdentifiers = try await cacheIdentifiers()
         XCTAssertFalse(coreIdentifiers.isEmpty)
 
@@ -586,6 +600,54 @@ import UIKit
             try await ruleStore.removeContentRuleList(forIdentifier: identifier)
         }
     }
+
+    #if os(macOS) && DEBUG
+    /// Its new web view has what Strict stops from loading at once, whether or not WebKit asks the navigation
+    /// policy, which waits for all of Strict's lists. The page's script is one that only Strict blocks.
+    func testADiscardedPageComesBackWithWhatStrictBlocks() async throws {
+        let (allowed, allow) = AsyncStream<Void>.makeStream()
+        AdBlocker.beforeCompiling = { key in
+            if key == "cosmetics-strict-0" { for await _ in allowed {} }
+            let filter = key == "original-strict" ? "cname-probe" : "not-here-" + key
+            return "[{\"trigger\":{\"url-filter\":\"\(filter)\"},\"action\":{\"type\":\"block\"}}]"
+        }
+        defer { allow.finish(); AdBlocker.beforeCompiling = nil }
+        let blocker = AdBlocker(cacheNamespace: "oriv.tests.discard." + UUID().uuidString)
+        let settings = BrowserSettings(defaults: nil)
+        settings.privacy.setCookieBannerMode(.off)
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: blocker, settings: settings)
+        defer { session.shutdown() }
+        session.siteIcons.document = nil
+        let tab = try XCTUnwrap(session.selectedTab)
+        func probe() async throws -> String? { try await tab.webView.evaluateJavaScript("window.probe ?? null") as? String }
+        tab.navigate(to: base.appendingPathComponent("cname-page"))
+        try await wait { tab.title == "CNAME fixture" && !tab.isLoading }
+        let before = try await probe()
+        XCTAssertEqual(before, "loaded", "Balanced leaves it")
+        session.addTab(load: false)
+        let discarded = await withCheckedContinuation { reply in tab.discardBackgroundWebView { reply.resume(returning: $0) } }
+        XCTAssertTrue(discarded)
+
+        blocker.setMode(.strict)
+        session.selectTab(tab.id)
+        let page = tab.webView.configuration.userContentController
+        for _ in 0..<20 {
+            XCTAssertEqual(blocker.installedRuleComponents(in: page), ["cosmetics-light-0", "network-0", "original-strict"])
+            let meanwhile = try await probe()
+            XCTAssertNotEqual(meanwhile, "loaded")
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        allow.finish()
+        try await wait { tab.webView.url != nil && !tab.isLoading && !tab.webView.isLoading }
+        let after = try await probe()
+        XCTAssertEqual(after, "blocked")
+        // The disguised trackers' lists follow when they're ready.
+        XCTAssertEqual(blocker.installedRuleComponents(in: page).filter { !$0.hasPrefix("network-cname") }, ["cosmetics-strict-0", "network-0", "original-strict"])
+        for identifier in Set(blocker.compilationMeasurements.map(\.identifier)) {
+            try await WKContentRuleListStore.default()!.removeContentRuleList(forIdentifier: identifier)
+        }
+    }
+    #endif
 
     func testDeferredCNAMEDoesNotGateNavigationAndAppliesToOpenTabs() async throws {
         let (rules, release) = AsyncStream<String>.makeStream()

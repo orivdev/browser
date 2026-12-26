@@ -3,6 +3,7 @@ import BrowserEngine
 import OrivVault
 import SwiftUI
 import UIKit
+import WebKit
 
 /// The Passwords screen on iPhone, from Settings, the Library, or Passwords… above the keyboard.
 /// It shows nothing until Face ID, hides passwords and covers itself while Oriv isn't in front,
@@ -18,6 +19,10 @@ struct MobilePasswordsView: View {
     /// Opened from a login field: that site's logins come first and fill the field when tapped.
     var picker: MobilePasswordAssistant.Picker? = nil
     var fill: ((VaultEntry) async -> Bool)? = nil
+    /// The page with that login field. An editor opened from this list reads a QR code from no other page.
+    var page: (() -> WKWebView?)? = nil
+    /// Whether something is being added or edited, which stays when its page closes.
+    var editing: (Bool) -> Void = { MobilePasswordAssistant.shared.isEditing = $0 }
     /// Opens a saved website in a new tab.
     let open: (URL) -> Void
     @State private var search = ""
@@ -39,7 +44,9 @@ struct MobilePasswordsView: View {
     struct EditorRequest: Identifiable {
         let id = UUID()
         var draft: PasswordDraft
+        var page: (() -> WKWebView?)?
     }
+    private func edit(_ draft: PasswordDraft) { editor = EditorRequest(draft: draft, page: page) }
 
     /// Haptic triggers.
     struct Feedback: Equatable {
@@ -47,6 +54,7 @@ struct MobilePasswordsView: View {
     }
 
     private var isOpen: Bool { passwords.isReady && passwords.isWindowUnlocked }
+    private var isEditing: Bool { editor != nil || importing || addingCodes || receiving }
     private var entries: [VaultEntry] { passwords.sortedEntries }
     private var trimmedSearch: String { search.trimmingCharacters(in: .whitespaces) }
 
@@ -68,7 +76,7 @@ struct MobilePasswordsView: View {
         .toolbar { toolbar }
         .overlay { if veiled { veil } }
         .sheet(item: $editor) { request in
-            MobilePasswordEditor(draft: request.draft, passwords: passwords) { saved in
+            MobilePasswordEditor(draft: request.draft, passwords: passwords, page: request.page) { saved in
                 editor = nil
                 if saved { feedback.success += 1 }
             }
@@ -106,6 +114,7 @@ struct MobilePasswordsView: View {
         .onChange(of: isOpen) { _, open in
             if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; removal = nil }
         }
+        .onChange(of: isEditing) { _, isEditing in editing(isEditing) }
         .sensoryFeedback(.success, trigger: feedback.success)
     }
 
@@ -154,8 +163,8 @@ struct MobilePasswordsView: View {
 
     private var addMenu: some View {
         Menu {
-            Button("New Password", systemImage: "key") { editor = EditorRequest(draft: PasswordDraft(kind: .login)) }
-            Button("New Secure Note", systemImage: "note.text") { editor = EditorRequest(draft: PasswordDraft(kind: .note)) }
+            Button("New Password", systemImage: "key") { edit(PasswordDraft(kind: .login)) }
+            Button("New Secure Note", systemImage: "note.text") { edit(PasswordDraft(kind: .note)) }
             Button("Verification Codes…", systemImage: "qrcode.viewfinder") { addingCodes = true }
                 .accessibilityIdentifier("passwordsAddCodes")
             Button(PasswordsSharingText.receive, systemImage: "person.2") { receiving = true }
@@ -182,7 +191,7 @@ struct MobilePasswordsView: View {
         BrowserOnboardingState(symbol: "key.fill", title: "No passwords yet",
                                message: "Save logins as you browse, add one here, or import them from another password manager.",
                                primary: .init(title: "New Password", symbol: "plus", identifier: "passwordsEmptyNew") {
-                                   editor = EditorRequest(draft: PasswordDraft(kind: .login))
+                                   edit(PasswordDraft(kind: .login))
                                },
                                secondary: .init(title: "Import…", symbol: "square.and.arrow.down", identifier: "passwordsEmptyImport") {
                                    importing = true
@@ -199,7 +208,7 @@ struct MobilePasswordsView: View {
         return List {
             if picker == nil, trimmedSearch.isEmpty {
                 MobilePasswordsCategoryRows(passwords: passwords, maskGeneration: maskGeneration, open: open,
-                                            edit: { draft in editor = EditorRequest(draft: draft) },
+                                            edit: edit,
                                             delete: delete, undo: undoOffer)
             }
             if let picker, trimmedSearch.isEmpty, !forSite.isEmpty {
@@ -233,7 +242,7 @@ struct MobilePasswordsView: View {
         .modifier(MobileListSearch(query: $search, prompt: OrivStrings.search("passwords")))
         .navigationDestination(item: $shownDetail) { id in
             MobilePasswordDetail(id: id, passwords: passwords, maskGeneration: maskGeneration, open: open,
-                                 edit: { draft in editor = EditorRequest(draft: draft) },
+                                 edit: edit,
                                  delete: delete)
         }
         .orivNotice($notice)
@@ -261,7 +270,7 @@ struct MobilePasswordsView: View {
     private func row(_ entry: VaultEntry) -> some View {
         NavigationLink {
             MobilePasswordDetail(id: entry.id, passwords: passwords, maskGeneration: maskGeneration, open: open,
-                                 edit: { draft in editor = EditorRequest(draft: draft) },
+                                 edit: edit,
                                  delete: delete)
         } label: { PasswordsRow(entry: entry) }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -350,7 +359,7 @@ struct MobilePasswordsView: View {
 
     private func startEdit(_ entry: VaultEntry) async {
         guard let draft = await Self.draft(for: entry, passwords: passwords) else { return }
-        editor = EditorRequest(draft: draft)
+        edit(draft)
     }
 
     /// Editing shows the password, so it needs the same check as revealing it.

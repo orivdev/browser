@@ -46,6 +46,10 @@ public final class AdBlocker {
     @ObservationIgnored private let fixtureSource: [String: String]?
     @ObservationIgnored private let cnameFixture: (@Sendable () async throws -> String)?
     @ObservationIgnored private var lists: [String: WKContentRuleList] = [:]
+    private struct CompiledList {
+        let list: WKContentRuleList
+        let measurement: RuleCompilationMeasurement?
+    }
     private struct CompiledRules {
         let lists: [String: WKContentRuleList]
         let measurements: [RuleCompilationMeasurement]
@@ -85,13 +89,93 @@ public final class AdBlocker {
             isDone ? list : await withCheckedContinuation { waiter = $0 }
         }
     }
+    /// Every list but the CNAME trackers, for one namespace. Each is looked up, and compiled when WebKit
+    /// doesn't have it, at most once for all profiles. A page waits only for the lists it uses.
+    @MainActor private final class CoreLists {
+        /// The compiled list's name in WebKit's store, by the list's own name. It holds a digest of the
+        /// rules, so an update compiles only the lists it changes.
+        let identifiers: [String: String]
+        private let namespace: String
+        private let sources: [String: RuleSource]
+        private let removesStale: Bool
+        private var pending: [String: Task<CompiledList, Error>] = [:]
+        private var remaining: Task<Bool, Never>?
+        private var ready: [String: CompiledList] = [:]
+        private let blockers = NSHashTable<AdBlocker>.weakObjects()
+
+        /// Reads only the small index, not the lists.
+        init(namespace: String, fixture: [String: String]?) throws {
+            var rules = try fixture.map { $0.map { RuleSource(key: $0.key, json: $0.value) } }
+                ?? BundledPrivacyRules.resources().map(RuleSource.init)
+                + [RuleSource(key: "original-strict", json: AdBlockingRules.bundled[.strict]!)]
+            #if os(macOS) && ORIV_BENCH
+            if BenchmarkOptions.disabled.contains("cosmetics") { rules = try AdBlocker.removingCosmetics(from: rules) }
+            removesStale = false  // bench arms alternate list builds in one container
+            #else
+            removesStale = namespace == AdBlocker.bundledNamespace && fixture == nil
+            #endif
+            guard !rules.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            self.namespace = namespace
+            identifiers = Dictionary(uniqueKeysWithValues: rules.map { ($0.key, "\(namespace).\($0.digest)") })
+            sources = Dictionary(rules.map { ("\(namespace).\($0.digest)", $0) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        /// Hands this blocker every list as soon as it's ready, whoever asked for it.
+        func tell(_ blocker: AdBlocker) {
+            blockers.add(blocker)
+            for compiled in ready.values { blocker.add(compiled) }
+        }
+
+        /// Starts at once. At launch the main thread builds the window without a pause, and a task only
+        /// begins afterwards, so WebKit is asked for the compiled list before that.
+        @discardableResult func start(_ key: String, priority: TaskPriority = .userInitiated) -> Task<CompiledList, Error> {
+            guard let identifier = identifiers[key], let source = sources[identifier], let store = ruleStore else {
+                return Task { throw CocoaError(.fileReadNoSuchFile) }
+            }
+            if let started = pending[identifier] { return started }
+            let lookup = RuleLookup(identifier, in: store)
+            let task = Task(priority: priority) { @MainActor in
+                do {
+                    let compiled = try await AdBlocker.list(source, identifier: identifier, lookup: lookup, in: store, priority: priority)
+                    self.ready[identifier] = compiled
+                    for blocker in self.blockers.allObjects { blocker.add(compiled) }
+                    return compiled
+                } catch {
+                    self.pending[identifier] = nil  // so the next page tries again
+                    throw error
+                }
+            }
+            pending[identifier] = task
+            return task
+        }
+
+        /// Prepares the lists no page has asked for yet, one at a time after the others, so that another
+        /// mode has them at hand. False if one failed.
+        func startRemaining() -> Task<Bool, Never> {
+            if let remaining { return remaining }
+            let task = Task(priority: .background) { @MainActor in
+                for asked in Array(self.pending.values) { _ = try? await asked.value }
+                for key in self.identifiers.keys.sorted() {
+                    do { _ = try await self.start(key, priority: .background).value }
+                    catch { logger.error("Privacy rules failed to prepare (code \((error as NSError).code, privacy: .public))") }
+                }
+                if self.removesStale { AdBlocker.removeStaleCoreLists(namespace: self.namespace, keeping: Set(self.identifiers.values)) }
+                let isComplete = Set(self.identifiers.values).isSubset(of: self.ready.keys)
+                if !isComplete { self.remaining = nil }
+                return isComplete
+            }
+            remaining = task
+            return task
+        }
+    }
     private static let ruleStore = WKContentRuleListStore.default()
     private static let logger = Logger(subsystem: "Oriv", category: "ContentBlocking")
     private static let bundledNamespace = "oriv.privacy"
-    private static var sharedCompilation: Task<CompiledRules, Error>?
+    private static var sharedCore: CoreLists?
     private static var sharedCNAMECompilation: Task<CompiledRules, Error>?
     private static var cnameCleanup: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var compilation: Task<CompiledRules, Error>?
+    @ObservationIgnored private var core: CoreLists?
+    @ObservationIgnored private var didStartRemaining = false
     @ObservationIgnored private var didStartCNAME = false
     /// After a failed CNAME compilation, the next one waits so navigation doesn't retry it in a loop.
     @ObservationIgnored private var cnameRetryAfter: ContinuousClock.Instant?
@@ -126,82 +210,65 @@ public final class AdBlocker {
         }
     }
 
-    private static func compile(namespace: String, fixture: [String: String]? = nil, cnameOnly: Bool = false,
-                                cnameFixture: (@Sendable () async throws -> String)? = nil) -> Task<CompiledRules, Error> {
-        let priority: TaskPriority = cnameOnly ? .background : .userInitiated
-        let cleanup = cnameOnly ? cnameCleanup[namespace] : nil
-        // At launch the main thread builds the window without a pause, so this task only begins
-        // afterwards. Start looking for the compiled lists now, so the first page needn't wait.
-        let known = cnameOnly || cnameFixture != nil ? nil : try? coreSources(fixture: fixture)
-        var lookups: [String: RuleLookup] = [:]
-        if let known, let ruleStore {
-            for rule in known {
-                let identifier = "\(namespace).\(rule.digest)"
-                lookups[identifier] = RuleLookup(identifier, in: ruleStore)
-            }
-        }
-        return Task(priority: priority) { @MainActor [lookups] in
-            await cleanup?.value
-            guard let store = ruleStore else { throw CocoaError(.fileReadNoSuchFile) }
-            var rules: [RuleSource]
-            if let known { rules = known }
-            else {
-                rules = try await Task.detached(priority: priority) {
-                    if let cnameFixture {
-                        return [RuleSource(key: BundledPrivacyRules.cnameComponent, json: try await cnameFixture())]
-                    }
-                    return try cnameOnly ? BundledPrivacyRules.resources(cnameOnly: true).map(RuleSource.init) : coreSources(fixture: fixture)
-                }.value
-            }
-            #if os(macOS) && ORIV_BENCH
-            if BenchmarkOptions.disabled.contains("cosmetics") {
-                rules = try await Task.detached(priority: priority) { [rules] in
-                    let source = try Dictionary(uniqueKeysWithValues: rules.map { ($0.key, try $0.read()) })
-                    return try removingCosmetics(from: source).map { RuleSource(key: $0.key, json: $0.value) }
-                }.value
-            }
+    #if DEBUG
+    /// Lets a test hold a list back, fail it or give it other rules.
+    static var beforeCompiling: ((String) async throws -> String?)?
+    #endif
+
+    /// The compiled list, from WebKit's store when it has one.
+    private static func list(_ rule: RuleSource, identifier: String, lookup: RuleLookup, in store: WKContentRuleListStore,
+                             priority: TaskPriority) async throws -> CompiledList {
+        #if DEBUG
+        let started = ProcessInfo.processInfo.systemUptime
+        let before = RuleCompilationMeasurement.residentBytes()
+        #endif
+        let cached = await lookup.value()
+        var list = cached
+        if list == nil {
+            #if DEBUG
+            let given = try await beforeCompiling?(rule.key)
+            let read = given.map { given in { @Sendable in given } } ?? rule.read
+            #else
+            let read = rule.read
             #endif
-            guard !rules.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-            var result: [String: WKContentRuleList] = [:]
-            var identifiers: Set<String> = []
-            var measurements: [RuleCompilationMeasurement] = []
-            for rule in rules.sorted(by: { $0.key < $1.key }) {
-                let identifier = cnameOnly ? "\(namespace).cname.\(rule.digest)" : "\(namespace).\(rule.digest)"
-                identifiers.insert(identifier)
-                #if DEBUG
-                let started = ProcessInfo.processInfo.systemUptime
-                let before = RuleCompilationMeasurement.residentBytes()
-                #endif
-                let cached = await (lookups[identifier] ?? RuleLookup(identifier, in: store)).value()
-                if let cached { result[rule.key] = cached }
-                else {
-                    let json = try await Task.detached(priority: priority, operation: rule.read).value
-                    guard let list = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) else {
-                        throw CocoaError(.coderReadCorrupt)
-                    }
-                    result[rule.key] = list
-                }
-                #if DEBUG
-                measurements.append(RuleCompilationMeasurement(component: rule.key, identifier: identifier,
-                    peakProcessResident: RuleCompilationMeasurement.peakResidentBytes(), cached: cached != nil,
-                    seconds: ProcessInfo.processInfo.systemUptime - started,
-                    residentBefore: before, residentAfter: RuleCompilationMeasurement.residentBytes()))
-                #endif
-            }
-            #if !(os(macOS) && ORIV_BENCH)  // bench arms alternate list builds in one container
-            if namespace == bundledNamespace, fixture == nil, cnameFixture == nil, !cnameOnly {
-                removeStaleCoreLists(namespace: namespace, keeping: identifiers)
-            }
-            #endif
-            return CompiledRules(lists: result, measurements: measurements)
+            let json = try await Task.detached(priority: priority, operation: read).value
+            list = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
         }
+        guard let list else { throw CocoaError(.coderReadCorrupt) }
+        #if DEBUG
+        return CompiledList(list: list, measurement: RuleCompilationMeasurement(component: rule.key, identifier: identifier,
+            peakProcessResident: RuleCompilationMeasurement.peakResidentBytes(), cached: cached != nil,
+            seconds: ProcessInfo.processInfo.systemUptime - started,
+            residentBefore: before, residentAfter: RuleCompilationMeasurement.residentBytes()))
+        #else
+        return CompiledList(list: list, measurement: nil)
+        #endif
     }
 
-    /// Every list but the CNAME trackers. Reads only the small index, not the lists.
-    nonisolated private static func coreSources(fixture: [String: String]?) throws -> [RuleSource] {
-        if let fixture { return fixture.map { RuleSource(key: $0.key, json: $0.value) } }
-        return try BundledPrivacyRules.resources().map(RuleSource.init)
-            + [RuleSource(key: "original-strict", json: AdBlockingRules.bundled[.strict]!)]
+    /// The CNAME trackers, one list at a time in the background, after `core`.
+    private static func compileCNAME(namespace: String, after core: Task<Bool, Never>?,
+                                     fixture: (@Sendable () async throws -> String)? = nil) -> Task<CompiledRules, Error> {
+        let priority = TaskPriority.background
+        let cleanup = cnameCleanup[namespace]
+        return Task(priority: priority) { @MainActor in
+            _ = await core?.value
+            await cleanup?.value
+            guard let store = ruleStore else { throw CocoaError(.fileReadNoSuchFile) }
+            let rules = try await Task.detached(priority: priority) {
+                if let fixture { return [RuleSource(key: BundledPrivacyRules.cnameComponent, json: try await fixture())] }
+                return try BundledPrivacyRules.resources(cnameOnly: true).map(RuleSource.init)
+            }.value
+            guard !rules.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            var result: [String: WKContentRuleList] = [:]
+            var measurements: [RuleCompilationMeasurement] = []
+            for rule in rules.sorted(by: { $0.key < $1.key }) {
+                let identifier = "\(namespace).cname.\(rule.digest)"
+                let compiled = try await list(rule, identifier: identifier, lookup: RuleLookup(identifier, in: store), in: store, priority: priority)
+                result[rule.key] = compiled.list
+                if let measurement = compiled.measurement { measurements.append(measurement) }
+            }
+            return CompiledRules(lists: result, measurements: measurements)
+        }
     }
 
     /// A list update leaves the previous build's compiled lists (tens of MB) in WebKit's store.
@@ -231,14 +298,11 @@ public final class AdBlocker {
         #if os(macOS) && ORIV_BENCH
         guard !BenchmarkOptions.disabled.contains("content-blocker") else { return }
         #endif
-        let core = prepareSharedCore()
+        guard let core = try? sharedCoreLists() else { return }
+        // The task begins once the main thread is free. By then the open profile has asked for its lists.
         Task(priority: .background) {
-            do {
-                _ = try await core.value
-                if hasStrictProfile() { _ = prepareSharedCNAME() }
-            } catch {
-                if sharedCompilation == core { sharedCompilation = nil }
-            }
+            guard await core.startRemaining().value, hasStrictProfile() else { return }
+            _ = prepareSharedCNAME()
         }
     }
 
@@ -264,39 +328,33 @@ public final class AdBlocker {
         return pending
     }
 
-    private static func prepareSharedCore() -> Task<CompiledRules, Error> {
-        if let sharedCompilation { return sharedCompilation }
-        let pending = compile(namespace: bundledNamespace)
-        sharedCompilation = pending
-        return pending
+    private static func sharedCoreLists() throws -> CoreLists {
+        if let sharedCore { return sharedCore }
+        let lists = try CoreLists(namespace: bundledNamespace, fixture: nil)
+        sharedCore = lists
+        return lists
     }
 
     private static func prepareSharedCNAME() -> Task<CompiledRules, Error> {
         if let sharedCNAMECompilation { return sharedCNAMECompilation }
-        let pending = compile(namespace: bundledNamespace, cnameOnly: true)
+        let pending = compileCNAME(namespace: bundledNamespace, after: sharedCore?.startRemaining())
         sharedCNAMECompilation = pending
         return pending
     }
 
     #if os(macOS) && ORIV_BENCH
-    nonisolated private static func removingCosmetics(from source: [String: String]) throws -> [String: String] {
-        var components = source
-        for (key, json) in source where !key.hasPrefix("cookies") {
-            if key.hasPrefix("cosmetics") {
-                components.removeValue(forKey: key)
-                continue
-            }
-            guard let rules = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else {
+    private static func removingCosmetics(from sources: [RuleSource]) throws -> [RuleSource] {
+        try sources.compactMap { source in
+            if source.key.hasPrefix("cosmetics") { return nil }
+            // The converter puts no hiding rule in the network lists. Oriv's own supplement has one.
+            guard source.key == "original-strict" else { return source }
+            guard let rules = try JSONSerialization.jsonObject(with: Data(source.read().utf8)) as? [[String: Any]] else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             let kept = rules.filter { ($0["action"] as? [String: Any])?["type"] as? String != "css-display-none" }
-            if kept.isEmpty { components.removeValue(forKey: key) }
-            else if kept.count < rules.count {
-                let data = try JSONSerialization.data(withJSONObject: kept, options: .sortedKeys)
-                components[key] = String(decoding: data, as: UTF8.self)
-            }
+            let data = try JSONSerialization.data(withJSONObject: kept, options: .sortedKeys)
+            return RuleSource(key: source.key, json: String(decoding: data, as: UTF8.self))
         }
-        return components
     }
     #endif
 
@@ -342,8 +400,9 @@ public final class AdBlocker {
     public func setMode(_ value: AdBlockingMode) {
         guard mode != value else { return }
         let wasStrict = mode == .strict
+        if hasLists(for: mode) { earlierMode = mode }
         mode = value
-        if value == .off { preparationError = nil }
+        if value == .off { preparationError = nil } else { dropSettledError() }
         defaults?.set(value.rawValue, forKey: "adBlockingMode")
         if wasStrict || value == .strict { refreshInstalledRules() }
         if value == .strict { warmUp() }
@@ -402,7 +461,7 @@ public final class AdBlocker {
             CookieConsent.warmUp()
         }
         guard requiresRulePreparation, !isWarming else { return }
-        if !lists.isEmpty {
+        if canApplyWithoutPreparing {
             startCNAMEPreparation()
             return
         }
@@ -412,7 +471,10 @@ public final class AdBlocker {
         #else
         let starts = true
         #endif
-        if starts { startCompilation() }
+        if starts {
+            _ = try? startMissingLists()
+            startCNAMEPreparation()  // it waits for those lists, and Settings shows it from the start
+        }
         Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer { self.isWarming = false }
@@ -421,42 +483,70 @@ public final class AdBlocker {
         }
     }
 
-    private var sharesBundledRules: Bool { fixtureSource == nil && cacheNamespace == Self.bundledNamespace }
-
-    @discardableResult private func startCompilation() -> Task<CompiledRules, Error> {
-        if let compilation { return compilation }
-        isPreparing = true
-        preparationError = nil
-        let started = sharesBundledRules ? Self.prepareSharedCore() : Self.compile(namespace: cacheNamespace, fixture: fixtureSource)
-        compilation = started
-        return started
+    private func coreLists() throws -> CoreLists {
+        if let core { return core }
+        let sharesBundledRules = fixtureSource == nil && cacheNamespace == Self.bundledNamespace
+        let lists = try sharesBundledRules ? Self.sharedCoreLists() : CoreLists(namespace: cacheNamespace, fixture: fixtureSource)
+        core = lists
+        lists.tell(self)
+        return lists
     }
 
+    /// The lists a page has to wait for with the present settings.
+    func usedLists() throws -> [String] { try coreLists().identifiers.keys.filter { usesList($0) }.sorted() }
+
+    /// The lists a page would use now that aren't ready, all started together.
+    private func startMissingLists() throws -> [(key: String, list: Task<CompiledList, Error>)] {
+        let core = try coreLists()
+        let missing = try usedLists().filter { lists[$0] == nil }
+        guard !missing.isEmpty else { return [] }
+        isPreparing = true
+        preparationError = nil
+        return missing.map { ($0, core.start($0)) }
+    }
+
+    /// Open pages get the list at once, even while others are still missing or have failed.
+    private func add(_ compiled: CompiledList) {
+        // Two lists with the same rules are one compiled list.
+        let keys = (core?.identifiers ?? [:]).filter { $0.value == compiled.list.identifier && lists[$0.key] == nil }.keys
+        guard !keys.isEmpty else { return }
+        for key in keys { lists[key] = compiled.list }
+        if let measurement = compiled.measurement { compilationMeasurements.append(measurement) }
+        dropSettledError()
+        refreshInstalledRules()
+    }
+
+    /// An earlier failure no longer matters once everything the present settings need is ready.
+    func dropSettledError() {
+        if preparationError != nil, canApplyWithoutPreparing { preparationError = nil }
+    }
+
+    /// Returns once every list a page uses now is ready.
     public func prepare() async throws {
         #if os(macOS) && ORIV_BENCH
         guard !BenchmarkOptions.disabled.contains("content-blocker") else { return }
         #endif
-        if !lists.isEmpty {
-            startCNAMEPreparation()
-            return
-        }
-        let pending = startCompilation()
         do {
-            let compiled = try await pending.value
-            guard compilation == pending else { return }
-            lists = compiled.lists
-            compilationMeasurements = compiled.measurements
-            compilation = nil
-            isPreparing = false
-            startCNAMEPreparation()
+            // The mode can change during a wait, so each round looks again at what a page uses.
+            while let next = try startMissingLists().first {
+                do { _ = try await next.list.value }
+                catch { if usesList(next.key) { throw error } }
+            }
         } catch {
-            if sharesBundledRules && Self.sharedCompilation == pending { Self.sharedCompilation = nil }
-            guard compilation == pending else { throw error }
             isPreparing = false
             preparationError = "Privacy filtering could not start. Try again or choose Off and turn off cookie-banner handling to load without filtering."
-            compilation = nil
             throw error
         }
+        isPreparing = false
+        startRemainingLists()
+        startCNAMEPreparation()
+    }
+
+    /// The other mode's lists, so that changing it later doesn't have to wait.
+    private func startRemainingLists() {
+        guard !didStartRemaining, requiresRulePreparation, let core else { return }
+        didStartRemaining = true
+        _ = core.startRemaining()
     }
 
     private func startCNAMEPreparation() {
@@ -468,7 +558,7 @@ public final class AdBlocker {
         if cacheNamespace == Self.bundledNamespace, cnameFixture == nil {
             pending = Self.prepareSharedCNAME()
         } else {
-            pending = Self.compile(namespace: cacheNamespace, cnameOnly: true, cnameFixture: cnameFixture)
+            pending = Self.compileCNAME(namespace: cacheNamespace, after: core?.startRemaining(), fixture: cnameFixture)
         }
         // Join only from a background task, never from the navigation gate.
         Task(priority: .background) { [weak self] in
@@ -515,7 +605,40 @@ public final class AdBlocker {
 
     /// The prepared hot path needs no actor hop. A partial/failed preparation
     /// cannot enter it, preserving the first-navigation protection gate.
-    var canApplyWithoutPreparing: Bool { !requiresRulePreparation || !lists.isEmpty }
+    var canApplyWithoutPreparing: Bool {
+        guard requiresRulePreparation else { return true }
+        guard let core else { return false }
+        return core.identifiers.keys.allSatisfy { !usesList($0) || lists[$0] != nil }
+    }
+
+    /// The last mode that had all its lists. While a new mode waits for some of its own, this one's stay
+    /// attached too, so open pages and the windows they open never have less than before the change.
+    @ObservationIgnored private var earlierMode: AdBlockingMode?
+    private var modesInForce: [AdBlockingMode] {
+        guard mode != .off, !hasLists(for: mode), let earlierMode else { return [mode] }
+        return [earlierMode, mode]
+    }
+
+    /// Whether every ad list of this mode is ready. Off needs none.
+    private func hasLists(for mode: AdBlockingMode) -> Bool {
+        guard mode != .off else { return true }
+        return core?.identifiers.keys.allSatisfy { !Self.blocksAds($0, in: mode) || lists[$0] != nil } ?? false
+    }
+
+    private static func blocksAds(_ key: String, in mode: AdBlockingMode) -> Bool {
+        guard mode != .off, !key.hasPrefix("cookies") else { return false }
+        if key.hasPrefix(BundledPrivacyRules.cnameComponent) { return mode == .strict }
+        return key == mode.rawValue || key.hasPrefix("network") || key.hasPrefix(mode == .strict ? "cosmetics-strict" : "cosmetics-light")
+            || key == "original-strict" && mode == .strict
+    }
+
+    /// Whether pages wait for this list with the present settings. With Off, a page that waits for the
+    /// cookie rules waits for all, so that turning blocking on finds them ready. Balanced waits for all
+    /// that Strict stops from loading. Only Strict's larger list of ad spaces to hide may follow later.
+    private func usesList(_ key: String) -> Bool {
+        if key.hasPrefix("cookies") || mode == .off { return usesCookieHideRules }
+        return key == "original-strict" || Self.blocksAds(key, in: mode)
+    }
 
     func applyIfPrepared(to controller:WKUserContentController,url:URL?,isPrivate:Bool) -> Bool {
         guard canApplyWithoutPreparing else { return false }
@@ -523,7 +646,7 @@ public final class AdBlocker {
         return true
     }
 
-    #if os(macOS) && ORIV_BENCH
+    #if DEBUG || (os(macOS) && ORIV_BENCH)
     public func installedRuleComponents(in controller: WKUserContentController) -> [String] {
         let installed = installations.object(forKey: controller)?.lists ?? [:]
         return lists.keys.filter { key in
@@ -577,19 +700,12 @@ public final class AdBlocker {
         startCNAMEPreparation()
     }
 
+    /// Attaches what is ready now. Off and a site's exception therefore count at once.
     private func updateRules(on controller: WKUserContentController, installation: Installation, hideCookies: Bool) {
-        let blockAds = mode != .off && !isException(host: installation.host, isPrivate: installation.isPrivate)
+        let modes = isException(host: installation.host, isPrivate: installation.isPrivate) ? [] : modesInForce
         var desired: [String: WKContentRuleList] = [:]
-        for (key, list) in lists {
-            if key.hasPrefix("cookies") {
-                if hideCookies { desired[list.identifier] = list }
-            } else if blockAds {
-                if key.hasPrefix(BundledPrivacyRules.cnameComponent) {
-                    if mode == .strict { desired[list.identifier] = list }
-                } else if key == mode.rawValue || key.hasPrefix("network") || key.hasPrefix(mode == .strict ? "cosmetics-strict" : "cosmetics-light") || key == "original-strict" && mode == .strict {
-                    desired[list.identifier] = list
-                }
-            }
+        for (key, list) in lists where key.hasPrefix("cookies") ? hideCookies : modes.contains(where: { Self.blocksAds(key, in: $0) }) {
+            desired[list.identifier] = list
         }
         let installed = installation.lists
         for (id,list) in installed where desired[id] == nil { controller.remove(list) }

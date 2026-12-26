@@ -121,6 +121,10 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     /// Stored items this key or app version can't open. They stay on disk untouched.
     public private(set) var unreadableCount = 0
     public private(set) var isLocked = true
+    /// Counts locks and unlocks, so a read in the background can tell whether it was overtaken.
+    /// Each stops the reads under way, however many there are.
+    @ObservationIgnored private var lockChanges = 0 { didSet { for reading in readings.values { reading.cancel() }; readings = [:] } }
+    @ObservationIgnored private(set) var readings: [UUID: Task<Result<Opening, any Error>, Never>] = [:]
     /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
     /// Kept in memory only, like the passwords themselves.
     var leakedHashes: Set<String> = [] { didSet { knownIssues = nil } }
@@ -147,15 +151,46 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         self.now = now
     }
 
-    public func unlock(with key: VaultKey, readOnly: Bool = false) throws {
-        var opened: [UUID: VaultItem] = [:]
+    /// What one read of the storage opened.
+    struct Opening: Sendable {
+        var items: [UUID: VaultItem] = [:]
         var skipped = 0
         var otherKey = 0
-        for sealed in try storage.loadAll() {
-            do { opened[sealed.id] = try sealed.open(with: key) }
-            catch VaultCryptoError.wrongKey { otherKey += 1 }
-            catch { skipped += 1 }
+
+        /// `check` can stop the read by throwing. Only a read in the background may be stopped: an ordinary
+        /// unlock must finish, even in a task that was cancelled meanwhile.
+        init(_ storage: any VaultStorage, key: VaultKey, checking check: () throws -> Void = {}) throws {
+            for sealed in try storage.loadAll(checking: check) {
+                try check()
+                do { items[sealed.id] = try sealed.open(with: key) }
+                catch VaultCryptoError.wrongKey { otherKey += 1 }
+                catch { skipped += 1 }
+            }
         }
+    }
+
+    public func unlock(with key: VaultKey, readOnly: Bool = false) throws {
+        try open(Opening(storage, key: key), with: key, readOnly: readOnly)
+    }
+
+    /// Unlocks like `unlock`, but reads and decrypts off the main actor. Nothing can change the stored
+    /// items while the vault is locked. If it was locked or unlocked during the read, what was read may be
+    /// out of date or no longer wanted, so it stops, what it has is dropped and the answer is false.
+    public func unlockInBackground(with key: VaultKey) async throws -> Bool {
+        guard isLocked else { return false }
+        let started = lockChanges, storage = storage, id = UUID()
+        let reading = Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key, checking: Task.checkCancellation) } }
+        readings[id] = reading
+        defer { readings[id] = nil }
+        let read = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
+        guard lockChanges == started, !Task.isCancelled else { return false }
+        try open(read.get(), with: key, readOnly: false)
+        return true
+    }
+
+    private func open(_ opening: Opening, with key: VaultKey, readOnly: Bool) throws {
+        var opened = opening.items
+        let (skipped, otherKey) = (opening.skipped, opening.otherKey)
         if opened.isEmpty && otherKey > 0 { throw VaultError.wrongKey }
         // A crash can leave both a pending removal and the old file. Only finish removing
         // readable items still in Recently Deleted. A restored active item wins.
@@ -177,6 +212,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         items = opened
         unreadableCount = skipped + otherKey
         isLocked = false
+        lockChanges += 1
     }
 
     public func lock() {
@@ -189,6 +225,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         agentGrantList = []
         agentLog = []
         isLocked = true
+        lockChanges += 1
     }
 
     // MARK: Lists

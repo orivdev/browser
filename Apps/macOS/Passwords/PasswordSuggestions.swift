@@ -217,6 +217,8 @@ private struct ThemedList: View {
     private var strongPassword: String?
     /// Escape or typing closes suggestions until the person focuses another field.
     private var dismissed = false
+    /// A field was focused while the vault was still opening.
+    private var waitsForVault = false
     private var lastFill: PasswordFillMemory?
     private var watcher: Timer?
 
@@ -247,6 +249,13 @@ private struct ThemedList: View {
         if sameField && panel.isVisible {
             if !position() { hide() }
         } else { present(automatic: true) }
+        guard passwords.isEnabled, !passwords.isReady, !waitsForVault else { return }
+        waitsForVault = true
+        passwords.whenReady { [weak self] in
+            guard let self else { return }
+            waitsForVault = false
+            if !dismissed, !panel.isVisible { present(automatic: true) }
+        }
     }
 
     func passwordForms(_ forms: PasswordForms, in tab: BrowserTab, didSubmit submission: PasswordFormSubmission) {
@@ -266,7 +275,7 @@ private struct ThemedList: View {
     }
 
     func passwordFormsDidType(_ forms: PasswordForms, in tab: BrowserTab) {
-        guard self.tab === tab, panel.isVisible else { return }
+        guard self.tab === tab, waitsForVault || panel.isVisible else { return }
         dismissed = true
         hide()
     }

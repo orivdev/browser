@@ -66,6 +66,24 @@ import XCTest
     <button>Create</button></form>
     """
 
+    /// The backup is as closed as the vault while the iPhone hasn't been unlocked yet.
+    func testABackupHasTheProtectionOfItsOriginal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DirectoryVaultStorage(directory: root.appendingPathComponent("Items"))
+        try storage.save(SealedItem.seal(VaultItem(title: "Item"), with: .generate()))
+        let made = try XCTUnwrap(VaultBackup.begin(storage, backups: root.appendingPathComponent("Backups"))).finish()
+        let name = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: storage.directory.path).first)
+        let original = try FileManager.default.attributesOfItem(atPath: storage.directory.appendingPathComponent(name).path)
+        let copy = try FileManager.default.attributesOfItem(atPath: made.appendingPathComponent(name).path)
+        XCTAssertEqual(copy[.protectionKey] as? FileProtectionType, original[.protectionKey] as? FileProtectionType)
+        XCTAssertEqual(copy[.posixPermissions] as? Int, original[.posixPermissions] as? Int)
+        #if !targetEnvironment(simulator)
+        XCTAssertEqual(copy[.protectionKey] as? FileProtectionType, .completeUntilFirstUserAuthentication)
+        #endif
+        print("VAULT_BACKUP protection=\(String(describing: copy[.protectionKey]))")
+    }
+
     // MARK: Strip
 
     func testStripOffersSavedLoginsFillsAfterApprovalAndStaysAwayAfterwards() async throws {
@@ -119,6 +137,32 @@ import XCTest
         _ = try await page(tab, "document.querySelector('#search').focus()")
         try await eventually("focus leaves the form", scaleForWebKit: true) { tab.passwordForms.focus == nil }
         XCTAssertFalse(assistant.isShowing(in: tab))
+    }
+
+    func testAFieldFocusedWhileTheVaultOpensIsOfferedItsLogins() async throws {
+        let passwords = try await makePasswords()
+        try save(passwords, "me@example.com", "pw")
+        let assistant = MobilePasswordAssistant(passwords: passwords)
+        assistant.install()
+        let (_, tab, close) = try await loginTab(Self.login)
+        defer { close() }
+        _ = try await page(tab, "document.querySelector('input[type=email]').focus()")
+        try await eventually("strip shows", scaleForWebKit: true) { assistant.isShowing(in: tab) }
+        let field = try XCTUnwrap(tab.passwordForms.focus)
+        for types in [false, true] {
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
+            passwords.isEnabled = false
+            passwords.isEnabled = true
+            XCTAssertFalse(passwords.isReady)
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+            XCTAssertFalse(assistant.isShowing(in: tab))
+            if types { assistant.passwordFormsDidType(tab.passwordForms, in: tab) }
+            try await eventually("opened") { passwords.isReady }
+            if types {
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertFalse(assistant.isShowing(in: tab), "Typing needs no suggestions")
+            } else { try await eventually("strip shows") { assistant.isShowing(in: tab) } }
+        }
     }
 
     func testStrongPasswordFillsEveryNewFieldAndIsSavedButNeverInPrivateTabs() async throws {
@@ -197,6 +241,11 @@ import XCTest
         XCTAssertTrue(filled)
         let values = try await page(tab, "return [...document.querySelectorAll('form input')].map(i => i.value).join('|')") as? String
         XCTAssertEqual(values, "me@example.com|s3cret-pw")
+
+        // A QR code is read only from the page the list was opened for.
+        XCTAssertTrue(picker.page?() === tab.webView)
+        _ = try await page(tab, "history.replaceState(null, '', '#another-account')")
+        try await eventually("the page has changed", scaleForWebKit: true) { picker.page?() == nil }
     }
 
     // MARK: Screens

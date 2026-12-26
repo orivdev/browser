@@ -840,8 +840,8 @@ extension PasswordsWindowTests {
         try passwords.vault.restore(id)
         clock.now += 1
         try passwords.vault.moveToRecentlyDeleted(id)
-        // Well within the offer's own time.
-        try await eventually("the offer leaves", timeout: 2) { window.marker("passwordsUndoBanner") == nil }
+        // The offer leaves by itself after six seconds.
+        try await eventually("the offer leaves", timeout: 4, exact: true) { window.marker("passwordsUndoBanner") == nil }
         XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [id])
     }
 

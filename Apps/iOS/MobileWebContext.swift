@@ -150,12 +150,14 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
             }
         }
         var items: [UIMenuElement] = [
-            action("Load Preview", "eye") { [weak self] in
+            action("Load Preview", "eye") { [weak self, weak controller] in
                 guard let presenter = MobileWebDelegate.presenter else { return }
                 let preview = MobileLinkPreview(url: url, title: self?.touchedLinkTitle ?? "Link", source: tab, session: session)
                 preview.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak preview] _ in preview?.dismiss(animated: true) })
                 preview.navigationItem.rightBarButtonItem?.accessibilityIdentifier = "linkPreviewDone"
-                presenter.present(UINavigationController(rootViewController: preview), animated: true)
+                let shown = UINavigationController(rootViewController: preview)
+                presenter.present(shown, animated: true)
+                controller?.pageCover = MobilePageCover(tab: tab.id, controller: shown, isEdited: { [weak preview] in preview?.preview?.hasEditedFields == true })
                 preview.loadViewIfNeeded(); preview.loadPreview()
             },
             action("Open", "arrow.up.right") { tab.navigate(to: url) },
@@ -176,7 +178,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
             },
             action(OrivStrings.copyLink, "doc.on.doc") { [weak controller] in controller?.copyLink(url) },
             action("Copy Original Link", "link") { [weak controller] in controller?.copyLink(url, original: true) },
-            action("Share", "square.and.arrow.up") { [weak controller] in controller?.share([URLCleaner.clean(url)]) }
+            action("Share", "square.and.arrow.up") { [weak controller] in controller?.share([URLCleaner.clean(url)], of: tab.id) }
         ]
         items.append(MobileSendDestinations(url: url, title: url.host ?? "Page", isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
             .menu(controller: controller, profiles: profiles) { [weak self] in self?.contextIsCurrent(revision) == true })
@@ -199,7 +201,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
                             UIPasteboard.general.image = image
                             controller?.notice = OrivNotice(message: "Image copied")
                         }
-                        else if index == 2 { controller?.share([image]) }
+                        else if index == 2 { controller?.share([image], of: self.tab?.id) }
                         else {
                             PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
                                 guard status == .authorized || status == .limited else {

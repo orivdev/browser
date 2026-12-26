@@ -3,6 +3,7 @@ import OrivVault
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import WebKit
 
 /// Connects login forms in every tab to Oriv Passwords on iPhone: a strip above the keyboard
 /// with saved logins or a strong password, filling after Face ID, and save prompts after sending.
@@ -15,6 +16,9 @@ import UniformTypeIdentifiers
         let id = UUID()
         let tabID: UUID
         let origin: URL
+        /// The page as it was then, for reading a QR code.
+        var page: (() -> WKWebView?)? = nil
+        static func == (one: Self, other: Self) -> Bool { one.id == other.id }
         var host: String { origin.host(percentEncoded: false).map(OrivPasswords.SavePrompt.displayHost) ?? "this website" }
     }
 
@@ -27,12 +31,16 @@ import UniformTypeIdentifiers
     private(set) var fills = 0
     /// Set when the person taps Passwords… in the strip.
     var picker: Picker?
+    /// Something is being added or edited in the Passwords list.
+    @ObservationIgnored var isEditing = false
 
     @ObservationIgnored private weak var tab: BrowserTab?
     @ObservationIgnored private var focus: PasswordFormFocus?
     @ObservationIgnored private var strongPassword: String?
     /// ✕ or typing closes the strip until the person focuses another field.
     @ObservationIgnored private var dismissed = false
+    /// A field was focused while the vault was still opening.
+    @ObservationIgnored private var waitsForVault = false
     @ObservationIgnored private var lastFill: PasswordFillMemory?
 
     init(passwords: OrivPasswords) { self.passwords = passwords }
@@ -60,6 +68,12 @@ import UniformTypeIdentifiers
         dismissed = false
         strongPassword = nil
         present()
+        guard passwords.isEnabled, !passwords.isReady, !waitsForVault else { return }
+        waitsForVault = true
+        passwords.whenReady { [weak self] in
+            self?.waitsForVault = false
+            self?.present()
+        }
     }
 
     func passwordForms(_ forms: PasswordForms, in tab: BrowserTab, didSubmit submission: PasswordFormSubmission) {
@@ -71,7 +85,7 @@ import UniformTypeIdentifiers
     func passwordForms(_ forms: PasswordForms, in tab: BrowserTab, didPress key: PasswordFormKey) {}
 
     func passwordFormsDidType(_ forms: PasswordForms, in tab: BrowserTab) {
-        guard self.tab === tab, !items.isEmpty else { return }
+        guard self.tab === tab, waitsForVault || !items.isEmpty else { return }
         dismiss()
     }
 
@@ -153,7 +167,7 @@ import UniformTypeIdentifiers
         guard let tab, let origin = focus?.origin ?? tab.passwordForms.lastFocus?.origin else { return }
         dismissed = true
         hide()
-        picker = Picker(tabID: tab.id, origin: origin)
+        picker = Picker(tabID: tab.id, origin: origin, page: tab.pageAsItIs)
     }
 
     /// Logins the picker offers to fill.
@@ -169,6 +183,20 @@ import UniformTypeIdentifiers
         lastFill = PasswordFillMemory(tab: tab, origin: picker.origin, filled: filled, entry: entry.id)
         fills += 1
         return true
+    }
+}
+
+extension BrowserTab {
+    /// This tab's web view, for as long as it shows the page it shows now. A site can change the address and
+    /// what is on the page without loading a document, so the address counts too.
+    var pageAsItIs: () -> WKWebView? {
+        let revision = documentRevision, view = webViewIfLoaded, address = view?.url
+        return { [weak self, weak view] in
+            // The web view's address is the newest. The tab's lets a screen notice that it changed.
+            guard let self, let view, webViewIfLoaded === view, documentRevision == revision, url == address, view.url == address,
+                  !isLoading, !view.isLoading, errorMessage == nil else { return nil }
+            return view
+        }
     }
 }
 

@@ -178,6 +178,89 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(passwords.vault.entries.count, 1)
     }
 
+    #if DEBUG
+    /// Opening a thousand passwords took a quarter of a second, during which no window drew.
+    func testOpeningReadsPasswordsOffTheMainThread() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let onMain = Mutex<[Bool]>([])
+        DirectoryVaultStorage.onLoad.withLock { $0 = { url in
+            if url.lastPathComponent == "Items" { onMain.withLock { $0.append(Thread.isMainThread) } }
+        } }
+        defer { DirectoryVaultStorage.onLoad.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        try passwords.vault.add(VaultEdit(title: "Saved", username: "user", password: "secret"))
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        try await eventually("vault opens again") { passwords.isReady }
+        XCTAssertEqual(passwords.vault.entries.map(\.title), ["Saved"])
+        XCTAssertEqual(onMain.withLock { $0 }, [false, false])
+        passwords.isEnabled = false
+    }
+
+    func testTurningOffDuringTheReadLeavesTheVaultLocked() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let hasStarted = Mutex(false), goOn = DispatchSemaphore(value: 0)
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        try passwords.vault.add(VaultEdit(title: "Saved", username: "user", password: "secret"))
+        passwords.isEnabled = false
+        DirectoryVaultStorage.onLoad.withLock { $0 = { _ in
+            hasStarted.withLock { $0 = true }
+            // On the main thread the test itself would stop.
+            if !Thread.isMainThread, goOn.wait(timeout: .now() + 10) == .timedOut { XCTFail("The read was never let go on") }
+        } }
+        defer { DirectoryVaultStorage.onLoad.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        passwords.isEnabled = true
+        try await eventually("the read starts") { hasStarted.withLock { $0 } }
+        XCTAssertFalse(passwords.isReady)
+        passwords.isEnabled = false
+        DirectoryVaultStorage.onLoad.withLock { $0 = nil }
+        goOn.signal()
+        // Turning it on again opens the vault by a read of its own, whichever of the two ends first.
+        passwords.isEnabled = true
+        try await eventually("vault opens again") { passwords.isReady }
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        passwords.isEnabled = false
+        XCTAssertTrue(passwords.vault.isLocked)
+        XCTAssertEqual(passwords.status, .off)
+    }
+
+    /// Nothing can show that key again, so opening takes no turn of its own in which it could be lost.
+    func testTheFirstSetupOpensAtOnceAndOffersItsRecoveryKey() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), cloud = MemoryCloud()
+        let onMain = Mutex<[Bool]>([])
+        DirectoryVaultStorage.onLoad.withLock { $0 = { url in
+            if url.path.hasPrefix(root.path), url.lastPathComponent == "Items" { onMain.withLock { $0.append(Thread.isMainThread) } }
+        } }
+        defer { DirectoryVaultStorage.onLoad.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let shown = try XCTUnwrap(passwords.newRecoveryKey)
+        XCTAssertEqual(try shown.unwrap(XCTUnwrap(cloud.recovery)).identifier, cloud.key?.identifier)
+        XCTAssertEqual(onMain.withLock { $0 }, [true])
+        passwords.newRecoveryKey = nil
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        try await eventually("vault opens again") { passwords.isReady }
+        XCTAssertNil(passwords.newRecoveryKey)
+        XCTAssertEqual(onMain.withLock { $0 }, [true, false], "Later openings read in the background")
+        passwords.isEnabled = false
+    }
+    #endif
+
     func testRecoveryFinishingAfterTurningOffCannotReopenVault() async throws {
         restoreFormsAfterTest()
         let cloud = MemoryCloud()
@@ -211,8 +294,312 @@ private final class LeakRequests: @unchecked Sendable {
         try await eventually("opens despite backup failure") { passwords.isReady }
         try FileManager.default.removeItem(at: backups)
         passwords.appDidBecomeActive()
-        XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 1)
+        try await eventually("backed up") { VaultBackup.snapshots(in: backups).count == 1 }
     }
+
+    /// A new device starts empty. What the first sync brings is backed up the same day.
+    func testTheFirstSyncIntoAnEmptyVaultIsBackedUp() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backups = root.appendingPathComponent("Backups"), key = VaultKey.generate(), cloud = MemoryCloud()
+        cloud.key = key
+        cloud.recovery = try RecoveryKey.generate().wrap(key)
+        _ = try await cloud.push([VaultCloudItem(sealed: SealedItem.seal(VaultItem(title: "from another device"), with: key), tag: nil)])
+        // Quitting part way through an earlier backup left this.
+        let leftover = backups.appendingPathComponent(".partial-\(UUID())")
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+        config.directory = root
+        config.keychain = MemoryVaultKeychain(key)
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Items").path), "It opens empty")
+        try await eventually("synced") { passwords.vault.entries.count == 1 }
+        try await eventually("backed up") { VaultBackup.snapshots(in: backups).count == 1 }
+        let made = try XCTUnwrap(VaultBackup.snapshots(in: backups).first)
+        XCTAssertEqual(try DirectoryVaultStorage(directory: made).loadAll().count, 1)
+        try await eventually("nothing is left over") { !FileManager.default.fileExists(atPath: leftover.path) }
+        passwords.isEnabled = false
+    }
+
+    func testAnEmptyVaultStillClearsAnInterruptedBackup() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let leftovers = [".partial-", ".old-"].map { root.appendingPathComponent("Backups/\($0)\(UUID())") }
+        for folder in leftovers { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("cleared") { leftovers.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } }
+        passwords.isEnabled = false
+    }
+
+    #if DEBUG
+    /// Puts three logins and yesterday's backup in `root`, for a launch that makes today's.
+    private func vaultDueForABackup(in root: URL) throws -> (OrivPasswords.Configuration, DirectoryVaultStorage, yesterday: URL) {
+        let key = VaultKey.generate(), disk = DirectoryVaultStorage(directory: root.appendingPathComponent("Items"))
+        for title in ["first", "second", "third"] { try disk.save(SealedItem.seal(VaultItem(title: title), with: key)) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        config.keychain = MemoryVaultKeychain(key)
+        let yesterday = try XCTUnwrap(VaultBackup.snapshotIfNeeded(items: disk.directory, backups: root.appendingPathComponent("Backups"),
+                                                                   now: .now.addingTimeInterval(-86400)))
+        return (config, disk, yesterday)
+    }
+
+    func testTheDailyBackupLeavesTheMainThreadFree() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let (config, disk, _) = try vaultDueForABackup(in: root), onMain = Mutex<[Bool]>([])
+        DirectoryVaultStorage.onBackupCopy.withLock { $0 = { url in
+            if url.path == disk.directory.path { onMain.withLock { $0.append(Thread.isMainThread) } }
+        } }
+        defer { DirectoryVaultStorage.onBackupCopy.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("backed up") { VaultBackup.snapshots(in: root.appendingPathComponent("Backups")).count == 2 }
+        XCTAssertGreaterThanOrEqual(onMain.withLock { $0.count }, 3)
+        XCTAssertFalse(onMain.withLock { $0.contains(true) })
+        passwords.isEnabled = false
+    }
+
+    /// If the new passkey never reached the website, only the old one still works. So an interrupted backup
+    /// must not have been the last place with it.
+    func testAnInterruptedBackupKeepsTheOldCopyOfAReplacedPasskey() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), relaunched = root.appendingPathExtension("relaunched")
+        let key = VaultKey.generate(), cloud = MemoryCloud(), goOn = DispatchSemaphore(value: 0)
+        func passkey(in folder: URL) throws -> Data {
+            let vault = Vault(storage: DirectoryVaultStorage(directory: folder))
+            try vault.unlock(with: key)
+            return try vault.createPasskey(relyingParty: "example.com", userName: "user", userHandle: Data("user".utf8),
+                                           requester: .person(PresenceProof(verifiedAt: .now))).credentialID
+        }
+        let old = try passkey(in: root.appendingPathComponent("Items")), new = try passkey(in: PasswordsLocation.inbox(in: root))
+        cloud.key = key
+        cloud.recovery = try RecoveryKey.generate().wrap(key)
+        DirectoryVaultStorage.onBackupCopy.withLock { $0 = { url in
+            guard url.path.hasPrefix(root.appendingPathComponent("Items").path), !Thread.isMainThread else { return }
+            if goOn.wait(timeout: .now() + 10) == .timedOut { XCTFail("The copy was never let go on") }
+            goOn.signal()
+        } }
+        defer {
+            DirectoryVaultStorage.onBackupCopy.withLock { $0 = nil }
+            for folder in [root, relaunched] { try? FileManager.default.removeItem(at: folder) }
+        }
+        func launch(in folder: URL) async throws -> OrivPasswords {
+            var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+            config.directory = folder
+            config.keychain = MemoryVaultKeychain(key)
+            let passwords = OrivPasswords(config)
+            passwords.isEnabled = true
+            try await eventually("opened") { passwords.isReady }
+            return passwords
+        }
+        let first = try await launch(in: root)
+        XCTAssertTrue(first.isBackingUp)
+        first.absorbInbox()  // as when the extension says that it saved something
+        first.appDidBecomeActive()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(first.vault.entries.compactMap(\.passkey?.credentialID), [old], "The list shows, without the new one yet")
+        XCTAssertEqual(cloud.pushes, 0)
+        try FileManager.default.copyItem(at: root, to: relaunched)  // what a crash now would leave
+
+        goOn.signal()
+        try await eventually("taken in and synced") { first.vault.entries.compactMap(\.passkey?.credentialID) == [new] && cloud.pushes > 0 }
+        first.isEnabled = false
+
+        let second = try await launch(in: relaunched)
+        try await eventually("taken in") { second.vault.entries.compactMap(\.passkey?.credentialID) == [new] }
+        let copies = try VaultBackup.snapshots(in: relaunched.appendingPathComponent("Backups"))
+            .flatMap { try DirectoryVaultStorage(directory: $0).loadAll() }.compactMap { try $0.open(with: key).passkey?.credentialID }
+        XCTAssertEqual(copies, [old])
+        second.isEnabled = false
+    }
+
+    /// A passkey made after yesterday's backup, which another device has replaced. iCloud's answer with the
+    /// new one has come, but today's backup is under way, held at its first file.
+    @MainActor private struct Replacement {
+        let passwords: OrivPasswords, cloud: MemoryCloud, root: URL, key: VaultKey, old: Data, new: Data, held: DispatchSemaphore
+        var shown: [Data] { passwords.vault.entries.compactMap(\.passkey?.credentialID) }
+        func saved(in folder: URL) throws -> [Data] {
+            try DirectoryVaultStorage(directory: folder).loadAll().compactMap { try $0.open(with: key).passkey?.credentialID }
+        }
+    }
+
+    private func withAReplacementArrivingDuringABackup(_ check: (Replacement) async throws -> Void) async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), items = root.appendingPathComponent("Items")
+        let key = VaultKey.generate(), cloud = MemoryCloud(), clock = Mutex(Date.now), held = DispatchSemaphore(value: 0)
+        let now: @Sendable () -> Date = { clock.withLock { $0 } }
+        func makePasskey(in vault: Vault) throws -> Data {
+            try vault.createPasskey(relyingParty: "example.com", userName: "user", userHandle: Data("user".utf8),
+                                    requester: .person(PresenceProof(verifiedAt: now()))).credentialID
+        }
+        cloud.key = key
+        cloud.recovery = try RecoveryKey.generate().wrap(key)
+        try DirectoryVaultStorage(directory: items).save(SealedItem.seal(VaultItem(title: "other"), with: key))
+        var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+        config.directory = root
+        config.keychain = MemoryVaultKeychain(key)
+        config.now = now
+        let passwords = OrivPasswords(config)
+        defer {
+            DirectoryVaultStorage.onBackupCopy.withLock { $0 = nil }
+            held.signal()
+            passwords.isEnabled = false
+            try? FileManager.default.removeItem(at: root)
+        }
+        passwords.isEnabled = true
+        try await eventually("backed up and synced") { passwords.isReady && !passwords.isBackingUp && cloud.pushes == 1 }
+        let old = try makePasskey(in: passwords.vault)
+        passwords.syncSoon(delay: 0)
+        try await eventually("sent") { cloud.pushes == 2 }
+
+        clock.withLock { $0 += 86400 }
+        let other = Vault(storage: MemoryVaultStorage(), now: now), inbox = Vault(storage: MemoryVaultStorage(), now: now)
+        try other.unlock(with: key)
+        try inbox.unlock(with: key)
+        let otherSync = VaultSync(vault: other, transport: cloud, stateURL: nil)
+        try await otherSync.sync()
+        let new = try makePasskey(in: inbox)
+        try other.absorb(inbox)
+        try await otherSync.sync()
+        XCTAssertEqual(other.entries.compactMap(\.passkey?.credentialID), [new], "It replaces the old one")
+
+        let (waiting, answer) = AsyncStream<Void>.makeStream()
+        cloud.answersAfter = waiting
+        passwords.syncSoon(delay: 0)
+        try await eventually("waiting for iCloud") { cloud.isWaiting }
+        DirectoryVaultStorage.onBackupCopy.withLock { $0 = { url in
+            guard url.path == items.path, !Thread.isMainThread else { return }  // there the test itself would stop
+            if held.wait(timeout: .now() + 10) == .timedOut { XCTFail("The copy was never let go on") }
+            held.signal()
+        } }
+        passwords.appDidBecomeActive()
+        XCTAssertTrue(passwords.isBackingUp)
+        cloud.answersAfter = nil
+        answer.finish()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(passwords.isBackingUp)
+        try await check(Replacement(passwords: passwords, cloud: cloud, root: root, key: key, old: old, new: new, held: held))
+    }
+
+    func testASyncAlreadyWaitingForICloudKeepsTheOldPasskeyUntilTheBackupIsDone() async throws {
+        try await withAReplacementArrivingDuringABackup { it in
+            XCTAssertEqual(it.shown, [it.old])
+            XCTAssertEqual(try it.saved(in: it.root.appendingPathComponent("Items")), [it.old], "What a crash now would leave")
+            it.held.signal()
+            try await eventually("the new one") { it.shown == [it.new] }
+            let backups = VaultBackup.snapshots(in: it.root.appendingPathComponent("Backups"))
+            XCTAssertEqual(backups.count, 2)
+            XCTAssertEqual(try it.saved(in: XCTUnwrap(backups.first)), [it.old])
+        }
+    }
+
+    func testTurningOffDuringThatWaitAppliesNothingAndTheNextSyncBringsIt() async throws {
+        for opensAgainAtOnce in [false, true] {
+            try await withAReplacementArrivingDuringABackup { it in
+                let asked = it.cloud.tokens.count
+                it.passwords.isEnabled = false
+                if opensAgainAtOnce {
+                    it.passwords.isEnabled = true
+                    try await eventually("opened again") { it.passwords.isReady }
+                    XCTAssertEqual(it.shown, [it.old])
+                }
+                it.held.signal()
+                try await eventually("backed up") { !it.passwords.isBackingUp }
+                if !opensAgainAtOnce {
+                    try await Task.sleep(for: .milliseconds(100))
+                    XCTAssertEqual(try it.saved(in: it.root.appendingPathComponent("Items")), [it.old])
+                    it.passwords.isEnabled = true
+                }
+                try await eventually("the new one") { it.shown == [it.new] }
+                XCTAssertEqual(it.cloud.tokens[asked], it.cloud.tokens[asked - 1], "It asks from the same place again")
+            }
+        }
+    }
+
+    /// A sync that ends after Oriv Passwords was turned off and on must leave the next ones alone, or turning it off
+    /// again no longer stops them.
+    func testASyncFromBeforeTurningOffLeavesTheNextOnesAlone() async throws {
+        restoreFormsAfterTest()
+        let key = VaultKey.generate(), cloud = MemoryCloud()
+        cloud.key = key
+        cloud.recovery = try RecoveryKey.generate().wrap(key)
+        var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+        config.keychain = MemoryVaultKeychain(key)
+        let passwords = OrivPasswords(config)
+        defer { cloud.holdsAnswers = false; cloud.held.forEach { $0.resume() }; cloud.held = []; passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("synced") { if case .synced = passwords.syncStatus { true } else { false } }
+        cloud.holdsAnswers = true
+        passwords.syncSoon(delay: 0)
+        try await eventually("the first one waits for iCloud") { cloud.held.count == 1 }
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        try await eventually("opened again") { passwords.isReady && cloud.cancelled == 1 }
+        try await Task.sleep(for: .milliseconds(200))  // The next one has seen the first and tries again in two seconds.
+        XCTAssertEqual(cloud.held.count, 1)
+        cloud.held.removeFirst().resume()
+        try await Task.sleep(for: .milliseconds(200))
+        passwords.appDidBecomeActive()
+        try await eventually("a new one waits for iCloud") { cloud.held.count == 1 }
+        try await Task.sleep(for: .milliseconds(2300))
+        XCTAssertEqual(cloud.held.count, 1, "One at a time")
+        passwords.isEnabled = false
+        try await eventually("turning off stops it") { cloud.cancelled == 2 }
+    }
+
+    func testLockingAndChangingPasswordsDuringTheDailyBackup() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let backups = root.appendingPathComponent("Backups")
+        let (config, disk, yesterday) = try vaultDueForABackup(in: root)
+        func files(_ folder: URL) throws -> [String: Data] {
+            try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+        }
+        let before = try files(disk.directory), goOn = DispatchSemaphore(value: 0)
+        DirectoryVaultStorage.onBackupCopy.withLock { $0 = { url in
+            guard url.path == disk.directory.path, !Thread.isMainThread else { return }  // there the test itself would stop
+            if goOn.wait(timeout: .now() + 10) == .timedOut { XCTFail("The copy was never let go on") }
+            goOn.signal()
+        } }
+        defer { DirectoryVaultStorage.onBackupCopy.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("opened") { passwords.isReady }
+        XCTAssertTrue(passwords.isBackingUp)
+        XCTAssertEqual(VaultBackup.snapshots(in: backups), [yesterday], "Today's isn't there before it's whole")
+        let first = try XCTUnwrap(passwords.vault.entries.first { $0.title == "first" })
+        let second = try XCTUnwrap(passwords.vault.entries.first { $0.title == "second" })
+        try passwords.vault.update(first.id, with: VaultEdit(title: "changed"))
+        try passwords.vault.moveToRecentlyDeleted(second.id)
+        try passwords.vault.deletePermanently(second.id)
+        passwords.isEnabled = false
+        XCTAssertTrue(passwords.vault.isLocked)
+        XCTAssertEqual(try files(yesterday), before)
+        // Opening again doesn't begin a second one.
+        passwords.isEnabled = true
+        try await eventually("opened again") { passwords.isReady }
+        try passwords.vault.add(VaultEdit(title: "new"))
+        passwords.appDidBecomeActive()
+        let partial = try FileManager.default.contentsOfDirectory(atPath: backups.path).filter { $0.hasPrefix(".") }
+        XCTAssertEqual(partial.count, 1)
+        goOn.signal()
+        try await eventually("backed up") { !passwords.isBackingUp }
+        let made = VaultBackup.snapshots(in: backups)
+        XCTAssertEqual(made.count, 2)
+        XCTAssertEqual(try files(XCTUnwrap(made.first)), before, "It holds the moment it began")
+        XCTAssertEqual(Set(passwords.vault.entries.map(\.title)), ["changed", "third", "new"])
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: backups.path).contains { $0.hasPrefix(".") })
+        passwords.isEnabled = false
+    }
+    #endif
 
     func testSavePromptSavesUpdatesAndStaysQuietForKnownLogins() async throws {
         let passwords = try await makePasswords()
@@ -813,11 +1200,13 @@ private final class LeakRequests: @unchecked Sendable {
         defer { passwords.isEnabled = false }
         passwords.isEnabled = true
         try await eventually("first sync") { passwords.syncStatus == .synced(today) }
+        try await eventually("first backup") { !passwords.isBackingUp }
         XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 1)
         clock.withLock { $0 = tomorrow }
         try passwords.vault.add(VaultEdit(title: "second day"))
         passwords.appDidBecomeActive()
         try await eventually("next day sync") { passwords.syncStatus == .synced(tomorrow) }
+        try await eventually("next day backup") { !passwords.isBackingUp }
         XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 2)
     }
 
@@ -913,6 +1302,7 @@ private final class LeakRequests: @unchecked Sendable {
         passwords.appDidBecomeActive()
         XCTAssertNil(passwords.vault.entry(expired.id))
         let backups = root.appendingPathComponent("Backups")
+        try await eventually("backed up") { !passwords.isBackingUp }
         XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 1)
         let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Items").path)
         XCTAssertEqual(files.count, 1)
@@ -1092,6 +1482,15 @@ private final class LeakRequests: @unchecked Sendable {
         let picked = try XCTUnwrap(passwords.entries(for: origin).last)
         _ = try await page(tab, "document.querySelector('[name=username]').focus()")
         try await eventually("logins offered", scaleForWebKit: true) { assistant.panel.model.items.count == 2 }
+        // The same when the field gets its focus while the vault is still opening.
+        let field = try XCTUnwrap(tab.passwordForms.focus)
+        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        XCTAssertFalse(passwords.isReady)
+        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+        XCTAssertFalse(assistant.panel.isVisible)
+        try await eventually("logins offered once it's open") { assistant.panel.isVisible && assistant.panel.model.items.count == 2 }
         assistant.panel.model.choose(.login(picked))
         try await waitForFixtureCondition("user name filled", timeout: 10) {
             (try? await self.page(tab, "return document.querySelector('[name=username]').value") as? String) == picked.username
@@ -1310,6 +1709,15 @@ private final class LeakRequests: @unchecked Sendable {
     /// Changes other devices made aren't in the next pull, as when they arrive just after it.
     var hidesChanges = false
     var findsConflicts = false
+    /// Holds an answer back until this ends.
+    var answersAfter: AsyncStream<Void>?
+    private(set) var isWaiting = false
+    /// Keeps every answer until its turn comes in `held`, even for a sync that was cancelled.
+    var holdsAnswers = false
+    var held: [CheckedContinuation<Void, Never>] = []
+    private(set) var cancelled = 0
+    /// Where each question for changes started from.
+    private(set) var tokens: [Data?] = []
     private(set) var pushes = 0
     private(set) var conflicts = 0
     private(set) var keySaveAttempts = 0
@@ -1322,7 +1730,19 @@ private final class LeakRequests: @unchecked Sendable {
     func accountIdentifier() async throws -> String { accountChecks += 1; return account }
     func fetchChanges(since token: Data?) async throws -> VaultCloudChanges {
         if offline { throw VaultSyncError.noAccount }
-        return VaultCloudChanges(changed: hidesChanges ? [] : Array(items.values), deleted: [], token: Data("\(revision)".utf8))
+        tokens.append(token)
+        let changes = VaultCloudChanges(changed: hidesChanges ? [] : Array(items.values), deleted: [], token: Data("\(revision)".utf8))
+        if let answersAfter {
+            isWaiting = true
+            for await _ in answersAfter {}
+            isWaiting = false
+        }
+        if holdsAnswers {
+            await withTaskCancellationHandler { await withCheckedContinuation { held.append($0) } } onCancel: {
+                Task { @MainActor in self.cancelled += 1 }
+            }
+        }
+        return changes
     }
     func push(_ pushed: [VaultCloudItem]) async throws -> [UUID: VaultPushOutcome] {
         if refusingPushes { throw URLError(.networkConnectionLost) }
