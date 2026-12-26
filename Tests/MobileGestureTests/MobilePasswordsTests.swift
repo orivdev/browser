@@ -66,6 +66,24 @@ import XCTest
     <button>Create</button></form>
     """
 
+    /// The backup is as closed as the vault while the iPhone hasn't been unlocked yet.
+    func testABackupHasTheProtectionOfItsOriginal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DirectoryVaultStorage(directory: root.appendingPathComponent("Items"))
+        try storage.save(SealedItem.seal(VaultItem(title: "Item"), with: .generate()))
+        let made = try XCTUnwrap(VaultBackup.begin(storage, backups: root.appendingPathComponent("Backups"))).finish()
+        let name = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: storage.directory.path).first)
+        let original = try FileManager.default.attributesOfItem(atPath: storage.directory.appendingPathComponent(name).path)
+        let copy = try FileManager.default.attributesOfItem(atPath: made.appendingPathComponent(name).path)
+        XCTAssertEqual(copy[.protectionKey] as? FileProtectionType, original[.protectionKey] as? FileProtectionType)
+        XCTAssertEqual(copy[.posixPermissions] as? Int, original[.posixPermissions] as? Int)
+        #if !targetEnvironment(simulator)
+        XCTAssertEqual(copy[.protectionKey] as? FileProtectionType, .completeUntilFirstUserAuthentication)
+        #endif
+        print("VAULT_BACKUP protection=\(String(describing: copy[.protectionKey]))")
+    }
+
     // MARK: Strip
 
     func testStripOffersSavedLoginsFillsAfterApprovalAndStaysAwayAfterwards() async throws {

@@ -201,16 +201,21 @@ enum PasswordDevice {
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var maintenanceDay: String?
+    /// The item files, when they're on disk. The vault changes them only through this.
+    @ObservationIgnored private let itemFiles: DirectoryVaultStorage?
+    @ObservationIgnored private var backup: Task<Void, Never>?
+    @ObservationIgnored private var hasClearedBackups = false
+    var isBackingUp: Bool { backup != nil }
     @ObservationIgnored private var proof: PresenceProof?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
     @ObservationIgnored private var usernames: [UUID: (origin: URL, username: String, at: Date)] = [:]
 
     init(_ configuration: Configuration) {
         self.configuration = configuration
-        let storage: any VaultStorage = configuration.directory.map {
+        itemFiles = configuration.directory.map {
             DirectoryVaultStorage(directory: $0.appendingPathComponent("Items", isDirectory: true))
-        } ?? MemoryVaultStorage()
-        let vault = Vault(storage: storage, now: configuration.now)
+        }
+        let vault = Vault(storage: itemFiles ?? MemoryVaultStorage(), now: configuration.now)
         self.vault = vault
         sync = configuration.cloud.map {
             VaultSync(vault: vault, transport: $0, stateURL: configuration.directory?.appendingPathComponent("sync-state.json"))
@@ -222,6 +227,7 @@ enum PasswordDevice {
         sort = configuration.defaults?.string(forKey: Self.sortKey).flatMap(VaultSort.init) ?? .title
         configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
+        sync?.backupUnderWay = { [weak self] in self?.backup }
         vault.onChange = { [weak self] in self?.checkChangedPasswords() }
     }
 
@@ -236,8 +242,9 @@ enum PasswordDevice {
 
     /// Takes in passkeys the AutoFill extension created in Safari or another app since the last
     /// look, then syncs them. The extension seals them with the vault key into its own inbox.
+    /// Waits for a backup under way: what replaces a passkey must not come in before the old one is safe.
     func absorbInbox() {
-        guard status == .ready, let directory = configuration.directory, let key = try? configuration.keychain.load() else { return }
+        guard status == .ready, backup == nil, let directory = configuration.directory, let key = try? configuration.keychain.load() else { return }
         let inbox = Vault(storage: DirectoryVaultStorage(directory: PasswordsLocation.inbox(in: directory)), now: configuration.now)
         guard (try? inbox.unlock(with: key)) != nil, !(inbox.entries.isEmpty && inbox.recentlyDeleted.isEmpty) else { return }
         if let count = try? vault.absorb(inbox), count > 0 { syncSoon(delay: 0) }
@@ -276,7 +283,7 @@ enum PasswordDevice {
     private func stop() {
         session = UUID()
         startTask?.cancel(); startTask = nil
-        syncTask?.cancel(); syncTask = nil
+        syncTask?.cancel(); syncTask = nil; syncAgain = false
         timer?.invalidate(); timer = nil
         maintenanceDay = nil
         vault.lock()
@@ -326,9 +333,13 @@ enum PasswordDevice {
             switch setup {
             case .needsRecoveryKey:
                 status = .needsRecoveryKey
-            case .ready(let key, let recovery):
-                try unlock(with: key)
-                if let recovery { newRecoveryKey = recovery }
+            case .ready(let key, let recovery?):
+                // The very first setup. Nothing else can show this key again, so nothing may come between.
+                try vault.unlock(with: key)
+                vaultDidOpen()
+                newRecoveryKey = recovery
+            case .ready(let key, nil):
+                _ = try await unlock(with: key)
             }
         } catch {
             guard isEnabled, !Task.isCancelled else { return }
@@ -336,8 +347,14 @@ enum PasswordDevice {
         }
     }
 
-    private func unlock(with key: VaultKey) throws {
-        try vault.unlock(with: key)
+    /// False if Oriv Passwords was turned off, or opened by something else, during the read.
+    private func unlock(with key: VaultKey) async throws -> Bool {
+        guard try await vault.unlockInBackground(with: key) else { return false }
+        vaultDidOpen()
+        return true
+    }
+
+    private func vaultDidOpen() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
@@ -362,18 +379,41 @@ enum PasswordDevice {
         let day = VaultBackup.folderName(for: now)
         guard maintenanceDay != day else { return false }
         if !cloudPrepared { _ = try? vault.purgeExpired() }
-        if let directory = configuration.directory {
+        guard backup == nil else { return false }
+        if let backups = configuration.directory?.appendingPathComponent("Backups", isDirectory: true), let itemFiles {
+            if !hasClearedBackups {
+                hasClearedBackups = true
+                let leftovers = VaultBackup.leftovers(in: backups)
+                Task.detached(priority: .utility) { for folder in leftovers { try? FileManager.default.removeItem(at: folder) } }
+            }
             do {
-                try VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
-                                                backups: directory.appendingPathComponent("Backups", isDirectory: true),
-                                                now: now)
+                if let copy = try VaultBackup.begin(itemFiles, backups: backups, now: now) {
+                    finishBackup(copy, day: day)
+                    return true
+                }
             } catch {
-                // Retry on the next maintenance pass instead of waiting until tomorrow.
+                // Retry on the next maintenance pass instead of waiting until tomorrow. An empty vault
+                // may have something by then.
                 return false
             }
         }
         maintenanceDay = day
         return true
+    }
+
+    /// Only sealed files are copied, so locking or turning off Oriv Passwords doesn't stop it. The day
+    /// is done once the backup is in place. If it fails, the next maintenance pass tries again.
+    private func finishBackup(_ copy: VaultBackup.Copy, day: String) {
+        let session = self.session
+        backup = Task { [weak self] in
+            let isDone = await Task.detached(priority: .utility) { (try? copy.finish()) != nil }.value
+            guard let self else { return }
+            backup = nil
+            if isDone, self.session == session { maintenanceDay = day }
+            // Both waited for this, whether or not it worked.
+            absorbInbox()
+            if syncAgain, syncTask == nil { syncAgain = false; syncSoon(delay: 0) }
+        }
     }
 
     /// Sends the system AutoFill list now and after every change to the vault's logins.
@@ -396,7 +436,7 @@ enum PasswordDevice {
             let key = try await sync.checkedKeyManager(keychain: configuration.keychain).recover(with: recoveryKey)
             guard isEnabled, self.session == session, !Task.isCancelled else { return nil }
             cloudPrepared = true
-            try unlock(with: key)
+            _ = try await unlock(with: key)
             return nil
         } catch VaultCryptoError.wrongKey {
             return "That recovery key doesn’t match the passwords in iCloud."
@@ -414,19 +454,27 @@ enum PasswordDevice {
 
     func syncSoon(delay: TimeInterval = 2) {
         guard status == .ready, sync != nil else { return }
-        guard syncTask == nil else { syncAgain = true; return }
+        guard syncTask == nil, backup == nil else { syncAgain = true; return }
+        let session = self.session
         syncTask = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            await self?.runSync()
+            await self?.runSync(session)
         }
     }
 
-    private func runSync() async {
+    /// Turning Oriv Passwords off ends the session. A sync that ends after that no longer changes what is shown or
+    /// planned here; a newer one may already be under way.
+    private func runSync(_ session: UUID) async {
+        guard self.session == session else { return }
         defer {
-            syncTask = nil
-            if syncAgain { syncAgain = false; syncSoon() }
+            if self.session == session {
+                syncTask = nil
+                if syncAgain { syncAgain = false; syncSoon() }
+            }
         }
         guard let sync, status == .ready, !Task.isCancelled else { return }
+        // A sync cancelled by turning Oriv Passwords off may still be ending. This one follows it.
+        guard backup == nil, !sync.isRunning else { syncAgain = true; return }
         syncStatus = .syncing
         do {
             if !cloudPrepared {
@@ -436,13 +484,17 @@ enum PasswordDevice {
                 case .ready(_, let recovery): if let recovery { newRecoveryKey = recovery }
                 case .needsRecoveryKey: throw VaultSyncError.keyMismatch
                 }
+                guard self.session == session else { return }
                 cloudPrepared = true
             }
             let report = try await sync.sync()
+            guard self.session == session else { return }
             syncStatus = report.tooLarge > 0 ? .partial(Self.sizeWarning(report.tooLarge)) : .synced(configuration.now())
+            maintainVault()  // the first sync may have filled an empty vault
         } catch is CancellationError {
-            syncStatus = .waiting
+            if self.session == session { syncStatus = .waiting }
         } catch {
+            guard self.session == session else { return }
             // An offline pull mustn't keep expired items indefinitely.
             _ = try? vault.purgeExpired()
             syncStatus = .paused(Self.message(for: error))

@@ -30,7 +30,12 @@ struct VaultSyncState: Codable, Equatable {
     private let transport: any VaultCloudTransport
     private let stateURL: URL?
     private var state: VaultSyncState
-    private var running = false
+    /// True from the start of a sync to its end, which can come late if it was cancelled during a wait.
+    public private(set) var isRunning = false
+    /// The backup under way, if any. What iCloud sends can replace the only old copy of a passkey, so it
+    /// goes into the vault only once that copy is safe or the backup has failed. Nothing may wait between
+    /// the last look at this and the change, or another backup could begin.
+    public var backupUnderWay: (@MainActor () -> Task<Void, Never>?)?
 
     /// `stateURL` keeps sync progress between launches; nil keeps it in memory.
     public init(vault: Vault, transport: any VaultCloudTransport, stateURL: URL?) {
@@ -66,9 +71,9 @@ struct VaultSyncState: Codable, Equatable {
 
     @discardableResult
     public func sync() async throws -> VaultSyncReport {
-        guard !running else { return VaultSyncReport() }
-        running = true
-        defer { running = false }
+        guard !isRunning else { return VaultSyncReport() }
+        isRunning = true
+        defer { isRunning = false }
         guard let keyID = vault.keyIdentifier else { throw VaultError.locked }
         let account = try await checkedAccount()
         if state.account == nil {
@@ -107,6 +112,7 @@ struct VaultSyncState: Codable, Equatable {
             state.token = nil
             changes = try await transport.fetchChanges(since: nil)
         }
+        while let backup = backupUnderWay?() { await backup.value }
         try requireKey(keyID)
         report.unreadable += changes.unreadable
         var unreadable = changes.unreadableIDs
@@ -156,6 +162,7 @@ struct VaultSyncState: Codable, Equatable {
             }
             guard !uploads.isEmpty else { return }
             let outcomes = try await transport.push(uploads)
+            while let backup = backupUnderWay?() { await backup.value }
             try requireKey(keyID)
             for upload in uploads {
                 let id = upload.sealed.id
@@ -185,8 +192,9 @@ struct VaultSyncState: Codable, Equatable {
         }
     }
 
-    /// The vault may lock while sync waits on the network; stop rather than mix keys.
+    /// The vault may lock, or sync be turned off, during a wait; stop rather than mix keys.
     private func requireKey(_ keyID: String) throws {
+        try Task.checkCancellation()
         guard vault.keyIdentifier == keyID else { throw VaultError.locked }
     }
 

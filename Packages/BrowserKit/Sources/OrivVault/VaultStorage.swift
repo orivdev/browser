@@ -20,14 +20,37 @@ public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
     static let removalsFile = "pending-removals.json"
     static let fileExtension = "vaultitem"
     public let directory: URL
+    #if DEBUG
+    /// Called by every read of a whole folder, on its thread, for tests.
+    public static let onLoad = Mutex<(@Sendable (URL) -> Void)?>(nil)
+    /// Called before each step of a backup, on its thread, for tests.
+    public static let onBackupCopy = Mutex<(@Sendable (URL) -> Void)?>(nil)
+    #endif
+
+    /// A backup under way: the item files it still has to copy, as they were when it began.
+    private struct Backup {
+        let folder: URL
+        var waiting: Set<String>
+        var failure: (any Error)?
+
+        mutating func copy(_ name: String, from directory: URL) throws {
+            try FileManager.default.copyItem(at: directory.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+            waiting.remove(name)
+        }
+    }
+    private let backup = Mutex<Backup?>(nil)
 
     public init(directory: URL) { self.directory = directory }
 
     public func loadAll() throws -> [SealedItem] {
+        #if DEBUG
+        Self.onLoad.withLock { $0 }?(directory)
+        #endif
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let decoder = JSONDecoder()
-        return files.filter { $0.pathExtension == Self.fileExtension }.compactMap { file in
+        return try files.filter { $0.pathExtension == Self.fileExtension }.compactMap { file in
+            try Task.checkCancellation()
             guard let data = try? Data(contentsOf: file),
                   let item = try? decoder.decode(SealedItem.self, from: data),
                   file.deletingPathExtension().lastPathComponent == item.id.uuidString else { return nil }
@@ -36,7 +59,9 @@ public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
     }
 
     public func save(_ item: SealedItem) throws {
-        try write(JSONEncoder().encode(item), to: file(for: item.id))
+        let data = try JSONEncoder().encode(item), file = file(for: item.id)
+        keepForBackup(file)
+        try write(data, to: file)
     }
 
     func pendingRemovals() throws -> Set<UUID> {
@@ -59,8 +84,52 @@ public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
     }
 
     public func remove(id: UUID) throws {
-        do { try FileManager.default.removeItem(at: file(for: id)) }
+        let file = file(for: id)
+        keepForBackup(file)
+        do { try FileManager.default.removeItem(at: file) }
         catch CocoaError.fileNoSuchFile {}
+    }
+
+    // MARK: Backup
+
+    /// Begins copying the items as they are now into `folder`, and returns how many there are. Until
+    /// `endBackup`, whatever changes or removes one through this storage first puts its file there.
+    func beginBackup(into folder: URL) throws -> Int {
+        try backup.withLock { backup in
+            guard backup == nil else { throw VaultBackup.Failure.alreadyRunning }
+            let names: [String]
+            do { names = try FileManager.default.contentsOfDirectory(atPath: directory.path) }
+            catch CocoaError.fileReadNoSuchFile { return 0 }
+            let waiting = Set(names.filter { $0.hasSuffix("." + Self.fileExtension) })
+            guard !waiting.isEmpty else { return 0 }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            backup = Backup(folder: folder, waiting: waiting)
+            return waiting.count
+        }
+    }
+
+    /// Copies one more file. False once all are copied. Saving a password waits for one file at most.
+    func copyNextForBackup() throws -> Bool {
+        #if DEBUG
+        Self.onBackupCopy.withLock { $0 }?(directory)
+        #endif
+        return try backup.withLock { backup in
+            if let failure = backup?.failure { throw failure }
+            guard let name = backup?.waiting.first else { return false }
+            try backup?.copy(name, from: directory)
+            return true
+        }
+    }
+
+    func endBackup() { backup.withLock { $0 = nil } }
+
+    /// A backup that can't be made mustn't stop a password from being saved. It fails by itself instead.
+    private func keepForBackup(_ file: URL) {
+        backup.withLock { backup in
+            guard backup?.waiting.contains(file.lastPathComponent) == true, backup?.failure == nil else { return }
+            do { try backup?.copy(file.lastPathComponent, from: directory) }
+            catch { backup?.failure = error }
+        }
     }
 
     private func file(for id: UUID) -> URL {
