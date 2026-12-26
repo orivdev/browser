@@ -37,7 +37,7 @@ struct OrivSearchField<Field: View>: View {
                     Image(systemName: "xmark.circle.fill")
                         .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
-                .orivButton(.quiet).help(clearLabel).accessibilityLabel(clearLabel)
+                .orivButton(.quiet).help("Clear Search").accessibilityLabel(clearLabel)
             } else if let shortcut, !focused {
                 Text(shortcut)
                     .font(sidebar ? OrivMacV3.Typography.shortcutHint : OrivType.caption)
