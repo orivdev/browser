@@ -1067,11 +1067,12 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertTrue(passwords.restore(asked))
         XCTAssertTrue(passwords.moveToRecentlyDeleted(asked))
         XCTAssertNotEqual(passwords.vault.entry(later.id)?.deletedAt, asked.deletedAt)
-        XCTAssertTrue(passwords.emptyRecentlyDeleted([asked]))
+        XCTAssertFalse(passwords.emptyRecentlyDeleted([asked]), "nothing went")
         XCTAssertFalse(passwords.deletePermanently(asked), "nothing went")
         XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [later.id], "a newer deletion stays")
         XCTAssertTrue(passwords.emptyRecentlyDeleted())
         XCTAssertEqual(passwords.vault.recentlyDeleted, [])
+        XCTAssertFalse(passwords.emptyRecentlyDeleted())
     }
 
     func testRecoveryKeyIsShownOnceForANewICloudVault() async throws {

@@ -1072,11 +1072,11 @@ enum PasswordDevice {
     }
 
     /// `entries` are the ones the person was asked about. One that synced in meanwhile stays, and so
-    /// does one deleted again since.
+    /// does one deleted again since. False when that leaves nothing to remove.
     @discardableResult
     func emptyRecentlyDeleted(_ entries: [VaultEntry]? = nil) -> Bool {
         let asked = entries.map { Dictionary($0.compactMap { entry in entry.deletedAt.map { (entry.id, $0) } }) { first, _ in first } }
-        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(asked)) != nil else { return false }
+        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(asked)) ?? 0 > 0 else { return false }
         syncSoon()
         return true
     }
