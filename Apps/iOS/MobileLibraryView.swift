@@ -421,6 +421,8 @@ struct MobileDownloadsView: View {
     let downloads: MobileDownloads
     @State private var pendingDelete: MobileDownloads.Entry?
     @State private var confirmClear = false
+    /// What had finished when the question opened. One that finishes behind it hasn't been seen.
+    @State private var askedToClear: Set<UUID> = []
 
     var body: some View {
         List {
@@ -442,7 +444,10 @@ struct MobileDownloadsView: View {
                 }
                 if downloads.entries.contains(where: \.isFinished) {
                     Section {
-                        DestructiveRow(title: "Clear Finished…") { confirmClear = true }
+                        DestructiveRow(title: "Clear Finished…") {
+                            askedToClear = Set(downloads.entries.filter(\.isFinished).map(\.id))
+                            confirmClear = true
+                        }
                             .accessibilityIdentifier("clearFinishedDownloads")
                     }.listRowBackground(theme.surfaceRaised)
                 }
@@ -456,7 +461,9 @@ struct MobileDownloadsView: View {
             Button("Delete", role: .destructive) { downloads.remove([entry.id]) }
         } message: { _ in Text("Copies you saved to Files stay. This can’t be undone.") }
         .confirmationDialog("Clear finished downloads?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear Finished", role: .destructive) { downloads.remove(downloads.entries.filter(\.isFinished).map(\.id)) }
+            Button("Clear Finished", role: .destructive) {
+                downloads.remove(downloads.entries.filter { $0.isFinished && askedToClear.contains($0.id) }.map(\.id))
+            }
         } message: { Text("Copies you saved to Files stay. Files you haven’t saved are deleted. This can’t be undone.") }
     }
 
