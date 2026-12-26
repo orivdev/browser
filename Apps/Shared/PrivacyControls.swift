@@ -142,19 +142,6 @@ struct YouTubeAdControls: View {
 }
 #endif
 
-/// Every protection this page can have, to tell whether it was loaded with other ones.
-struct SiteProtections: Equatable {
-    private let mode: AdBlockingMode
-    private let blocksAds: Bool
-    private let layers: [Bool]
-
-    @MainActor init(_ session: BrowserSession, _ tab: BrowserTab) {
-        mode = session.adBlocker.mode
-        blocksAds = session.adBlocker.isEnabled(for: tab.url, isPrivate: tab.isPrivate)
-        layers = PrivacyLayer.allCases.map { session.settings.privacy.isEnabled($0, for: tab.url, isPrivate: tab.isPrivate) }
-    }
-}
-
 /// Offers a reload once something the page was loaded with has changed. It never reloads by itself,
 /// because that can lose text typed on the page.
 struct ReloadToApplyRow: View {
@@ -188,17 +175,11 @@ struct PrivacyShieldControls: View {
     @Environment(\.browserTheme) private var theme
     let session: BrowserSession
     let tab: BrowserTab
-    #if os(macOS)
-    /// What the page on screen was loaded with, as far as this panel has seen.
-    @State private var loaded: SiteProtections?
-    #endif
     private var privacy: BrowserPrivacy { session.settings.privacy }
     var body: some View {
         #if os(macOS)
         // The Mac shows the mode in the picker above this.
         siteName
-            .onAppear { loaded = SiteProtections(session, tab) }
-            .onChange(of: [tab.id.hashValue, tab.documentRevision]) { _, _ in loaded = SiteProtections(session, tab) }
         #else
         LabeledContent(OrivStrings.adAndTrackerBlocking, value: session.adBlocker.mode.rawValue)
         #endif
@@ -232,12 +213,7 @@ struct PrivacyShieldControls: View {
         HiddenItemsRow(session: session, tab: tab)
         if tab.isPrivate { Label("Exceptions last only for this private session.", systemImage: "eyeglasses").font(OrivType.caption) }
         #if os(macOS)
-        if let loaded, loaded != SiteProtections(session, tab) {
-            ReloadToApplyRow(tab: tab) {
-                tab.reload()
-                self.loaded = SiteProtections(session, tab)
-            }
-        }
+        if tab.needsReloadToApply { ReloadToApplyRow(tab: tab) { tab.reload() } }
         Divider()
         turnOff.orivButton(.secondary).shieldKeyboardFocus()
         Button(OrivStrings.resetSiteProtections) {
