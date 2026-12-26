@@ -666,11 +666,11 @@ public final class BrowserSession {
     }
     #endif
 
-    /// Whether auto-archive may close this tab: a regular, unpinned page in the background with
-    /// nothing in progress that closing would lose or interrupt.
+    /// Whether auto-archive may close this tab: a regular, unpinned page in the background, at an address
+    /// the archive can reopen, with nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
-        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id && tab.url != nil
-            && !isBusy(tab)
+        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id
+            && tab.url.map(AddressResolver.isWebURL) == true && !isBusy(tab)
     }
 
     /// Something on the page would be lost or interrupted by closing it.
@@ -684,13 +684,20 @@ public final class BrowserSession {
     }
 
     /// Closes tabs unused for at least `interval` into the archive, newest first, and returns their ids.
+    /// A full archive makes room only for a tab used since its oldest entry was archived. The rest stay
+    /// open; otherwise, with more old tabs than it holds, each look would push out what the last put away.
     @discardableResult
     public func archiveIdleTabs(unusedFor interval: TimeInterval, now: Date = Date()) -> [UUID] {
         guard !isExternalPrivate, canPersist else { return [] }
-        let idle = tabs.filter { canArchive($0) && now.timeIntervalSince($0.lastActiveAt) >= interval }
+        var kept = archivedTabs
+        var idle = tabs.filter { canArchive($0) && now.timeIntervalSince($0.lastActiveAt) >= interval }
+            .sorted { $0.lastActiveAt > $1.lastActiveAt }
+        for (index, tab) in idle.enumerated() where index + kept.count >= ArchivedTab.limit {
+            guard let oldest = kept.last, tab.lastActiveAt > oldest.archivedAt else { idle = Array(idle.prefix(index)); break }
+            kept.removeLast()
+        }
         guard !idle.isEmpty else { return [] }
-        let archived = idle.sorted { $0.lastActiveAt > $1.lastActiveAt }.map { ArchivedTab(record: $0.record, archivedAt: now) }
-        archivedTabs = Array((archived + archivedTabs).prefix(ArchivedTab.limit))
+        archivedTabs = idle.map { ArchivedTab(record: $0.record, archivedAt: now) } + kept
         for tab in idle { removeTab(tab.id, rememberInRecentlyClosed: false) }
         scheduleSave()
         return idle.map(\.id)
