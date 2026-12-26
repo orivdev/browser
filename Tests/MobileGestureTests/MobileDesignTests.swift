@@ -332,16 +332,29 @@ import XCTest
         try await eventually("it's back") { session.bookmarks.map(\.id) == order }
         try await eventually("the banner goes with it") { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
 
+        // The second banner takes the first one's place and undoes its own removal. Until it's drawn a press
+        // reaches the first, which does nothing any more.
         session.removeBookmark(order[0])
         _ = try await element("undoRemoval", in: host)
-        try await Task.sleep(for: .seconds(4))
         session.removeBookmark(order[1])
+        try await eventually("the second banner's Undo brings back the second bookmark") {
+            try await self.press("undoRemoval", in: host)
+            return session.bookmarks.map(\.id) == [order[1], order[2]]
+        }
+        try await eventually("the second banner goes too") { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
+        session.importBookmarks([Bookmark(title: "four", url: URL(string: "https://four.example/")!)])
+        let rest = session.bookmarks.map(\.id)
+
+        session.removeBookmark(rest[0])
+        _ = try await element("undoRemoval", in: host)
+        try await Task.sleep(for: .seconds(4))
+        session.removeBookmark(rest[1])
         // Only a lower limit can be read off a clock on any machine: with the first one's time it would leave after two seconds.
         let second = ContinuousClock.now
         try await eventually("the banner leaves by itself", timeout: 12) { session.bookmarkUndoOffer == nil }
         XCTAssertGreaterThanOrEqual(ContinuousClock.now - second, OrivNoticeLifetime.undo - .milliseconds(100), "A second removal starts the time again")
         try await eventually("nothing of it is left") { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
-        XCTAssertEqual(session.bookmarks.map(\.id), [order[2]])
+        XCTAssertEqual(session.bookmarks.map(\.id), [rest[2]])
     }
 
     func testClearingHistoryAsksFirstAndSaysWhatGoes() async throws {
