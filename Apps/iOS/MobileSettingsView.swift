@@ -119,6 +119,8 @@ struct MobileSiteList: View {
     let spoken: (String) -> String
     /// How a site is written, where the list holds more than its name.
     var name: (String) -> String = { $0 }
+    /// Also offers the action by swiping the row.
+    var swipes = false
     let perform: (String) -> Void
 
     var body: some View {
@@ -134,6 +136,7 @@ struct MobileSiteList: View {
                             .frame(minHeight: OrivTarget.touch.height).contentShape(Rectangle())
                             .accessibilityLabel(spoken(site))
                     }
+                    .swipeActions { if swipes { Button(action) { perform(site) }.tint(theme.accent) } }
                 }
             } footer: { Text(footer) }
             .listRowBackground(theme.surfaceRaised)

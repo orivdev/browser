@@ -138,7 +138,7 @@ struct MobileNeverSavedView: View {
     var body: some View {
         MobileSiteList(title: "Never saved", sites: passwords.neverSave,
                        footer: "Oriv won’t offer to save passwords on these websites. This list stays on this iPhone.",
-                       action: "Allow", spoken: { "Allow saving passwords on \(Self.host($0))" }, name: Self.host, perform: allow)
+                       action: "Allow", spoken: { "Allow saving passwords on \(Self.host($0))" }, name: Self.host, swipes: true, perform: allow)
             .sensoryFeedback(.success, trigger: allowed)
     }
 
