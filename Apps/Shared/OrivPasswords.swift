@@ -283,7 +283,7 @@ enum PasswordDevice {
     private func stop() {
         session = UUID()
         startTask?.cancel(); startTask = nil
-        syncTask?.cancel(); syncTask = nil
+        syncTask?.cancel(); syncTask = nil; syncAgain = false
         timer?.invalidate(); timer = nil
         maintenanceDay = nil
         vault.lock()
@@ -455,16 +455,22 @@ enum PasswordDevice {
     func syncSoon(delay: TimeInterval = 2) {
         guard status == .ready, sync != nil else { return }
         guard syncTask == nil, backup == nil else { syncAgain = true; return }
+        let session = self.session
         syncTask = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            await self?.runSync()
+            await self?.runSync(session)
         }
     }
 
-    private func runSync() async {
+    /// Turning Oriv Passwords off ends the session. A sync that ends after that no longer changes what is shown or
+    /// planned here; a newer one may already be under way.
+    private func runSync(_ session: UUID) async {
+        guard self.session == session else { return }
         defer {
-            syncTask = nil
-            if syncAgain { syncAgain = false; syncSoon() }
+            if self.session == session {
+                syncTask = nil
+                if syncAgain { syncAgain = false; syncSoon() }
+            }
         }
         guard let sync, status == .ready, !Task.isCancelled else { return }
         // A sync cancelled by turning Oriv Passwords off may still be ending. This one follows it.
@@ -478,14 +484,17 @@ enum PasswordDevice {
                 case .ready(_, let recovery): if let recovery { newRecoveryKey = recovery }
                 case .needsRecoveryKey: throw VaultSyncError.keyMismatch
                 }
+                guard self.session == session else { return }
                 cloudPrepared = true
             }
             let report = try await sync.sync()
+            guard self.session == session else { return }
             syncStatus = report.tooLarge > 0 ? .partial(Self.sizeWarning(report.tooLarge)) : .synced(configuration.now())
             maintainVault()  // the first sync may have filled an empty vault
         } catch is CancellationError {
-            syncStatus = .waiting
+            if self.session == session { syncStatus = .waiting }
         } catch {
+            guard self.session == session else { return }
             // An offline pull mustn't keep expired items indefinitely.
             _ = try? vault.purgeExpired()
             syncStatus = .paused(Self.message(for: error))

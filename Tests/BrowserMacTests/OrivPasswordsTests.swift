@@ -523,6 +523,37 @@ private final class LeakRequests: @unchecked Sendable {
         }
     }
 
+    /// A sync that ends after Oriv Passwords was turned off and on must leave the next ones alone, or turning it off
+    /// again no longer stops them.
+    func testASyncFromBeforeTurningOffLeavesTheNextOnesAlone() async throws {
+        restoreFormsAfterTest()
+        let key = VaultKey.generate(), cloud = MemoryCloud()
+        cloud.key = key
+        cloud.recovery = try RecoveryKey.generate().wrap(key)
+        var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+        config.keychain = MemoryVaultKeychain(key)
+        let passwords = OrivPasswords(config)
+        defer { cloud.holdsAnswers = false; cloud.held.forEach { $0.resume() }; cloud.held = []; passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("synced") { if case .synced = passwords.syncStatus { true } else { false } }
+        cloud.holdsAnswers = true
+        passwords.syncSoon(delay: 0)
+        try await eventually("the first one waits for iCloud") { cloud.held.count == 1 }
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        try await eventually("opened again") { passwords.isReady && cloud.cancelled == 1 }
+        try await Task.sleep(for: .milliseconds(200))  // The next one has seen the first and tries again in two seconds.
+        XCTAssertEqual(cloud.held.count, 1)
+        cloud.held.removeFirst().resume()
+        try await Task.sleep(for: .milliseconds(200))
+        passwords.appDidBecomeActive()
+        try await eventually("a new one waits for iCloud") { cloud.held.count == 1 }
+        try await Task.sleep(for: .milliseconds(2300))
+        XCTAssertEqual(cloud.held.count, 1, "One at a time")
+        passwords.isEnabled = false
+        try await eventually("turning off stops it") { cloud.cancelled == 2 }
+    }
+
     func testLockingAndChangingPasswordsDuringTheDailyBackup() async throws {
         restoreFormsAfterTest()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1672,6 +1703,10 @@ private final class LeakRequests: @unchecked Sendable {
     /// Holds an answer back until this ends.
     var answersAfter: AsyncStream<Void>?
     private(set) var isWaiting = false
+    /// Keeps every answer until its turn comes in `held`, even for a sync that was cancelled.
+    var holdsAnswers = false
+    var held: [CheckedContinuation<Void, Never>] = []
+    private(set) var cancelled = 0
     /// Where each question for changes started from.
     private(set) var tokens: [Data?] = []
     private(set) var pushes = 0
@@ -1692,6 +1727,11 @@ private final class LeakRequests: @unchecked Sendable {
             isWaiting = true
             for await _ in answersAfter {}
             isWaiting = false
+        }
+        if holdsAnswers {
+            await withTaskCancellationHandler { await withCheckedContinuation { held.append($0) } } onCancel: {
+                Task { @MainActor in self.cancelled += 1 }
+            }
         }
         return changes
     }
