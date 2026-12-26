@@ -262,6 +262,23 @@ import SQLite3
         #expect(try store.historyDeletions().count == 1)
     }
 
+    @Test func erasingAlsoListsVisitsDatedAfterNow() throws {
+        let store = try VisitHistoryStore()
+        let site = try #require(BrowserSite(host: "example.org"))
+        func visit(_ host: String, _ hours: Double) -> HistoryEntry {
+            HistoryEntry(title: "Page", url: URL(string: "https://\(host)/\(UUID())")!, visitedAt: .now.addingTimeInterval(hours * 3_600))
+        }
+        let past = visit("example.org", -1), ahead = visit("example.org", 1), elsewhere = visit("example.com", 1)
+        for entry in [past, ahead, elsewhere] { try store.record(entry, shared: true) }
+        _ = try store.forget(site)
+        #expect(try store.page() == [elsewhere])
+        #expect(try store.historyDeletions() == [ahead.id: .visit])
+        let cleared = try store.clear(since: .distantPast)
+        #expect(cleared.range.upperBound <= .now)
+        #expect(try store.count == 0)
+        #expect(try store.historyDeletions() == [ahead.id: .visit, elsewhere.id: .visit, cleared.id: .range(cleared.range)])
+    }
+
     @Test func aVisitRecordedAgainReadsAsTheDatabaseKeptIt() throws {
         let store = try VisitHistoryStore()
         let visit = HistoryEntry(title: "First", url: URL(string: "https://example.test/first")!, visitedAt: Date(timeIntervalSinceReferenceDate: 100))
