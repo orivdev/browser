@@ -1476,6 +1476,16 @@ public final class BrowserSession {
         }
     }
 
+    /// Queues the session as it is now if its last save failed. An idle session has no other reason to
+    /// save, and sync waits until what it has is on disk.
+    func saveAgainIfFailed() {
+        guard let writer, writer.hasFailed, canPersist, !isShutDown else { return }
+        completeWrites()
+        let snapshot = snapshot()
+        lastQueuedSnapshot = snapshot
+        writer.enqueue(snapshot) { [weak self] in Task { @MainActor in self?.completeWrites() } }
+    }
+
     private func completeWrites() {
         for completion in writer?.takeCompletions() ?? [] {
             switch completion.result {

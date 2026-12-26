@@ -600,10 +600,18 @@ import Observation
             let changes = state.historyChanges(for: profile.id)
             // Before the session, whose file says that all of it was applied.
             source.applyPreferences(state.preferences(for: profile.id))
+            // Each part moves on as soon as it's applied. If a later one fails, what the person changes next
+            // still differs from what they were given.
+            if !isReplay, capturedPreferences[profile.id] != nil { capturedPreferences[profile.id] = source.preferences() }
             try source.session.applyContinuity(bookmarks: state.bookmarks(for: profile.id), history: state.history(for: profile.id),
                                                removedIDs: changes.removed, clearRanges: changes.cleared,
                                                siteDeletions: state.siteHistoryDeletions(for: profile.id), journal: journal)
             state.observedBookmarks[profile.id] = source.session.bookmarks
+            if !isReplay, captured[profile.id] != nil {
+                // Its tabs are compared below, once every profile is done.
+                let snapshot = source.session.continuitySnapshot()
+                captured[profile.id]?.bookmarks = snapshot.bookmarks; captured[profile.id]?.history = snapshot.history
+            }
         }
         // Requests are only applied after this sync has verified the bound account. A recovered
         // metadata journal may be replayed earlier, but must not navigate before verification.
@@ -646,14 +654,10 @@ import Observation
     /// Takes over what the person changed since the interrupted journal was written, so that replaying keeps it.
     private func captureEdits(_ profile: BrowserProfile, from source: ContinuitySource, journal: UUID?) throws {
         let session = source.session
-        if hasApplied(journal, session) {
-            // It had all of the journal, so whatever differs now is the person's doing.
-            state.observedBookmarks[profile.id] = state.bookmarks(for: profile.id)
-            captured[profile.id] = nil; capturedPreferences[profile.id] = nil
-            return try capture(profile)
-        }
-        // It had none, so bookmarks and settings differ from the last ones seen here only by edits. A visit's
-        // title may be the one the journal replaces.
+        // If its file has the journal's bookmarks and settings, whatever differs from those is the person's
+        // doing. If not, whatever differs from the last ones seen here is.
+        let isApplied = hasApplied(journal, session)
+        if isApplied { state.observedBookmarks[profile.id] = state.bookmarks(for: profile.id) }
         var snapshot = session.continuitySnapshot(), previous = snapshot
         previous.bookmarks = state.observedBookmarks[profile.id, default: []]; previous.history = []
         // An older version's journal doesn't tell which of the two it is. A missing bookmark may not have
@@ -661,8 +665,10 @@ import Observation
         if journal == nil {
             snapshot.bookmarks = previous.bookmarks + snapshot.bookmarks.filter { state.records[ContinuityRecord.bookmarkKey(profile.id, $0.id)] == nil }
         }
-        let observed = journal == nil ? nil : state.observedPreferences?[profile.id]
+        let observed = isApplied ? [:] : journal == nil ? nil : state.observedPreferences?[profile.id]
         let preferences = observed.map { observed in source.preferences().filter { observed[$0.key] != $0.value } } ?? [:]
+        // The history database is saved after that file, so a known visit can still have the title that the
+        // journal replaces.
         snapshot.history.removeAll { state.records[ContinuityRecord.historyKey(profile.id, $0.id)] != nil }
         try state.capture(profile: profile, bookmarks: snapshot.bookmarks, history: snapshot.history, regularTabs: snapshot.tabs,
                           preferences: preferences, previous: previous, previousPreferences: [:])
@@ -693,6 +699,7 @@ import Observation
     /// was still queued for a deleted one. `finish` runs once the write is on disk.
     private func preparedWrite(confirmingSessions: Bool) -> (write: @Sendable () throws -> Void, finish: @MainActor () -> Void) {
         replicaTouched = true
+        if confirmingSessions { for source in sources.values { source.session.saveAgainIfFailed() } }
         let store = store, snapshot = replicaToSave, others = otherChanges, erasures = recordedErasures
         let isAhead = isHearingChange, sessions = sources.values.compactMap(\.session.writer), confirmed = SessionsConfirmed()
         return ({

@@ -84,7 +84,7 @@ public final class OrderedSessionWriter: @unchecked Sendable {
     let writer = OrderedFileWriter(qos: .userInitiated)
     private let lock = NSLock()
     private var completed: [SessionWriteCompletion] = []
-    private var latestFailure: (any Error)? // Accessed only on the writer's queue.
+    private var latestFailure: (any Error)?
     public init(store: any BrowserSessionStore) { self.store = store }
     public func enqueue(_ snapshot: BrowserSnapshot, discardPrevious: Bool = false, didFinish: @escaping @Sendable () -> Void = {}) {
         writer.enqueue { [self] in
@@ -105,15 +105,17 @@ public final class OrderedSessionWriter: @unchecked Sendable {
     private func save(_ snapshot: BrowserSnapshot, discardPrevious: Bool) throws -> Bool {
         do {
             let wrote = try store.save(snapshot, discardPrevious: discardPrevious)
-            latestFailure = nil
+            lock.withLock { latestFailure = nil }
             return wrote
-        } catch { latestFailure = error; throw error }
+        } catch { lock.withLock { latestFailure = error }; throw error }
     }
+    /// Whether the newest save that ran isn't on disk.
+    package var hasFailed: Bool { lock.withLock { latestFailure != nil } }
     public func flush() throws { try writer.flush() }
     /// Waits for the queued saves and throws if the newest one isn't on disk. The session still hears of
     /// the failure itself.
     package func confirmLatest() throws {
-        try writer.afterQueued { [self] in if let latestFailure { throw latestFailure } }
+        try writer.afterQueued { [self] in if let error = lock.withLock({ latestFailure }) { throw error } }
     }
 }
 
