@@ -473,7 +473,7 @@ struct PasswordEditor: View {
                             }
                         }
                         ForEach(draft.invalidSites, id: \.self) { site in
-                            Text("“\(site)” isn’t a website address.").font(OrivType.caption).foregroundStyle(theme.danger)
+                            OrivErrorLabel("“\(site)” isn’t a website address.")
                         }
                         Button("Add Website", systemImage: "plus") { draft.sites.append("") }
                             .orivButton(.link)
