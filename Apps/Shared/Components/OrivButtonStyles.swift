@@ -78,7 +78,10 @@ struct DrawnSize: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let button = subviews.first?.dimensions(in: proposal) else { return .zero }
-        return CGSize(width: button[Self.right] - button[Self.left], height: button[Self.bottom] - button[Self.top])
+        let width = button[Self.right] - button[Self.left], height = button[Self.bottom] - button[Self.top]
+        // A row asks how wide a button could get by offering it endless room. Edges taken from an
+        // endless width are not numbers, and the row would then give the button only a share of its room.
+        return CGSize(width: width.isFinite ? width : button.width, height: height.isFinite ? height : button.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
