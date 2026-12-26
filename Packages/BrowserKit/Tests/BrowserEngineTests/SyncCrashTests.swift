@@ -432,6 +432,54 @@ import XCTest
         }
     }
 
+    /// Archived, a profile isn't read at the next launch either. Whether its erased visits are known has to be remembered.
+    func testAnArchivedProfilesHistoryIsSentOnlyIfItsErasuresWereRead() async throws {
+        for isDamaged in [true, false] {
+            for syncsBeforeRelaunch in [true, false] {
+                let label = "\(isDamaged ? "damaged" : "readable"), \(syncsBeforeRelaunch ? "same launch" : "next launch")"
+                let root = URL.temporaryDirectory.appendingPathComponent("SyncCrashTests-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: root) }
+                let cloud = CrashCloud(), work = BrowserProfile(name: "Work"), first = ProfilePair(root, work, cloud)
+                try await first.join()
+                let visit = HistoryEntry(title: "Visit", url: URL(string: "https://example.test/visit")!), key = ContinuityRecord.historyKey(work.id, visit.id)
+                first.work.selectedTab?.recordHistoryVisit?(visit, true)
+                for session in [first.personal, first.work] { session.saveNow(); session.flushPersistence() }
+                first.sync.flushPersistence()
+                first.replica.failing = .always
+                if isDamaged { first.work.removeHistory(visit.id) }
+                first.finish()
+
+                let file = root.appendingPathComponent("work/session.json"), backup = file.appendingPathExtension("backup"), whole = try Data(contentsOf: file)
+                if isDamaged { for url in [file, backup] { try Data("damaged".utf8).write(to: url) } }
+                func isSent() -> Bool { cloud.received.contains { $0.id == key && $0.payload != nil } }
+                let second = ProfilePair(root, work, cloud)
+                second.sync.refreshLocal()
+                second.isWorkArchived = true
+                second.sync.profilesChanged()
+                if syncsBeforeRelaunch {
+                    for _ in 0..<3 { await second.sync.syncNow() }
+                    XCTAssertEqual(isSent(), !isDamaged, label)
+                }
+                second.sync.flushPersistence(); second.finish()
+
+                let third = ProfilePair(root, work, cloud)
+                third.isWorkArchived = true
+                for _ in 0..<3 { await third.sync.syncNow() }
+                XCTAssertEqual(isSent(), !isDamaged, label)
+                third.sync.flushPersistence(); third.finish()
+
+                // Restored, it can erase again, so what was known no longer counts.
+                if isDamaged { try whole.write(to: file); try? FileManager.default.removeItem(at: backup) }
+                let fourth = ProfilePair(root, work, cloud)
+                for _ in 0..<3 { await fourth.sync.syncNow() }
+                XCTAssertEqual(isSent(), !isDamaged, label)
+                XCTAssertTrue(fourth.sync.state.dirtyKeys.isEmpty, "\(label): nothing is left waiting")
+                XCTAssertNotEqual(fourth.sync.state.settledProfiles?.contains(work.id), true, label)
+                fourth.finish()
+            }
+        }
+    }
+
     func testClearingHistoryBeforeJoiningLeavesOtherDevicesAlone() async throws {
         let world = CrashWorld()
         addTeardownBlock { @MainActor in world.finish() }
@@ -1027,6 +1075,8 @@ private final class FailingReplicaStore: ContinuityReplicaStore, @unchecked Send
     let personal: BrowserSession, work: BrowserSession, sync: BrowserContinuity, replica: FailingReplicaStore
     let clock = ManualClock()
     var preferences: [UUID: [String: String]] = [:]
+    /// Set before anything is asked of sync, or followed by `profilesChanged`.
+    var isWorkArchived = false
     private let transport: CrashTransport, workFile: URL
     init(_ root: URL, _ profile: BrowserProfile, _ cloud: CrashCloud) {
         func open(_ name: String) -> BrowserSession {
@@ -1044,7 +1094,7 @@ private final class FailingReplicaStore: ContinuityReplicaStore, @unchecked Send
         for session in [personal, work] { session.saveDelay.timer = clock.timer; session.titleDelay.timer = clock.timer }
         sync.syncDelay.timer = clock.timer; sync.persistenceDelay.timer = clock.timer; sync.retryTimer = clock.timer
         let sync = sync
-        sync.configure(profiles: { [weak sync] in sync?.state.isProfileDeleted(profile.id) == true ? [.personal] : [.personal, profile] }, source: { [weak self] profile in
+        sync.configure(profiles: { [weak self, weak sync] in sync?.state.isProfileDeleted(profile.id) == true || self?.isWorkArchived == true ? [.personal] : [.personal, profile] }, source: { [weak self] profile in
             ContinuitySource(session: profile.isPersonal ? personal : work, preferences: { self?.preferences[profile.id] ?? [:] },
                              applyPreferences: { self?.preferences[profile.id, default: [:]].merge($0) { _, new in new } })
         }, importProfiles: { _ in })

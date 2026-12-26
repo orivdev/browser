@@ -48,6 +48,8 @@ import Observation
     @ObservationIgnored private var isHearingChange = false
     /// Erased history that is in `state` and still listed in its session's database.
     @ObservationIgnored private var recordedErasures: [UUID: Set<UUID>] = [:]
+    /// Open profiles whose erased history has all been taken over since they opened here.
+    @ObservationIgnored private var readErasures: Set<UUID> = []
     @ObservationIgnored private var pendingProfiles: Set<UUID> = []
     @ObservationIgnored private var captured: [UUID: BrowserSnapshot] = [:]
     @ObservationIgnored private var capturedPreferences: [UUID: [String: String]] = [:]
@@ -267,6 +269,10 @@ import Observation
     }
 
     private func detachSource(_ id: UUID) {
+        if !state.isProfileDeleted(id), (try? captureErasures(id)) != nil, readErasures.contains(id) {
+            state.settledProfiles = (state.settledProfiles ?? []).union([id]); otherChanges += 1
+        }
+        readErasures.remove(id)
         if let source = sources.removeValue(forKey: id) {
             source.session.onContinuitySnapshotChange = nil
             source.session.onContinuityChange = nil
@@ -310,6 +316,11 @@ import Observation
                 return nil
             }
             for key in keys { try state.put(key, nil) }
+        }
+        // On disk before a reopened profile can erase anything.
+        if let settled = state.settledProfiles, !settled.isDisjoint(with: active) {
+            state.settledProfiles = settled.subtracting(active); otherChanges += 1
+            do { try writeAndWait() } catch { state.settledProfiles = settled; sourcesPrepared = false; throw error }
         }
         for profile in profiles where sources[profile.id] == nil {
             guard let source = try obtainSource(profile) else { continue }
@@ -360,8 +371,9 @@ import Observation
     }
     /// Until a profile has been read, nobody knows which of its visits it erased.
     private var recordsToSend: [ContinuityRecord] {
-        state.dirtyRecords.filter {
-            if case .history(let profile, _) = $0.payload { !pendingProfiles.contains(profile) } else { true }
+        let known = readErasures.union(state.settledProfiles ?? [])
+        return state.dirtyRecords.filter {
+            if case .history(let profile, _) = $0.payload { known.contains(profile) } else { true }
         }
     }
     private func capture(_ profile: BrowserProfile, readPreferences: Bool = true) throws {
@@ -392,9 +404,11 @@ import Observation
     /// so one that a crash, a failed write or a pause kept from sync is found here.
     private func captureErasures(_ id: UUID) throws {
         guard let session = sources[id]?.session else { return }
+        readErasures.remove(id)
+        guard session.canPersist else { throw ContinuityError.invalidData }
         try state.captureSiteHistoryDeletions(profile: id, deletions: session.siteHistoryDeletions)
         let erased = session.historyDeletions.filter { recordedErasures[id]?.contains($0.key) != true }
-        guard !erased.isEmpty else { return }
+        guard !erased.isEmpty else { readErasures.insert(id); return }
         if state.observedBookmarks[id] == nil {
             // Erased before this profile joined sync, which must not erase the other devices' history.
             let before = state.counter
@@ -405,6 +419,7 @@ import Observation
             try state.captureHistoryDeletions(profile: id, deletions: erased)
             recordedErasures[id, default: []].formUnion(erased.keys)
         }
+        readErasures.insert(id)
     }
     private func captureHeartbeat() throws {
         if Date.now >= nextHeartbeat {

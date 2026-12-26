@@ -203,6 +203,9 @@ public struct ContinuityReplica: Codable, Sendable {
     /// Each profile's settings when an unfinished journal was saved. A setting that differs after a crash
     /// was changed since.
     public var observedPreferences: [UUID: [String: String]]?
+    /// Archived profiles whose erased history had all been taken over here when they closed. Nothing erases
+    /// more of it until they open again. Missing in files from 1.7.6 or older.
+    public var settledProfiles: Set<UUID>?
     public var seedKeys: Set<String> = []
     // Optional so a version-1 local replica from an older build safely retries all records once.
     private var dirtyRecordKeys: Set<String>? = []
@@ -224,7 +227,7 @@ public struct ContinuityReplica: Codable, Sendable {
         for record in records.values where record.payload != nil && record.profileID.map(ids.contains) == true {
             try put(record.id, nil)
         }
-        for id in ids { observedBookmarks.removeValue(forKey: id) }
+        for id in ids { observedBookmarks.removeValue(forKey: id); settledProfiles?.remove(id) }
     }
     public mutating func acknowledge(_ uploaded: [ContinuityRecord]) {
         if dirtyRecordKeys == nil { dirtyRecordKeys = Set(records.keys) }
