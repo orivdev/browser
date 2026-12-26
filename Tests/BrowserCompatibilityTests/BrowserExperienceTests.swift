@@ -49,6 +49,22 @@ import UIKit
         session.removeBookmark(second.id); session.dismissBookmarkUndo()
         session.undoBookmarkRemoval(); XCTAssertFalse(session.bookmarks.contains(second))
     }
+    func testEachBookmarkRemovalOffersUndoAfreshAndUndoOutlastsTheOffer() throws {
+        let session = session(); defer { session.shutdown() }
+        let pages = ["one", "two"].map { Bookmark(title: $0, url: URL(string: "https://example.test/\($0)")!) }
+        session.importBookmarks(pages)
+        XCTAssertNil(session.bookmarkUndoOffer)
+        session.removeBookmark(pages[0].id)
+        let first = try XCTUnwrap(session.bookmarkUndoOffer)
+        session.removeBookmark(pages[1].id)
+        XCTAssertNotEqual(try XCTUnwrap(session.bookmarkUndoOffer), first, "A second removal starts the time again")
+        session.endBookmarkUndoOffer()
+        XCTAssertNil(session.bookmarkUndoOffer)
+        XCTAssertTrue(session.canUndoBookmarkRemoval, "The Edit menu still has it")
+        session.undoBookmarkRemoval()
+        XCTAssertEqual(session.bookmarks, [pages[1]])
+        XCTAssertNil(session.bookmarkUndoOffer)
+    }
     func testSavedLinkReusesOnlyEmptyRegularTabAndExplicitNewTabAlwaysAdds() throws {
         let session = session()
         defer { session.shutdown() }

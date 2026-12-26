@@ -14,10 +14,9 @@ struct ExtensionSettings: View {
 
     var body: some View {
         SettingsForm {
-            SettingsGroup("Extensions", scope: scope) {
-                Text("Extensions come from other makers and add to what Oriv does. These are the ones Oriv has tested. They run only in this profile, and never in private tabs.")
-                    .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            // A private window's pane says only that it has none.
+            SettingsGroup("Extensions", scope: scope, detail: extensions == nil ? nil
+                : "Extensions come from other makers and add to what Oriv does. These are the ones Oriv has tested. They run only in this profile, and never in private tabs.") {
                 if let extensions {
                     ForEach(extensions.available) { item in
                         row(item, extensions)
@@ -60,8 +59,8 @@ struct ExtensionSettings: View {
                 Text(item.summary).font(OrivType.body)
                 Text(item.access).font(OrivType.detail).foregroundStyle(theme.textSecondary)
                 switch state {
-                case .failed(let problem): warning(problem)
-                case .review: warning("Oriv has a new version of this. It’s off until you agree to what it can see.")
+                case .failed(let problem): note(problem, tone: .danger)
+                case .review: note("Oriv has a new version of this. It’s off until you agree to what it can see.", tone: .warning)
                 case .on where extensions.added.contains(item.id): Text("Reload the pages you have open to use it there.").font(OrivType.detail)
                 default: EmptyView()
                 }
@@ -101,12 +100,14 @@ struct ExtensionSettings: View {
         }
     }
 
-    private func warning(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: OrivSpacing.xs) {
-            Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
-            Text(text)
+    /// Amber asks for a look. Red is only for a failure.
+    @ViewBuilder private func note(_ text: String, tone: OrivBannerTone) -> some View {
+        if tone == .danger { OrivErrorLabel(text) } else {
+            Label { Text(text).foregroundStyle(theme.text) } icon: {
+                Image(systemName: tone.symbol).foregroundStyle(tone.ink(in: theme)).accessibilityHidden(true)
+            }
+            .font(OrivType.caption).accessibilityElement(children: .combine)
         }
-        .font(OrivType.detail).foregroundStyle(theme.danger)
     }
 
     private func removeButton(_ item: ListedExtension) -> some View {

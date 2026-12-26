@@ -129,7 +129,7 @@ enum PasswordImportSource: Equatable {
 /// Words for the import review, shared by Mac and iPhone.
 enum PasswordImportText {
 
-    static func count(_ value: Int, _ one: String, _ many: String) -> String { "\(value) \(value == 1 ? one : many)" }
+    static func count(_ value: Int, _ one: String, _ many: String) -> String { OrivStrings.count(value, one, many) }
 
     static func rows(_ changes: VaultImportResult) -> [(label: String, value: Int)] {
         [("New logins and notes", changes.newItems),

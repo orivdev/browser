@@ -274,10 +274,11 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         try removePermanently([id])
     }
 
-    /// Removes everything in Recently Deleted for good. Returns how many went.
+    /// Removes everything in Recently Deleted for good, or only the given items that are still there.
+    /// Returns how many went.
     @discardableResult
-    public func emptyRecentlyDeleted() throws -> Int {
-        let deleted = recentlyDeleted.map(\.id)
+    public func emptyRecentlyDeleted(_ ids: Set<UUID>? = nil) throws -> Int {
+        let deleted = recentlyDeleted.map(\.id).filter { ids?.contains($0) != false }
         try removePermanently(deleted)
         return deleted.count
     }

@@ -13,6 +13,8 @@ struct MobilePasswordsCodesView: View {
     let open: (URL) -> Void
     let edit: (PasswordDraft) -> Void
     let delete: (VaultEntry) -> Void
+    /// The list's offer to bring back what was just deleted, shown here too.
+    var undo: MobileUndoOffer?
     @State private var search = ""
     @State private var copied: UUID?
     @State private var copies = 0
@@ -25,8 +27,7 @@ struct MobilePasswordsCodesView: View {
         let shown = all.filter { $0.matches(search) }
         List {
             if shown.isEmpty {
-                BrowserEmptyState(all.isEmpty ? PasswordsCodeText.empty
-                                  : "No results for “\(search.trimmingCharacters(in: .whitespaces))”.")
+                (all.isEmpty ? BrowserEmptyState(PasswordsCodeText.empty) : BrowserEmptyState(noResultsFor: search))
                     .listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden)
             } else {
                 Section {
@@ -39,7 +40,7 @@ struct MobilePasswordsCodesView: View {
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search codes")
+        .modifier(MobileListSearch(query: $search, prompt: OrivStrings.search("codes")))
         .navigationTitle(PasswordsCodeText.listTitle)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $shownDetail) { id in
@@ -52,6 +53,8 @@ struct MobilePasswordsCodesView: View {
                     .accessibilityIdentifier("passwordsCodesAdd")
             }
         }
+        .modifier(MobileSheetDone())
+        .mobileUndo(undo)
         .sheet(isPresented: $adding) {
             NavigationStack { MobilePasswordsAddCodes(passwords: passwords, open: open, close: { adding = false }) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
@@ -68,23 +71,15 @@ struct MobilePasswordsCodesView: View {
     private func row(_ entry: VaultEntry) -> some View {
         HStack(spacing: OrivSpacing.small) {
             Button { copy(entry) } label: {
-                HStack(spacing: OrivSpacing.medium) {
-                    PasswordsItemIcon(entry: entry, size: OrivSpacing.xxl)
-                    VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                        Text(entry.displayTitle).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
-                        Text(entry.subtitle).font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                            .lineLimit(1).truncationMode(.middle)
-                        HStack(spacing: OrivSpacing.small) {
-                            OneTimeCodeView(entry: entry, passwords: passwords, selectable: false)
-                            if copied == entry.id {
-                                Label("Copied", systemImage: "checkmark").font(OrivType.detail).foregroundStyle(theme.success)
-                                    .accessibilityHidden(true)
-                            }
+                PasswordsRow(entry: entry) {
+                    HStack(spacing: OrivSpacing.small) {
+                        OneTimeCodeView(entry: entry, passwords: passwords, selectable: false)
+                        if copied == entry.id {
+                            Label(OrivStrings.copied, systemImage: "checkmark").font(OrivType.detail).foregroundStyle(theme.success)
+                                .accessibilityHidden(true)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: OrivTarget.touch.height, alignment: .leading)
-                .contentShape(Rectangle())
             }
             // Borderless, not plain: it still shows a press, and the info button stays separate.
             .buttonStyle(.borderless)

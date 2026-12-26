@@ -5,11 +5,16 @@ import BrowserEngine
 struct ContinuitySettingsView: View {
     @Environment(\.browserTheme) private var theme
     let continuity: BrowserContinuity
-    @State private var deviceName = ""
+    @State private var deviceName: String
+
+    init(continuity: BrowserContinuity) {
+        self.continuity = continuity
+        // The field shows the name from its first frame. Later changes never replace what's being typed.
+        _deviceName = State(initialValue: continuity.state.deviceName)
+    }
+
     var body: some View {
-        Group {
-            pane
-        }.onAppear { deviceName = continuity.state.deviceName }
+        pane.onChange(of: continuity.state.deviceName) { old, new in if deviceName == old { deviceName = new } }
     }
 
     @ViewBuilder private var pane: some View {
@@ -145,16 +150,24 @@ struct ContinuitySettingsView: View {
     private static let handoffToggleTitle = "Handoff"
     #endif
 
+    private var passwordsNote: String { Self.passwordsNote(orivSyncs: OrivPasswords.shared.isEnabled && OrivPasswords.shared.syncsWithICloud) }
+    /// Oriv Passwords has a vault of its own in iCloud, which the switch above never stops.
+    static func passwordsNote(orivSyncs: Bool) -> String {
+        orivSyncs
+            ? "Oriv Passwords syncs with iCloud on its own, even when this is off. Passwords and passkeys in Apple Passwords sync with iCloud Keychain."
+            : "Passwords and passkeys in Apple Passwords sync with iCloud Keychain, separately from Oriv."
+    }
+
     @ViewBuilder private var localData: some View {
         #if os(macOS)
-        SettingRow(detail: "Passwords and passkeys are managed by Apple Passwords and iCloud Keychain, separately from Oriv sync.") {
+        SettingRow(detail: passwordsNote) {
             Text("Website logins and cookies, private tabs, form drafts, downloads, device permissions and profile selection. Archiving a profile is local to this device.")
                 .font(OrivType.detail).foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         #else
         Text("Website logins and cookies, private tabs, form drafts, downloads, device permissions and profile selection. Archiving a profile is local to this device.")
-        Text("Passwords and passkeys are managed by Apple Passwords and iCloud Keychain, separately from Oriv sync.")
+        Text(passwordsNote)
             .font(OrivType.caption).foregroundStyle(theme.textSecondary)
         #endif
     }
@@ -165,6 +178,10 @@ struct OtherDeviceTabsView: View {
     let continuity: BrowserContinuity
     var search = ""
     let open: (ContinuityPage) -> Void
+    @State private var notice: OrivNotice?
+    #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
+    #endif
     private var devices: [ContinuityDevice] { continuity.state.devices.filter { $0.id != continuity.state.deviceID } }
     private func tabs(_ profile: ContinuityProfile, _ device: ContinuityDevice) -> [TabRecord] {
         continuity.state.tabs(for: profile.id, device: device.id).filter { tab in
@@ -180,43 +197,62 @@ struct OtherDeviceTabsView: View {
             } else if devices.isEmpty {
                 BrowserEmptyState("No other devices yet. Turn on sync with the same Apple Account on your other device.")
             } else if !search.isEmpty && devices.allSatisfy({ device in continuity.state.profiles.allSatisfy { tabs($0, device).isEmpty } }) {
-                BrowserEmptyState("No results for “\(search)”.")
+                BrowserEmptyState(noResultsFor: search)
             } else {
                 List {
+                    #if os(macOS)
+                    LibraryListTop()
+                    #endif
                     ForEach(devices) { device in
                         Section {
                             ForEach(continuity.state.profiles) { profile in
                                 let matches = tabs(profile, device)
                                 if !matches.isEmpty {
                                     if continuity.state.profiles.count > 1 {
-                                        Text(profile.name).font(.caption.weight(.medium)).foregroundStyle(theme.secondaryText).listRowBackground(theme.row)
+                                        Text(profile.name).font(OrivType.caption.weight(.medium)).foregroundStyle(theme.textSecondary).modifier(DeviceRow())
                                     }
                                     let context = URLDisplay.Context(matches.compactMap { tab in tab.url.map { (tab.title, $0) } })
                                     ForEach(matches) { tab in
-                                        Button {
+                                        let show = {
                                             if let page = ContinuityPage(url: tab.url, title: tab.title, profile: profile.browserProfile, isPrivate: false) { open(page) }
-                                        } label: {
+                                        }
+                                        Button(action: show) {
                                             PageRowContent(title: tab.title, url: tab.url, context: context)
-                                                .frame(minHeight: 44).contentShape(Rectangle())
-                                        }.buttonStyle(.plain).listRowBackground(theme.row)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                #if os(iOS)
+                                                .frame(minHeight: OrivTarget.touch.height)
+                                                #else
+                                                .padding(.vertical, OrivSpacing.xxs)
+                                                #endif
+                                                .contentShape(Rectangle())
+                                        }.orivButton(.quiet).modifier(DeviceRow())
                                             .accessibilityHint("Opens a new regular tab in \(profile.name)")
+                                            .contextMenu {
+                                                if let url = tab.url { PageRowMenu(url: url, notice: $notice, openInNewTab: show) }
+                                            }
                                     }
                                 }
                             }
                             if continuity.state.profiles.allSatisfy({ continuity.state.tabs(for: $0.id, device: device.id).isEmpty }) {
-                                BrowserEmptyState("No open tabs at last sync").listRowBackground(theme.row).listRowSeparator(.hidden)
+                                BrowserEmptyState("No open tabs at last sync.").modifier(DeviceRow()).listRowSeparator(.hidden)
                             }
                         } header: {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(device.name)
                                 Spacer()
-                                Text(device.updatedAt.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(theme.secondaryText)
+                                Text(device.updatedAt.formatted(.relative(presentation: .named))).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                             }.accessibilityElement(children: .combine)
                         }
                     }
-                }.orivListStyle(theme)
+                }
+                #if os(iOS)
+                .orivListStyle(theme)
+                #else
+                .libraryListStyle()
+                #endif
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .orivNotice($notice)
             #if os(iOS)
             .background(theme.surface).navigationBarTitleDisplayMode(.inline)
             #else
@@ -226,9 +262,25 @@ struct OtherDeviceTabsView: View {
     }
     @ViewBuilder private var setupAction: some View {
         #if os(macOS)
-        SettingsLink { Text(OrivStrings.setupSyncInSettings) }
+        Button(OrivStrings.setupSyncInSettings) {
+            SettingsNavigation.main.show(.continuity)
+            openSettings()
+        }.orivButton(.secondary)
         #else
-        NavigationLink(OrivStrings.setupSync) { ContinuitySettingsView(continuity: continuity) }
+        NavigationLink(OrivStrings.setupSync) { ContinuitySettingsView(continuity: continuity).modifier(MobileSheetDone()) }
+        #endif
+    }
+}
+
+/// iPhone's lists sit on raised cards. The Mac's Library rows are bare.
+private struct DeviceRow: ViewModifier {
+    @Environment(\.browserTheme) private var theme
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.listRowBackground(theme.surfaceRaised)
+        #else
+        content
         #endif
     }
 }

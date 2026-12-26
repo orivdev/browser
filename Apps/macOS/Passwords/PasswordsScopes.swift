@@ -51,7 +51,7 @@ struct PasswordsScopeRow: View {
             if count > 0 {
                 Text("\(count)").font(OrivType.detail.monospacedDigit()).foregroundStyle(theme.textSecondary)
             }
-            Image(systemName: "chevron.right").font(OrivType.caption).foregroundStyle(theme.textTertiary)
+            Image(systemName: "chevron.forward").font(OrivType.caption).foregroundStyle(theme.textTertiary)
         }
         .padding(.vertical, OrivSpacing.xs)
         .padding(.horizontal, OrivSpacing.small)
@@ -73,8 +73,8 @@ struct PasswordsScopeHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: OrivSpacing.xs) {
             Button(action: back) {
-                Label("Passwords", systemImage: "chevron.left").labelStyle(.iconOnly)
-                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                Label("Passwords", systemImage: "chevron.backward").labelStyle(.iconOnly)
+                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
             }
             .orivButton(.quiet)
             .keyboardShortcut("[", modifiers: .command)
@@ -169,7 +169,7 @@ struct PasswordsSecurityOverview: View {
                         .background(theme.fill, in: RoundedRectangle(cornerRadius: Self.icon * 0.27))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                        Text("Security Recommendations").font(OrivType.windowTitle).foregroundStyle(theme.text)
+                        Text(OrivStrings.securityRecommendations).font(OrivType.windowTitle).foregroundStyle(theme.text)
                             .accessibilityAddTraits(.isHeader)
                         Text(issues.isEmpty ? "No passwords need attention." : PasswordsSecurityText.count(issues))
                             .font(OrivType.detail).foregroundStyle(theme.textSecondary)

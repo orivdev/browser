@@ -58,9 +58,10 @@ struct MobileBrowserView: View {
     private var reduceMotion:Bool { reduceMotionOverride ?? systemReduceMotion }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var bookmarksAdded = 0
     private var tab: BrowserTab? { controller.session.selectedTab }
     private var showsExternalPrivateBar: Bool { controller.session.isExternalPrivate && profiles.externalBannerVisible }
-    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? "External Private Tabs" }
+    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? OrivStrings.externalPrivateTabs }
 
     private var presentation: MobileTabPresentation { controller.tabPresentation }
     private var bottomOcclusion:CGFloat { max(windowInsets.bottom,keyboardOverlap) }
@@ -97,7 +98,8 @@ struct MobileBrowserView: View {
             AnyHashable(tab?.canGoBack),AnyHashable(tab?.canGoForward),AnyHashable(tab?.pageZoom),
             AnyHashable(controller.session.tabs.count),AnyHashable(controller.session.tabsInSelectedMode.count),
             AnyHashable(controller.session.isBookmarked(tab?.url)),AnyHashable(controller.session.canReopenTab),
-            AnyHashable(controller.downloads.hasActivity),AnyHashable(minimized),
+            AnyHashable(controller.activeDownloads),AnyHashable(tab?.isCapturingCamera),AnyHashable(tab?.isCapturingMicrophone),
+            AnyHashable(profiles.continuity.state.enabled),AnyHashable(profiles.continuity.canSendPage),AnyHashable(profiles.continuity.otherDevices.map(\.name)),AnyHashable(minimized),
             AnyHashable(pageChrome.isDark),AnyHashable(pageSystemScheme == .dark),AnyHashable(solidChrome),
             AnyHashable(reduceMotion),AnyHashable(String(describing:typeSize)),AnyHashable(controller.appearance.rawValue),
             AnyHashable(showsExternalPrivateBar),AnyHashable(profiles.externalMoveProfileID),
@@ -214,7 +216,7 @@ struct MobileBrowserView: View {
     private var keyboardBar: some View {
         MobileKeyboardBar(content:{ AnyView(barContent) },
             suggestions: editingAddress ? (addressMatches.query == address && !addressMatches.rows.isEmpty ? AnyView(suggestions) : nil)
-                : savePrompt.map { AnyView(MobilePasswordSavePrompt(prompt: $0, passwords: .shared).padding(.bottom, OrivSpacing.small)) },
+                : aboveBar,
             contentVersion:barContentVersion,handoff:swipeHandoff,reduceMotion:reduceMotion,
             hidden:nativeFinding || (controller.sheet == .tabs && presentation.activeID == nil && gestures.gridProgress == 1),
             interactive:!gestures.finishingSwipe && (gestures.source != nil || (controller.sheet == nil && !gestures.gridClosing && gestures.gridProgress == 0)),
@@ -223,6 +225,16 @@ struct MobileBrowserView: View {
                     resting:!editingAddress && !minimized && occlusion <= windowInsets.bottom+1)
                 if !hasLivePage || editingAddress { barHeight = height; keyboardOverlap = occlusion }
             }
+    }
+
+    /// The save prompt and short notices float over the page, so neither moves it.
+    private var aboveBar: AnyView? {
+        let prompt = savePrompt, showsNotice = controller.sheet == nil && controller.hasFloatingNotice
+        guard prompt != nil || showsNotice else { return nil }
+        return AnyView(VStack(spacing: .zero) {
+            if showsNotice { MobileFloatingNotices(controller: controller) }
+            if let prompt { MobilePasswordSavePrompt(prompt: prompt, passwords: .shared).padding(.bottom, OrivSpacing.small) }
+        })
     }
 
     private var browserLifecycle: some View {
@@ -255,7 +267,7 @@ struct MobileBrowserView: View {
                 controller.trimBackgroundTabs()
                 if presentation.inserting && gestures.gridProgress == 0 {
                     presentation.insertionProgress = 1
-                    withAnimation(reduceMotion ? OrivMotion.reduced : .spring(response:0.4,dampingFraction:0.9),completionCriteria:.removed) {
+                    withAnimation(reduceMotion ? OrivMotion.fade : .spring(response:0.4,dampingFraction:0.9),completionCriteria:.removed) {
                         presentation.insertionProgress = 0
                     } completion: { presentation.inserting = false; consumeFocusRequest() }
                 }
@@ -293,15 +305,15 @@ struct MobileBrowserView: View {
                     switch sheet {
                     case .tabs: EmptyView()
                     case .library: MobileLibraryView(controller: controller, profiles: profiles)
-                    case .bookmarks, .history:
-                        NavigationStack {
-                            MobileSavedPages(controller: controller, history: sheet == .history)
-                                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { controller.sheet = nil } } }
-                        }
+                    case .bookmarks, .history: NavigationStack { MobileSavedPages(controller: controller, history: sheet == .history) }
+                    case .downloads: NavigationStack { MobileDownloadsView(downloads: controller.downloads) }
+                    case .profiles: NavigationStack { MobileProfileChooser(controller: controller, profiles: profiles) }
+                    case .sync: NavigationStack { ContinuitySettingsView(continuity: profiles.continuity).modifier(MobileSheetDone()) }
+                    case .images: NavigationStack { MobilePageImages(list: controller.pageImages) }
                     case .settings: NavigationStack { MobileSettingsView(controller: controller, profiles: profiles) }
                     case .site: if let tab { NavigationStack { MobileSiteSettings(session: controller.session, tab: tab) } }
                     case .share: if let tab, let url = tab.url { MobilePageShare(webView: tab.webView, url: URLCleaner.clean(url)) }
-                    case .source: if let source = controller.pageSource { NavigationStack { MobilePageSource(source: source) } }
+                    case .source: NavigationStack { MobilePageSource(source: controller.pageSource) }
                     case .passwords:
                         NavigationStack {
                             MobilePasswordsView(passwords: .shared, picker: passwordAssistant.picker, fill: { entry in
@@ -312,10 +324,22 @@ struct MobileBrowserView: View {
                     }
                 }.browserAppearance(controller.appearance)
                     .environment(\.siteIcons, controller.session.siteIcons)
+                    .environment(\.closeSheet) { controller.sheet = nil }
             }
-            .alert("Unable to complete action", isPresented: Binding(get: { controller.message != nil }, set: { if !$0 { controller.message = nil } })) {
-                Button("OK") { controller.message = nil }
-            } message: { Text(controller.message ?? "") }
+            .alert(controller.failure?.title ?? "", isPresented: Binding(get: { controller.failure != nil }, set: { if !$0 { controller.failure = nil } }),
+                   presenting: controller.failure) { failure in
+                if failure.opensSettings, let settings = URL(string: UIApplication.openSettingsURLString) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Open Settings") { UIApplication.shared.open(settings) }
+                } else {
+                    Button("OK") {}
+                }
+            } message: { Text($0.message) }
+            .modifier(OrivNoticeFeedback(notice: controller.sheet == nil ? controller.notice : nil, page: controller.pageOnScreen))
+            .modifier(MobileUndoAnnouncement(offer: controller.sheet == nil ? controller.bookmarkUndo : nil))
+            // Counted here, so a bookmark that arrives by Sync isn't felt.
+            .sensoryFeedback(.impact(weight: .light), trigger: bookmarksAdded)
+            .sensoryFeedback(trigger: controller.finishedDownloads) { old, new in new > old ? .success : nil }
     }
 
     private func sheetChanged(from oldSheet: MobileSheet?, to sheet: MobileSheet?) {
@@ -374,7 +398,7 @@ struct MobileBrowserView: View {
                 ZStack {
                     HStack(spacing: OrivSpacing.xs) {
                         if tab?.isPrivate == true { Image(systemName: "eyeglasses").foregroundStyle(theme.controlPrivate) }
-                        if let tab, ConnectionCue(tab) == .notSecure { Image(systemName: "exclamationmark.triangle") }
+                        if let tab, ConnectionCue(tab).showsInCapsule { ConnectionCueSymbol(cue: ConnectionCue(tab)) }
                         Text(displayDomain).lineLimit(1)
                     }.font(OrivType.caption.weight(.medium)).foregroundStyle(bottomForeground)
                         .padding(.horizontal, OrivSpacing.large).frame(minHeight: OrivSpacing.xxl).modifier(OrivMaterial.control())
@@ -430,10 +454,14 @@ struct MobileBrowserView: View {
         Button("New Private Tab", systemImage: "eyeglasses") { controller.newTab(isPrivate: true) }
         Divider()
         Menu("Switch Profile", systemImage: "person.crop.circle") {
-            ForEach(profiles.profiles.filter { $0.archivedAt == nil }) { profile in Button(profile.name) { profiles.select(profile) } }
+            ForEach(profiles.profiles.filter { $0.archivedAt == nil }) { profile in
+                Button { profiles.select(profile) } label: {
+                    Label { Text(profile.name) } icon: { profile.displayIcon.image(pointSize: 17) }
+                }
+            }
         }
         Divider()
-        Button("Close This Tab", systemImage: "xmark", role: .destructive) { if let tab { controller.close([tab.id]) } }
+        Button(OrivStrings.closeTab, systemImage: "xmark", role: .destructive) { if let tab { controller.close([tab.id]) } }
         Button("Close All Tabs", systemImage: "xmark.square", role: .destructive) { controller.closeAllTabs() }
     }
 
@@ -446,7 +474,7 @@ struct MobileBrowserView: View {
             } primaryAction: { controller.sheet = .tabs }
                 .menuOrder(.fixed)
         }
-        .accessibilityLabel("Show All Tabs").accessibilityValue("\(controller.session.tabsInSelectedMode.count) tabs")
+        .accessibilityLabel("Show All Tabs").accessibilityValue(OrivStrings.count(controller.session.tabsInSelectedMode.count, "tab", "tabs"))
         .accessibilityIdentifier("browserTabs")
     }
 
@@ -746,9 +774,7 @@ struct MobileBrowserView: View {
                     if tab?.isPrivate == true {
                         Image(systemName: "eyeglasses").foregroundStyle(theme.controlPrivate)
                     }
-                    if let tab, ConnectionCue(tab) == .notSecure {
-                        Image(systemName: "exclamationmark.triangle").font(OrivType.caption)
-                    }
+                    if let tab, ConnectionCue(tab).showsInCapsule { ConnectionCueSymbol(cue: ConnectionCue(tab)).font(OrivType.detail) }
                     Text(displayDomain).lineLimit(1).truncationMode(.middle)
                 }.font(OrivType.body).foregroundStyle(bottomForeground)
                     .allowsHitTesting(false).accessibilityHidden(true)
@@ -768,7 +794,7 @@ struct MobileBrowserView: View {
             } label: {
                 BarButtonIcon(symbol: tab?.isLoading == true ? "xmark" : "arrow.clockwise",
                               secondary: true, width: OrivTarget.touch.width)
-            }.accessibilityLabel(tab?.isLoading == true ? "Stop" : "Reload").disabled(tab?.url == nil)
+            }.accessibilityLabel(tab?.isLoading == true ? OrivStrings.stop : OrivStrings.reload).disabled(tab?.url == nil)
         }
         .padding(.vertical, typeSize.isAccessibilitySize ? OrivSpacing.small : 0)
         .buttonStyle(.plain).modifier(OrivMaterial.control())
@@ -801,7 +827,7 @@ struct MobileBrowserView: View {
     private func setMinimized(_ value: Bool) {
         guard !typeSize.isAccessibilitySize else { minimized = false; return }
         guard minimized != value else { return }
-        withAnimation(OrivMotion.navigation(reduceMotion: reduceMotion)) { minimized = value }
+        withAnimation(reduceMotion ? OrivMotion.fade : OrivMotion.navigation(reduceMotion: false)) { minimized = value }
     }
     @ViewBuilder private var notices: some View {
         if let notice = profiles.continuity.notice { ContinuityNotice(text: notice) }
@@ -810,12 +836,6 @@ struct MobileBrowserView: View {
                        dismiss: controller.session.canPersist ? { controller.session.dismissNotice() } : nil)
         }
         if controller.isMakingPicture { OrivBanner("Getting the whole page…", symbol: "camera.viewfinder") }
-        if controller.session.canUndoBookmarkRemoval {
-            OrivBanner(message: "Bookmark removed", dismiss: { controller.session.dismissBookmarkUndo() }) {
-                Button("Undo") { controller.session.undoBookmarkRemoval() }
-                    .frame(minHeight: OrivTarget.touch.height)
-            }
-        }
     }
     @ViewBuilder private func page(top: CGFloat, bottom: CGFloat) -> some View {
         if let tab, tab.httpWarningURL != nil {
@@ -881,7 +901,7 @@ struct MobileBrowserView: View {
                 }
                 if tab?.isPrivate == true {
                     VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                        OrivBannerLabel(message: "Private browsing", tone: .privateBrowsing, symbol: "eyeglasses")
+                        OrivBannerLabel(message: OrivStrings.privateBrowsing, tone: .privateBrowsing, symbol: "eyeglasses")
                             .font(OrivType.title).accessibilityAddTraits(.isHeader)
                         Text("Private tabs aren’t saved or added to history. Cookies and website data are discarded when the last tab sharing them closes. Websites and your network can still see your activity.")
                             .font(OrivType.body).foregroundStyle(theme.text)
@@ -890,7 +910,7 @@ struct MobileBrowserView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(theme.privateWash, in: .rect(cornerRadius: OrivRadius.card))
                 } else {
-                    StartPageSites(session: controller.session, emptyMessage: "Bookmarks and frequently visited sites appear here.",
+                    StartPageSites(session: controller.session, emptyMessage: "Bookmarks and frequently visited sites appear here.", notice: $controller.notice,
                         open: { editingAddress = false; controller.open($0) },
                         showBookmarks: { editingAddress = false; controller.sheet = .bookmarks },
                         showHistory: { editingAddress = false; controller.sheet = .history })
@@ -958,32 +978,35 @@ struct MobileBrowserView: View {
     private func chooseSuggestion(_ match: BrowserSuggestion) {
         editingAddress = false
         if let id = match.tabID { controller.session.selectTab(id) }
-        else { controller.perform { try controller.session.navigate(match.url.absoluteString) } }
+        else { controller.perform("open this address") { try controller.session.navigate(match.url.absoluteString) } }
     }
     private var pageMenu: some View {
         Menu {
             Section {
                 let bookmarked = controller.session.isBookmarked(tab?.url)
-                Button(bookmarked ? "Remove Bookmark" : "Add Bookmark",
+                Button(bookmarked ? OrivStrings.removeBookmark : OrivStrings.addBookmark,
                        systemImage: bookmarked ? "bookmark.fill" : "bookmark") {
                     controller.session.toggleBookmark()
+                    if !bookmarked { bookmarksAdded += 1 }
                 }.disabled(tab?.url == nil || tab?.isPrivate == true)
                 if let url = tab?.url {
-                    Button("Copy Link", systemImage: "doc.on.doc") { PrivacyPasteboard.copy(url) }
-                    Button("Copy Original Link", systemImage: "link") { PrivacyPasteboard.copy(url, original: true) }
+                    Button(OrivStrings.copyLink, systemImage: "doc.on.doc") { controller.copyLink(url) }
+                    Button("Copy Original Link", systemImage: "link") { controller.copyLink(url, original: true) }
                 }
                 Button("Share", systemImage: "square.and.arrow.up") { controller.sheet = .share }
                     .disabled(tab?.url == nil)
             }
             if let tab, tab.url != nil {
                 Section {
-                    Button("Find on Page", systemImage: "magnifyingglass") { tab.showFind() }
+                    Button(OrivStrings.findInPage, systemImage: "magnifyingglass") { tab.showFind() }
                     Menu("Page Zoom (\(tab.zoomPercent)%)", systemImage: "textformat.size") {
                         Button("Zoom In", systemImage: "plus.magnifyingglass") { tab.zoomIn() }
+                            .menuActionDismissBehavior(.disabled)
                         Button("Zoom Out", systemImage: "minus.magnifyingglass") { tab.zoomOut() }
+                            .menuActionDismissBehavior(.disabled)
                         Button("Actual Size") { tab.resetZoom() }
                     }
-                    Button(tab.translator == nil ? "Translate Page" : "Show Original Page", systemImage: "translate") {
+                    Button(tab.translator == nil ? "Translate Page" : OrivStrings.showOriginal, systemImage: "translate") {
                         if tab.translator == nil { tab.translatePage() } else { tab.showOriginalPage() }
                     }.disabled(!tab.canTranslate)
                     if PageSummary.isOffered {
@@ -991,7 +1014,7 @@ struct MobileBrowserView: View {
                             if tab.summary == nil { tab.summarizePage() } else { tab.closeSummary() }
                         }.disabled(!tab.canSummarize)
                     }
-                    Button("Hide Part of Page", systemImage: "eye.slash") { tab.startHidingItems() }.disabled(!tab.canHideItems)
+                    Button(OrivStrings.hidePart, systemImage: "eye.slash") { tab.startHidingItems() }.disabled(!tab.canHideItems)
                     Button("Images on This Page", systemImage: "photo") { controller.showPageImages() }
                     Menu("Save or Print Page", systemImage: "camera.viewfinder") {
                         Button("Save as Picture", systemImage: "photo") { controller.copyPage(as: .picture) }
@@ -1004,7 +1027,7 @@ struct MobileBrowserView: View {
                         tab.setPrefersDesktopSite(!tab.prefersDesktopSite)
                     }
                     if controller.session.settings.developerTools.allowsWebInspector {
-                        Button("View Page Source", systemImage: "chevron.left.forwardslash.chevron.right") { controller.showPageSource() }
+                        Button(OrivStrings.showPageSource, systemImage: "chevron.left.forwardslash.chevron.right") { controller.showPageSource() }
                             .disabled(tab.isLoading)
                     }
                 }
@@ -1014,7 +1037,10 @@ struct MobileBrowserView: View {
                     MobileMoveTabMenu(controller: controller, profiles: profiles, tab: tab)
                 }
             }
-            Section { Button("Settings", systemImage: "gearshape") { controller.sheet = .settings } }
+            Section {
+                MobileLibraryMenuItem(controller: controller)
+                Button("Settings", systemImage: "gearshape") { controller.sheet = .settings }
+            }
         } label: {
             BarButtonIcon(symbol: "ellipsis", secondary: true, width: OrivTarget.touch.width)
         }
@@ -1027,7 +1053,7 @@ struct MobileBrowserView: View {
             chooseSuggestion(addressMatches.rows[index]); return
         }
         do { try controller.session.navigate(address); editingAddress = false }
-        catch { controller.message = error.localizedDescription }
+        catch { controller.fail("open this address", error) }
     }
 }
 
@@ -1053,13 +1079,20 @@ private struct MobileAddressEditor: View {
     }
 }
 
+/// The same symbol and color as Site Privacy. The address button says it to VoiceOver.
+private struct ConnectionCueSymbol: View {
+    @Environment(\.browserTheme) private var theme
+    let cue: ConnectionCue
+    var body: some View { Image(systemName: cue.symbol).foregroundStyle(cue.color(theme)) }
+}
+
 private struct MobileCapsuleAccessibility: ViewModifier {
     let controller: MobileController
     func body(content: Content) -> some View {
         content.accessibilityAction(named: "Next Tab") { step(1) }
             .accessibilityAction(named: "Previous Tab") { step(-1) }
             .accessibilityAction(named: "Show All Tabs") { controller.sheet = .tabs }
-            .accessibilityAction(named: "Close Tab") { if let id = controller.session.selectedTabID { controller.close([id]) } }
+            .accessibilityAction(named: OrivStrings.closeTab) { if let id = controller.session.selectedTabID { controller.close([id]) } }
     }
     private func step(_ direction: Int) {
         // Next/Previous never create tabs; New Tab remains a separately named command.

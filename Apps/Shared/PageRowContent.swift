@@ -63,7 +63,7 @@ struct PageRowContent: View {
     @ViewBuilder private var secondary: some View {
         if let address = highlightedAddress ?? address.map({ Text($0) }) {
             // Addresses stay on one line so Dynamic Type never splits a host, port or path token.
-            address.font(secondaryFont).foregroundStyle(theme.secondaryText).lineLimit(1).truncationMode(.middle)
+            address.font(secondaryFont).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.middle)
         }
     }
     @ViewBuilder private var identity: some View {
@@ -73,7 +73,7 @@ struct PageRowContent: View {
         }
         else if showsNewTabSymbol && url == nil {
             Image(systemName: isPrivate ? "eyeglasses" : "plus.square.dashed")
-                .foregroundStyle(theme.secondaryText).frame(width: iconSize).accessibilityHidden(true)
+                .foregroundStyle(theme.textSecondary).frame(width: iconSize).accessibilityHidden(true)
         } else { SiteIdentity(url: url, size: iconSize, isPrivate: isPrivate, isSelected: isSelected) }
     }
     @ViewBuilder private var trailing: some View {
@@ -82,7 +82,7 @@ struct PageRowContent: View {
         case .alreadyOpen: Badge.alreadyOpen
         case .selected:
             Image(systemName: "checkmark").font(OrivType.detail.weight(.semibold))
-                .foregroundStyle(theme.secondaryText).accessibilityHidden(true)
+                .foregroundStyle(theme.textSecondary).accessibilityHidden(true)
         }
     }
 }
@@ -92,5 +92,29 @@ private struct FullRowAddress: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if let url { content.accessibilityCustomContent(Text("Address"), Text(verbatim: url.absoluteString)) }
         else { content }
+    }
+}
+
+/// The menu of a saved page's row, the same in every Library list. Each list passes what it can do.
+struct PageRowMenu: View {
+    let url: URL
+    @Binding var notice: OrivNotice?
+    /// Nil when the page is open already and the row shows it.
+    var openInNewTab: (() -> Void)?
+    var removeTitle = ""
+    var remove: (() -> Void)?
+    var forget: (() -> Void)?
+
+    var body: some View {
+        if let openInNewTab { Button("Open in New Tab", systemImage: "plus.square.on.square", action: openInNewTab) }
+        Button(OrivStrings.copyLink, systemImage: "link") {
+            if PrivacyPasteboard.copy(url) { notice = OrivNotice(message: OrivStrings.linkCopied) }
+        }
+        #if os(iOS)
+        ShareLink(item: URLCleaner.clean(url)) { Label("Share", systemImage: "square.and.arrow.up") }
+        #endif
+        if remove != nil || forget != nil { Divider() }
+        if let remove { Button(removeTitle, systemImage: "xmark", role: .destructive, action: remove) }
+        if let forget { Button("Forget This Site…", systemImage: "trash", role: .destructive, action: forget) }
     }
 }

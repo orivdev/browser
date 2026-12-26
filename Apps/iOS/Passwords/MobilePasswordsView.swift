@@ -10,6 +10,7 @@ import UIKit
 struct MobilePasswordsView: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeSheet) private var closeSheet
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.siteIcons) private var siteIcons
@@ -28,8 +29,8 @@ struct MobilePasswordsView: View {
     @State private var exporting = false
     @State private var exportError: String?
     @State private var pendingDelete: VaultEntry?
-    @State private var undo: VaultEntry?
-    @State private var toast: String?
+    @State private var removal: OrivPasswords.Removal?
+    @State private var notice: OrivNotice?
     @State private var veiled = false
     @State private var maskGeneration = 0
     @State private var feedback = Feedback()
@@ -42,7 +43,7 @@ struct MobilePasswordsView: View {
 
     /// Haptic triggers.
     struct Feedback: Equatable {
-        var success = 0, warning = 0, light = 0
+        var success = 0
     }
 
     private var isOpen: Bool { passwords.isReady && passwords.isWindowUnlocked }
@@ -59,7 +60,7 @@ struct MobilePasswordsView: View {
                         .containerRelativeFrame(.vertical, alignment: .center)
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
-                .background(theme.canvas)
+                .background(theme.surface)
             }
         }
         .navigationTitle("Passwords")
@@ -73,7 +74,7 @@ struct MobilePasswordsView: View {
             }
             .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
-        .alert("Export Didn’t Finish", isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
+        .alert(OrivStrings.couldNot("finish the export"), isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
         .sheet(isPresented: $importing) {
@@ -92,14 +93,7 @@ struct MobilePasswordsView: View {
             NavigationStack { MobileShareLoginView(entry: entry, passwords: passwords) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
-        .confirmationDialog(pendingDelete.map(Self.deleteTitle) ?? "",
-                            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-                            titleVisibility: .visible, presenting: pendingDelete) { item in
-            Button("Delete", role: .destructive) { delete(item) }
-                .accessibilityIdentifier("passwordsConfirmDelete")
-        } message: { _ in
-            Text("It moves to Recently Deleted for 30 days before it’s removed for good.")
-        }
+        .passwordsDeleteQuestion(pendingDelete, isPresented: Binding { pendingDelete != nil } set: { if !$0 { pendingDelete = nil } }, delete: delete)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: veiled = false
@@ -110,15 +104,9 @@ struct MobilePasswordsView: View {
             }
         }
         .onChange(of: isOpen) { _, open in
-            if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; undo = nil }
+            if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; removal = nil }
         }
         .sensoryFeedback(.success, trigger: feedback.success)
-        .sensoryFeedback(.warning, trigger: feedback.warning)
-        .sensoryFeedback(.impact(weight: .light), trigger: feedback.light)
-    }
-
-    static func deleteTitle(_ entry: VaultEntry) -> String {
-        entry.kind == .note ? "Delete “\(entry.displayTitle)”?" : "Delete the password for “\(entry.displayTitle)”?"
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -132,6 +120,12 @@ struct MobilePasswordsView: View {
                     .accessibilityIdentifier("passwordsLockButton")
                 moreMenu
                 addMenu
+            }
+        }
+        // Cancel already closes the sheet from a login field.
+        if picker == nil {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { if let closeSheet { closeSheet() } else { dismiss() } }.accessibilityIdentifier("sheetDone")
             }
         }
     }
@@ -177,7 +171,7 @@ struct MobilePasswordsView: View {
 
     private var veil: some View {
         ZStack {
-            theme.canvas.ignoresSafeArea()
+            theme.surface.ignoresSafeArea()
             Image(systemName: "lock.fill").font(OrivType.windowTitle).foregroundStyle(theme.textSecondary)
         }
         .accessibilityHidden(true)
@@ -185,28 +179,18 @@ struct MobilePasswordsView: View {
 
     private var emptyVault: some View {
         ScrollView {
-            PasswordsCenteredState(symbol: "key.fill", ink: theme.accent, title: "No passwords yet",
-                                   message: "Save logins as you browse, add one here, or import them from another password manager.") {
-                // As wide as the wider of the two, so they read as a pair.
-                VStack(spacing: OrivSpacing.small) {
-                    Button { editor = EditorRequest(draft: PasswordDraft(kind: .login)) } label: {
-                        Label("New Password", systemImage: "plus").frame(maxWidth: .infinity)
-                    }
-                    .orivButton(.primary)
-                    .accessibilityIdentifier("passwordsEmptyNew")
-                    Button { importing = true } label: {
-                        Label("Import…", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
-                    }
-                    .orivButton(.secondary)
-                    .accessibilityIdentifier("passwordsEmptyImport")
-                }
-                .controlSize(.large)
-                .fixedSize(horizontal: true, vertical: false)
-            }
+            BrowserOnboardingState(symbol: "key.fill", title: "No passwords yet",
+                                   message: "Save logins as you browse, add one here, or import them from another password manager.",
+                                   primary: .init(title: "New Password", symbol: "plus", identifier: "passwordsEmptyNew") {
+                                       editor = EditorRequest(draft: PasswordDraft(kind: .login))
+                                   },
+                                   secondary: .init(title: "Import…", symbol: "square.and.arrow.down", identifier: "passwordsEmptyImport") {
+                                       importing = true
+                                   })
             .containerRelativeFrame(.vertical, alignment: .center)
         }
         .defaultScrollAnchor(.center, for: .alignment)
-        .background(theme.canvas)
+        .background(theme.surface)
         .safeAreaInset(edge: .bottom, spacing: .zero) { MobilePasswordsSyncBar(passwords: passwords) }
     }
 
@@ -219,7 +203,7 @@ struct MobilePasswordsView: View {
             if picker == nil, trimmedSearch.isEmpty {
                 MobilePasswordsCategoryRows(passwords: passwords, maskGeneration: maskGeneration, open: open,
                                             edit: { draft in editor = EditorRequest(draft: draft) },
-                                            delete: { pendingDelete = $0 })
+                                            delete: delete, undo: undoOffer)
             }
             if let picker, trimmedSearch.isEmpty, !forSite.isEmpty {
                 Section {
@@ -228,8 +212,8 @@ struct MobilePasswordsView: View {
                 .listRowBackground(theme.surfaceRaised)
             }
             if shown.isEmpty {
-                BrowserEmptyState(trimmedSearch.isEmpty ? "No passwords. Recover items from Recently Deleted or add a new one."
-                                  : "No results for “\(trimmedSearch)”.")
+                (trimmedSearch.isEmpty ? BrowserEmptyState("No passwords. Recover items from Recently Deleted or add a new one.")
+                 : BrowserEmptyState(noResultsFor: trimmedSearch))
                     .listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden)
             } else if trimmedSearch.isEmpty, passwords.sort == .title, shown.count >= Self.sectionThreshold {
                 ForEach(Self.sections(shown), id: \.letter) { section in
@@ -242,25 +226,22 @@ struct MobilePasswordsView: View {
                 Section {
                     ForEach(shown) { entry in row(entry) }
                 } header: {
-                    if picker != nil, trimmedSearch.isEmpty, !forSite.isEmpty { Text("All Passwords") }
+                    if picker != nil, trimmedSearch.isEmpty, !forSite.isEmpty { Text("All passwords") }
                 }
                 .listRowBackground(theme.surfaceRaised)
             }
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search passwords")
+        .modifier(MobileListSearch(query: $search, prompt: OrivStrings.search("passwords")))
         .navigationDestination(item: $shownDetail) { id in
             MobilePasswordDetail(id: id, passwords: passwords, maskGeneration: maskGeneration, open: open,
                                  edit: { draft in editor = EditorRequest(draft: draft) },
-                                 delete: { pendingDelete = $0 })
+                                 delete: delete)
         }
-        .safeAreaInset(edge: .bottom, spacing: .zero) {
-            VStack(spacing: .zero) {
-                banner
-                MobilePasswordsSyncBar(passwords: passwords)
-            }
-        }
+        .orivNotice($notice)
+        .mobileUndo(undoOffer)
+        .safeAreaInset(edge: .bottom, spacing: .zero) { MobilePasswordsSyncBar(passwords: passwords) }
     }
 
     /// Letter sections help only once most letters hold several items.
@@ -280,25 +261,12 @@ struct MobilePasswordsView: View {
         return sorted.map { ($0, groups[$0] ?? []) }
     }
 
-    private func label(_ entry: VaultEntry) -> some View {
-        HStack(spacing: OrivSpacing.medium) {
-            PasswordsItemIcon(entry: entry, size: OrivSpacing.xxl)
-            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                Text(entry.displayTitle).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
-                Text(entry.subtitle).font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-        }
-        .frame(minHeight: OrivTarget.touch.height)
-        .accessibilityElement(children: .combine)
-    }
-
     private func row(_ entry: VaultEntry) -> some View {
         NavigationLink {
             MobilePasswordDetail(id: entry.id, passwords: passwords, maskGeneration: maskGeneration, open: open,
                                  edit: { draft in editor = EditorRequest(draft: draft) },
-                                 delete: { pendingDelete = $0 })
-        } label: { label(entry) }
+                                 delete: delete)
+        } label: { PasswordsRow(entry: entry) }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = entry }
             }
@@ -317,7 +285,7 @@ struct MobilePasswordsView: View {
                     guard let fill, await fill(entry) else { return }
                     dismiss()
                 }
-            } label: { label(entry).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+            } label: { PasswordsRow(entry: entry) }
                 // Borderless, not plain: it still shows a press, and the info button stays separate.
                 .buttonStyle(.borderless)
                 .accessibilityLabel(entry.subtitle == entry.displayTitle
@@ -359,39 +327,21 @@ struct MobilePasswordsView: View {
         Button("Delete…", systemImage: "trash", role: .destructive) { pendingDelete = entry }
     }
 
-    @ViewBuilder private var banner: some View {
-        if let undo {
-            OrivBanner(message: undo.kind == .note ? "Note moved to Recently Deleted" : "Password moved to Recently Deleted",
-                       dismiss: { self.undo = nil }) {
-                Button("Undo") {
-                    if passwords.restore(undo) { feedback.success += 1 }
-                    self.undo = nil
-                }
-                .orivButton(.link)
-                .frame(minHeight: OrivTarget.touch.height)
-            }
-            .overlay(alignment: .top) { Divider() }
-            .task(id: undo.id) {
-                try? await Task.sleep(for: .seconds(8))
-                if self.undo?.id == undo.id { self.undo = nil }
-            }
-        } else if let toast {
-            OrivBanner(message: toast, tone: .success) { EmptyView() }
-                .overlay(alignment: .top) { Divider() }
-                .task(id: toast) {
-                    try? await Task.sleep(for: .seconds(2))
-                    if self.toast == toast { self.toast = nil }
-                }
-        }
+    /// Undo recovers the item from Recently Deleted, so Sync agrees with it. The offer leaves when another
+    /// device has changed that item since.
+    private var undoOffer: MobileUndoOffer? {
+        guard let removal, passwords.canUndo(removal) else { return nil }
+        func end() { if self.removal?.id == removal.id { self.removal = nil } }
+        return MobileUndoOffer(id: removal.id, message: removal.kind == .note ? "Note moved to Recently Deleted" : "Password moved to Recently Deleted",
+                               undo: {
+                                   if passwords.undo(removal) { feedback.success += 1 }
+                                   end()
+                               }, end: end)
     }
 
     // MARK: Actions
 
-    private func show(_ message: String) {
-        toast = message
-        feedback.light += 1
-        UIAccessibility.post(notification: .announcement, argument: message)
-    }
+    private func show(_ message: String) { notice = OrivNotice(message: message) }
 
     private func copyPassword(_ entry: VaultEntry) {
         Task {
@@ -424,9 +374,8 @@ struct MobilePasswordsView: View {
 
     private func delete(_ entry: VaultEntry) {
         guard isOpen, passwords.moveToRecentlyDeleted(entry) else { return }
-        feedback.warning += 1
-        toast = nil
-        undo = entry
+        notice = nil
+        removal = passwords.removal(of: entry)
     }
 }
 
@@ -503,5 +452,18 @@ extension View {
     /// Carries the browser's theme and site icons into a sheet.
     func passwordsSheetEnvironment(theme: Theme, scheme: ColorScheme, siteIcons: SiteIconStore?) -> some View {
         environment(\.browserTheme, theme).environment(\.colorScheme, scheme).environment(\.siteIcons, siteIcons)
+    }
+}
+
+extension View {
+    /// The question before a password or note is deleted, from the list or its own screen.
+    func passwordsDeleteQuestion(_ entry: VaultEntry?, isPresented: Binding<Bool>, delete: @escaping (VaultEntry) -> Void) -> some View {
+        let title = entry.map { $0.kind == .note ? "Delete “\($0.displayTitle)”?" : "Delete the password for “\($0.displayTitle)”?" } ?? ""
+        return confirmationDialog(title, isPresented: isPresented, titleVisibility: .visible, presenting: entry) { item in
+            Button("Delete", role: .destructive) { delete(item) }
+                .accessibilityIdentifier("passwordsConfirmDelete")
+        } message: { _ in
+            Text("It moves to Recently Deleted for 30 days before it’s removed for good.")
+        }
     }
 }

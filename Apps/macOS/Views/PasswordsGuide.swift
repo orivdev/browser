@@ -51,24 +51,24 @@ struct PasswordsGuide: View {
 
     private var steps: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.medium) {
-            instruction("1", title: "Choose a login field", detail: "Control-click or right-click the username or password field on the website.")
+            instruction("1", title: "Choose a login field", detail: "Control-click or right-click the user name or password field on the website.")
             instruction("2", title: "AutoFill → Passwords…", detail: "Choose Passwords from the field’s native AutoFill menu.")
             instruction("3", title: "Unlock and choose", detail: "Authenticate with macOS, then choose the matching website and account.")
         }
     }
 
     private var managePasswords: some View {
-        Button("Manage Passwords…", systemImage: "arrow.up.forward.app") { ApplePasswords.open() }
-            .orivButton(.secondary).help("Open Apple Passwords to manage your vault")
+        Button(OrivStrings.openApplePasswords, systemImage: "arrow.up.forward.app") { ApplePasswords.open() }
+            .orivButton(.secondary).help("Opens Apple’s Passwords app, where you manage this vault")
     }
 
     private func instruction(_ number: String, title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: OrivSpacing.medium) {
-            Text(number).font(OrivType.caption.weight(.semibold)).foregroundStyle(theme.secondaryText)
-                .frame(width: OrivSpacing.xl, height: OrivSpacing.xl).background(theme.field, in: .circle)
+            Text(number).font(OrivType.caption.weight(.semibold)).foregroundStyle(theme.textSecondary)
+                .frame(width: OrivSpacing.xl, height: OrivSpacing.xl).background(theme.fill, in: .circle)
             VStack(alignment: .leading, spacing: OrivSpacing.xs) {
                 Text(title).font(OrivType.body.weight(.medium))
-                Text(detail).font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .ignore)

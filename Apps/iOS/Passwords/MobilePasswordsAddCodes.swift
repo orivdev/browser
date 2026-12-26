@@ -19,7 +19,6 @@ struct MobilePasswordsAddCodes: View {
     @State private var pictures: [PhotosPickerItem] = []
     @State private var reading = false
     @State private var failed = false
-    @State private var copies = 0
 
     init(passwords: OrivPasswords, collector: PasswordsCodeCollector? = nil, step: Step = .capture,
          open: @escaping (URL) -> Void, close: @escaping () -> Void) {
@@ -43,7 +42,6 @@ struct MobilePasswordsAddCodes: View {
         .sensoryFeedback(trigger: collector.note) { _, note in note.map { $0.isProblem ? .warning : .success } }
         .sensoryFeedback(.success, trigger: step) { _, now in if case .done = now { true } else { false } }
         .sensoryFeedback(.error, trigger: failed) { _, now in now }
-        .sensoryFeedback(.impact(weight: .light), trigger: copies)
         .onChange(of: collector.note) { _, note in
             if let note { AccessibilityNotification.Announcement(note.text).post() }
         }
@@ -86,11 +84,11 @@ struct MobilePasswordsAddCodes: View {
         .navigationTitle(PasswordsCodeSetupText.title)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: close) }
+        }
+        .safeAreaInset(edge: .bottom, spacing: .zero) {
             // An export with a part that can't be scanned can still go on with the rest.
             if !collector.collection.setups.isEmpty {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Next", action: startReview).accessibilityIdentifier("passwordsCodesNext")
-                }
+                MobilePasswordsBottomButton(title: "Next", id: "passwordsCodesNext", action: startReview)
             }
         }
         .onChange(of: pictures) { _, items in
@@ -120,10 +118,7 @@ struct MobilePasswordsAddCodes: View {
         let saving = collector.savingCount
         return Form {
             if failed {
-                Section {
-                    Label(PasswordsCodeSetupText.saveFailed, systemImage: "exclamationmark.triangle.fill")
-                        .font(OrivType.detail).foregroundStyle(theme.danger)
-                }
+                Section { OrivErrorLabel(PasswordsCodeSetupText.saveFailed) }
                 .listRowBackground(theme.surfaceRaised)
             }
             if !arrivals.isEmpty {
@@ -155,7 +150,7 @@ struct MobilePasswordsAddCodes: View {
                 Section {} footer: { Text("Oriv Passwords already has every one of these codes.") }
             }
         }
-        .navigationTitle("Review Codes")
+        .navigationTitle("Review codes")
         .navigationBarBackButtonHidden()
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: close) } }
         .safeAreaInset(edge: .bottom, spacing: .zero) {
@@ -228,15 +223,11 @@ struct MobilePasswordsAddCodes: View {
                     HStack {
                         OneTimeCodeView(entry: entry, passwords: passwords)
                         Spacer(minLength: OrivSpacing.small)
-                        Button("Copy", systemImage: "doc.on.doc") {
-                            guard let code = passwords.oneTimeCode(entry) else { return }
+                        OrivCopyButton(name: "Copy verification code", title: nil, announcement: "Verification code copied") {
+                            guard let code = passwords.oneTimeCode(entry) else { return false }
                             SecretPasteboard.copy(code.code, secret: true)
-                            copies += 1
-                            UIAccessibility.post(notification: .announcement, argument: "Verification code copied")
+                            return true
                         }
-                        .labelStyle(.iconOnly).foregroundStyle(theme.accent)
-                        .frame(minWidth: OrivTarget.touch.width, minHeight: OrivTarget.touch.height)
-                        .accessibilityLabel("Copy verification code")
                     }
                 } header: { Text(entry.displayTitle) } footer: { Text(PasswordsCodeSetupText.enterOnWebsite) }
                 .listRowBackground(theme.surfaceRaised)
@@ -256,7 +247,7 @@ struct MobilePasswordsAddCodes: View {
                 .listRowBackground(theme.surfaceRaised)
             }
         }
-        .navigationTitle("Codes Added")
+        .navigationTitle("Codes added")
         .navigationBarBackButtonHidden()
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             MobilePasswordsBottomButton(title: "Done", id: "passwordsCodesDone", action: close)
@@ -287,8 +278,8 @@ struct MobileCodeDestination: View {
         List {
             if search.isBlank {
                 Section {
-                    choice("New login", detail: nil, .newLogin)
-                    choice("Don’t add", detail: nil, .skip)
+                    choice("New login", .newLogin)
+                    choice("Don’t add", .skip)
                 }
                 .listRowBackground(theme.surfaceRaised)
                 if !suggested.isEmpty {
@@ -298,44 +289,48 @@ struct MobileCodeDestination: View {
             if !logins.isEmpty {
                 Section(search.isBlank ? "All logins" : "Results") { ForEach(logins) { login($0) } }.listRowBackground(theme.surfaceRaised)
             } else if !search.isBlank {
-                BrowserEmptyState("No results for “\(search.trimmingCharacters(in: .whitespaces))”.")
+                BrowserEmptyState(noResultsFor: search)
                     .listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden)
             }
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
-        .searchable(text: $search, prompt: "Search logins")
+        .searchable(text: $search, prompt: OrivStrings.search("logins"))
         .navigationTitle(arrival.title)
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private func login(_ entry: VaultEntry) -> some View {
-        choice(entry.displayTitle, detail: entry.hasOneTimeCode ? "\(entry.subtitle). \(PasswordsCodeSetupText.replaces)" : entry.subtitle,
-               .login(entry.id), icon: entry)
+        option(.login(entry.id)) { mark in
+            PasswordsRow(entry: entry) {
+                if entry.hasOneTimeCode {
+                    Text(PasswordsCodeSetupText.replaces).font(OrivType.caption).foregroundStyle(theme.warning)
+                }
+            } accessory: { mark }
+        }
     }
 
-    private func choice(_ title: String, detail: String?, _ destination: VaultCodeArrival.Destination, icon: VaultEntry? = nil) -> some View {
-        let selected = arrival.destination == destination
-        return Button { arrival.destination = destination; dismiss() } label: {
+    private func choice(_ title: String, _ destination: VaultCodeArrival.Destination) -> some View {
+        option(destination) { mark in
             HStack(spacing: OrivSpacing.medium) {
-                if let icon {
-                    PasswordsItemIcon(entry: icon, size: OrivSpacing.xxl)
-                } else {
-                    Image(systemName: Self.symbol(destination)).foregroundStyle(theme.accent)
-                        .frame(width: OrivSpacing.xxl, height: OrivSpacing.xxl).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                    Text(title).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
-                    if let detail { Text(detail).font(OrivType.detail).foregroundStyle(theme.textSecondary).lineLimit(2) }
-                }
+                Image(systemName: Self.symbol(destination)).foregroundStyle(theme.accent)
+                    .frame(width: OrivSpacing.xxl, height: OrivSpacing.xxl).accessibilityHidden(true)
+                Text(title).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
                 Spacer(minLength: OrivSpacing.small)
-                if selected { Image(systemName: "checkmark").foregroundStyle(theme.accent).accessibilityHidden(true) }
+                mark
             }
             .frame(minHeight: OrivTarget.touch.height)
             .contentShape(Rectangle())
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// One of the choices, with a checkmark on the one that's picked.
+    private func option<Row: View>(_ destination: VaultCodeArrival.Destination, @ViewBuilder row: (AnyView) -> Row) -> some View {
+        let selected = arrival.destination == destination
+        let mark = AnyView(Group { if selected { Image(systemName: "checkmark").foregroundStyle(theme.accent).accessibilityHidden(true) } })
+        return Button { arrival.destination = destination; dismiss() } label: { row(mark) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -439,22 +434,13 @@ struct MobileMicrosoftAuthenticatorGuide: View {
             }
             if !all.isEmpty {
                 Section {
-                    if shown.isEmpty { BrowserEmptyState("No results for “\(search.trimmingCharacters(in: .whitespaces))”.").listRowSeparator(.hidden) }
+                    if shown.isEmpty { BrowserEmptyState(noResultsFor: search).listRowSeparator(.hidden) }
                     ForEach(shown) { entry in
                         Button { if let url = entry.sites.first.flatMap(URL.init(string:)) { open(url) } } label: {
-                            HStack(spacing: OrivSpacing.medium) {
-                                PasswordsItemIcon(entry: entry, size: OrivSpacing.xxl)
-                                VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                                    Text(entry.displayTitle).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
-                                    Text(entry.subtitle).font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                                        .lineLimit(1).truncationMode(.middle)
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.up.right").font(OrivType.caption).foregroundStyle(theme.textTertiary)
+                            PasswordsRow(entry: entry, below: { EmptyView() }) {
+                                Image(systemName: "arrow.up.forward").font(OrivType.caption).foregroundStyle(theme.textTertiary)
                                     .accessibilityHidden(true)
                             }
-                            .frame(minHeight: OrivTarget.touch.height)
-                            .contentShape(Rectangle())
                         }
                         .accessibilityHint("Opens the website")
                     }
@@ -464,7 +450,7 @@ struct MobileMicrosoftAuthenticatorGuide: View {
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
-        .searchable(text: $search, prompt: "Search logins")
+        .searchable(text: $search, prompt: OrivStrings.search("logins"))
         .navigationTitle(PasswordsCodeSetupText.microsoftTitle)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -540,7 +526,7 @@ struct MobilePasswordsCodeSetupView: View {
                         .containerRelativeFrame(.vertical, alignment: .center)
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
-                .background(theme.canvas)
+                .background(theme.surface)
                 .navigationTitle(PasswordsCodeSetupText.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: close) } }

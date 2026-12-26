@@ -76,7 +76,7 @@ struct SidebarSearchScope: View {
         case .moveUp: controller.undoably("Move Tab") { controller.session.moveTab(tab.id, offset: -1) }
         case .moveDown: controller.undoably("Move Tab") { controller.session.moveTab(tab.id, offset: 1) }
         case .reload: tab.reload()
-        case .copyLink: if let url = tab.url { PrivacyPasteboard.copy(url) }
+        case .copyLink: if let url = tab.url { controller.copyLink(url) }
         case .mute: tab.toggleAudioMute()
         case .media: tab.toggleMediaSuspension()
         case .close: controller.requestCloseTab(tab.id)
@@ -343,7 +343,7 @@ struct BrowserSidebar: View {
         } else {
             OrivSearchField(text: $controller.tabSearch, shortcut: "⇧⌘A", sidebar: true,
                             focused: searchFocused, ink: secondary,
-                            clearLabel: "Clear tab search", onClear: { searchFocused = true }) {
+                            focus: $searchFocused, clearLabel: "Clear tab search") {
                 TextField(searchPlaceholder, text: $controller.tabSearch,
                           prompt: Text(searchPlaceholder).foregroundStyle(secondary))
                     .focused($searchFocused).accessibilityLabel(searchPlaceholder).accessibilityIdentifier("tabSearchField")

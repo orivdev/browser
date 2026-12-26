@@ -10,7 +10,6 @@ struct AssistantPanel: View {
     @FocusState private var focused: Bool
     @State private var picking = false
     @State private var following = true
-    @State private var copied: UUID?
 
     private var preferences: AssistantPreferences { controller.assistantPreferences }
 
@@ -44,11 +43,6 @@ struct AssistantPanel: View {
         .font(OrivType.body)
         .foregroundStyle(theme.text)
         .onDisappear { if !preferences.enabled { controller.closeAssistant() } }
-        .task(id: copied) {
-            guard copied != nil else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            copied = nil
-        }
         .onChange(of: conversation.state) { _, state in
             switch state {
             case .done: AccessibilityNotification.Announcement("Answer ready").post()
@@ -122,7 +116,7 @@ struct AssistantPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: .zero)
                 if turn === conversation.turns.last && !turn.state.busy {
-                    ToolbarButton(label: "Edit last question", symbol: "pencil") { conversation.edit(); focused = true }
+                    ToolbarButton(label: "Edit Last Question", symbol: "pencil") { conversation.edit(); focused = true }
                 }
             }
             if !turn.pages.isEmpty {
@@ -148,20 +142,18 @@ struct AssistantPanel: View {
             case .thinking: note("Thinking…")
             case .stopped: note("Stopped")
             case .failed(let reason):
-                Text(reason).fixedSize(horizontal: false, vertical: true)
+                OrivErrorLabel(reason)
                 if turn === conversation.turns.last {
-                    Button("Try Again", action: conversation.retry).orivButton(.secondary)
+                    Button(OrivStrings.tryAgain, action: conversation.retry).orivButton(.secondary)
                         .disabled(!conversation.modelAvailable)
                 }
             default: EmptyView()
             }
             if !turn.answer.text.isEmpty && !turn.state.busy {
-                Button(copied == turn.id ? "Copied" : "Copy", systemImage: copied == turn.id ? "checkmark" : "doc.on.doc") {
+                OrivCopyButton(name: "Copy answer", announcement: "Answer copied") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(turn.answer.text, forType: .string)
-                    copied = turn.id
+                    return NSPasteboard.general.setString(turn.answer.text, forType: .string)
                 }
-                .orivButton(.quiet).accessibilityLabel("Copy answer")
             }
         }
         .accessibilityElement(children: .contain)
@@ -183,7 +175,7 @@ struct AssistantPanel: View {
                         .onSubmit { conversation.send() }
                         .onAppear { focused = true }
                     if conversation.state.busy {
-                        ToolbarButton(label: "Stop", symbol: "stop.fill", help: "Stop (Esc)", active: true, action: conversation.stop)
+                        ToolbarButton(label: OrivStrings.stop, symbol: "stop.fill", help: "Stop (Esc)", active: true, action: conversation.stop)
                     } else {
                         ToolbarButton(label: conversation.editing ? "Resend" : "Send", symbol: "arrow.up",
                                       active: !conversation.draft.isEmpty, action: conversation.send)
@@ -219,7 +211,7 @@ struct AssistantPanel: View {
             }
             .font(OrivType.caption)
             .padding(.horizontal, OrivSpacing.xs)
-            .frame(minHeight: OrivTarget.macMinimum.height)
+            .frame(minHeight: OrivTarget.macCompact.height)
             if !conversation.modelAvailable {
                 note(model.service == .onDevice ? preferences.deviceDetail : "Add your \(model.service.title) key or choose another model.")
             }
@@ -230,7 +222,7 @@ struct AssistantPanel: View {
     private var attachments: some View {
         let tabs = conversation.available
         return HStack(alignment: .top, spacing: OrivSpacing.xs) {
-            ToolbarButton(label: "Add open tab", symbol: "plus") { picking.toggle() }
+            ToolbarButton(label: "Add Open Tab", symbol: "plus") { picking.toggle() }
                 .disabled(conversation.attached.count >= AssistantConversation.limit)
                 .popover(isPresented: $picking) { AssistantTabPicker(conversation: conversation) }
             VStack(alignment: .leading, spacing: OrivSpacing.xs) {
@@ -242,7 +234,7 @@ struct AssistantPanel: View {
                         Text(verbatim: title).lineLimit(1).truncationMode(.middle)
                         if let tab, conversation.changed(tab) { Text("Updated").font(OrivType.sectionLabel) }
                         Button { conversation.remove(id) } label: {
-                            Image(systemName: "xmark").frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            Image(systemName: "xmark").frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                         }
                         .orivButton(.quiet).accessibilityLabel("Remove \(title)")
                     }
@@ -261,15 +253,21 @@ private struct AssistantTabPicker: View {
     @Environment(\.browserTheme) private var theme
     let conversation: AssistantConversation
     @State private var query = ""
+    @FocusState private var searching: Bool
 
     var body: some View {
-        let matches = conversation.available.filter {
-            !conversation.attached.contains($0.id) && (query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query)
+        let open = conversation.available.filter { !conversation.attached.contains($0.id) }
+        let matches = open.filter {
+            (query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query)
                                                        || $0.url?.absoluteString.localizedCaseInsensitiveContains(query) == true)
         }
         VStack(alignment: .leading, spacing: OrivSpacing.small) {
-            OrivSearchField(text: $query) { TextField("Search open tabs", text: $query) }
-            if matches.isEmpty { Text("No matching tabs").foregroundStyle(theme.textSecondary) }
+            OrivSearchField(text: $query, focused: searching, focus: $searching) {
+                TextField(OrivStrings.search("open tabs"), text: $query).focused($searching)
+            }
+            .onAppear { searching = true }
+            if open.isEmpty { BrowserEmptyState("No other open tabs to add.") }
+            else if matches.isEmpty { BrowserEmptyState(noResultsFor: query) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: OrivSpacing.xs) {
                     ForEach(matches) { tab in

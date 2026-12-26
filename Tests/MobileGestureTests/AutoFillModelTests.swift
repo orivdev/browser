@@ -57,7 +57,7 @@ import XCTest
         let model = model()
         model.open(for: [domain("example.com")])
         guard case .unavailable(let title, _, _) = model.state else { return XCTFail("\(model.state)") }
-        XCTAssertEqual(title, "Oriv Passwords Is Off")
+        XCTAssertEqual(title, "Oriv Passwords is off")
     }
 
     func testAsksToOpenOrivWhenThisDeviceHasNoKey() throws {
@@ -65,7 +65,7 @@ import XCTest
         let model = model()
         model.open(for: [domain("example.com")])
         guard case .unavailable(let title, _, _) = model.state else { return XCTFail("\(model.state)") }
-        XCTAssertEqual(title, "Open Oriv First")
+        XCTAssertEqual(title, "Open Oriv first")
     }
 
     func testSuggestsTheSitesLoginsAndListsTheRest() {

@@ -20,12 +20,11 @@ struct CrashReportSheet: View {
     @State var complete = false
     @State private var busy = false
     @State private var error: String?
-    @State private var copied = false
     let openIssue: (URL) -> Void
 
     var body: some View {
         if let report {
-            OrivSheet(title: "Review Crash Report", size: .large, height: 500, error: error) {
+            OrivSheet(title: "Review crash report", size: .large, height: 500, error: error) {
                 Text("GitHub issues are public and require a GitHub account. Opening the issue sends the preview to GitHub in a regular tab. You choose whether to submit it there.")
                     .fixedSize(horizontal: false, vertical: true)
                 Picker("Report", selection: $complete) {
@@ -41,14 +40,17 @@ struct CrashReportSheet: View {
                         .padding(OrivSpacing.medium)
                 }
                 .id(complete)
-                .background(theme.canvas, in: RoundedRectangle(cornerRadius: OrivSpacing.small))
+                .background(theme.canvas, in: RoundedRectangle(cornerRadius: OrivRadius.control))
+                .orivOutline(OrivRadius.control)
                 .accessibilityLabel(complete ? "Complete report" : "Prefilled issue body")
             } actions: {
                 OrivSheetCancel { dismiss() }
-                Button(copied ? "Copied" : "Copy Complete Report") {
-                    copied = Self.copy(report, to: .general)
-                    error = copied ? nil : "Couldn’t copy the report."
-                }.orivButton(.secondary)
+                OrivCopyButton(name: "Copy Complete Report", title: "Copy Complete Report", role: .secondary,
+                               announcement: "Report copied") {
+                    let took = Self.copy(report, to: .general)
+                    error = took ? nil : "\(OrivStrings.couldNot("copy the report"))."
+                    return took
+                }
                 Button("Save Complete Report…") { save(report) }.orivButton(.secondary)
                 if complete {
                     Button("See GitHub Preview") { complete = false }.orivButton(.primary)
@@ -61,7 +63,7 @@ struct CrashReportSheet: View {
             }
             .onDisappear { self.report = nil }
         } else {
-            OrivSheet(title: "Report a Crash", busy: busy, error: error) {
+            OrivSheet(title: "Report a crash", busy: busy, error: error) {
                 Text("When an app crashes, macOS usually saves a report on this Mac. Oriv can’t read it until you choose the file.")
                 Text("Choose the newest Oriv .ips file that matches the crash. If there’s no file, you may have used Force Quit. There’s nothing to send in that case.")
                 Text("You’ll see exactly what you can share. Nothing is sent automatically.")

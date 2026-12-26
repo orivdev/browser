@@ -1,7 +1,7 @@
 import SwiftUI
 import XCTest
 import BrowserCore
-import BrowserEngine
+@testable import BrowserEngine
 import WebKit
 @testable import OrivMobile
 
@@ -46,8 +46,17 @@ import WebKit
         host.dismiss(animated: false)
         try await Task.sleep(for: .milliseconds(500))
     }
-    private func sheet(_ name: String, _ controller: MobileController, _ sheet: MobileSheet, bottom: Bool = false, wait: Int = 1300) async throws {
+    private func sheet(_ name: String, _ controller: MobileController, _ sheet: MobileSheet, bottom: Bool = false, wait: Int = 1300,
+                       change: (() -> Void)? = nil) async throws {
         controller.sheet = sheet
+        if sheet != .tabs {
+            // The first one can still be sliding in when a busy Mac takes the picture.
+            try await eventually("\(name) has settled") {
+                guard let shown = self.window.rootViewController?.presentedViewController else { return false }
+                return !shown.isBeingPresented && shown.transitionCoordinator == nil
+            }
+        }
+        if let change { try await Task.sleep(for: .milliseconds(400)); change() }
         try await shot(name, wait: wait)
         if sheet == .tabs, let selected = controller.session.selectedTab, selected.isPrivate {
             let grid = try XCTUnwrap(window.rootViewController.flatMap(findGrid))
@@ -71,22 +80,28 @@ import WebKit
         for _ in 0..<80 { if !tab.webView.isLoading && tab.webView.url != nil { break }; try await Task.sleep(for: .milliseconds(50)) }
     }
 
-    func testCaptureInventory() async throws {
-        #if targetEnvironment(simulator)
+    /// A window of its own for the pictures. Call the returned closure at the end.
+    private func openWindow() throws -> () -> Void {
         guard let path = ProcessInfo.processInfo.environment["ORIV_DESIGN_CAPTURE_DIR"] else {
             throw XCTSkip("Run with scripts/capture-iphone-design.sh to render the design inventory.")
         }
         directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let profiles = MobileProfiles(forceEphemeral: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.windows.first(where: \.isKeyWindow)
         window = UIWindow(windowScene: scene)
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
+        return { [window] in
+            window?.isHidden = true
+            window?.rootViewController = nil
             previousWindow?.makeKeyAndVisible()
         }
+    }
+
+    func testCaptureInventory() async throws {
+        #if targetEnvironment(simulator)
+        let profiles = MobileProfiles(forceEphemeral: true)
+        let closeWindow = try openWindow()
+        defer { closeWindow() }
         window.rootViewController = UIHostingController(rootView: DesignCaptureRoot(profiles: profiles))
         window.makeKeyAndVisible()
         try await Task.sleep(for: .milliseconds(1200))
@@ -105,7 +120,7 @@ import WebKit
                 }
             }
             if appearance == .light {
-                for page in [DesignSystemGallery.Page.controls, .rows, .notices] {
+                for page in [DesignSystemGallery.Page.controls, .rows, .notices, .states, .passwords, .pageBars] {
                     try await present("light-gallery-accessibility-\(page.rawValue)", controller, bottom: true) {
                         DesignSystemGallery(page: page).dynamicTypeSize(.accessibility3)
                     }
@@ -247,6 +262,119 @@ import WebKit
         #else
         throw XCTSkip("Design inventory is a simulator fixture.")
         #endif
+    }
+
+    /// Profiles, page source, Undo and notices, and lists in large text. A test of their own, so each has its own time.
+    func testCaptureProfilesAndNotices() async throws {
+        #if targetEnvironment(simulator)
+        let profiles = MobileProfiles(forceEphemeral: true)
+        let closeWindow = try openWindow()
+        defer { closeWindow() }
+        window.rootViewController = UIHostingController(rootView: DesignCaptureRoot(profiles: profiles))
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(1200))
+        let controller = profiles.current, session = controller.session
+        // Profiles of their own, because making one switches to it.
+        let samples = MobileProfiles(forceEphemeral: true)
+        defer { samples.current.shutdown(); samples.continuity.shutdown() }
+        for name in ["Work", "Reading"] { try samples.saveName(name, for: nil) }
+        let work = try XCTUnwrap(samples.profiles.first { $0.name == "Work" })
+        let reading = try XCTUnwrap(samples.profiles.first { $0.name == "Reading" })
+        samples.select(.personal)
+        try samples.archive(reading.id)
+        session.importBookmarks(["Atlas", "Paper Library", "Evening Radio"].enumerated().map { index, title in
+            Bookmark(title: title, url: URL(string: "https://sample-\(index).example/")!)
+        })
+        let source = PageSource(url: URL(string: "https://docs.example/")!, title: "Example",
+                                markup: ChromeVisualFixture.html(dark: false, card: 0), isTruncated: false)
+        for dark in [false, true] {
+            let p = dark ? "dark" : "light"
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            controller.appearance = dark ? .dark : .light
+            let tab = session.addTab(select: true, load: false)
+            try await Task.sleep(for: .milliseconds(600))
+            try await load(tab, card: dark ? 2 : 0, dark: dark)
+            try await present("\(p)-50-profiles", controller) { MobileProfileChooser(controller: samples.current, profiles: samples) }
+            try await present("\(p)-51-profile", controller) { MobileProfileDetails(id: work.id, profiles: samples) }
+            try await present("\(p)-52-page-source", controller) { MobilePageSource(source: source) }
+            // Undo in the list, then the same offer and a notice over the page.
+            let bookmark = try XCTUnwrap(session.bookmarks.dropFirst().first)
+            session.removeBookmark(bookmark.id)
+            try await sheet("\(p)-53-bookmark-undo", controller, .bookmarks)
+            session.undoBookmarkRemoval(); session.removeBookmark(bookmark.id)
+            controller.notice = OrivNotice(message: "Downloading annual-report.pdf…", tone: .info, symbol: "arrow.down.circle",
+                                           action: .init(title: "Open") {})
+            try await shot("\(p)-54-notices-over-page", wait: 700)
+            controller.notice = nil; session.undoBookmarkRemoval()
+            // A protection changed while the screen is open, which offers a reload.
+            try await sheet("\(p)-58-site-privacy-changed", controller, .site) { session.settings.privacy.setException(true, .linkCleaning, for: tab.url, isPrivate: false) }
+            session.settings.privacy.setException(false, .linkCleaning, for: tab.url, isPrivate: false)
+        }
+        window.overrideUserInterfaceStyle = .light
+        controller.appearance = .light
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        try await sheet("light-55-ax-history", controller, .history)
+        try await sheet("light-56-ax-site-privacy", controller, .site, bottom: true)
+        let page = try XCTUnwrap(session.selectedTab?.url)
+        try await sheet("light-58-ax-site-privacy-changed", controller, .site) { session.settings.privacy.setException(true, .linkCleaning, for: page, isPrivate: false) }
+        try await present("light-57-ax-profiles", controller) { MobileProfileChooser(controller: samples.current, profiles: samples) }
+        #else
+        throw XCTSkip("Design inventory is a simulator fixture.")
+        #endif
+    }
+
+    /// Settings with a site that has exceptions, their own screen, and the question before a site is forgotten.
+    func testCaptureSitesWithExceptions() async throws {
+        #if targetEnvironment(simulator)
+        let profiles = MobileProfiles(forceEphemeral: true)
+        let closeWindow = try openWindow()
+        defer { closeWindow() }
+        window.rootViewController = UIHostingController(rootView: DesignCaptureRoot(profiles: profiles))
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(1200))
+        let controller = profiles.current, session = controller.session
+        for host in ["docs.example", "a-long-name-for-a-research-archive.example"] {
+            session.settings.privacy.setException(true, .linkCleaning, for: URL(string: "https://\(host)/"), isPrivate: false)
+        }
+        let page = try XCTUnwrap(URL(string: "https://docs.example/")), site = try XCTUnwrap(BrowserSite(url: page))
+        let tab = session.addTab(url: page, select: false, load: false)
+        func scenes(_ p: String) async throws {
+            controller.sheet = .settings
+            try await eventually("Settings") { self.window.rootViewController?.presentedViewController?.isBeingPresented == false }
+            try await Task.sleep(for: .milliseconds(900))
+            let list = try XCTUnwrap(collectionView(in: window.rootViewController?.presentedViewController?.view))
+            // Privacy is the third group. Its lists of sites come near its end.
+            list.scrollToItem(at: IndexPath(item: list.numberOfItems(inSection: 2) - 1, section: 2), at: .bottom, animated: false)
+            try await shot("\(p)-60-settings-privacy-exceptions", wait: 700)
+            controller.sheet = nil
+            try await eventually("Settings closed") { self.window.rootViewController?.presentedViewController == nil }
+            try await present("\(p)-61-privacy-exceptions", controller) { MobilePrivacyExceptions(session: session) }
+            let host = UIHostingController(rootView: NavigationStack {
+                MobileSiteSettings(session: session, tab: tab).forgetSiteAlert(.constant(site), session: session) { _ in }
+            }.browserAppearance(controller.appearance))
+            host.overrideUserInterfaceStyle = window.overrideUserInterfaceStyle
+            window.rootViewController?.present(host, animated: false)
+            try await eventually("the question") { host.presentedViewController is UIAlertController }
+            try await shot("\(p)-62-forget-site", wait: 900)
+            window.rootViewController?.dismiss(animated: false)
+            try await eventually("the question closed") { self.window.rootViewController?.presentedViewController == nil }
+        }
+        for dark in [false, true] {
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            controller.appearance = dark ? .dark : .light
+            try await Task.sleep(for: .milliseconds(600))
+            try await scenes(dark ? "dark" : "light")
+        }
+        window.overrideUserInterfaceStyle = .light
+        controller.appearance = .light
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        try await scenes("light-ax")
+        #else
+        throw XCTSkip("Design inventory is a simulator fixture.")
+        #endif
+    }
+    private func collectionView(in view: UIView?) -> UICollectionView? {
+        (view as? UICollectionView) ?? view?.subviews.lazy.compactMap { self.collectionView(in: $0) }.first
     }
 }
 

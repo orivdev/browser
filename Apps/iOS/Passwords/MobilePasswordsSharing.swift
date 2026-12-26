@@ -25,7 +25,7 @@ struct MobileShareLoginView: View {
             .padding(OrivSpacing.large)
         }
         .background(theme.surface)
-        .navigationTitle("Share Login")
+        .navigationTitle("Share login")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("passwordsShareDone") } }
         // Face ID makes Oriv inactive for a moment, so only leaving hides the code; the app
@@ -78,7 +78,7 @@ struct MobileSharedLoginView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                 PhotosPicker(selection: $picture, matching: .images) {
-                    Label("Choose a Picture…", systemImage: "photo.on.rectangle").foregroundStyle(theme.accent)
+                    Label(PasswordsCodeText.scanPicture, systemImage: "photo.on.rectangle").foregroundStyle(theme.accent)
                         .frame(minHeight: OrivTarget.touch.height)
                 }
             } footer: {
@@ -91,7 +91,7 @@ struct MobileSharedLoginView: View {
             }
             .listRowBackground(theme.surfaceRaised)
         }
-        .navigationTitle("Scan a Login")
+        .navigationTitle("Scan a login")
         .onChange(of: picture) { _, item in
             guard let item else { return }
             Task {
@@ -107,11 +107,14 @@ struct MobileSharedLoginView: View {
 
     private func review(_ login: VaultSharedLogin, _ plan: VaultSharedLoginPlan) -> some View {
         Form {
+            if failed {
+                Section { OrivErrorLabel("Oriv couldn’t save this login. Try again.") }.listRowBackground(theme.surfaceRaised)
+            }
             Section {
                 field("Title", login.title.isEmpty ? "Not set" : login.title)
-                field("User Name", login.username.isEmpty ? "Not set" : login.username)
+                field(OrivStrings.userName, login.username.isEmpty ? "Not set" : login.username)
                 if !login.password.isEmpty { field("Password", "••••••••••••") }
-                if !login.oneTimeCode.isEmpty { field("Verification Codes", "Included") }
+                if !login.oneTimeCode.isEmpty { field("Verification codes", "Included") }
             }
             .listRowBackground(theme.surfaceRaised)
             if !login.sites.isEmpty {
@@ -121,13 +124,10 @@ struct MobileSharedLoginView: View {
                 .listRowBackground(theme.surfaceRaised)
             }
             Section {} footer: {
-                VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                    Text(PasswordsSharingText.review(plan)).accessibilityIdentifier("passwordsSharedPlan")
-                    if failed { Text("Oriv couldn’t save this login. Try again.").foregroundStyle(theme.danger) }
-                }
+                Text(PasswordsSharingText.review(plan)).accessibilityIdentifier("passwordsSharedPlan")
             }
         }
-        .navigationTitle("Shared Login")
+        .navigationTitle("Shared login")
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             MobilePasswordsBottomButton(title: PasswordsSharingText.save(plan), id: "passwordsSharedSave") {
                 if case .alreadySaved = plan { close(); return }

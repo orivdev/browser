@@ -21,6 +21,23 @@ struct OrderedWriterTests {
         #expect(throws: EncodingError.self) { try failure.result.get() }
     }
 
+    @Test func aFailedErasureIsFinishedByTheNextSaveThatSucceeds() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fileURL = root.appendingPathComponent("session.json")
+        try SessionFileStore(fileURL: fileURL).save(BrowserSnapshot(tabs: [TabRecord(title: "Erased page")]))
+        // A new launch, which hasn't copied the last session to the backup yet.
+        let disk = SessionFileStore(fileURL: fileURL)
+        let writer = OrderedSessionWriter(store: disk)
+        var invalid = BrowserSnapshot(tabs: [TabRecord()])
+        invalid.tabLastActive = [invalid.tabs[0].id.uuidString: Date(timeIntervalSinceReferenceDate: .infinity)]
+        #expect(throws: EncodingError.self) { try writer.saveAndWait(invalid, discardPrevious: true) }
+        writer.enqueue(BrowserSnapshot(tabs: [TabRecord(title: "First")]))
+        try writer.confirmLatest()
+        #expect(!FileManager.default.fileExists(atPath: disk.backupURL.path))
+        #expect(try disk.load().snapshot?.tabs.map(\.title) == ["First"])
+    }
+
     @Test func rapidSavesAndDurabilityBarrierLeaveTheLastSnapshot() throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

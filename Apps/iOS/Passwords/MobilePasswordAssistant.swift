@@ -174,12 +174,15 @@ import UniformTypeIdentifiers
 
 /// Copies passwords so they stay on this iPhone, out of Universal Clipboard, and clear after 90 seconds.
 @MainActor enum SecretPasteboard {
-    static func copy(_ text: String, secret: Bool, expires: Bool = true) {
+    /// Always true: iOS doesn’t say whether the clipboard took it.
+    @discardableResult
+    static func copy(_ text: String, secret: Bool, expires: Bool = true) -> Bool {
         var options: [UIPasteboard.OptionsKey: Any] = [:]
         if secret {
             options[.localOnly] = true
             if expires { options[.expirationDate] = Date.now.addingTimeInterval(90) }
         }
         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: options)
+        return true
     }
 }

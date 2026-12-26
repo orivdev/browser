@@ -111,8 +111,7 @@ struct PasswordsGate: View {
                             .onSubmit(recover)
                             .accessibilityIdentifier("passwordsRecoveryField")
                         if let recoveryError {
-                            Text(recoveryError).font(OrivType.caption).foregroundStyle(theme.danger)
-                                .fixedSize(horizontal: false, vertical: true)
+                            OrivErrorLabel(recoveryError)
                         }
                         Button("Unlock", action: recover)
                             .orivButton(.primary, busy: recovering)
@@ -123,7 +122,7 @@ struct PasswordsGate: View {
             case .failed(let message):
                 PasswordsCenteredState(symbol: "exclamationmark.triangle.fill", ink: theme.warning,
                                        title: "Oriv Passwords couldn’t open", message: message) {
-                    Button("Try Again") { passwords.retry() }.orivButton(.primary).controlSize(Self.buttonSize)
+                    Button(OrivStrings.tryAgain) { passwords.retry() }.orivButton(.primary).controlSize(Self.buttonSize)
                 }
             case .ready:
                 PasswordsCenteredState(symbol: "lock.fill", ink: theme.accent, title: "Oriv Passwords is locked",

@@ -120,6 +120,204 @@ import XCTest
         XCTAssertTrue(page.subviews.allSatisfy { !($0 is NSHostingView<FullscreenNoticeView>) })
     }
 
+    /// Turning a protection off used to put an alert over the page.
+    func testChangingAProtectionOffersAReloadInThePanelWithoutAnAlert() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        let panel = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false; defer { panel.close() }
+        panel.contentViewController = NSHostingController(rootView: AdBlockingPopover(session: controller.session).browserAppearance(.light))
+        BackgroundUIMode.show(panel, key: true)
+        try await eventually("the panel is drawn") { self.marker("sitePrivacyPanelGeometry", in: panel) != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(marker("reloadToApplyRow", in: panel), "Nothing has changed yet")
+        let privacy = controller.session.settings.privacy
+        let layer = try XCTUnwrap(PrivacyLayer.allCases.first { privacy.isEnabled($0, for: tab.url, isPrivate: false) })
+        privacy.setException(true, layer, for: tab.url, isPrivate: false)
+        try await eventually("the row offers a reload") { self.marker("reloadToApplyRow", in: panel) != nil }
+        XCTAssertNil(panel.attachedSheet); XCTAssertNil(window.attachedSheet)
+        privacy.setException(false, layer, for: tab.url, isPrivate: false)
+        try await eventually("changing it back needs no reload") { self.marker("reloadToApplyRow", in: panel) == nil }
+    }
+
+    /// The panel closes with a click anywhere else, long before the person gets around to reloading.
+    func testTheReloadOfferIsThereAgainWhenThePanelReopens() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        func showPanel() -> NSWindow {
+            let panel = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.contentViewController = NSHostingController(rootView: AdBlockingPopover(session: controller.session).browserAppearance(.light))
+            BackgroundUIMode.show(panel, key: true)
+            return panel
+        }
+        let first = showPanel()
+        try await eventually("the panel is drawn") { self.marker("sitePrivacyPanelGeometry", in: first) != nil }
+        controller.session.settings.privacy.setException(true, .linkCleaning, for: tab.url, isPrivate: false)
+        try await eventually("the row offers a reload") { self.marker("reloadToApplyRow", in: first) != nil }
+        first.close()
+        let second = showPanel(); defer { second.close() }
+        try await eventually("the page still needs one") { self.marker("reloadToApplyRow", in: second) != nil }
+        _ = try await openPage("<p>Two", in: controller)
+        try await eventually("the new page has the change") { self.marker("reloadToApplyRow", in: second) == nil }
+    }
+
+    func testRemovingABookmarkInTheLibraryOffersUndoThereAndCommandFFindsTheSearchField() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let page = Bookmark(title: "Atlas", url: URL(string: "https://example.test/atlas")!)
+        controller.session.importBookmarks([page])
+        let window = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: LibraryView(controller: controller, section: .bookmarks).browserAppearance(.light))
+        BackgroundUIMode.show(window, key: true)
+        try await Task.sleep(for: .milliseconds(300))
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(window.firstResponder is NSText)
+        XCTAssertTrue(window.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))))
+        try await eventually("⌘F puts the cursor in the search field") { window.firstResponder is NSText }
+
+        controller.session.removeBookmark(page.id)
+        try await eventually("Undo is offered") { self.marker("bookmarkUndoBanner", in: window) != nil }
+        controller.session.undoBookmarkRemoval()
+        try await eventually("the offer ends") { self.marker("bookmarkUndoBanner", in: window) == nil }
+        XCTAssertEqual(controller.session.bookmarks, [page])
+        controller.session.removeBookmark(page.id)
+        try await eventually("a new offer leaves by itself", timeout: 12) {
+            controller.session.bookmarkUndoOffer == nil && self.marker("bookmarkUndoBanner", in: window) == nil
+        }
+        XCTAssertTrue(controller.session.canUndoBookmarkRemoval)
+    }
+
+    /// The banner on screen can still be the old one just after a second bookmark is removed.
+    func testAnOldBookmarkOfferNeitherUndoesNorEndsANewerOne() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let first = Bookmark(title: "Atlas", url: URL(string: "https://example.test/atlas")!)
+        let second = Bookmark(title: "Garden", url: URL(string: "https://example.test/garden")!)
+        session.importBookmarks([first, second])
+        let window = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: LibraryView(controller: controller, section: .bookmarks).browserAppearance(.light))
+        BackgroundUIMode.show(window, key: true)
+        func undoButton() -> NSButton? {
+            guard let banner = marker("bookmarkUndoBanner", in: window), let root = window.contentView else { return nil }
+            let frame = banner.convert(banner.bounds, to: nil)
+            return descendants(root).compactMap { $0 as? NSButton }.first {
+                let button = $0.convert($0.bounds, to: nil)
+                return !button.isEmpty && frame.contains(NSPoint(x: button.midX, y: button.midY))
+            }
+        }
+
+        session.removeBookmark(first.id)
+        try await eventually("Undo is offered") { undoButton() != nil }
+        let old = try XCTUnwrap(undoButton()), started = ContinuousClock.now
+        try await Task.sleep(for: .seconds(2))
+        session.removeBookmark(second.id)
+        let offer = try XCTUnwrap(session.bookmarkUndoOffer)
+        old.performClick(nil)
+        XCTAssertTrue(session.bookmarks.isEmpty, "The old Undo was for the other bookmark")
+        XCTAssertEqual(session.bookmarkUndoOffer, offer)
+
+        // The first offer's time runs out here. The second still has its own.
+        try await Task.sleep(until: started + OrivNoticeLifetime.undo + .milliseconds(700), clock: .continuous)
+        XCTAssertEqual(session.bookmarkUndoOffer, offer)
+        try XCTUnwrap(undoButton()).performClick(nil)
+        XCTAssertEqual(session.bookmarks.map(\.id), [second.id])
+        XCTAssertNil(session.bookmarkUndoOffer)
+    }
+
+    func testAPrivateDownloadIsNamedOnlyOverItsOwnPageAndGoesWithItsTab() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let window = makeWindow(controller); defer { window.close() }
+        let regular = try XCTUnwrap(session.selectedTab)
+        let secret = session.addTab(isPrivate: true, load: false)
+        _ = try await openPage("<p>Private", in: controller)
+        XCTAssertEqual(session.selectedTab?.id, secret.id)
+        /// The pill hugs its text, so its button tells how long the text is.
+        func openButton() -> CGFloat? {
+            guard let root = window.contentView, let card = marker("browserPageCardGeometry", in: window) else { return nil }
+            var foot = card.convert(card.bounds, to: nil)
+            foot.size.height = 60
+            return descendants(root).compactMap { $0 as? NSButton }.map { $0.convert($0.bounds, to: nil) }
+                .first { !$0.isEmpty && foot.contains(NSPoint(x: $0.midX, y: $0.midY)) }?.midX
+        }
+        let item = DownloadItem()
+        item.name = "a private report with a long name.pdf"
+        item.isPrivate = true
+        item.sourceView = secret.webView
+        controller.downloads.started?(item)
+        let notice = try XCTUnwrap(controller.pageNotice)
+        XCTAssertEqual(notice.page, .init(id: secret.id, isPrivate: true))
+        XCTAssertTrue(notice.message(over: secret.id).contains(item.name))
+        XCTAssertEqual(notice.message(over: regular.id), OrivStrings.downloadingAFile)
+        try await eventually("the notice is drawn") { openButton() != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        let named = try XCTUnwrap(openButton())
+        session.selectTab(regular.id)
+        try await eventually("over another tab the pill has only the short text", timeout: 2) { (openButton() ?? named) < named - 10 }
+        session.closeTab(secret.id)
+        XCTAssertNil(controller.pageNotice, "The notice goes with its tab")
+
+        // Its page has gone before the file had a name.
+        let late = DownloadItem()
+        late.name = item.name; late.isPrivate = true
+        controller.downloads.started?(late)
+        XCTAssertEqual(controller.pageNotice?.message(over: regular.id), OrivStrings.downloadingAFile)
+        XCTAssertEqual(controller.pageNotice?.message(over: nil), OrivStrings.downloadingAFile)
+
+        let ordinary = DownloadItem()
+        ordinary.name = "example.pdf"
+        controller.downloads.started?(ordinary)
+        XCTAssertEqual(controller.pageNotice?.message(over: nil), "Downloading example.pdf…")
+    }
+
+    /// Pop-ups are a choice a page takes over only when it loads, and this panel is where it's made.
+    func testChangingPopupsInSiteInformationOffersAReload() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        let panel = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false; defer { panel.close() }
+        panel.contentViewController = NSHostingController(rootView: SiteInformationView(session: controller.session, tab: tab).browserAppearance(.light))
+        BackgroundUIMode.show(panel, key: true)
+        try await eventually("the panel is drawn") { self.marker("siteInformationPanelGeometry", in: panel) != nil }
+        XCTAssertNil(marker("reloadToApplyRow", in: panel))
+        let url = try XCTUnwrap(tab.url)
+        var rule = controller.session.settings.rule(for: url, isPrivate: false)
+        rule.allowsAutomaticPopups.toggle()
+        controller.session.settings.setRule(rule, for: url, isPrivate: false)
+        try await eventually("the row offers a reload") { self.marker("reloadToApplyRow", in: panel) != nil }
+        rule.allowsAutomaticPopups.toggle()
+        controller.session.settings.setRule(rule, for: url, isPrivate: false)
+        try await eventually("changing it back needs no reload") { self.marker("reloadToApplyRow", in: panel) == nil }
+    }
+
+    func testClearingAndResettingSiteSettingsSaysWhatElseGoes() {
+        let everywhere = OrivStrings.clearsSiteSettingsEverywhere
+        XCTAssertTrue(ClearBrowsingDataView.question(history: false, siteSettings: true).contains(everywhere))
+        XCTAssertFalse(ClearBrowsingDataView.question(history: true, siteSettings: false).contains(everywhere))
+        XCTAssertEqual(ClearBrowsingDataView.question(history: true, siteSettings: false),
+                       "This can’t be undone. \(ClearBrowsingDataView.historyNote) Close website tabs first to prevent them from recreating data.")
+        for question in [AppearanceSettings.zoomResetQuestion(sites: 2), AppearanceSettings.showHiddenQuestion(sites: 2)] {
+            XCTAssertTrue(question.contains("2 sites"), question)
+            XCTAssertTrue(question.contains("private tabs"), question)
+        }
+    }
+
+    func testANoticeShowsOverThePageAndLeaves() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        controller.confirm(OrivNotice(message: "Link copied"), on: tab)
+        XCTAssertEqual(controller.pageNotice?.message, "Link copied")
+        try await eventually("it leaves after two seconds") { controller.pageNotice == nil }
+    }
+
     func testAnAddressThatCannotOpenIsExplainedUnderTheField() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let window = makeWindow(controller); defer { window.close() }

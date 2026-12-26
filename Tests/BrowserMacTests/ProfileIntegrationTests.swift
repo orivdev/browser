@@ -137,7 +137,7 @@ import SwiftUI
         try await answerDiscard("Keep Editing", in: window)
         XCTAssertEqual(nameField(in: window)?.stringValue, "Studio")
         try press("profileRow-\(BrowserProfile.personalID)", in: window)
-        try await answerDiscard("Discard Changes", in: window)
+        try await answerDiscard("Discard", in: window)
         try await eventually("Personal is shown") { self.nameField(in: window)?.stringValue == "Personal" }
         XCTAssertEqual(profiles.available.map(\.name), ["Personal", "Work"])
 

@@ -88,7 +88,8 @@ struct PasswordSuggestionList: View {
         .padding(.horizontal, OrivSpacing.small)
         .padding(.vertical, OrivSpacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? theme.fillSelected : hovered ? theme.fillHover : .clear, in: RoundedRectangle(cornerRadius: OrivRadius.control))
+        .background(hovered && !selected ? theme.fillHover : .clear, in: RoundedRectangle(cornerRadius: OrivRadius.control))
+        .modifier(ListSelection(selected: selected))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -110,7 +111,7 @@ struct PasswordSuggestionList: View {
         switch item {
         case .login(let entry): entry.username.isEmpty ? "No user name" : entry.username
         case .strongPassword: "Use Strong Password"
-        case .code: "Verification Code"
+        case .code: OrivStrings.verificationCode
         }
     }
 

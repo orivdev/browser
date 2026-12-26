@@ -281,6 +281,10 @@ final class BrowserController {
     var addressProblem: AddressProblem?
     var browserError: BrowserActionError?
     var browserNotice: String?
+    /// A short confirmation over the page, such as “Link copied”.
+    var pageNotice: OrivNotice?
+    /// The same for pages in small windows, by tab.
+    var smallWindowNotices: [UUID: OrivNotice] = [:]
     var showWebsiteData = false
     var showClearBrowsingData = false
     var isExportingPage = false
@@ -333,7 +337,9 @@ final class BrowserController {
             self.adapters[tab.id] = adapter
             SessionFactory.attach(adapter, to: view, tab: tab)
             self.privacyMenus.removeValue(forKey: tab.id)?.invalidate()
-            self.privacyMenus[tab.id] = MacPrivacyLinkMenu(tab: tab, session: self.session, view: view)
+            self.privacyMenus[tab.id] = MacPrivacyLinkMenu(tab: tab, session: self.session, view: view) { [weak self, weak tab] url, original in
+                self?.copyLink(url, original: original, on: tab)
+            }
             let id = tab.id
             tab.onWebViewDiscarded = { [weak self] in
                 self?.adapters.removeValue(forKey: id)
@@ -345,6 +351,8 @@ final class BrowserController {
             }
         }
         session.didCloseTab = { [weak self] id in
+            self?.smallWindowNotices[id] = nil
+            if self?.pageNotice?.page?.id == id { self?.pageNotice = nil }
             OrivPasswords.shared.tabClosed(id)
             if let self, !self.conversations.isEmpty {
                 self.conversations.removeValue(forKey: id)?.clear()
@@ -355,6 +363,13 @@ final class BrowserController {
         }
         session.didSelectTab = { [weak self] tab in self?.profileUI.show(addressOf: tab) }
         session.didForgetClosedTabs = { [weak self] in self?.forgetUndo() }
+        downloads.started = { [weak self] item in
+            guard let self else { return }
+            let page = session.livePages.first { $0.isInstantiated && $0.webView === item.sourceView }
+            // A page that has gone already is still private when its download is.
+            let source = page.map { OrivNotice.Page(id: $0.id, isPrivate: $0.isPrivate) } ?? (item.isPrivate ? .init(id: UUID(), isPrivate: true) : nil)
+            confirm(.downloading(item.name, from: source, action: .init(title: "Open") { [weak self] in self?.showDownloads(from: page) }), on: page)
+        }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
@@ -378,6 +393,20 @@ final class BrowserController {
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self.session.frontTab?.url) { return }
             askToOpen(url, "Open another application?")
         }
+    }
+
+    /// Downloads are listed in the full window, so a page in a small window moves there first.
+    private func showDownloads(from page: BrowserTab?) {
+        if let page, session.isWindowPage(page) { session.bringWindowPageForward?(page) }
+        if page.map(session.isWindowPage) != true { library = .downloads }
+    }
+
+    /// Shows a confirmation where the person is looking: over the page it's about.
+    func confirm(_ notice: OrivNotice, on page: BrowserTab? = nil) {
+        if let page, session.isWindowPage(page) { smallWindowNotices[page.id] = notice } else { pageNotice = notice }
+    }
+    func copyLink(_ url: URL, original: Bool = false, on page: BrowserTab? = nil) {
+        if PrivacyPasteboard.copy(url, original: original) { confirm(OrivNotice(message: OrivStrings.linkCopied), on: page) }
     }
 
     private func askToOpen(_ url: URL, _ question: String) {
@@ -498,7 +527,7 @@ final class BrowserController {
     /// Closes the link preview, asking first if its page has unsent text.
     func requestClosePreview() {
         guard let preview = session.visiblePreview,
-              confirmClosing(preview, title: "Keep preview", close: "Close preview", closing: "Closing the preview"),
+              confirmClosing(preview, title: "Keep Preview", close: "Close Preview", closing: "Closing the preview"),
               session.visiblePreview === preview else { return }
         session.closePreview()
     }
@@ -518,7 +547,7 @@ final class BrowserController {
         guard let risk = session.closeRisk([id]) else { return true }
         let alert = NSAlert(); alert.messageText = risk.title
         alert.informativeText = risk.message
-        alert.addButton(withTitle: "Keep tab"); alert.addButton(withTitle: "Close tab")
+        alert.addButton(withTitle: "Keep Tab"); alert.addButton(withTitle: OrivStrings.closeTab)
         return askBeforeClosing(alert) == .alertSecondButtonReturn
     }
     func requestCloseTab(_ id: UUID) {
@@ -592,9 +621,9 @@ final class BrowserController {
             do {
                 let capture = try await PageCaptureService.readerText(tab)
                 guard session.frontTab === tab else { return }
-                guard !capture.text.isEmpty else { browserError = BrowserActionError(title: "Couldn’t read page text", message: "No readable text was found on this page."); return }
+                guard !capture.text.isEmpty else { browserError = BrowserActionError(title: OrivStrings.couldNot("read page text"), message: "No readable text was found on this page."); return }
                 readerCapture = capture
-            } catch { browserError = BrowserActionError(title: "Couldn’t read page text", message: error.localizedDescription) }
+            } catch { browserError = BrowserActionError(title: OrivStrings.couldNot("read page text"), message: error.localizedDescription) }
         }
     }
     func navigate(_ input: String) {
@@ -628,7 +657,16 @@ enum LibrarySection: String, Identifiable, CaseIterable {
     /// The sidebar footer's library buttons. Archived and earlier tabs open from the Library and the command bar.
     static let footer: [LibrarySection] = [.bookmarks, .history, .downloads, .devices]
     var id: String { rawValue }
-    var title: String { self == .devices ? OrivStrings.otherDevices : rawValue }
+    var title: String {
+        switch self {
+        case .bookmarks: OrivStrings.bookmarks
+        case .history: OrivStrings.history
+        case .archived: OrivStrings.archivedTabs
+        case .earlier: OrivStrings.earlierTabs
+        case .downloads: OrivStrings.downloads
+        case .devices: OrivStrings.otherDevices
+        }
+    }
     var symbol: String {
         switch self {
         case .bookmarks: "bookmark"

@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-import BrowserCore
+@testable import BrowserCore
 @testable import BrowserEngine
 
 @MainActor final class ContinuityEfficiencyTests: XCTestCase {
@@ -13,6 +13,120 @@ import BrowserCore
         sync.setHandoff(true)
         sync.shutdown()
         XCTAssertEqual(try disk.load()?.handoffEnabled, true)
+    }
+
+    /// The browser bar asks for the devices on every redraw.
+    func testAskingForDevicesDoesNotReadTheRecords() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = BrowserProfile.personalID, cloud = EfficiencyTransport(), store = ContinuityStore(url: root.appendingPathComponent("replica.json"))
+        var saved = ContinuityReplica(deviceName: "Test device")
+        saved.enabled = true
+        for number in 0..<5_000 {
+            let entry = HistoryEntry(title: "Page \(number)", url: URL(string: "https://example.test/\(number)")!)
+            try saved.put(ContinuityRecord.historyKey(profile, entry.id), .history(profile, entry), seed: true)
+        }
+        let mac = ContinuityDevice(id: UUID(), name: "Example Mac"), key = ContinuityRecord.deviceKey(mac.id)
+        try saved.put(key, .device(mac))
+        try store.save(saved)
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
+        let sync = BrowserContinuity(root: nil, deviceName: "Test device", transportFactory: { cloud }, replicaStore: store)
+        sync.configure(profiles: { [.personal] }, source: { _ in ContinuitySource(session: session, preferences: { [:] }, applyPreferences: { _ in }) }, importProfiles: { _ in })
+        defer { sync.shutdown(); session.shutdown() }
+        let counter = ContinuityReplica.VisitCounter()
+        ContinuityReplica.$visitCounter.withValue(counter) {
+            for _ in 0..<100 {
+                XCTAssertEqual(sync.otherDevices.map(\.name), ["Example Mac"])
+                _ = sync.canSendPage
+            }
+        }
+        XCTAssertEqual(counter.visits, 0, "Drawing a menu must not look through history")
+
+        // A new name and a removal still arrive.
+        await sync.syncNow()
+        let writer = UUID()
+        cloud.incoming = [ContinuityRecord(id: key, counter: 50_000, writer: writer, payload: .device(ContinuityDevice(id: mac.id, name: "Studio Mac")))]
+        await sync.syncNow()
+        XCTAssertEqual(sync.otherDevices.map(\.name), ["Studio Mac"])
+        XCTAssertTrue(sync.canSendPage)
+        cloud.incoming = [ContinuityRecord(id: key, counter: 50_001, writer: writer, payload: nil)]
+        await sync.syncNow()
+        XCTAssertTrue(sync.otherDevices.isEmpty)
+        XCTAssertFalse(sync.canSendPage)
+    }
+
+    /// The list is kept apart from the records, so it has to follow every way they can change.
+    func testOtherDevicesFollowEveryChange() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cloud = EfficiencyTransport(), store = ContinuityStore(url: root.appendingPathComponent("replica.json"))
+        func open() -> BrowserContinuity {
+            let sync = BrowserContinuity(root: nil, deviceName: "Test iPhone", transportFactory: { cloud }, replicaStore: store)
+            sync.configure(profiles: { [] }, source: { _ in nil }, importProfiles: { _ in })
+            return sync
+        }
+        func record(_ id: UUID, _ name: String?, _ counter: Int64) -> ContinuityRecord {
+            ContinuityRecord(id: ContinuityRecord.deviceKey(id), counter: counter, writer: id,
+                             payload: name.map { .device(ContinuityDevice(id: id, name: $0, updatedAt: Date(timeIntervalSince1970: 1_000))) })
+        }
+        func check(_ sync: BrowserContinuity, _ names: [String], canSend: Bool, _ when: String, line: UInt = #line) {
+            XCTAssertEqual(sync.otherDevices.map(\.name), names, when, line: line)
+            XCTAssertEqual(sync.otherDevices, sync.state.devices.filter { $0.id != sync.state.deviceID }, when, line: line)
+            XCTAssertEqual(sync.canSendPage, canSend, when, line: line)
+        }
+        let mac = UUID(), pad = UUID()
+        let sync = open()
+        check(sync, [], canSend: false, "Sync has never been on")
+        sync.setEnabled(true)
+        check(sync, [], canSend: false, "Before the first sync")
+        cloud.records[ContinuityRecord.deviceKey(mac)] = record(mac, "Example Mac", 1)
+        await sync.syncNow()
+        check(sync, ["Example Mac"], canSend: true, "The first sync found one")
+        cloud.incoming = [record(pad, "Example iPad", 100)]
+        await sync.syncNow()
+        check(sync, ["Example Mac", "Example iPad"].sorted(), canSend: true, "Another arrived")
+        cloud.incoming = [record(mac, "Studio Mac", 101)]
+        await sync.syncNow()
+        check(sync, ["Example iPad", "Studio Mac"], canSend: true, "One was renamed")
+        cloud.incoming = [record(mac, "Older Mac", 50)]
+        await sync.syncNow()
+        check(sync, ["Example iPad", "Studio Mac"], canSend: true, "An older record changes nothing")
+        sync.setDeviceName("Renamed iPhone")
+        await sync.syncNow()
+        check(sync, ["Example iPad", "Studio Mac"], canSend: true, "This device never lists itself")
+        sync.setHandoff(!sync.state.handoffEnabled)
+        check(sync, ["Example iPad", "Studio Mac"], canSend: true, "Handoff has no part in it")
+        cloud.incoming = [record(pad, nil, 200)]
+        await sync.syncNow()
+        check(sync, ["Studio Mac"], canSend: true, "One was removed")
+
+        sync.setEnabled(false)
+        check(sync, ["Studio Mac"], canSend: false, "Sync is paused")
+        sync.setEnabled(true)
+        check(sync, ["Studio Mac"], canSend: false, "The account isn't verified again yet")
+        sync.setDeviceName("Test iPhone")
+        cloud.conflicts = [record(pad, "Returned iPad", 300)]
+        await sync.syncNow()
+        check(sync, ["Returned iPad", "Studio Mac"], canSend: true, "One came back as an upload's conflict")
+        cloud.notifyAccountChanged()
+        check(sync, ["Returned iPad", "Studio Mac"], canSend: false, "The iCloud account may have changed")
+        sync.shutdown()
+
+        let relaunched = open(); defer { relaunched.shutdown() }
+        check(relaunched, ["Returned iPad", "Studio Mac"], canSend: false, "After a relaunch, before its first sync")
+        await relaunched.syncNow()
+        check(relaunched, ["Returned iPad", "Studio Mac"], canSend: true, "After its first sync")
+
+        // The records take the device before this fails, and the next download has nothing new to say about it.
+        let visit = HistoryEntry(title: "Example", url: URL(string: "https://example.test/")!, visitedAt: Date(timeIntervalSince1970: 500))
+        let profile = BrowserProfile.personalID, writer = UUID(), last = Int64.max - 100_001
+        cloud.incoming = [record(mac, "Last Mac", last),
+                          ContinuityRecord(id: ContinuityRecord.historyKey(profile, visit.id), counter: 400, writer: writer, payload: .history(profile, visit)),
+                          ContinuityRecord(id: "clear.\(profile).\(UUID())", counter: 401, writer: writer,
+                                           payload: .historyClear(profile, since: Date(timeIntervalSince1970: 0), through: Date(timeIntervalSince1970: 1_000)))]
+        await relaunched.syncNow()
+        XCTAssertEqual(relaunched.status, ContinuityError.storageFull.localizedDescription)
+        check(relaunched, ["Last Mac", "Returned iPad"], canSend: false, "The merge failed after it took the new name")
     }
 
     func testNoChangeCycleWithFiveThousandRecordsAndSessionSavePerformance() async throws {
@@ -310,6 +424,8 @@ import BrowserCore
     var fetches = 0, pushes = 0, accountChecks = 0
     var lastPushed: [ContinuityRecord] = []
     var failPush = false
+    /// Returned once by the next upload.
+    var conflicts: [ContinuityRecord] = []
     var accountID = "synthetic-account"
     var duringAccountCheck: (() -> Void)?
     var duringFetch: (() -> Void)?
@@ -330,7 +446,8 @@ import BrowserCore
         pushes += 1; lastPushed = values
         if failPush { throw URLError(.networkConnectionLost) }
         for value in values { records[value.id] = value }
-        return []
+        defer { conflicts = [] }
+        return conflicts
     }
 }
 

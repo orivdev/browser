@@ -9,6 +9,8 @@ struct MobilePasswordsCategoryRows: View {
     let open: (URL) -> Void
     let edit: (PasswordDraft) -> Void
     let delete: (VaultEntry) -> Void
+    /// The list's offer to bring back what was just deleted, shown here too.
+    var undo: MobileUndoOffer?
 
     var body: some View {
         let issues = passwords.securityIssues
@@ -16,14 +18,14 @@ struct MobilePasswordsCategoryRows: View {
         let codes = passwords.vault.entries.count(where: \.hasOneTimeCode)
         Section {
             NavigationLink {
-                MobilePasswordsCodesView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete)
+                MobilePasswordsCodesView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete, undo: undo)
             } label: {
                 row(PasswordsCodeText.listTitle, symbol: "lock.rotation", ink: theme.accent, count: codes,
                     countLabel: PasswordsCodeText.count(codes))
             }
             .accessibilityIdentifier("passwordsScope-codes")
             NavigationLink {
-                MobilePasswordsSecurityView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete)
+                MobilePasswordsSecurityView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete, undo: undo)
             } label: {
                 row("Security", symbol: issues.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
                     ink: issues.isEmpty ? theme.success : issues.hasLeaks ? theme.danger : theme.warning, count: issues.count,
@@ -71,6 +73,8 @@ struct MobilePasswordsSecurityView: View {
     let open: (URL) -> Void
     let edit: (PasswordDraft) -> Void
     let delete: (VaultEntry) -> Void
+    /// The list's offer to bring back what was just deleted, shown here too.
+    var undo: MobileUndoOffer?
 
     var body: some View {
         let issues = passwords.securityIssues
@@ -86,7 +90,7 @@ struct MobilePasswordsSecurityView: View {
                         .background(theme.fill, in: RoundedRectangle(cornerRadius: OrivTarget.touch.width * 0.27))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                        Text("Security Recommendations").font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
+                        Text(OrivStrings.securityRecommendations).font(OrivType.bodyEmphasized).foregroundStyle(theme.text)
                             .accessibilityAddTraits(.isHeader)
                         Text(issues.isEmpty ? "No passwords need attention." : PasswordsSecurityText.count(issues))
                             .font(OrivType.detail).foregroundStyle(theme.textSecondary)
@@ -135,6 +139,8 @@ struct MobilePasswordsSecurityView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Security")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(MobileSheetDone())
+        .mobileUndo(undo)
     }
 }
 
@@ -144,21 +150,8 @@ struct MobilePasswordsSecurityRow: View {
     let issue: VaultSecurityIssue
 
     var body: some View {
-        HStack(spacing: OrivSpacing.medium) {
-            PasswordsItemIcon(entry: entry, size: OrivSpacing.xxl)
-            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                Text(entry.displayTitle).font(OrivType.body).foregroundStyle(theme.text).lineLimit(1)
-                Label {
-                    Text(issue.summary)
-                } icon: {
-                    Image(systemName: issue.symbol).foregroundStyle(issue.isLeaked ? theme.danger : theme.warning)
-                }
-                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                .labelStyle(.titleAndIcon)
-            }
-        }
-        .frame(minHeight: OrivTarget.touch.height)
-        .accessibilityElement(children: .combine)
+        PasswordsRow(entry: entry, detail: issue.summary,
+                     detailSymbol: (issue.symbol, issue.isLeaked ? theme.danger : theme.warning))
     }
 }
 
@@ -203,12 +196,15 @@ struct MobilePasswordsSecuritySection: View {
 struct MobilePasswordsDeletedView: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     let passwords: OrivPasswords
     @State private var chosen: VaultEntry?
     @State private var pendingRemoval: VaultEntry?
     @State private var confirmsEmpty = false
+    @State private var emptying: Set<UUID> = []
     @State private var feedback = 0
 
+    private var largeText: Bool { typeSize.isAccessibilitySize }
     private var deleted: [VaultEntry] {
         passwords.vault.recentlyDeleted.sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
     }
@@ -244,10 +240,11 @@ struct MobilePasswordsDeletedView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Recently Deleted")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(MobileSheetDone())
         .toolbar {
             if !deleted.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Delete All", role: .destructive) { confirmsEmpty = true }
+                    Button("Delete All…", role: .destructive) { emptying = Set(deleted.map(\.id)); confirmsEmpty = true }
                         .accessibilityIdentifier("passwordsEmptyDeleted")
                 }
             }
@@ -264,26 +261,23 @@ struct MobilePasswordsDeletedView: View {
                 .accessibilityIdentifier("passwordsConfirmDeleteNow")
         } message: { _ in Text("It’s removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.") }
         .confirmationDialog("Delete everything in Recently Deleted now?", isPresented: $confirmsEmpty, titleVisibility: .visible) {
-            Button("Delete All", role: .destructive) { if passwords.emptyRecentlyDeleted() { feedback += 1; dismiss() } }
+            Button("Delete All", role: .destructive) {
+                guard passwords.emptyRecentlyDeleted(emptying) else { return }
+                feedback += 1
+                if deleted.isEmpty { dismiss() }
+            }
         } message: {
-            Text("\(PasswordImportText.count(deleted.count, "item is", "items are")) removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.")
+            Text("\(PasswordImportText.count(emptying.count, "item is", "items are")) removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.")
         }
         .sensoryFeedback(.success, trigger: feedback)
     }
 
     private func row(_ entry: VaultEntry) -> some View {
-        HStack(spacing: OrivSpacing.medium) {
-            PasswordsItemIcon(entry: entry, size: OrivSpacing.xxl)
-            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                Text(entry.displayTitle).font(OrivType.body).foregroundStyle(theme.text).lineLimit(1)
-                Text("\(entry.subtitle) · \(entry.removalText())").font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            Spacer(minLength: 0)
+        // At large text sizes one line can't hold both, and how long is left matters most.
+        PasswordsRow(entry: entry, detail: largeText ? nil : "\(entry.subtitle) · \(entry.removalText())") {
+            if largeText { Text(entry.removalText()).font(OrivType.detail).foregroundStyle(theme.textSecondary) }
         }
-        .frame(minHeight: OrivTarget.touch.height)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(entry.displayTitle), \(entry.subtitle), \(entry.removalText())")
         .accessibilityHint("Shows Recover and Delete Now")
     }
 

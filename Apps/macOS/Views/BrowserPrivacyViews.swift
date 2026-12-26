@@ -12,9 +12,9 @@ struct SiteInformationView: View {
     var body: some View {
         let connection = ConnectionCue(tab, includeRecording: false)
         OrivPopover(title: connection.label, symbol: connection.symbol, titleInk: connection.color(theme), width: 330) {
-            Text(tab.url.flatMap(SiteOrigin.init)?.displayName ?? "No website open").font(OrivType.body).textSelection(.enabled)
-            Text(tab.isSecure ? "WebKit reports HTTPS with secure page content. This does not verify the site's identity or claims." : "An encrypted connection with fully secure content has not been confirmed. Check the address before sharing sensitive information.")
-                .font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+            Text(tab.url.flatMap(SiteOrigin.init)?.displayName ?? "No website open").font(OrivType.headline).textSelection(.enabled)
+            Text(tab.isSecure ? "WebKit reports HTTPS with secure page content. This does not verify the site’s identity or claims." : "An encrypted connection with fully secure content has not been confirmed. Check the address before sharing sensitive information.")
+                .font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             if let url = tab.url, SiteOrigin(url) != nil {
                 Divider()
                 permission("Camera", path: \.camera, url: url)
@@ -27,13 +27,17 @@ struct SiteInformationView: View {
                     var updated = rule; updated.allowsAutomaticPopups = $0; session.settings.setRule(updated, for: url, isPrivate: tab.isPrivate)
                 })).tint(theme.accent).focusable()
                 Text("Ask uses WebKit and macOS permission prompts. Changes apply to this exact site and port. Reload for pop-up changes.")
-                    .font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                    .font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                if tab.needsReloadToApply { ReloadToApplyRow(tab: tab) { tab.reload() } }
                 if tab.isCapturingCamera || tab.isCapturingMicrophone {
                     Label("This tab is using camera or microphone", systemImage: "record.circle.fill").foregroundStyle(theme.danger)
-                    Button("Stop Camera and Microphone") { tab.stopCapture() }.focusable()
+                    Button("Stop Camera and Microphone") { tab.stopCapture() }.orivButton(.secondary).focusable()
                 }
-                Button("Reset Site Permissions") { session.settings.setRule(SiteRule(), for: url, isPrivate: tab.isPrivate); tab.stopCapture() }.focusable()
-                if tab.isPrivate { Text("Private site settings are forgotten when the last private tab closes.").font(OrivType.caption).foregroundStyle(theme.secondaryText) }
+                Button("Reset Site Permissions") { session.settings.setRule(SiteRule(), for: url, isPrivate: tab.isPrivate); tab.stopCapture() }.orivButton(.secondary).focusable()
+                if tab.isPrivate {
+                    Text("Private site settings are forgotten when the last private tab closes.").font(OrivType.caption)
+                        .foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
             .defaultFocus($cameraFocused, true)
@@ -56,37 +60,58 @@ struct WebsiteDataView: View {
     @Environment(\.dismiss) private var dismiss
     private var records: [WKWebsiteDataRecord] { manager.records.filter { query.isEmpty || $0.displayName.localizedCaseInsensitiveContains(query) } }
     var body: some View {
+        // Closing always works. Only what changes the data waits for it.
         OrivSheet(title: OrivStrings.websiteData,
-                  subtitle: "Removing cookies and offline storage may sign you out or delete a site's offline work.",
-                  height: 520) {
-            OrivSearchField(text: $query, focused: searchFocused, onClear: { searchFocused = true }) {
-                TextField("Search websites", text: $query).focused($searchFocused)
+                  subtitle: "Removing cookies and offline storage may sign you out or delete a site’s offline work.",
+                  height: 520, busy: manager.isWorking && !manager.records.isEmpty) {
+            OrivSearchField(text: $query, shortcut: "⌘F", focused: searchFocused, focus: $searchFocused) {
+                TextField(OrivStrings.search("websites"), text: $query).focused($searchFocused)
+                    .accessibilityIdentifier("websiteDataSearchField")
             }
+            .modifier(FindShortcut { searchFocused = true })
             List(records, id: \.displayName) { record in
                 HStack {
                     VStack(alignment: .leading, spacing: OrivSpacing.xs) {
                         Text(record.displayName)
-                        Text("\(record.dataTypes.count) storage types").font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                        Text(OrivStrings.count(record.dataTypes.count, "storage type", "storage types"))
+                            .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                     }
                     Spacer()
                     Button("Remove…", role: .destructive) { pending = [record]; confirm = true }.orivButton(.destructive)
+                        .disabled(manager.isWorking)
                         .accessibilityLabel("Remove data for \(record.displayName)")
                 }.padding(.vertical, OrivSpacing.xs)
-            }.overlay { if manager.isWorking { ProgressView() } else if records.isEmpty { BrowserEmptyState(manager.records.isEmpty ? "No website data" : "No results for “\(query)”.") } }
-            HStack {
-                Text("\(manager.records.count) websites").font(OrivType.caption).foregroundStyle(theme.secondaryText)
-                Spacer()
-                Button("Refresh") { Task { await manager.refresh() } }.orivButton(.secondary)
-                Button(OrivStrings.removeAll, role: .destructive) { pending = manager.records; confirm = true }.orivButton(.destructive).disabled(manager.records.isEmpty)
             }
+            .listStyle(.inset).scrollContentBackground(.hidden)
+            .overlay { placeholder }
         } actions: {
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            HStack(spacing: OrivSpacing.small) {
+                Button("Refresh") { Task { await manager.refresh() } }.orivButton(.secondary).disabled(manager.isWorking)
+                if !manager.records.isEmpty {
+                    Text(OrivStrings.count(manager.records.count, "website", "websites"))
+                        .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                }
+            }
+            // It takes the free room, so it starts at the leading edge.
+            .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+            Button(OrivStrings.removeAll, role: .destructive) { pending = manager.records; confirm = true }
+                .orivButton(.destructive).fixedSize().disabled(manager.isWorking || manager.records.isEmpty)
+            OrivSheetDone { dismiss() }.fixedSize()
         }
-            .disabled(manager.isWorking)
             .task { await manager.refresh() }
             .confirmationDialog("Remove website data?", isPresented: $confirm) {
                 Button("Remove Data", role: .destructive) { let selected = pending; pending = []; Task { await manager.remove(selected) } }
-            } message: { Text("This removes stored data for \(pending.count) selected websites. This cannot be undone. Open sites may create new data; close their tabs first.") }
+            } message: {
+                Text("This removes stored data for \(OrivStrings.count(pending.count, "website", "websites")). This can’t be undone. Open sites may create new data; close their tabs first.")
+            }
+    }
+
+    @ViewBuilder private var placeholder: some View {
+        if manager.records.isEmpty {
+            if manager.isWorking { BrowserEmptyState(loading: "Loading website data…") } else { BrowserEmptyState("No website data yet.") }
+        } else if records.isEmpty {
+            BrowserEmptyState(noResultsFor: query)
+        }
     }
 }
 
@@ -101,24 +126,31 @@ struct ClearBrowsingDataView: View {
     @State private var confirm = false
     @State private var working = false
     @Environment(\.dismiss) private var dismiss
+    /// What goes with history whatever the time range, said before the person chooses.
+    static let historyNote = "Clearing history also clears Recently Closed, Archived tabs and Earlier tabs. If Sync is on, the history is removed from your other devices too."
+
     var body: some View {
         OrivSheet(title: "Clear browsing data", busy: working) {
-            Picker("Time range", selection: $hours) {
-                Text("Last hour").tag(1); Text("Last 24 hours").tag(24); Text("Last 7 days").tag(168); Text("All time").tag(0)
+            Group {
+                Picker("Time range", selection: $hours) {
+                    Text("Last hour").tag(1); Text("Last 24 hours").tag(24); Text("Last 7 days").tag(168); Text("All time").tag(0)
+                }
+                Toggle("Browsing history", isOn: $clearHistory).tint(theme.accent)
+                Toggle("Cached website files", isOn: $clearCache).tint(theme.accent)
+                Toggle("Cookies and website data", isOn: $clearSites).tint(theme.accent)
+                Toggle(OrivStrings.sitePermissionsZoomAndHiddenParts, isOn: $clearPermissions).tint(theme.accent)
+            }.disabled(working)
+            if clearHistory {
+                Text(Self.historyNote).font(OrivType.body).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
-            Toggle("Browsing history", isOn: $clearHistory).tint(theme.accent)
-            Toggle("Cached website files", isOn: $clearCache).tint(theme.accent)
-            Toggle("Cookies and website data", isOn: $clearSites).tint(theme.accent)
-            Toggle("Site permissions and page zoom", isOn: $clearPermissions).tint(theme.accent)
             Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Open tabs, bookmarks and downloaded files remain.")
-                .font(OrivType.body).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                .font(OrivType.body).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
         } actions: {
             OrivSheetCancel(isDefault: true) { dismiss() }
             Button(OrivStrings.clearSelectedData, role: .destructive) { confirm = true }
                 .orivButton(.destructive)
-                .disabled(!clearHistory && !clearCache && !clearSites && !clearPermissions)
+                .disabled(working || !clearHistory && !clearCache && !clearSites && !clearPermissions)
         }
-        .disabled(working)
             .confirmationDialog("Clear selected browsing data?", isPresented: $confirm) {
                 Button("Clear Data", role: .destructive) {
                     working = true
@@ -131,6 +163,11 @@ struct ClearBrowsingDataView: View {
                         working = false; dismiss()
                     }
                 }
-            } message: { Text("This cannot be undone. Close website tabs first to prevent them from recreating data.") }
+            } message: { Text(Self.question(history: clearHistory, siteSettings: clearPermissions)) }
+    }
+
+    static func question(history: Bool, siteSettings: Bool) -> String {
+        (["This can’t be undone."] + (history ? [historyNote] : []) + (siteSettings ? [OrivStrings.clearsSiteSettingsEverywhere] : [])
+            + ["Close website tabs first to prevent them from recreating data."]).joined(separator: " ")
     }
 }

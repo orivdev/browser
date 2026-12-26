@@ -159,9 +159,12 @@ import XCTest
         let destination = directory.appendingPathComponent("download.bin")
         let manager = DownloadManager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         manager.chooseDestination = { _ in destination }
+        var started: [String] = []
+        manager.started = { started.append("\($0.status) \($0.destination?.lastPathComponent ?? "nowhere")") }
         view.startDownload(using: URLRequest(url: base.appendingPathComponent("download"))) { manager.begin($0) }
         try await wait("Download completed") { manager.items.first?.isFinished == true }
         XCTAssertEqual(manager.items.first?.status, "Completed")
+        XCTAssertEqual(started, ["Downloading download.bin"], "Said once, when it had a place to go")
         XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "Personal Browser download verification.\n")
         XCTAssertNotNil(try (destination as NSURL).resourceValues(forKeys: [.quarantinePropertiesKey])[.quarantinePropertiesKey])
         let original = try Data(contentsOf: destination)

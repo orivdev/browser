@@ -221,7 +221,7 @@ import UIKit
             var environment = EnvironmentValues()
             environment.colorScheme = appearance.colorScheme ?? .light
             let theme = appearance.theme
-            for color in [theme.selection, theme.sidebar.selection] {
+            for color in [theme.fillSelected, theme.sidebar.selection] {
                 let surface = color.resolve(in: environment)
                 let marker = theme.markerAccent(on: surface, in: environment).resolve(in: environment)
                 let foreground = Theme.luminance(marker)

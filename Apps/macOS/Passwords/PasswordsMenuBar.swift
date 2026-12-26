@@ -144,7 +144,6 @@ struct PasswordsMenuBarView: View {
     static let size = CGSize(width: 320, height: 440)
 
     @Environment(\.browserTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
     let passwords: OrivPasswords
     let page: URL?
     let close: () -> Void
@@ -191,10 +190,7 @@ struct PasswordsMenuBarView: View {
         // The panel's window draws the shadow, so it stays off the rows inside.
         .background(theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: OrivRadius.panel))
-        .overlay {
-            RoundedRectangle(cornerRadius: OrivRadius.panel)
-                .strokeBorder(contrast == .increased ? theme.separatorStrong : theme.separator, lineWidth: OrivOutline.hairline)
-        }
+        .orivOutline()
         .onExitCommand { if shown != nil { shown = nil } else { close() } }
         .onChange(of: passwords.isVerifying) { _, verifying in if !verifying { refocus() } }
         .onChange(of: isOpen, initial: true) { _, open in if open { searching = true } else { shown = nil; search = "" } }
@@ -205,10 +201,9 @@ struct PasswordsMenuBarView: View {
         let forPage = forPage, rest = rest
         let ids = (forPage + rest).map(\.id)
         return VStack(spacing: .zero) {
-            OrivSearchField(text: $search, shortcut: nil, focused: searching, onClear: { searching = true }) {
-                TextField("Search passwords", text: $search)
+            OrivSearchField(text: $search, focused: searching, focus: $searching) {
+                TextField(OrivStrings.search("passwords"), text: $search)
                     .focused($searching)
-                    .accessibilityLabel("Search passwords")
                     .accessibilityIdentifier("passwordsMenuBarSearch")
                     .onKeyPress(.downArrow) { move(1, in: ids) }
                     .onKeyPress(.upArrow) { move(-1, in: ids) }
@@ -217,7 +212,7 @@ struct PasswordsMenuBarView: View {
             .padding(OrivSpacing.medium)
             Divider()
             if ids.isEmpty {
-                BrowserEmptyState(search.isBlank ? "No passwords yet." : "No results for “\(search.trimmingCharacters(in: .whitespaces))”.")
+                BrowserEmptyState(search.isBlank ? "No passwords yet." : OrivStrings.noResults(for: search))
                     .frame(maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollViewReader { proxy in
@@ -226,7 +221,7 @@ struct PasswordsMenuBarView: View {
                             if !forPage.isEmpty {
                                 heading("For \(page?.host(percentEncoded: false).map(OrivPasswords.SavePrompt.displayHost) ?? "this website")")
                                 ForEach(forPage) { row($0) }
-                                if !rest.isEmpty { heading("All Passwords") }
+                                if !rest.isEmpty { heading("All passwords") }
                             }
                             ForEach(rest) { row($0) }
                         }
@@ -246,7 +241,7 @@ struct PasswordsMenuBarView: View {
 
     private func row(_ entry: VaultEntry) -> some View {
         Button { shown = entry.id } label: {
-            PasswordsListRow(entry: entry, selected: selection == entry.id, hovered: hovered == entry.id)
+            PasswordsRow(entry: entry, selected: selection == entry.id, hovered: hovered == entry.id)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? entry.id : (hovered == entry.id ? nil : hovered) }
@@ -264,12 +259,12 @@ struct PasswordsMenuBarView: View {
 
     private var footer: some View {
         HStack {
-            Button("Open Passwords…") { close(); PasswordsWindowPresenter.shared.show() }
+            Button(OrivStrings.openPasswords) { close(); PasswordsWindowPresenter.shared.show() }
                 .orivButton(.quiet)
                 .accessibilityIdentifier("passwordsMenuBarOpen")
             Spacer(minLength: 0)
             Button { PasswordsWindowPresenter.shared.lock(); passwords.lockWindow(); close() } label: {
-                Image(systemName: "lock").frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                Image(systemName: "lock").frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
             }
             .orivButton(.quiet)
             .help("Lock Oriv Passwords")
@@ -289,13 +284,12 @@ private struct PasswordsMenuBarDetail: View {
     let passwords: OrivPasswords
     let back: () -> Void
     let close: () -> Void
-    @State private var copied: String?
 
     var body: some View {
         VStack(spacing: .zero) {
             HStack(spacing: OrivSpacing.small) {
                 Button(action: back) {
-                    Image(systemName: "chevron.backward").frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                    Image(systemName: "chevron.backward").frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
                 .orivButton(.quiet)
                 .help("Back")
@@ -310,29 +304,24 @@ private struct PasswordsMenuBarDetail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: OrivSpacing.medium) {
                     if !entry.username.isEmpty {
-                        field("User Name", copy: "Copy user name") {
+                        field(OrivStrings.userName) {
                             SecretPasteboard.copy(entry.username, secret: false)
-                            copied = "User Name"
                         } value: {
                             Text(entry.username).lineLimit(1).truncationMode(.middle)
                         }
                     }
                     if entry.hasPassword {
-                        field("Password", copy: "Copy password") {
-                            Task {
-                                guard let password = await passwords.reveal(entry) else { return }
-                                SecretPasteboard.copy(password, secret: true)
-                                copied = "Password"
-                            }
+                        field("Password") {
+                            guard let password = await passwords.reveal(entry) else { return false }
+                            return SecretPasteboard.copy(password, secret: true)
                         } value: {
                             Text("••••••••••••").accessibilityLabel("Hidden")
                         }
                     }
                     if entry.hasOneTimeCode {
-                        field("Verification Code", copy: "Copy verification code") {
-                            guard let code = passwords.oneTimeCode(entry) else { return }
-                            SecretPasteboard.copy(code.code, secret: true)
-                            copied = "Verification Code"
+                        field(OrivStrings.verificationCode) {
+                            guard let code = passwords.oneTimeCode(entry) else { return false }
+                            return SecretPasteboard.copy(code.code, secret: true)
                         } value: {
                             OneTimeCodeView(entry: entry, passwords: passwords, selectable: false)
                         }
@@ -348,23 +337,16 @@ private struct PasswordsMenuBarDetail: View {
                 .padding(OrivSpacing.large)
             }
         }
-        .task(id: copied) {
-            guard copied != nil else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = nil }
-        }
     }
 
-    private func field<Value: View>(_ label: String, copy: String, action: @escaping () -> Void, @ViewBuilder value: () -> Value) -> some View {
+    private func field<Value: View>(_ label: String, copy: @escaping () async -> Bool, @ViewBuilder value: () -> Value) -> some View {
         HStack(spacing: OrivSpacing.small) {
             VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                 Text(label).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 value().font(OrivType.body).foregroundStyle(theme.text)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(copied == label ? "Copied" : "Copy", systemImage: copied == label ? "checkmark" : "doc.on.doc", action: action)
-                .orivButton(.secondary)
-                .accessibilityLabel(copied == label ? "Copied" : copy)
+            OrivCopyButton(name: "Copy \(label.lowercased())", role: .secondary, announcement: "\(label) copied", copy: copy)
         }
     }
 

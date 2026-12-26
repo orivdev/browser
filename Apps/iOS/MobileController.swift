@@ -10,10 +10,25 @@ import WebKit
     let profileID: UUID?
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
-    var sheet: MobileSheet?
+    var sheet: MobileSheet? {
+        // Both can hold something from a private page, so they go with their sheet.
+        didSet {
+            if sheet != .images, pageImages != nil { pageImages = nil }
+            if sheet != .source, pageSource != nil { pageSource = nil }
+        }
+    }
     var pageSource: PageSource?
+    var pageImages: MobilePageImageList?
     var addressFocusRequest = 0
-    var message: String?
+    var failure: MobileFailure?
+    /// A short confirmation, shown wherever the person is: over the page, the tab grid or a Library list.
+    var notice: OrivNotice?
+    /// Kept apart from the list of downloads, whose progress changes many times a second.
+    private(set) var activeDownloads = 0
+    /// Counts downloads that finished, for the haptic.
+    private(set) var finishedDownloads = 0
+    /// Downloads started from a page that haven't said so yet, because their file name isn't known.
+    @ObservationIgnored private var unannouncedDownloads: [UUID: OrivNotice.Page?] = [:]
     var isMakingPicture = false
     let tabPresentation = MobileTabPresentation()
     let tabSwipe = MobileTabSwipe()
@@ -113,6 +128,8 @@ import WebKit
         }
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
+            self?.forgetNotices(of: id)
+            if self?.pageImages?.tab == id { self?.pageImages = nil }
             if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
             self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()
@@ -124,7 +141,7 @@ import WebKit
             // Before a destination is chosen, WebKit declines an unclaimed download.
             // Explicit cancellation here can remove its IPC receiver before DidFail arrives.
             guard let self, session.isProfileActive else { return }
-            downloads.begin(download)
+            begin(download)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         session.handleExternalURL = { [weak self] url in
@@ -142,7 +159,50 @@ import WebKit
             appearance = source.appearance
             session.inheritPrivatePreferences(from: source.session)
         }
+        followDownloads()
         if !testing { warmProtection() }
+    }
+    /// A download from a page. It says so there once the file has a name.
+    func begin(_ download: WKDownload) {
+        downloads.begin(download)
+        if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page(of: download.webView), forKey: id) }
+    }
+    /// A page that has gone already counts as private when it kept nothing.
+    private func page(of view: WKWebView?) -> OrivNotice.Page? {
+        guard let view else { return nil }
+        if let tab = session.tabs.first(where: { $0.webViewIfLoaded === view }) { return .init(id: tab.id, isPrivate: tab.isPrivate) }
+        return view.configuration.websiteDataStore.isPersistent ? nil : .init(id: UUID(), isPrivate: true)
+    }
+    private func forgetNotices(of tab: UUID) {
+        if notice?.page?.id == tab { notice = nil }
+        // Nothing to say later about a private page that has gone.
+        for (id, page) in unannouncedDownloads where page?.id == tab && page?.isPrivate == true { unannouncedDownloads.removeValue(forKey: id) }
+    }
+    private func followDownloads() {
+        let entries = withObservationTracking { downloads.entries } onChange: { [weak self] in
+            Task { @MainActor in self?.followDownloads() }
+        }
+        let active = entries.count(where: \.isActive), finished = entries.count { $0.url != nil }
+        if activeDownloads != active { activeDownloads = active }
+        if finishedDownloads != finished { finishedDownloads = finished }
+        guard !unannouncedDownloads.isEmpty else { return }
+        for (id, page) in unannouncedDownloads {
+            guard let entry = entries.first(where: { $0.id == id }) else { unannouncedDownloads.removeValue(forKey: id); continue }
+            // “Download” is its name until the server has answered.
+            if entry.isActive, entry.name == "Download" { continue }
+            unannouncedDownloads.removeValue(forKey: id)
+            announce(entry, from: page)
+        }
+    }
+    private func announce(_ entry: MobileDownloads.Entry, from page: OrivNotice.Page?) {
+        let open = OrivNotice.Action(title: "Open") { [weak self] in self?.sheet = .downloads }
+        if entry.isActive {
+            notice = .downloading(entry.name, from: page, action: open)
+        } else if entry.url != nil {
+            notice = .downloaded(entry.name, from: page, action: open)
+        } else if entry.status != "Cancelled" {
+            notice = OrivNotice(message: OrivStrings.couldNot("start the download"), tone: .danger, action: open, page: page)
+        }
     }
     /// Compile ahead of address entry without awaiting launch or weakening the
     /// navigation policy. An immediate first URL still waits for protection.
@@ -190,7 +250,8 @@ import WebKit
             }
         }
     }
-    func perform(_ operation: () throws -> Void) { do { try operation() } catch { message = error.localizedDescription } }
+    /// Runs something that can fail, naming it in the alert: “open this address”.
+    func perform(_ action: String, _ operation: () throws -> Void) { do { try operation() } catch { fail(action, error) } }
     func open(_ url: URL) {
         guard AddressResolver.isBookmarkURL(url) else { return }
         session.openSavedPage(url); sheet = nil
@@ -233,6 +294,7 @@ import WebKit
         protectionWarmup?.cancel()
         memoryObserver = nil
         discardTransitions()
+        pageImages = nil; pageSource = nil
         session.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()
@@ -255,7 +317,7 @@ import WebKit
 }
 
 enum MobileSheet: String, Identifiable {
-    case library, bookmarks, history, tabs, settings, site, share, source, passwords
+    case library, bookmarks, history, downloads, tabs, settings, profiles, sync, site, share, source, images, passwords
     var id: String { rawValue }
 }
 

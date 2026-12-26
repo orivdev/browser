@@ -96,6 +96,7 @@ import Observation
         catch { canSave = false; status = error.localizedDescription }
         state = initial
         savedCounter = initial.counter
+        updateOtherDevices()
         updateMaintenance()
         if canSave && !isConfigured { status = ContinuityError.unavailable.localizedDescription }
     }
@@ -195,7 +196,13 @@ import Observation
             pushCompletions.removeValue(forKey: id)?(result)
         }
     }
-    public var otherDevices: [ContinuityDevice] { state.devices.filter { $0.id != state.deviceID } }
+    /// Kept apart from the records, which also hold all of history: menus and the browser bar ask for
+    /// this whenever they draw. Another device's own record arrives only by `merge`.
+    public private(set) var otherDevices: [ContinuityDevice] = []
+    private func updateOtherDevices() {
+        let devices = state.devices.filter { $0.id != state.deviceID }
+        if otherDevices != devices { otherDevices = devices }
+    }
     public var canSendPage: Bool { state.enabled && isConfigured && canSave && accountVerified && !otherDevices.isEmpty }
     @discardableResult public func sendPage(_ page: ContinuityPage, to deviceID: UUID) -> Bool {
         guard !state.isProfileDeleted(page.profile.id) else { return false }
@@ -560,6 +567,8 @@ import Observation
             return known != record && (state.seedKeys.contains(record.id) || record.supersedes(known))
         }
         if !news.isEmpty { otherChanges += 1 }
+        // Also when the merge fails part way: by then the records can hold the device, and it isn't news again.
+        defer { if news.contains(where: { $0.id.hasPrefix("device.") }) { updateOtherDevices() } }
         try state.merge(records)
         return news.contains { !$0.id.hasPrefix("tab.") && !$0.id.hasPrefix("device.") }
     }

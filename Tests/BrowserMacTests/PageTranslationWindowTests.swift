@@ -66,11 +66,35 @@ import XCTest
         tab.translator?.showsBar = false
         try await eventually("the bar goes") { self.marker("pageTranslationBar", in: window) == nil }
         XCTAssertNotNil(marker("browserTranslateGeometry", in: window), "The address bar still says so")
-        XCTAssertEqual(command()?.title, "Show Original Page")
+        XCTAssertEqual(command()?.title, "Show Original")
         try XCTUnwrap(command()).run()
         try await eventually("original") { try await self.heading(tab) == "Le bateau revient au vieux port" }
         controller.newTab()
         XCTAssertNil(command(), "The start page has nothing to translate")
+    }
+
+    func testEscapeFromThePageClosesFindThenTheTranslationBar() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let (window, tab) = try await open(controller); defer { window.close() }
+        func escape() throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        }
+        tab.translatePage()
+        try await eventually("translated") { tab.translator?.state == .translated }
+        try await eventually("the bar shows") { self.marker("pageTranslationBar", in: window) != nil }
+        controller.findRequest += 1
+        try await eventually("find opens") { controller.profileUI.showFind }
+        try await eventually("the page takes the keyboard") { window.makeFirstResponder(tab.webView); return window.firstResponder === tab.webView }
+        try escape()
+        try await eventually("Esc closes find first") { !controller.profileUI.showFind }
+        XCTAssertEqual(tab.translator?.showsBar, true)
+        try await eventually("the page has the keyboard again") { window.makeFirstResponder(tab.webView); return window.firstResponder === tab.webView }
+        try escape()
+        try await eventually("then the translation bar") { tab.translator?.showsBar == false }
+        XCTAssertEqual(tab.translator?.state, .translated, "The page stays translated")
+        XCTAssertFalse(tab.closePageBar(), "Nothing else is open")
     }
 
     func testTheBarSaysWhatIsHappening() {
