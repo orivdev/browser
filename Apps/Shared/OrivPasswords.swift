@@ -241,8 +241,9 @@ enum PasswordDevice {
 
     /// Takes in passkeys the AutoFill extension created in Safari or another app since the last
     /// look, then syncs them. The extension seals them with the vault key into its own inbox.
+    /// Waits for a backup under way: what replaces a passkey must not come in before the old one is safe.
     func absorbInbox() {
-        guard status == .ready, let directory = configuration.directory, let key = try? configuration.keychain.load() else { return }
+        guard status == .ready, backup == nil, let directory = configuration.directory, let key = try? configuration.keychain.load() else { return }
         let inbox = Vault(storage: DirectoryVaultStorage(directory: PasswordsLocation.inbox(in: directory)), now: configuration.now)
         guard (try? inbox.unlock(with: key)) != nil, !(inbox.entries.isEmpty && inbox.recentlyDeleted.isEmpty) else { return }
         if let count = try? vault.absorb(inbox), count > 0 { syncSoon(delay: 0) }
@@ -408,6 +409,9 @@ enum PasswordDevice {
             guard let self else { return }
             backup = nil
             if isDone, self.session == session { maintenanceDay = day }
+            // Both waited for this, whether or not it worked.
+            absorbInbox()
+            if syncAgain, syncTask == nil { syncAgain = false; syncSoon(delay: 0) }
         }
     }
 
@@ -449,7 +453,7 @@ enum PasswordDevice {
 
     func syncSoon(delay: TimeInterval = 2) {
         guard status == .ready, sync != nil else { return }
-        guard syncTask == nil else { syncAgain = true; return }
+        guard syncTask == nil, backup == nil else { syncAgain = true; return }
         syncTask = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             await self?.runSync()
@@ -462,6 +466,7 @@ enum PasswordDevice {
             if syncAgain { syncAgain = false; syncSoon() }
         }
         guard let sync, status == .ready, !Task.isCancelled else { return }
+        guard backup == nil else { syncAgain = true; return }
         syncStatus = .syncing
         do {
             if !cloudPrepared {

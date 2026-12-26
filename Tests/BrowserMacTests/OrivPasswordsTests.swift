@@ -366,6 +366,60 @@ private final class LeakRequests: @unchecked Sendable {
         passwords.isEnabled = false
     }
 
+    /// If the new passkey never reached the website, only the old one still works. So an interrupted backup
+    /// must not have been the last place with it.
+    func testAnInterruptedBackupKeepsTheOldCopyOfAReplacedPasskey() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), relaunched = root.appendingPathExtension("relaunched")
+        let key = VaultKey.generate(), cloud = MemoryCloud(), goOn = DispatchSemaphore(value: 0)
+        func passkey(in folder: URL) throws -> Data {
+            let vault = Vault(storage: DirectoryVaultStorage(directory: folder))
+            try vault.unlock(with: key)
+            return try vault.createPasskey(relyingParty: "example.com", userName: "user", userHandle: Data("user".utf8),
+                                           requester: .person(PresenceProof(verifiedAt: .now))).credentialID
+        }
+        let old = try passkey(in: root.appendingPathComponent("Items")), new = try passkey(in: PasswordsLocation.inbox(in: root))
+        cloud.key = key
+        cloud.recovery = try RecoveryKey.generate().wrap(key)
+        DirectoryVaultStorage.onBackupCopy.withLock { $0 = { url in
+            guard url.path.hasPrefix(root.appendingPathComponent("Items").path), !Thread.isMainThread else { return }
+            if goOn.wait(timeout: .now() + 10) == .timedOut { XCTFail("The copy was never let go on") }
+            goOn.signal()
+        } }
+        defer {
+            DirectoryVaultStorage.onBackupCopy.withLock { $0 = nil }
+            for folder in [root, relaunched] { try? FileManager.default.removeItem(at: folder) }
+        }
+        func launch(in folder: URL) async throws -> OrivPasswords {
+            var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+            config.directory = folder
+            config.keychain = MemoryVaultKeychain(key)
+            let passwords = OrivPasswords(config)
+            passwords.isEnabled = true
+            try await eventually("opened") { passwords.isReady }
+            return passwords
+        }
+        let first = try await launch(in: root)
+        XCTAssertTrue(first.isBackingUp)
+        first.absorbInbox()  // as when the extension says that it saved something
+        first.appDidBecomeActive()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(first.vault.entries.compactMap(\.passkey?.credentialID), [old], "The list shows, without the new one yet")
+        XCTAssertEqual(cloud.pushes, 0)
+        try FileManager.default.copyItem(at: root, to: relaunched)  // what a crash now would leave
+
+        goOn.signal()
+        try await eventually("taken in and synced") { first.vault.entries.compactMap(\.passkey?.credentialID) == [new] && cloud.pushes > 0 }
+        first.isEnabled = false
+
+        let second = try await launch(in: relaunched)
+        try await eventually("taken in") { second.vault.entries.compactMap(\.passkey?.credentialID) == [new] }
+        let copies = try VaultBackup.snapshots(in: relaunched.appendingPathComponent("Backups"))
+            .flatMap { try DirectoryVaultStorage(directory: $0).loadAll() }.compactMap { try $0.open(with: key).passkey?.credentialID }
+        XCTAssertEqual(copies, [old])
+        second.isEnabled = false
+    }
+
     func testLockingAndChangingPasswordsDuringTheDailyBackup() async throws {
         restoreFormsAfterTest()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
