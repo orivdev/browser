@@ -115,7 +115,7 @@ import os
               let session, session.isProfileActive, let tab else { return nil }
         return session.openPopup(from: tab, url: navigationAction.request.url, configuration: configuration)
     }
-    func webViewDidClose(_ webView: WKWebView) { if let tab { controller?.close([tab.id]) } }
+    func webViewDidClose(_ webView: WKWebView) { if let tab { controller?.closeByPage(tab) } }
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
         let alert = dialog(message, frame: frame)

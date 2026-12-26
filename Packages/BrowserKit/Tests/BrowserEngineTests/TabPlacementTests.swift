@@ -137,4 +137,31 @@ import AppKit
         XCTAssertEqual(s.closeRisk(s.otherTabIDs(a.id)), .beyondRecentlyClosed(many.count + regular.count))
         XCTAssertNil(s.closeRisk(many.map(\.id)), "Exactly as many as Recently Closed keeps")
     }
+
+    #if os(macOS)
+    func testClosingManyTabsWakesOnlyTheOneThatStays() throws {
+        for kept in [3, 27] {
+            let s = session(); defer { s.shutdown() }
+            for number in 0..<40 { s.addTab(url: url("\(number)"), select: false, load: false) }
+            let tabs = s.orderedTabs, stays = tabs[kept]
+            // Tab 21 is beside the selected tab, tab 35 beside the one that stays.
+            XCTAssertNotNil(s.splitTab(tabs[20].id, with: tabs[21].id, focus: tabs[20].id))
+            XCTAssertNotNil(s.splitTab(stays.id, with: tabs[35].id, focus: stays.id))
+            s.selectTab(tabs[20].id)
+            var selected: [UUID] = [], woken: [UUID] = []
+            s.didSelectTab = { selected.append($0.id) }
+            s.configureWebView = { woken.append($1.id) }
+            let change = try XCTUnwrap(s.recordingChange("Close Tabs") { s.closeOtherTabs(stays.id) })
+            XCTAssertEqual(s.tabs.map(\.id), [stays.id])
+            XCTAssertEqual(selected, [stays.id], "Nothing in between is selected")
+            XCTAssertTrue(Set(woken).isSubset(of: [stays.id]), "Nothing in between loads")
+            XCTAssertEqual(s.recentlyClosedTabs.count, BrowserSession.recentlyClosedLimit)
+            // One change puts it all back, but for the blank tab the session started with.
+            s.revert(change)
+            XCTAssertEqual(s.tabs.count, 40)
+            XCTAssertEqual(s.selectedTab?.url, url("19"))
+            XCTAssertEqual(s.splits.count, 2)
+        }
+    }
+    #endif
 }

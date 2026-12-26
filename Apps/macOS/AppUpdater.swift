@@ -18,6 +18,8 @@ import SwiftUI
     /// The version downloaded and waiting to install, if any.
     private(set) var readyVersion: String?
     @ObservationIgnored private var installNow: (() -> Void)?
+    /// The profiles open now, whose tabs come back after the relaunch.
+    @ObservationIgnored var openProfiles: () -> [UUID] = { [] }
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
     var isAvailable: Bool { controller != nil }
@@ -78,12 +80,12 @@ import SwiftUI
     /// Installs the downloaded update and reopens Oriv with every tab, as Chrome and Safari do.
     func relaunchToUpdate() {
         guard let installNow else { return }
-        UpdateRelaunch.mark()
+        UpdateRelaunch.mark(profiles: openProfiles())
         installNow()
     }
 
     #if DEBUG
-    func resetForTesting() { readyVersion = nil; installNow = nil }
+    func resetForTesting() { readyVersion = nil; installNow = nil; openProfiles = { [] } }
     #endif
 }
 

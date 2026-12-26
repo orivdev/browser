@@ -202,7 +202,7 @@ public final class BrowserSession {
 
     public init(store: (any BrowserSessionStore)? = nil, dataStore: WKWebsiteDataStore = .default(),
                 adBlocker: AdBlocker = AdBlocker(), settings: BrowserSettings = BrowserSettings(), externalPrivate: Bool = false, faviconDirectory: URL? = nil,
-                recordsQAFixtureHistory: Bool = false) {
+                recordsQAFixtureHistory: Bool = false, reopensEveryTab: Bool = false) {
         siteIcons = SiteIconStore(directory: externalPrivate ? nil : faviconDirectory)
         isExternalPrivate = externalPrivate
         self.recordsQAFixtureHistory = recordsQAFixtureHistory
@@ -224,7 +224,7 @@ public final class BrowserSession {
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
                     appliedJournal = snapshot.appliedJournal
                     bookmarks = snapshot.bookmarks
-                    tabs = (settings.restoresAllTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
+                    tabs = (settings.restoreTabs || reopensEveryTab ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
                     // A tab with no saved time counts as used now, so an update never archives at once.
                     let activity = snapshot.tabLastActive ?? [:]
                     for tab in tabs { if let date = activity[tab.id.uuidString] { tab.lastActiveAt = date } }
@@ -640,6 +640,24 @@ public final class BrowserSession {
 
     public func closeTab(_ id: UUID) { removeTab(id, rememberInRecentlyClosed: true) }
 
+    /// Closes several tabs. The one that stays, `kept` or the next in line, is selected before any of them
+    /// goes, so none in between wakes up only to close.
+    public func closeTabs(_ ids: [UUID], keeping kept: UUID? = nil) {
+        if kept == nil, ids.count == 1 { closeTab(ids[0]); return }
+        let closing = Set(ids)
+        if let index = tabs.firstIndex(where: { $0.id == selectedTabID }), closing.contains(tabs[index].id) {
+            let stays = { (tab: BrowserTab) in !closing.contains(tab.id) }
+            // Selecting one side of a split wakes the other.
+            splits.removeAll { $0.tabIDs.contains(where: closing.contains) }
+            if let next = tabs.first(where: { $0.id == kept && stays($0) }) ?? tabs[index...].first(where: stays) ?? tabs.last(where: stays) {
+                selectTab(next.id)
+            }
+        }
+        // With no tab left to select, the selected one goes last.
+        for id in ids where id != selectedTabID { closeTab(id) }
+        if let selectedTabID, closing.contains(selectedTabID) { closeTab(selectedTabID) }
+    }
+
     /// A page an agent opened that the person hasn't looked at or pinned. It isn't saved, synced or kept once the
     /// agent is done; its visits are in History.
     private func isUnseenAgentTab(_ tab: BrowserTab) -> Bool {
@@ -667,11 +685,11 @@ public final class BrowserSession {
     }
     #endif
 
-    /// Whether auto-archive may close this tab: a regular, unpinned page in the background with
-    /// nothing in progress that closing would lose or interrupt.
+    /// Whether auto-archive may close this tab: a regular, unpinned page in the background, at an address
+    /// the archive can reopen, with nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
-        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id && tab.url != nil
-            && !isBusy(tab)
+        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id
+            && tab.url.map(AddressResolver.isWebURL) == true && !isBusy(tab)
     }
 
     /// Something on the page would be lost or interrupted by closing it.
@@ -685,13 +703,20 @@ public final class BrowserSession {
     }
 
     /// Closes tabs unused for at least `interval` into the archive, newest first, and returns their ids.
+    /// A full archive makes room only for a tab used since its oldest entry was archived. The rest stay
+    /// open; otherwise, with more old tabs than it holds, each look would push out what the last put away.
     @discardableResult
     public func archiveIdleTabs(unusedFor interval: TimeInterval, now: Date = Date()) -> [UUID] {
         guard !isExternalPrivate, canPersist else { return [] }
-        let idle = tabs.filter { canArchive($0) && now.timeIntervalSince($0.lastActiveAt) >= interval }
+        var kept = archivedTabs
+        var idle = tabs.filter { canArchive($0) && now.timeIntervalSince($0.lastActiveAt) >= interval }
+            .sorted { $0.lastActiveAt > $1.lastActiveAt }
+        for (index, tab) in idle.enumerated() where index + kept.count >= ArchivedTab.limit {
+            guard let oldest = kept.last, tab.lastActiveAt > oldest.archivedAt else { idle = Array(idle.prefix(index)); break }
+            kept.removeLast()
+        }
         guard !idle.isEmpty else { return [] }
-        let archived = idle.sorted { $0.lastActiveAt > $1.lastActiveAt }.map { ArchivedTab(record: $0.record, archivedAt: now) }
-        archivedTabs = Array((archived + archivedTabs).prefix(ArchivedTab.limit))
+        archivedTabs = idle.map { ArchivedTab(record: $0.record, archivedAt: now) } + kept
         for tab in idle { removeTab(tab.id, rememberInRecentlyClosed: false) }
         scheduleSave()
         return idle.map(\.id)
@@ -1046,7 +1071,7 @@ public final class BrowserSession {
         moveTab(id, offset: end - source)
     }
     public func closeOtherTabs(_ id: UUID, toRight: Bool = false) {
-        otherTabIDs(id, toRight: toRight).forEach { closeTab($0) }
+        closeTabs(otherTabIDs(id, toRight: toRight), keeping: id)
     }
     /// The unpinned tabs in the same privacy group that Close Other Tabs (or Close Tabs to the Right) closes.
     public func otherTabIDs(_ id: UUID, toRight: Bool = false) -> [UUID] {
@@ -1781,7 +1806,6 @@ public enum CloseRisk: Equatable, Sendable {
     /// More regular tabs than Recently Closed keeps.
     case beyondRecentlyClosed(Int)
 
-    public var isUnsentText: Bool { if case .unsentText = self { true } else { false } }
     public var title: String {
         switch self {
         case .unsentText(let pages): pages.count == 1 ? "Close a page with unsent text?" : "Close pages with unsent text?"

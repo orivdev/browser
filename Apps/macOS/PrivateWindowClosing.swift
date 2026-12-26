@@ -1,0 +1,78 @@
+import AppKit
+import BrowserEngine
+import SwiftUI
+
+/// What quitting Oriv, or closing a private window, would stop or lose.
+@MainActor struct UnfinishedWork {
+    let downloads, privateDownloads, edited: Bool
+
+    init(in controllers: [BrowserController]) {
+        downloads = controllers.contains { $0.downloads.hasActiveDownloads }
+        privateDownloads = controllers.contains { $0.downloads.items.contains { !$0.isFinished && $0.isPrivate } }
+        edited = controllers.contains { $0.session.livePages.contains(where: \.hasEditedFields) }
+    }
+
+    var isEmpty: Bool { !downloads && !edited }
+
+    func message(quitting: Bool) -> String {
+        let paused = quitting && downloads ? "Downloads will pause and continue when you next open Oriv. " : ""
+        let stopped = quitting ? privateDownloads : downloads
+        return paused + (stopped ? "Private downloads will stop. " : "")
+            + (edited ? "Some pages have text you typed that hasn’t been sent." : "")
+    }
+}
+
+extension BrowserController {
+    /// Closing a private window ends its session, so it asks once, by the same rules as quitting.
+    /// The session's small windows go with it, and count too.
+    func confirmEndingSession() -> Bool {
+        let work = UnfinishedWork(in: [self])
+        // Without tabs the session is over: the last one was asked about when it closed.
+        guard session.isExternalPrivate, !session.tabs.isEmpty, !work.isEmpty else { return true }
+        let alert = NSAlert(); alert.messageText = "Close Private Window?"
+        alert.informativeText = work.message(quitting: false)
+        alert.addButton(withTitle: "Keep Browsing"); alert.addButton(withTitle: "Close Window")
+        return askBeforeClosing(alert) == .alertSecondButtonReturn
+    }
+}
+
+/// Asks before a private window closes, whether by its red button, a menu or a shortcut. SwiftUI's own
+/// window delegate can't ask, so this one stands in front of it and passes everything else on.
+@MainActor final class PrivateWindowGuard: NSObject, NSWindowDelegate {
+    weak var controller: BrowserController?
+    nonisolated(unsafe) private weak var next: (any NSWindowDelegate)?
+
+    func attach(to window: NSWindow) {
+        guard window.delegate !== self else { return }
+        next = window.delegate
+        window.delegate = self
+    }
+    func detach(from window: NSWindow) {
+        if window.delegate === self { window.delegate = next }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        next?.windowShouldClose?(sender) != false && controller?.confirmEndingSession() != false
+    }
+    nonisolated override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || next?.responds(to: selector) == true }
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? { next }
+}
+
+struct PrivateWindowClosing: NSViewRepresentable {
+    let controller: BrowserController
+
+    func makeNSView(context: Context) -> GuardView { GuardView() }
+    func updateNSView(_ view: GuardView, context: Context) { view.closing.controller = controller }
+
+    final class GuardView: NSView {
+        let closing = PrivateWindowGuard()
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if let window { closing.detach(from: window) }
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { closing.attach(to: window) }
+        }
+    }
+}

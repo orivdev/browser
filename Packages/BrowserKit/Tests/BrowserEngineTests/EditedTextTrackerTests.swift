@@ -21,6 +21,8 @@ import WebKit
         XCTAssertTrue(BrowserTab.editedTextScript.contains(guardLine))
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // Timers run as they do in a page on screen.
+        configuration.preferences.inactiveSchedulingPolicy = .none
         let world = WKContentWorld.world(name: "EditedTextTrackerTests")
         let recorder = Recorder()
         configuration.userContentController.add(recorder, contentWorld: world, name: "editedField")
@@ -80,7 +82,7 @@ import WebKit
         XCTAssertEqual(recorder.messages, 0)
     }
 
-    func testTwoFilledFieldsAskUntilClearedOrSubmitted() async throws {
+    func testTwoFilledFieldsAskUntilCleared() async throws {
         let (view, recorder) = try await page("""
             <form id=form onsubmit="event.preventDefault()"><input id=name><input id=email type=email></form>
             """)
@@ -94,7 +96,51 @@ import WebKit
         try await type("ada@example.test", into: "email", in: view)
         try await wait("two fields again") { recorder.edited }
         try await run("document.getElementById('form').requestSubmit()", in: view)
-        try await wait("a submitted form") { !recorder.edited }
+        try await settle(view)
+        XCTAssertTrue(recorder.edited, "The site cancelled the submit, so nothing says the text was sent")
+        try await run("document.getElementById('form').reset()", in: view)
+        try await wait("a reset form") { !recorder.edited }
+    }
+
+    func testAFailedSendKeepsAsking() async throws {
+        let (view, recorder) = try await page("""
+            <form id=form><fieldset id=fields><textarea id=message></textarea><div id=notes contenteditable></div></fieldset></form>
+            <script>
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                fields.disabled = true; notes.contentEditable = 'false';
+                setTimeout(() => { fields.disabled = false; notes.contentEditable = 'true'; window.failed = true; }, 600);
+            });
+            </script>
+            """)
+        for id in ["message", "notes"] {
+            try await type("Draft reply", into: id, in: view)
+            try await wait("typed text") { recorder.edited }
+            let reports = recorder.messages
+            try await run("window.failed = false; form.requestSubmit()", in: view)
+            try await wait("the failure") { (try? await view.evaluateJavaScript("window.failed")) as? Bool == true }
+            try await settle(view)
+            XCTAssertTrue(recorder.edited, "The text in \(id) is still there")
+            XCTAssertEqual(recorder.messages, reports, "It counted all along, also while the fields were locked")
+            try await type("", into: id, in: view)
+            try await wait("cleared text") { !recorder.edited }
+        }
+    }
+
+    func testAFormThatClearsOrGoesAwayAfterSendingStopsAsking() async throws {
+        let (view, recorder) = try await page("""
+            <form id=chat onsubmit="event.preventDefault(); setTimeout(() => { message.value = ''; }, 1800)"><textarea id=message></textarea></form>
+            <form id=contact onsubmit="event.preventDefault(); setTimeout(() => { contact.style.display = 'none'; }, 1800)"><textarea id=question></textarea></form>
+            """)
+        // Neither changes the page's content, so nothing but looking again can tell.
+        for (form, field) in [("chat", "message"), ("contact", "question")] {
+            try await type("Hello", into: field, in: view)
+            try await wait("typed text") { recorder.edited }
+            try await run("document.getElementById('\(form)').requestSubmit()", in: view)
+            try await settle(view)
+            XCTAssertTrue(recorder.edited, "Not sent yet")
+            try await wait("\(form) sent") { !recorder.edited }
+        }
     }
 
     func testTextAreaAsksUntilTheSiteSendsIt() async throws {

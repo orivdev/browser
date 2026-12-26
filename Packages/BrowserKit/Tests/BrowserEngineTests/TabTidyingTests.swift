@@ -183,4 +183,42 @@ import AppKit
         XCTAssertEqual(kept, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Earlier Tabs").path))
     }
+
+    // MARK: Archive
+
+    func testTheArchiveNeverClosesATabItCannotKeep() throws {
+        let s = session(), count = ArchivedTab.limit + 50, start = Date(timeIntervalSince1970: 1_000_000)
+        for number in 0..<count {
+            s.addTab(url: url("a.test/\(number)"), select: false, load: false).lastActiveAt = start.addingTimeInterval(Double(number))
+        }
+        let everything = Set(s.tabs.compactMap(\.url))
+        func kept() -> Set<URL> { Set(s.tabs.compactMap(\.url)).union(s.archivedTabs.compactMap(\.record.url)) }
+        let later = start.addingTimeInterval(100_000)
+        XCTAssertEqual(s.archiveIdleTabs(unusedFor: 3600, now: later).count, ArchivedTab.limit)
+        XCTAssertTrue(kept() == everything, "Every page is open or archived")
+        XCTAssertEqual(s.tabs.filter { $0.url != nil }.count, 50, "The oldest stay open")
+        // The next look, five minutes on, must not push out what this one put away.
+        XCTAssertEqual(s.archiveIdleTabs(unusedFor: 3600, now: later.addingTimeInterval(300)), [])
+        XCTAssertTrue(kept() == everything, "Every page is still open or archived")
+        XCTAssertEqual(s.snapshot().sanitized().archivedTabs?.count, ArchivedTab.limit)
+
+        // A tab used since then takes the place of the oldest entry, as the archive keeps the newest.
+        let recent = s.addTab(url: url("recent.test"), select: false, load: false)
+        recent.lastActiveAt = later.addingTimeInterval(60)
+        XCTAssertEqual(s.archiveIdleTabs(unusedFor: 3600, now: later.addingTimeInterval(7200)), [recent.id])
+        XCTAssertEqual(s.archivedTabs.first?.id, recent.id)
+        XCTAssertEqual(s.archivedTabs.count, ArchivedTab.limit)
+    }
+
+    func testAPageWithoutAnAddressToReopenIsNeverArchived() throws {
+        let s = session("web.test"), old = Date(timeIntervalSince1970: 0)
+        for address in ["data:text/html,<p>Notes", "https://user:secret@example.com/"] {
+            s.addTab(url: try XCTUnwrap(URL(string: address)), select: false, load: false).lastActiveAt = old
+        }
+        let web = s.addTab(url: url("c.test"), select: false, load: false)
+        web.lastActiveAt = old
+        XCTAssertEqual(s.archiveIdleTabs(unusedFor: 3600), [web.id])
+        XCTAssertEqual(s.tabs.count, 3)
+        XCTAssertEqual(s.snapshot().sanitized().archivedTabs?.map(\.id), [web.id])
+    }
 }

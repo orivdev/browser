@@ -23,7 +23,8 @@ Settings → General → Tabs → **Archive unused tabs** closes tabs you haven'
 1 day, 1 week or 30 days. It is off (**Never**) until you choose a time, and applies to
 every profile on this Mac.
 
-- **What stays open:** the selected tab, pinned tabs, private tabs, blank tabs, and tabs
+- **What stays open:** the selected tab, pinned tabs, private tabs, blank tabs, pages whose
+  address can't be reopened (such as a `data:` page), and tabs
   that are playing audio, using the camera, microphone or screen sharing, downloading, or
   holding text you typed and haven't sent.
 - **When it runs:** about 30 seconds after Oriv starts, then every 5 minutes, and at once
@@ -33,7 +34,9 @@ every profile on this Mac.
 - **Finding archived tabs:** Library → Archived tabs lists them, newest first. Click one
   to reopen it, remove one, or clear them all. In the command bar, typing finds archived
   tabs under "Archived tabs"; Return reopens one and ⌘Return reopens it behind the current
-  tab. The archive keeps the newest 200 tabs and doesn't add to Recently Closed.
+  tab. The archive keeps the newest 200 tabs and doesn't add to Recently Closed. Once it is full,
+  a tab is archived only if it was used after the oldest entry was archived, which it then
+  replaces. Older tabs stay open rather than push each other out.
 - **Privacy:** idle times and the archive are saved on this Mac only and are never synced.
   Clearing history clears the archive, and forgetting a site removes its archived tabs.
   A private command bar never shows archived tabs.
