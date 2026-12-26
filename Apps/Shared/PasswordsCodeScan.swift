@@ -20,15 +20,16 @@ import WebKit
     /// The selected tab's web view in the front browser window; set by the app.
     static var currentPage: () -> WKWebView? = { nil }
 
-    static func fromCurrentPage() async -> Outcome {
-        guard let (texts, site, _) = await textsOnCurrentPage() else { return .noPage }
+    /// `page` when it has to be a certain one.
+    static func fromCurrentPage(_ page: (() -> WKWebView?)? = nil) async -> Outcome {
+        guard let (texts, site, _) = await textsOnCurrentPage(page) else { return .noPage }
         return texts.lazy.compactMap(link).first.map { .found(link: $0, site: site) } ?? .notFound(site: site)
     }
 
     /// The text of the QR codes in view on the open page, and the site showing them. Nil when no
     /// tab has a web page open.
-    static func textsOnCurrentPage() async -> (texts: [String], site: String, url: URL)? {
-        guard let webView = currentPage(), let url = webView.url, url.scheme == "https" || url.scheme == "http" else { return nil }
+    static func textsOnCurrentPage(_ page: (() -> WKWebView?)? = nil) async -> (texts: [String], site: String, url: URL)? {
+        guard let webView = (page ?? currentPage)(), let url = webView.url, url.scheme == "https" || url.scheme == "http" else { return nil }
         let site = url.host(percentEncoded: false).map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? url.absoluteString
         guard let image = try? await webView.takeSnapshot(configuration: nil), let picture = cgImage(image) else { return ([], site, url) }
         return (await Task.detached(priority: .userInitiated) { texts(in: picture) }.value, site, url)

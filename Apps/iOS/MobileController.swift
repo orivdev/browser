@@ -11,12 +11,20 @@ import WebKit
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
     var sheet: MobileSheet? {
-        // Both can hold something from a private page, so they go with their sheet.
+        // These can hold something from a private page, so they go with their sheet.
         didSet {
             if sheet != .images, pageImages != nil { pageImages = nil }
             if sheet != .source, pageSource != nil { pageSource = nil }
+            sharedAddress = sheet == .share ? session.selectedTab?.url.map { URLCleaner.clean($0) } : nil
+            sheetTab = sheet?.isAboutPage == true ? session.selectedTabID : nil
         }
     }
+    /// The tab the open sheet is about, whichever is selected later. The sheet closes with it.
+    var sheetTab: UUID?
+    var sheetPage: BrowserTab? { session.tabs.first { $0.id == sheetTab } }
+    private(set) var sharedAddress: URL?
+    /// What a page's own menus opened over the browser. It closes with the page too.
+    @ObservationIgnored var pageCover: MobilePageCover?
     var pageSource: PageSource?
     var pageImages: MobilePageImageList?
     var addressFocusRequest = 0
@@ -62,6 +70,7 @@ import WebKit
     @ObservationIgnored weak var closeConfirmation: UIAlertController?
     @ObservationIgnored var pendingTabClose: MobileTabCloseConfirmation?
     weak var profiles: MobileProfiles?
+    @ObservationIgnored var passwordAssistant = MobilePasswordAssistant.shared
     @ObservationIgnored private var protectionWarmup: Task<Void,Never>?
     @ObservationIgnored private var memoryObserver: MobileMemoryObserver?
     @ObservationIgnored private var trimTask: Task<Void,Never>?
@@ -129,8 +138,7 @@ import WebKit
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
             self?.forgetNotices(of: id)
-            // A page can close itself while its pictures or source are on screen.
-            if let self, pageImages?.tab == id || pageSource?.tab == id { sheet = nil }
+            self?.closeWhatIsAbout(id)
             if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
             self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()
@@ -173,6 +181,22 @@ import WebKit
     private func page(of view: WKWebView?) -> OrivNotice.Page? {
         if let view, let tab = session.tabs.first(where: { $0.webViewIfLoaded === view }) { return .init(id: tab.id, isPrivate: tab.isPrivate) }
         return view?.configuration.websiteDataStore.isPersistent == true ? nil : .init(id: UUID(), isPrivate: true)
+    }
+    /// A page can close itself while something about it is open, and a profile can go with all its pages (nil).
+    /// What only shows the page goes too. What the person is writing stays when the page goes, but only a message
+    /// opened from Share can outlast its profile.
+    func closeWhatIsAbout(_ tab: UUID? = nil) {
+        if let cover = pageCover, tab == nil || (cover.tab == tab && !cover.isEdited()) { pageCover = nil; cover.close() }
+        // Before the list opens, or behind an editor that stays, there is no longer a page to fill.
+        if let picker = passwordAssistant.picker, tab.map({ $0 == picker.tabID }) ?? isOpen(picker.tabID) { passwordAssistant.picker = nil }
+        guard let sheetTab, tab == nil || sheetTab == tab else { return }
+        if tab != nil, sheet == .passwords, passwordAssistant.isEditing { self.sheetTab = nil }
+        else if tab != nil, sheet == .share, MobileWebDelegate.isUsingSharedItem {
+            Task { [weak self] in
+                while self?.sheetTab == sheetTab, MobileWebDelegate.isUsingSharedItem { try? await Task.sleep(for: .milliseconds(200)) }
+                if self?.sheetTab == sheetTab { self?.sheet = nil }
+            }
+        } else { sheet = nil }
     }
     private func forgetNotices(of tab: UUID) {
         if notice?.page?.id == tab { notice = nil }
@@ -295,6 +319,7 @@ import WebKit
         protectionWarmup?.cancel()
         memoryObserver = nil
         discardTransitions()
+        closeWhatIsAbout()
         pageImages = nil; pageSource = nil
         session.shutdown()
         delegates.values.forEach { $0.invalidate() }
@@ -320,6 +345,25 @@ import WebKit
 enum MobileSheet: String, Identifiable {
     case library, bookmarks, history, downloads, tabs, settings, profiles, sync, site, share, source, images, passwords
     var id: String { rawValue }
+    var isAboutPage: Bool { [.site, .share, .source, .images].contains(self) }
+}
+
+@MainActor struct MobilePageCover {
+    let tab: UUID
+    weak var controller: UIViewController?
+    /// The person has typed something in it.
+    var isEdited: () -> Bool = { false }
+    var closed: () -> Void = {}
+    /// At once, since what it shows can't be emptied first. Only Share waits, for a message opened from it. UIKit
+    /// doesn't promise to say when that has gone, so this looks, and holds neither the page nor its controller.
+    func close() {
+        guard controller is UIActivityViewController, controller?.presentedViewController != nil else { finish(); return }
+        Task {
+            while controller?.presentedViewController != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            finish()
+        }
+    }
+    private func finish() { controller?.presentingViewController?.dismiss(animated: false); closed() }
 }
 
 @MainActor private final class MobileMemoryObserver: NSObject {

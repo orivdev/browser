@@ -1,6 +1,7 @@
 import AuthenticationServices
 import BrowserCore
-import BrowserEngine
+import CoreImage
+@testable import BrowserEngine
 import OrivVault
 import SwiftUI
 import WebKit
@@ -752,6 +753,546 @@ import XCTest
 
     // MARK: Passwords
 
+    /// A page can close itself while something about it is open. What's open must not stay, and must not turn to
+    /// the page that takes its place.
+    func testSitePrivacyShareAndThePasswordPickerCloseWithTheirPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), assistant = MobilePasswordAssistant.shared
+        defer { assistant.picker = nil; profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        func isSharing() -> Bool {
+            func shares(_ controller: UIViewController) -> Bool { controller is UIActivityViewController || controller.children.contains(where: shares) }
+            return AccessibilityTree.presented(over: host).contains(where: shares)
+        }
+        for isPrivate in [true, false] {
+            for sheet in [MobileSheet.site, .share, .passwords] {
+                _ = try await page("next.example", in: session, isPrivate: isPrivate)
+                let other = session.addTab(isPrivate: isPrivate, select: false, load: false)
+                let tab = try await page("closing.example", in: session, isPrivate: isPrivate)
+                if sheet == .passwords { assistant.picker = .init(tabID: tab.id, origin: try XCTUnwrap(tab.url)) } else { controller.sheet = sheet }
+                func shows() -> Bool {
+                    switch sheet {
+                    case .site: AccessibilityTree.first("siteSettingsDone", in: host.view.window) != nil
+                    case .share: isSharing()
+                    default: controller.sheet == .passwords && !AccessibilityTree.presented(over: host).isEmpty
+                    }
+                }
+                try await waitForFixtureCondition("\(sheet) is open", timeout: 5) { shows() && AccessibilityTree.isStill(host) }
+                session.closeTab(other.id)
+                for _ in 0..<10 {
+                    try await Task.sleep(for: .milliseconds(30))
+                    XCTAssertTrue(controller.sheet == sheet && shows(), "Another tab has nothing to do with \(sheet)")
+                }
+                closeItself(tab)
+                XCTAssertNil(controller.sheet, "\(sheet) must close with its page")
+                if sheet == .site { try await eventually("nothing of it is left") { !shows() } }
+                try await eventually("\(sheet) has gone") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+                XCTAssertNil(assistant.picker)
+                controller.sheet = nil; assistant.picker = nil
+            }
+        }
+    }
+
+    /// The menus of a page open these over the browser, outside its own sheets.
+    func testWhatAPagesMenusOpenedClosesWithIt() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        for title in ["Share", "Load Preview"] {
+            _ = try await page("next.example", in: session, isPrivate: true)
+            let other = session.addTab(isPrivate: true, select: false, load: false)
+            let tab = try await page("closing.example", in: session, isPrivate: true)
+            let menu = try XCTUnwrap(tab.webView.uiDelegate as? MobileWebDelegate)
+                .linkActions(try XCTUnwrap(URL(string: "http://127.0.0.1:8768/two")), revision: tab.documentRevision)
+            UIControl().sendAction(try XCTUnwrap(menu.first { $0.title == title } as? UIAction))
+            try await eventually("\(title) is open") { !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+            session.closeTab(other.id)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertFalse(AccessibilityTree.presented(over: host).isEmpty, "Another tab has nothing to do with \(title)")
+            closeItself(tab)
+            do { try await eventually("\(title) has gone") { AccessibilityTree.presented(over: host).isEmpty } }
+            catch { host.dismiss(animated: false); try await eventually("the next one can open") { AccessibilityTree.presented(over: host).isEmpty } }
+        }
+    }
+
+    /// The shared file goes with the sheet, but a message being written from it is the person's own.
+    func testClosingAPageLeavesAMessageBeingWrittenFromShare() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = UIViewController()
+        unmount = try mountFixtureController(host)
+        for writes in [false, true] {
+            _ = session.addTab(isPrivate: true, select: true, load: false)
+            let tab = session.addTab(isPrivate: true, select: true, load: false), message = UIViewController()
+            var cleanups = 0
+            controller.share([try XCTUnwrap(URL(string: "https://closing.example/"))], of: tab.id) { cleanups += 1 }
+            try await eventually("Share is open") { host.presentedViewController is UIActivityViewController && AccessibilityTree.isStill(host) }
+            if writes {
+                host.presentedViewController?.present(message, animated: false)
+                try await eventually("the message is open") { AccessibilityTree.presented(over: host).last === message && AccessibilityTree.isStill(host) }
+            }
+            session.closeTab(tab.id)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(AccessibilityTree.presented(over: host).contains(message), writes)
+            XCTAssertEqual(AccessibilityTree.presented(over: host).isEmpty, !writes)
+            XCTAssertEqual(cleanups, writes ? 0 : 1)
+        }
+        host.dismiss(animated: false)
+    }
+
+    func testAMessageBeingWrittenKeepsNoController() async throws {
+        let host = UIViewController(), message = UIViewController()
+        unmount = try mountFixtureController(host)
+        var owner: MobileController? = MobileController(forceEphemeral: true), other: MobileController? = MobileController(forceEphemeral: true)
+        let tab = try XCTUnwrap(owner?.session.addTab(isPrivate: true, select: true, load: false)).id
+        var cleanups = 0
+        owner?.share([try XCTUnwrap(URL(string: "https://closing.example/"))], of: tab) { cleanups += 1 }
+        try await eventually("Share is open") { host.presentedViewController is UIActivityViewController && AccessibilityTree.isStill(host) }
+        host.presentedViewController?.present(message, animated: false)
+        try await eventually("the message is open") { AccessibilityTree.presented(over: host).last === message && AccessibilityTree.isStill(host) }
+        other?.sheet = .site
+        other?.shutdown()
+        XCTAssertNil(other?.sheet, "The message is another controller's")
+        owner?.session.closeTab(tab); owner?.shutdown()
+        weak var closedOwner = owner; weak var closedOther = other
+        owner = nil; other = nil
+        try await eventually("nothing holds the controllers") { closedOwner == nil && closedOther == nil }
+        XCTAssertTrue(AccessibilityTree.presented(over: host).last === message)
+        XCTAssertEqual(cleanups, 0, "The shared file is still in use")
+        message.dismiss(animated: false)
+        try await eventually("Share has gone too") { AccessibilityTree.presented(over: host).isEmpty }
+        XCTAssertEqual(cleanups, 1)
+    }
+
+    /// These belong to the page itself.
+    func testFindTranslationAndSummaryGoWithTheirPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        func isFinding() -> Bool { session.tabs.contains { $0.isInstantiated && $0.webView.findInteraction?.isFindNavigatorVisible == true } }
+        for part in ["find", "translation", "summary"] {
+            let next = try await page("next.example", in: session, isPrivate: true)
+            let tab = try await page("closing.example", in: session, isPrivate: true)
+            let find = try XCTUnwrap(tab.webView.findInteraction)
+            switch part {
+            case "find":
+                tab.showFind()
+                try await eventually("the find bar is open") { find.isFindNavigatorVisible }
+                find.searchText = "Harbour"
+            case "translation":
+                tab.makeTranslate = { _, _ in { blocks in blocks.map { _ in [TranslatedRun(part: 0, text: "Hafen")] } } }
+                tab.translatePage()
+                XCTAssertNotNil(tab.translator)
+            default:
+                tab.summaryModel = SummaryModel(availability: { .ready }, supports: { _ in true }) { _, _ in "A point about the harbour" }
+                tab.summarizePage()
+                XCTAssertNotNil(tab.summary)
+            }
+            closeItself(tab)
+            XCTAssertNil(tab.translator); XCTAssertNil(tab.summary)
+            try await eventually("\(part) has gone") { !find.isFindNavigatorVisible && !isFinding() }
+            XCTAssertTrue(session.selectedTab === next)
+            XCTAssertNil(next.translator); XCTAssertNil(next.summary)
+            try await eventually("the next page has its bar back") { AccessibilityTree.first("browserAddressDisplay", in: host.view.window) != nil }
+        }
+    }
+
+    // What the person is writing outlives the page it was opened from.
+
+    private func unlockedAssistant() async throws -> MobilePasswordAssistant {
+        let passwords = OrivPasswords(.testing(presence: AlwaysPresent()))
+        passwords.isEnabled = true
+        try await eventually("the vault opens") { passwords.isReady }
+        let unlocked = await passwords.unlockWindow()
+        XCTAssertTrue(unlocked)
+        passwords.add(VaultEdit(title: "Harbour", sites: ["https://closing.example"], username: "me@example.com", password: "sample", notes: ""), kind: .login)
+        return MobilePasswordAssistant(passwords: passwords)
+    }
+    /// Opens the list for a login field, then one login in its editor, and types there.
+    private func editPassword(from tab: BrowserTab, with assistant: MobilePasswordAssistant, over host: UIViewController) async throws -> UITextField {
+        assistant.picker = .init(tabID: tab.id, origin: try XCTUnwrap(URL(string: "https://closing.example")), page: tab.pageAsItIs)
+        try await eventually("the list offers to fill the page") {
+            guard let list = AccessibilityTree.presented(over: host).first?.view else { return false }
+            return AccessibilityTree.listShows(Self.fillsClosedPage, in: list) && AccessibilityTree.listShows("For closing.example", in: list)
+        }
+        try await press("Details for Harbour", in: host)
+        try await press("passwordsEditButton", in: host)
+        func fields(in view: UIView) -> [UITextField] { ((view as? UITextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
+        var title: UITextField?
+        try await eventually("the editor is open") {
+            title = AccessibilityTree.presented(over: host).last.flatMap { fields(in: $0.view).first { $0.text == "Harbour" } }
+            return title != nil && AccessibilityTree.isStill(host)
+        }
+        let field = try XCTUnwrap(title)
+        field.becomeFirstResponder(); field.insertText(" draft")
+        try await eventually("the draft counts as changed") { AccessibilityTree.presented(over: host).last?.isModalInPresentation == true }
+        return field
+    }
+    private static let fillsClosedPage = "Fill Harbour, me@example.com, on closing.example"
+    /// Cancel still asks, and nothing goes before the answer.
+    private func discardDraft(in host: UIViewController) async throws {
+        try await press("passwordsCancelButton", in: host)
+        try AccessibilityTree.choose("Discard Changes", in: try await question(over: host))
+    }
+    private func openLinkPreview(from tab: BrowserTab, over host: UIViewController) async throws -> MobileLinkPreview {
+        let menu = try XCTUnwrap(tab.webView.uiDelegate as? MobileWebDelegate)
+            .linkActions(try XCTUnwrap(URL(string: "http://127.0.0.1:8768/two")), revision: tab.documentRevision)
+        UIControl().sendAction(try XCTUnwrap(menu.first { $0.title == "Load Preview" } as? UIAction))
+        try await eventually("the preview is open") { !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        return try XCTUnwrap((AccessibilityTree.presented(over: host).last as? UINavigationController)?.viewControllers.first as? MobileLinkPreview)
+    }
+    private func write(in preview: MobileLinkPreview) async throws {
+        let page = try XCTUnwrap(preview.preview)
+        try await waitForFixtureCondition("the preview has loaded", timeout: 20) { !page.isLoading && page.hasRenderedContent }
+        _ = try await page.webView.evaluateJavaScript("""
+            document.body.innerHTML = '<textarea></textarea>'; document.querySelector('textarea').focus();
+            document.execCommand('insertText', false, 'A half-written reply')
+            """)
+        try await waitForFixtureCondition("typed text is noticed", timeout: 5) { page.hasEditedFields }
+    }
+    private func stays(_ what: String, for time: Duration = .milliseconds(900), file: StaticString = #filePath, line: UInt = #line,
+                       _ condition: () -> Bool) async throws {
+        let end = ContinuousClock.now + time
+        while ContinuousClock.now < end {
+            guard condition() else { XCTFail("\(what) must stay", file: file, line: line); return }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    func testAnOpenPasswordEditorOutlivesItsPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session, assistant = try await unlockedAssistant()
+        controller.passwordAssistant = assistant
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        for isPrivate in [true, false] {
+            _ = try await page("next.example", in: session, isPrivate: isPrivate)
+            let tab = try await page("closing.example", in: session, isPrivate: isPrivate)
+            let field = try await editPassword(from: tab, with: assistant, over: host)
+            closeItself(tab)
+            try await stays("The draft") { field.window != nil && field.text == "Harbour draft" }
+            XCTAssertNil(assistant.picker, "There is no page left to fill")
+            guard field.window != nil else { return }
+            try await discardDraft(in: host)
+            try await eventually("the editor has gone") { field.window == nil && AccessibilityTree.isStill(host) }
+            XCTAssertEqual(controller.sheet, .passwords)
+            AccessibilityTree.popToRoot(of: try XCTUnwrap(AccessibilityTree.presented(over: host).first))
+            try await eventually("the list is back") { AccessibilityTree.first("passwordsAddMenu", in: host.view.window) != nil && AccessibilityTree.isStill(host) }
+            do {
+                try await eventually("nothing offers to fill the page that closed") {
+                    let list = try XCTUnwrap(AccessibilityTree.presented(over: host).first?.view)
+                    return AccessibilityTree.listShows("Harbour, me@example.com", in: list) && !AccessibilityTree.listShows(Self.fillsClosedPage, in: list)
+                        && !AccessibilityTree.listShows("For closing.example", in: list)
+                }
+            } catch { print("Elements on screen: \(AccessibilityTree.identifiers(in: host.view.window))"); throw error }
+            try await press("sheetDone", in: host)
+            try await eventually("Passwords has gone") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        }
+    }
+
+    func testAnEditedLinkPreviewOutlivesItsPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        for isPrivate in [true, false] {
+            _ = try await page("next.example", in: session, isPrivate: isPrivate)
+            let tab = try await page("closing.example", in: session, isPrivate: isPrivate)
+            let preview = try await openLinkPreview(from: tab, over: host)
+            try await write(in: preview)
+            closeItself(tab)
+            try await stays("The preview") { !AccessibilityTree.presented(over: host).isEmpty }
+            guard !AccessibilityTree.presented(over: host).isEmpty else { return }
+            let kept = try await XCTUnwrap(preview.preview).webView.evaluateJavaScript("document.querySelector('textarea').value") as? String
+            XCTAssertEqual(kept, "A half-written reply")
+            try await press("linkPreviewDone", in: host)
+            try await eventually("the preview has gone") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        }
+    }
+
+    /// Share stays under a message opened from it, so cancelling the message would show the closed page's address again.
+    func testCancellingAMessageDoesNotReturnToTheShareOfAClosedPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        for isSheet in [false, true] {
+            _ = try await page("next.example", in: session, isPrivate: true)
+            let tab = try await page("closing.example", in: session, isPrivate: true), message = UIViewController()
+            var cleanups = 0
+            if isSheet { controller.sheet = .share } else { controller.share([try XCTUnwrap(tab.url)], of: tab.id) { cleanups += 1 } }
+            try await eventually("Share is open") { !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+            AccessibilityTree.presented(over: host).last?.present(message, animated: false)
+            try await eventually("the message is open") { AccessibilityTree.presented(over: host).last === message && AccessibilityTree.isStill(host) }
+            closeItself(tab)
+            try await stays("The message") { AccessibilityTree.presented(over: host).last === message }
+            XCTAssertEqual(cleanups, 0, "The shared file is still in use")
+            message.dismiss(animated: false)
+            do { try await eventually("Share has gone too") { AccessibilityTree.presented(over: host).isEmpty } }
+            catch { controller.sheet = nil; host.dismiss(animated: false); try await eventually("the next one can open") { AccessibilityTree.presented(over: host).isEmpty } }
+            XCTAssertNil(controller.sheet)
+            XCTAssertEqual(cleanups, isSheet ? 0 : 1)
+        }
+    }
+
+    func testThePasswordPickerDoesNotOpenForAPageThatHasClosed() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session, assistant = try await unlockedAssistant()
+        controller.passwordAssistant = assistant
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        _ = try await page("next.example", in: session, isPrivate: true)
+        let tab = try await page("closing.example", in: session, isPrivate: true)
+        // Both before the screen's next update.
+        assistant.picker = .init(tabID: tab.id, origin: try XCTUnwrap(tab.url))
+        closeItself(tab)
+        try await stays("The next page") { AccessibilityTree.presented(over: host).isEmpty && controller.sheet == nil }
+        XCTAssertNil(assistant.picker)
+        // Another profile's page. Its own screen opens the list.
+        let other = MobilePasswordAssistant.Picker(tabID: UUID(), origin: try XCTUnwrap(URL(string: "https://other.example")))
+        assistant.picker = other
+        try await stays("Another profile's list") { assistant.picker == other && controller.sheet == nil }
+    }
+
+    func testShareDoesNotOpenForAPageThatHasClosed() async throws {
+        let controller = MobileController(forceEphemeral: true), session = controller.session
+        defer { controller.shutdown() }
+        let host = UIViewController()
+        unmount = try mountFixtureController(host)
+        for closesFirst in [true, false] {
+            _ = session.addTab(isPrivate: true, select: true, load: false)
+            let tab = session.addTab(isPrivate: true, select: true, load: false)
+            var cleanups = 0
+            if closesFirst { session.closeTab(tab.id) }
+            controller.share([try XCTUnwrap(URL(string: "https://closing.example/"))], of: tab.id) { cleanups += 1 }
+            // UIKit opens Share a moment after it was asked to.
+            if !closesFirst { session.closeTab(tab.id) }
+            try await Task.sleep(for: .milliseconds(600))
+            XCTAssertTrue(AccessibilityTree.presented(over: host).isEmpty, closesFirst ? "The page had closed" : "The page closed while Share was opening")
+            XCTAssertEqual(cleanups, 1)
+            if !AccessibilityTree.presented(over: host).isEmpty { host.dismiss(animated: false) }
+            try await eventually("the next one can open") { AccessibilityTree.presented(over: host).isEmpty }
+        }
+    }
+
+    /// Another device can delete the profile in use. Its pages go, and the screen moves to Personal at once.
+    func testADeletedProfileTakesWhatIsAboutItsPages() async throws {
+        for part in ["share", "preview", "edited preview", "message", "password"] {
+            let profiles = MobileProfiles(forceEphemeral: true), personal = profiles.current, work = BrowserProfile(name: "Work")
+            profiles.select(work)
+            let controller = profiles.current, session = controller.session, assistant = try await unlockedAssistant()
+            personal.passwordAssistant = assistant; controller.passwordAssistant = assistant
+            defer { profiles.current.shutdown(); profiles.continuity.shutdown(); unmount?(); unmount = nil }
+            let host = try show(ProfileRoot(profiles: profiles))
+            let tab = try await page("closing.example", in: session, isPrivate: false), message = UIViewController()
+            var cleanups = 0
+            switch part {
+            case "share", "message":
+                controller.share([try XCTUnwrap(tab.url)], of: tab.id) { cleanups += 1 }
+                try await eventually("Share is open") { !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+                guard part == "message" else { break }
+                AccessibilityTree.presented(over: host).last?.present(message, animated: false)
+                try await eventually("the message is open") { AccessibilityTree.presented(over: host).last === message && AccessibilityTree.isStill(host) }
+            case "preview": _ = try await openLinkPreview(from: tab, over: host)
+            case "edited preview": try await write(in: try await openLinkPreview(from: tab, over: host))
+            default: _ = try await editPassword(from: tab, with: assistant, over: host)
+            }
+            try profiles.continuity.deleteProfile(work.id)
+            profiles.finishDeletedProfiles()
+            XCTAssertTrue(profiles.current === personal, "Nothing holds back the change of profile")
+            if part == "message" {
+                try await stays("The message") { AccessibilityTree.presented(over: host).last === message }
+                XCTAssertEqual(cleanups, 0, "The shared file is still in use")
+                message.dismiss(animated: false)
+            }
+            try await eventually("\(part) has gone") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+            XCTAssertEqual(cleanups, ["share", "message"].contains(part) ? 1 : 0)
+        }
+    }
+
+    /// Closing the last page a link opened privately leaves that group for the profile used before.
+    func testTheLastPrivateLinkReturnsToTheProfileUsedBefore() async throws {
+        for part in ["password", "edited preview"] { try await leaveTheLastPrivateLink(with: part) }
+    }
+    private func leaveTheLastPrivateLink(with part: String) async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), personal = profiles.current, assistant = try await unlockedAssistant()
+        profiles.select(BrowserProfile(name: "Work"))
+        let work = profiles.current
+        defer { personal.shutdown(); work.shutdown(); profiles.continuity.shutdown(); unmount?(); unmount = nil }
+        profiles.openExternalLinksPrivately = true
+        profiles.route(try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one")))
+        let external = profiles.current
+        XCTAssertNil(external.profileID)
+        work.passwordAssistant = assistant; external.passwordAssistant = assistant
+        let host = try show(ProfileRoot(profiles: profiles)), tab = try XCTUnwrap(external.session.selectedTab)
+        try await waitForFixtureCondition("the link has opened", timeout: 40) { !tab.isLoading && tab.hasRenderedContent && AccessibilityTree.isStill(host) }
+        if part == "password" { _ = try await editPassword(from: tab, with: assistant, over: host) }
+        else { try await write(in: try await openLinkPreview(from: tab, over: host)) }
+        closeItself(tab)
+        try await eventually("Work is on screen") { profiles.current === work && profiles.externalPrivate == nil }
+        try await eventually("nothing is left open") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        XCTAssertFalse(work.session.tabs.isEmpty)
+        XCTAssertNil(work.sheet); XCTAssertNil(assistant.picker)
+        guard part == "password" else { return }
+        // The editor lost with that group doesn't keep the next list open.
+        let next = try await page("closing.example", in: work.session, isPrivate: false)
+        assistant.picker = .init(tabID: next.id, origin: try XCTUnwrap(next.url))
+        try await eventually("the list is open") { work.sheet == .passwords && !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        closeItself(next)
+        XCTAssertNil(work.sheet, "The list goes with its page")
+        try await eventually("nothing is left open") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+    }
+
+    private static func setupLink(_ name: String, _ secret: String) -> String { "otpauth://totp/\(name)?secret=\(secret)" }
+    private func picture(of link: String) throws -> String {
+        let filter = try XCTUnwrap(CIFilter(name: "CIQRCodeGenerator"))
+        filter.setValue(Data(link.utf8), forKey: "inputMessage")
+        let code = try XCTUnwrap(filter.outputImage).transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        return try XCTUnwrap(UIImage(cgImage: try XCTUnwrap(CIContext().createCGImage(code, from: code.extent))).pngData()).base64EncodedString()
+    }
+    private func showCode(_ link: String, on webView: WKWebView) async throws {
+        let png = try picture(of: link)
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.innerHTML = '<body style="background:white"><p style="height:60px">Scan this</p><img width=280 height=280>';
+            const image = document.querySelector('img'); image.src = 'data:image/png;base64,' + png; await image.decode();
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            """, arguments: ["png": png], in: nil, contentWorld: .page)
+    }
+    private func scanAction(in host: UIViewController) async throws -> UIAction {
+        try await eventually("the editor is still") { AccessibilityTree.isStill(host) }
+        let editor = try XCTUnwrap(AccessibilityTree.presented(over: host).last?.view ?? host.view), list = try XCTUnwrap(AccessibilityTree.list(in: editor))
+        // The list builds only the rows in sight.
+        for section in 0..<list.numberOfSections {
+            for item in 0..<list.numberOfItems(inSection: section) {
+                for button in AccessibilityTree.menuButtons(in: list) {
+                    if let scan = try await AccessibilityTree.choices(in: button).first(where: { $0.title == "On the Current Page" }) { return scan }
+                }
+                list.scrollToItem(at: IndexPath(item: item, section: section), at: .top, animated: false)
+                try await Task.sleep(for: .milliseconds(150))
+            }
+        }
+        return try XCTUnwrap(nil, "No choice to scan the page")
+    }
+
+    /// The next page can show another account's code.
+    func testACodeScanStaysWithThePageItsEditorWasOpenedFrom() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), previous = PasswordsCodeScan.currentPage
+        defer { PasswordsCodeScan.currentPage = previous; profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session, assistant = try await unlockedAssistant()
+        controller.passwordAssistant = assistant
+        PasswordsCodeScan.currentPage = { [weak session] in session?.selectedTab?.webViewIfLoaded }
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        for way in ["closes", "moves on", "changes in place"] {
+            let next = try await page("next.example", in: session, isPrivate: false)
+            try await showCode(Self.setupLink("Next", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), on: next.webView)
+            let tab = try await page("closing.example", in: session, isPrivate: false)
+            try await showCode(Self.setupLink("Closing", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"), on: tab.webView)
+            _ = try await editPassword(from: tab, with: assistant, over: host)
+            let scan = try await scanAction(in: host)
+            XCTAssertFalse(scan.attributes.contains(.disabled))
+            UIControl().sendAction(scan)
+            _ = try await element(PasswordsCodeText.scanned("closing.example", action: "Done"), in: host)
+            switch way {
+            case "closes": closeItself(tab)
+            case "changes in place":
+                _ = try await tab.webView.evaluateJavaScript("history.pushState(null, '', '/another-account')")
+                try await showCode(Self.setupLink("Next", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), on: tab.webView)
+            default:
+                tab.webView.loadHTMLString("<title>Moved on</title>", baseURL: URL(string: "https://elsewhere.example/"))
+                try await waitForFixtureCondition("the page has moved on", timeout: 20) { tab.url?.host() == "elsewhere.example" && !tab.isLoading }
+                try await showCode(Self.setupLink("Next", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), on: tab.webView)
+            }
+            do {
+                try await eventually("the choice is unavailable") { try await self.scanAction(in: host).attributes.contains(.disabled) }
+            } catch { XCTFail("The choice must be unavailable when the page \(way)") }
+            // One pressed just before the page went.
+            UIControl().sendAction(scan)
+            try await stays("The code of the page this was opened from") {
+                AccessibilityTree.first(PasswordsCodeText.scanned("closing.example", action: "Done"), in: host.view.window) != nil
+            }
+            guard !AccessibilityTree.presented(over: host).isEmpty else { return }
+            try await discardDraft(in: host)
+            controller.sheet = nil
+            try await eventually("Passwords has gone") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        }
+    }
+
+    func testACodeScanIsDroppedWhenItsPageChangesInPlaceMeanwhile() async throws {
+        let controller = MobileController(forceEphemeral: true), session = controller.session, passwords = try await unlockedAssistant().passwords
+        defer { controller.shutdown() }
+        let tab = try await page("setup.example", in: session, isPrivate: false), page = tab.pageAsItIs
+        let host = try show(MobilePasswordEditor(draft: PasswordDraft(kind: .login), passwords: passwords, page: page) { _ in })
+        tab.webView.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
+        try XCTUnwrap(host.view.window).insertSubview(tab.webView, belowSubview: host.view)
+        try await showCode(Self.setupLink("First", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"), on: tab.webView)
+        let other = try picture(of: Self.setupLink("Second", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")), scan = try await scanAction(in: host)
+        XCTAssertNotNil(page())
+        UIControl().sendAction(scan)
+        // On its way before the page's picture is asked for, so it always arrives first.
+        tab.webView.evaluateJavaScript("history.replaceState(null, '', '/another-account'); document.querySelector('img').src = 'data:image/png;base64,\(other)'; 0") { _, _ in }
+        try await stays("The empty code field", for: .seconds(4)) {
+            AccessibilityTree.first(PasswordsCodeText.scanned("setup.example", action: "Save"), in: host.view.window) == nil
+                && AccessibilityTree.first(PasswordsCodeText.help, in: host.view.window) != nil
+        }
+        XCTAssertNil(page())
+        let settled = tab.pageAsItIs
+        XCTAssertNotNil(settled())
+        // Only the tab in front loads its page again.
+        session.addTab(isPrivate: true, select: true, load: false)
+        tab.webViewWebContentProcessDidTerminate(tab.webView)
+        XCTAssertNil(settled(), "Its process has ended")
+    }
+
+    func testALateCodeScanIsDroppedAndAnEditorWithoutAPageReadsTheCurrentOne() async throws {
+        let previous = PasswordsCodeScan.currentPage, passwords = try await unlockedAssistant().passwords
+        defer { PasswordsCodeScan.currentPage = previous }
+        let link = Self.setupLink("Example", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+        for isLate in [true, false] {
+            let page = PageThatGoesWhileItIsRead(goes: isLate)
+            PasswordsCodeScan.currentPage = { page }
+            let host = try show(MobilePasswordEditor(draft: PasswordDraft(kind: .login), passwords: passwords,
+                                                     page: isLate ? { page.hasGone ? nil : page } : nil) { _ in })
+            page.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
+            let window = try XCTUnwrap(host.view.window)
+            window.insertSubview(page, belowSubview: host.view)
+            page.loadHTMLString("<title>Setup</title>", baseURL: URL(string: "https://setup.example/"))
+            try await waitForFixtureCondition("the page has loaded", timeout: 20) { page.title == "Setup" && !page.isLoading }
+            try await showCode(link, on: page)
+            UIControl().sendAction(try await scanAction(in: host))
+            try await eventually("the page has been read") { page.wasRead }
+            let note = PasswordsCodeText.scanned("setup.example", action: "Save")
+            if isLate {
+                try await stays("The empty code field") {
+                    AccessibilityTree.first(note, in: host.view.window) == nil && AccessibilityTree.first(PasswordsCodeText.help, in: host.view.window) != nil
+                }
+            } else { _ = try await element(note, in: host) }
+            unmount?(); unmount = nil
+        }
+    }
+
+    private func page(_ name: String, in session: BrowserSession, isPrivate: Bool) async throws -> BrowserTab {
+        let tab = session.addTab(isPrivate: isPrivate, select: true, load: false), url = try XCTUnwrap(URL(string: "https://\(name)/"))
+        try await waitForWebFixture(tab, at: url, timeout: 40) {
+            tab.webView.loadHTMLString("<html lang=de><title>\(name)</title><p>\(String(repeating: "Harbour news from the old pier. ", count: 40))", baseURL: url)
+        }
+        return tab
+    }
+    /// What window.close() leads to.
+    private func closeItself(_ tab: BrowserTab) {
+        (tab.webView.uiDelegate as? MobileWebDelegate)?.webViewDidClose(tab.webView)
+    }
+
     /// The largest text on a short screen, such as an iPhone on its side.
     func testAFailedImportCanAlwaysBeClosed() async throws {
         let exchange = PasswordsExchange(), closes = Counter()
@@ -848,12 +1389,35 @@ private struct HeldDownload {
 }
 
 @MainActor private final class Counter { var value = 0 }
+/// Closes, as far as its editor can tell, right after its picture was taken.
+@MainActor private final class PageThatGoesWhileItIsRead: WKWebView {
+    private(set) var hasGone = false, wasRead = false
+    private let goes: Bool
+    init(goes: Bool) { self.goes = goes; super.init(frame: .zero, configuration: WKWebViewConfiguration()) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func takeSnapshot(with configuration: WKSnapshotConfiguration?, completionHandler: @escaping @MainActor (UIImage?, (any Error)?) -> Void) {
+        super.takeSnapshot(with: configuration) { [weak self] image, error in
+            self?.hasGone = self?.goes == true
+            completionHandler(image, error)
+            self?.wasRead = true
+        }
+    }
+}
 @MainActor @Observable private final class OpenTabs { var ids: Set<UUID> = [] }
 
 private struct ForgetFixture: View {
     @State var site: BrowserSite?
     let session: BrowserSession
     var body: some View { Color.clear.forgetSiteAlert($site, session: session) { _ in } }
+}
+
+/// As in the app: another profile gets a new screen.
+private struct ProfileRoot: View {
+    let profiles: MobileProfiles
+    var body: some View {
+        MobileBrowserView(controller: profiles.current, profiles: profiles).id(profiles.current.profileID)
+            .browserAppearance(profiles.current.appearance, followsPage: true).environment(\.scenePhase, .active)
+    }
 }
 
 @MainActor private final class NoPresence: PasswordPresence {
@@ -903,6 +1467,28 @@ private struct ForgetFixture: View {
         unsafeBitCast(handler as AnyObject, to: (@convention(block) (UIAlertAction) -> Void).self)(action)
     }
 
+    /// The buttons on screen that open a menu.
+    static func menuButtons(in view: UIView) -> [UIButton] {
+        ((view as? UIButton).flatMap { $0.menu == nil ? nil : [$0] } ?? []) + view.subviews.flatMap(menuButtons)
+    }
+    /// SwiftUI fills a menu when it opens, so this opens it, reads it and closes it again.
+    static func choices(in button: UIButton) async throws -> [UIAction] {
+        func actions(in menu: UIMenu) -> [UIAction] {
+            menu.children.flatMap { item -> [UIAction] in (item as? UIMenu).map(actions) ?? (item as? UIAction).map { [$0] } ?? [] }
+        }
+        let interaction = try XCTUnwrap(button.contextMenuInteraction)
+        var found: [UIAction] = [], children: [String] = []
+        button.performPrimaryAction()
+        for _ in 0..<40 where found.isEmpty {
+            try await Task.sleep(for: .milliseconds(50))
+            interaction.updateVisibleMenu { menu in found = actions(in: menu); children = menu.children.map { "\(type(of: $0))" }; return menu }
+        }
+        if found.isEmpty { print("The menu of \(button) holds \(children)") }
+        interaction.dismissMenu()
+        try await Task.sleep(for: .milliseconds(400))
+        return found
+    }
+
     static func popToRoot(of host: UIViewController) {
         func find(_ controller: UIViewController) -> UINavigationController? {
             (controller as? UINavigationController) ?? controller.children.lazy.compactMap(find).first
@@ -913,6 +1499,14 @@ private struct ForgetFixture: View {
     /// The list on screen. It keeps the views of removed rows, so only the list itself knows which are left.
     static func list(in view: UIView?) -> UICollectionView? {
         (view as? UICollectionView) ?? view?.subviews.lazy.compactMap { list(in: $0) }.first
+    }
+
+    /// Only what the list still has: removed rows and headers stay behind as views.
+    static func listShows(_ name: String, in view: UIView) -> Bool {
+        guard let list = list(in: view) else { return false }
+        let shown: [UIView] = list.visibleCells + list.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader)
+        var seen: Set<ObjectIdentifier> = []
+        return shown.contains { search($0, &seen) { $0.accessibilityLabel == name } != nil }
     }
 
     /// What swiping the rows on screen from the trailing edge offers. A finger's swipe asks a list's layout the
