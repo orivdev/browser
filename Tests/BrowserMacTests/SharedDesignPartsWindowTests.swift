@@ -26,6 +26,25 @@ private struct NoticePage: View {
     var body: some View { Color.clear.frame(width: 400, height: 200).orivNotice($model.notice) }
 }
 
+/// A sheet with something that uses Return itself, and a Done button that also answers to it.
+private struct SheetPage: View {
+    @Bindable var model: PartsModel
+    let hasList: Bool
+    let done: () -> Void
+
+    var body: some View {
+        VStack {
+            if hasList {
+                List(["Atlas", "Garden"], id: \.self, selection: .constant(Set(["Atlas"]))) { Text($0) }
+            } else {
+                TextField("Name", text: $model.text)
+            }
+            OrivSheetDone(action: done)
+        }
+        .frame(width: 300, height: 200)
+    }
+}
+
 /// The shared parts in a real window, off screen.
 @MainActor final class SharedDesignPartsWindowTests: BackgroundUITestCase {
     private func show(_ size: NSSize, _ view: some View) -> NSWindow {
@@ -71,6 +90,30 @@ private struct NoticePage: View {
         try click(CGPoint(x: 118, y: 50), in: window)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(presses.count, 2)
+    }
+
+    func testSmallToolbarAndPlainButtonsAnswerNearEachEdgeWithoutGrowing() async throws {
+        final class Presses { var count = 0; var size = CGSize.zero }
+        for (name, style) in [("toolbar", { AnyView($0.toolbarTarget()) }), ("plain", { AnyView($0.plainTarget()) })]
+            as [(String, (Button<AnyView>) -> AnyView)] {
+            let presses = Presses()
+            let button = Button { presses.count += 1 } label: { AnyView(Color.clear.frame(width: 16, height: 16)) }
+            let window = show(NSSize(width: 200, height: 100), style(button)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { presses.size = $0 }
+                .frame(width: 200, height: 100))
+            defer { window.close() }
+            try await eventually("the \(name) button is laid out") { presses.size != .zero }
+            XCTAssertEqual(presses.size, CGSize(width: 16, height: 16), name)
+            for (index, offset) in [(-13, 0), (13, 0), (0, -13), (0, 13)].enumerated() {
+                try click(CGPoint(x: 100 + offset.0, y: 50 + offset.1), in: window)
+                try await eventually("the \(name) button answers at \(offset)") { presses.count == index + 1 }
+            }
+            for offset in [(-16, 0), (16, 0), (0, -16), (0, 16)] {
+                try click(CGPoint(x: 100 + offset.0, y: 50 + offset.1), in: window)
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(presses.count, 4, "\(name): only within its target")
+        }
     }
 
     /// A page row in the Library is a wide quiet button with a time and a small button after it.
@@ -126,6 +169,41 @@ private struct NoticePage: View {
         XCTAssertFalse(OrivSheetDone.usesReturn(nil))
     }
 
+    /// With the keyboard really in a field or a list, Return belongs to it and Esc still closes.
+    func testReturnStaysWithTheFocusedFieldOrList() async throws {
+        for hasList in [false, true] {
+            var closed = 0
+            let model = PartsModel()
+            model.text = "Atlas"
+            let window = show(NSSize(width: 300, height: 200), SheetPage(model: model, hasList: hasList) { closed += 1 })
+            defer { window.close() }
+            func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+            func control() -> NSView? {
+                window.contentView.flatMap { views($0).first { hasList ? $0 is NSTableView : ($0 as? NSTextField)?.isEditable == true } }
+            }
+            func event(_ characters: String, _ code: UInt16) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            }
+            let what = hasList ? "list" : "field"
+            try await eventually("the \(what) is drawn") { control() != nil }
+            XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(control())))
+            XCTAssertTrue(OrivSheetDone.usesReturn(window.firstResponder), what)
+            try await Task.sleep(for: .milliseconds(200))
+            _ = window.performKeyEquivalent(with: try event("\r", 36))
+            window.sendEvent(try event("\r", 36))
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(closed, 0, "Return in the \(what) closed the sheet")
+
+            _ = window.performKeyEquivalent(with: try event("\u{1b}", 53))
+            try await eventually("Esc closes from the \(what)") { closed == 1 }
+            window.makeFirstResponder(nil)
+            _ = window.performKeyEquivalent(with: try event("\r", 36))
+            try await eventually("Return closes once the \(what) has let go") { closed == 2 }
+        }
+    }
+
     func testAConfirmationLeavesByItselfAndANewOneReplacesIt() async throws {
         let model = PartsModel()
         let window = show(NSSize(width: 400, height: 200), NoticePage(model: model))
@@ -137,6 +215,21 @@ private struct NoticePage: View {
         try await Task.sleep(for: .milliseconds(1000))
         XCTAssertEqual(model.notice?.id, second.id)
         try await eventually("the confirmation leaves") { model.notice == nil }
+    }
+
+    /// The same words again are a new confirmation, with its whole time.
+    func testTheSameConfirmationAgainStartsItsTimeOver() async throws {
+        let model = PartsModel()
+        let window = show(NSSize(width: 400, height: 200), NoticePage(model: model))
+        defer { window.close() }
+        model.notice = OrivNotice(message: "Link copied")
+        let started = ContinuousClock.now
+        try await Task.sleep(for: .milliseconds(1200))
+        let second = OrivNotice(message: "Link copied")
+        model.notice = second
+        try await Task.sleep(until: started + OrivNoticeLifetime.confirmation + .milliseconds(500), clock: .continuous)
+        XCTAssertEqual(model.notice?.id, second.id, "The first one's time ended the second")
+        try await eventually("the second leaves too") { model.notice == nil }
     }
 
     func testCopyingToAnOrdinaryClipboardSaysWhetherItWorked() {

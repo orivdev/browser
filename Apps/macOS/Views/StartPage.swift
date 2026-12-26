@@ -22,6 +22,8 @@ struct StartPage: View {
     var reservesAddressSlot = true
     /// Runs before a site opens from this page: a split pane selects its tab first.
     var willOpen: () -> Void = {}
+    /// Where a tile's Copy Link says it worked.
+    @Binding var notice: OrivNotice?
     let openLibrary: (LibrarySection) -> Void
     var onAddressSlotChange: (CGRect) -> Void = { _ in }
     /// The coordinate space the slot is reported in. The window passes its page-card
@@ -122,6 +124,7 @@ struct StartPage: View {
             } else {
                 MacStartPageSites(
                     session: session,
+                    notice: $notice,
                     frequent: loadedFrequentQuery?.canStandIn(for: frequentQuery) == true ? frequent : [],
                     mode: mode,
                     cardWidth: cardWidth,
@@ -316,6 +319,7 @@ struct StartPage: View {
 private struct MacStartPageSites: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let session: BrowserSession
+    @Binding var notice: OrivNotice?
     let frequent: [HistoryEntry]
     let mode: OrivMacV3.AppearanceMode
     let cardWidth: CGFloat
@@ -391,7 +395,7 @@ private struct MacStartPageSites: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: .zero)
             Button("Show All", action: showAll)
-                .buttonStyle(.plain)
+                .plainTarget()
                 .font(OrivMacV3.Typography.detail)
                 .foregroundStyle(OrivMacV3.StartPage.linkInk(mode, increasedContrast: increasedContrast))
                 .accessibilityLabel("Show All \(title)")
@@ -413,9 +417,12 @@ private struct MacStartPageSites: View {
                         mode: mode,
                         usesSolid: usesSolid,
                         increasedContrast: increasedContrast,
-                        open: { open(bookmark.url) },
-                        openInNewTab: { session.openSavedPage(bookmark.url, inNewTab: true) }
+                        open: { open(bookmark.url) }
                     )
+                    .contextMenu {
+                        PageRowMenu(url: bookmark.url, notice: $notice, openInNewTab: { session.openSavedPage(bookmark.url, inNewTab: true) },
+                                    removeTitle: OrivStrings.removeBookmark, remove: { session.removeBookmark(bookmark.id) })
+                    }
                 }
             }
         }
@@ -439,9 +446,11 @@ private struct MacStartPageSites: View {
                         mode: mode,
                         usesSolid: usesSolid,
                         increasedContrast: increasedContrast,
-                        open: { open(entry.url) },
-                        openInNewTab: { session.openSavedPage(entry.url, inNewTab: true) }
+                        open: { open(entry.url) }
                     )
+                    .contextMenu {
+                        PageRowMenu(url: entry.url, notice: $notice, openInNewTab: { session.openSavedPage(entry.url, inNewTab: true) })
+                    }
                 }
             }
             .padding(OrivMacV3.StartLayout.frequentCardPadding)
@@ -467,7 +476,6 @@ private struct StartBookmarkTile: View {
     let usesSolid: Bool
     let increasedContrast: Bool
     let open: () -> Void
-    let openInNewTab: () -> Void
     @State private var hovered = false
 
     private var displayName: String { title.isEmpty ? (url.host ?? "Saved page") : title }
@@ -513,7 +521,6 @@ private struct StartBookmarkTile: View {
         .accessibilityHint(url.host ?? "")
         .accessibilityIdentifier("homeBookmarks-tile")
         .browserGeometryMarker("homeBookmarks-tile")
-        .contextMenu { Button("Open in New Tab", action: openInNewTab) }
         .help(url.absoluteString)
         .task(id: url) { await icons?.loadCached(url) }
     }
@@ -527,7 +534,6 @@ private struct StartFrequentRow: View {
     let usesSolid: Bool
     let increasedContrast: Bool
     let open: () -> Void
-    let openInNewTab: () -> Void
     @State private var hovered = false
 
     private var displayName: String { title.isEmpty ? (url.host ?? "Saved page") : title }
@@ -570,7 +576,6 @@ private struct StartFrequentRow: View {
         .accessibilityHint(url.host ?? "")
         .accessibilityIdentifier("homeFrequent-tile")
         .browserGeometryMarker("homeFrequent-tile")
-        .contextMenu { Button("Open in New Tab", action: openInNewTab) }
         .help(url.absoluteString)
         .task(id: url) { await icons?.loadCached(url) }
     }

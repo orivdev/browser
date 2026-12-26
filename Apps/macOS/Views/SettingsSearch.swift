@@ -110,7 +110,7 @@ enum SettingsSearch {
         ])
         add(.privacy, "Browsing data", [
             ("Manage Website Data…", "cookies storage offline site remove logins"),
-            ("Clear Browsing Data…", "delete history cache cookies erase"),
+            ("Clear Browsing Data…", "delete history cache cookies erase permissions zoom hidden parts"),
         ])
         add(.privacy, "Site permissions", [
             ("Saved permissions", "camera microphone location popups allow deny website"),

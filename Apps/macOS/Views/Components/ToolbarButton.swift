@@ -38,7 +38,14 @@ struct ToolbarDownloadsButton: View {
     }
 }
 
-/// Works on normal buttons, native menus and system share controls.
+extension View {
+    /// The toolbar look for a control drawn smaller than 28 pt, which still answers to 28 × 28 pt.
+    func toolbarTarget(active: Bool = false) -> some View {
+        DrawnSize { buttonStyle(ToolbarButtonStyle(active: active)) }
+    }
+}
+
+/// Works on normal buttons, native menus and system share controls. Use `toolbarTarget` for a small one.
 struct ToolbarButtonStyle: ButtonStyle {
     var active = false
 
@@ -70,6 +77,7 @@ struct ToolbarButtonStyle: ButtonStyle {
                 }
                 .opacity(enabled ? 1 : OrivMacV3.Toolbar.disabledOpacity(v3Mode, increasedContrast: increased))
                 .animation(OrivMacV3.Motion.quick(reduceMotion: reduceMotion), value: highlighted)
+                .modifier(MinimumTarget())
                 .onHover { hovered = $0 }
         }
     }

@@ -29,7 +29,7 @@ struct SmallWindowView: View {
             SinglePageView(tab: tab, mode: mode, increasedContrast: increasedContrast, onEscape: { item.escape() },
                            fullscreenChanged: { _ in },
                            showsPage: { [weak item] in item.map { $0.controller.session.isWindowPage($0.tab) } ?? false }) { findBar }
-                .orivNotice(Bindable(item.controller).smallWindowNotices[tab.id])
+                .orivNotice(Bindable(item.controller).smallWindowNotices[tab.id], over: tab.id)
         }
         .ignoresSafeArea()
         .background(OrivMacV3.Card.fill(mode), ignoresSafeAreaEdges: .all)

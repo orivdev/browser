@@ -52,6 +52,11 @@ struct BrowserWindow: View {
     }
     /// In split view the address stays in the toolbar, so neither pane takes the start-page look.
     private var isStartPage: Bool { tab?.url == nil && tab?.hasLoaded != true && displayedSplit == nil }
+    /// The page a notice is over: the other pane's when it is about that one, else the selected tab's.
+    private var noticePage: UUID? {
+        if let partner = displayedSplit?.partner.id, controller.pageNotice?.page?.id == partner { return partner }
+        return tab?.id
+    }
     /// The split on screen and the tab beside the selected one, while both panes fit the window.
     private var displayedSplit: (split: TabSplit, partner: BrowserTab)? {
         guard let split = session.visibleSplit, let partner = session.splitPartner else { return nil }
@@ -1011,7 +1016,7 @@ struct BrowserWindow: View {
                     .frame(height: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(ToolbarButtonStyle(active: ui.showSiteInfo))
+                .toolbarTarget(active: ui.showSiteInfo)
                 .modifier(OptionalForegroundStyle(color: cueColor))
                 .accessibilityLabel("\(cue.label). Site information and permissions")
                 .help("Site information and permissions")
@@ -1069,7 +1074,7 @@ struct BrowserWindow: View {
                             .padding(.horizontal, OrivSpacing.xs)
                             .frame(minWidth: OrivTarget.macCompact.width, minHeight: OrivTarget.macCompact.height)
                     }
-                    .buttonStyle(ToolbarButtonStyle())
+                    .toolbarTarget()
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                     .accessibilityLabel("Reset Page Zoom")
                     .accessibilityValue("\(tab.zoomPercent) percent")
@@ -1082,7 +1087,7 @@ struct BrowserWindow: View {
                     Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise").font(OrivIcon.toolbarFont)
                         .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .toolbarTarget()
                 .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                 .accessibilityLabel(tab.isLoading ? OrivStrings.stop : OrivStrings.reload)
                 .accessibilityIdentifier("reloadButton")
@@ -1104,7 +1109,7 @@ struct BrowserWindow: View {
             Image(systemName: "translate").font(OrivIcon.toolbarFont)
                 .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
         }
-        .buttonStyle(ToolbarButtonStyle(active: tab.translator != nil))
+        .toolbarTarget(active: tab.translator != nil)
         .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
         .accessibilityLabel(label)
         .accessibilityIdentifier("translateButton")
@@ -1327,7 +1332,7 @@ struct BrowserWindow: View {
                     }
                     linkPreview(topInset: hasPageTopBars ? 0 : topInset)
                 }
-                .orivNotice($controller.pageNotice)
+                .orivNotice($controller.pageNotice, over: noticePage)
                 .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: session.visiblePreview?.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1633,7 +1638,7 @@ struct BrowserWindow: View {
         else if inSplit {
             // Opening a site from a pane's start page opens it in that pane, however it was chosen.
             StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars,
-                      reservesAddressSlot: false, willOpen: { session.selectTab(tab.id) }, openLibrary: { controller.library = $0 })
+                      reservesAddressSlot: false, willOpen: { session.selectTab(tab.id) }, notice: $controller.pageNotice, openLibrary: { controller.library = $0 })
                 .background {
                     // A private start page draws light text on its own backdrop, even in a light window.
                     if tab.isPrivate && !isPrivateWindow {
@@ -1642,7 +1647,7 @@ struct BrowserWindow: View {
                 }
         }
         else {
-            StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in
+            StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, notice: $controller.pageNotice, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in
                 guard startAddressSlot != rect else { return }
                 var instant = Transaction()
                 instant.animation = nil
@@ -1764,9 +1769,8 @@ private struct AddressClearButton<Empty: View>: View {
                 Image(systemName: "xmark.circle.fill").font(OrivIcon.toolbarFont)
                     .foregroundStyle(ink)
                     .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
-                    .contentShape(Circle())
             }
-            .buttonStyle(ToolbarButtonStyle())
+            .toolbarTarget()
             .accessibilityLabel("Clear address")
             .help("Clear Address")
             .browserGeometryMarker("browserAddressClearGeometry")

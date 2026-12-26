@@ -96,8 +96,12 @@ struct AutoFillListView: View {
                     return .handled
                 }
             if !model.search.isEmpty {
-                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                Button { model.search = "" } label: {
+                    // Easier to press than the symbol alone, in the symbol's own room.
+                    Image(systemName: "xmark.circle.fill").padding(OrivSpacing.small).contentShape(Rectangle())
+                }
                     .buttonStyle(.plain)
+                    .padding(-OrivSpacing.small)
                     .foregroundStyle(secondary)
                     .accessibilityLabel("Clear search")
             }
