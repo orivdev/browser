@@ -189,6 +189,31 @@ private final class FullDuringImport: VaultStorage {
         XCTAssertFalse(vault.entry(saved.id)!.hasOneTimeCode, "removing a code")
     }
 
+    func testARowWithOnlyACodeNeverTakesASavedPasswordAway() throws {
+        let link = try XCTUnwrap(OneTimeCodeSetup("KRSXG5CTMVRXEZLU")?.link)
+        for (savedCode, expected) in [("", OneTimeCodeSetup("JBSWY3DPEHPK3PXP")?.link), (link, link)] {
+            let vault = try makeVault()
+            let entry = try vault.add(VaultEdit(title: "Mine", sites: ["https://demo.example"], username: "sam", password: "saved", notes: "note", oneTimeCode: savedCode))
+            // Every other field the row leaves empty stays as it is too.
+            let plan = try vault.importPlan(for: read("title,url,username,password,notes,totp\n,demo.example,SAM,,,JBSWY3DPEHPK3PXP"))
+            XCTAssertTrue(plan.conflicts.isEmpty && plan.new.isEmpty, "Nothing to choose between")
+            XCTAssertEqual(plan.alreadySaved, 1)
+            XCTAssertEqual(plan.newCodes.count, savedCode.isEmpty ? 1 : 0)
+            try vault.apply(plan, replacingConflicts: true)
+            let item = try XCTUnwrap(vault.item(entry.id))
+            XCTAssertEqual([item.title, item.username, item.password, item.notes], ["Mine", "sam", "saved", "note"])
+            XCTAssertEqual(item.sites, ["https://demo.example"])
+            XCTAssertEqual(item.oneTimeCode, expected)
+        }
+        // The other way round, a login saved for its code gets the password.
+        let vault = try makeVault()
+        let entry = try vault.add(VaultEdit(sites: ["https://demo.example"], username: "sam", oneTimeCode: link))
+        let plan = try vault.importPlan(for: read("url,username,password\ndemo.example,sam,new"))
+        try vault.apply(plan, replacingConflicts: true)
+        XCTAssertEqual(vault.item(entry.id)?.password, "new")
+        XCTAssertEqual(vault.item(entry.id)?.oneTimeCode, link)
+    }
+
     func testChromeAndFirefoxExports() throws {
         let chrome = try read("name,url,username,password,note\naccounts.google.com,https://accounts.google.com/signin/v2,me@example.com,pw,\n")
         XCTAssertEqual(chrome.format, .chrome)

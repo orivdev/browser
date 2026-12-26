@@ -377,7 +377,9 @@ public extension Vault {
                 let repeated = keys.contains { key in
                     planned[key]?.contains { $0.compare(record.username, options: .caseInsensitive) == .orderedSame } == true
                 }
-                if repeated || logins.contains(where: { $0.password == record.password }) {
+                // Without a password a row only brings its code. It never takes a saved password away.
+                let onlyCode = record.password.isEmpty && latest != nil
+                if repeated || onlyCode || logins.contains(where: { $0.password == record.password }) {
                     alreadySaved += 1
                     continue
                 }
