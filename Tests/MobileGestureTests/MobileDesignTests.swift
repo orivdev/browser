@@ -36,8 +36,20 @@ import XCTest
     }
     private func press(_ identifier: String, in host: UIViewController,
                        file: StaticString = #filePath, line: UInt = #line) async throws {
-        let button = try await element(identifier, in: host, file: file, line: line)
-        XCTAssertTrue(AccessibilityTree.press(button), "\(identifier) didn't answer a press", file: file, line: line)
+        _ = try await element(identifier, in: host, file: file, line: line)
+        do {
+            // A screen that is still arriving takes no presses, and can still replace its buttons. A press
+            // nothing answers does nothing, so it can be tried again.
+            try await eventually("\(identifier) answers a press", file: file, line: line) {
+                guard AccessibilityTree.isStill(host), let button = AccessibilityTree.first(identifier, in: host.view.window) else { return false }
+                return AccessibilityTree.press(button, in: host.view.window)
+            }
+        } catch {
+            if let button = AccessibilityTree.first(identifier, in: host.view.window) {
+                print("\(identifier): \(AccessibilityTree.describe(button, in: host.view.window))")
+            }
+            throw error
+        }
     }
     /// The question on screen, from `confirmationDialog`.
     private func question(over host: UIViewController,
@@ -45,7 +57,8 @@ import XCTest
         var found: UIAlertController?
         try await eventually("a question", file: file, line: line) {
             found = AccessibilityTree.presented(over: host).compactMap { $0 as? UIAlertController }.last
-            return found != nil
+            // One that is still arriving can't be answered or dismissed.
+            return found != nil && AccessibilityTree.isStill(host)
         }
         return try XCTUnwrap(found, file: file, line: line)
     }
@@ -157,32 +170,51 @@ import XCTest
     func testAPasswordUndoLeavesWhenAnotherDeviceDeletesItAgain() async throws {
         let passwords = OrivPasswords(.testing(presence: AlwaysPresent()))
         let (entry, host) = try await deleteFromCodes(passwords)
-        // On the list itself, where every version offers it.
+        // On the list itself, where every version offers it. It starts its six seconds there.
+        let shown = ContinuousClock.now
         AccessibilityTree.popToRoot(of: host)
         _ = try await element("undoRemoval", in: host)
         try passwords.vault.restore(entry.id)
         try await Task.sleep(for: .milliseconds(1_100))
         try passwords.vault.moveToRecentlyDeleted(entry.id)
-        // Well within the offer's own six seconds.
-        try await eventually("the offer leaves", timeout: 2) { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
+        // Before its own time could have taken it away.
+        let left = (shown + OrivNoticeLifetime.undo - .milliseconds(300)) - .now
+        try await eventually("the offer leaves", timeout: left / .seconds(1)) { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
         XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [entry.id])
     }
 
-    /// Swiping the row is quicker than aiming at its button. VoiceOver lists swipes as actions.
+    /// Swiping the row is quicker than aiming at its button. The button is what VoiceOver reaches on every
+    /// version: iOS 26.5 doesn't list the swipe among the row's actions here, and iOS 27 does.
     func testANeverSavedSiteCanBeAllowedFromItsRow() async throws {
         let passwords = OrivPasswords(.testing(presence: NoPresence()))
         passwords.isEnabled = true
         try await eventually("the vault opens") { passwords.isReady }
-        let tab = UUID()
-        passwords.submitted(PasswordFormSubmission(kind: .login, username: "me@example.com", password: "sample",
-                                                   origin: try XCTUnwrap(URL(string: "https://example.com"))), tabID: tab)
-        passwords.neverSave(for: try XCTUnwrap(passwords.prompt(for: tab)))
-        XCTAssertEqual(passwords.neverSave.count, 1)
+        for site in ["one.example", "two.example"] {
+            let tab = UUID()
+            passwords.submitted(PasswordFormSubmission(kind: .login, username: "me@example.com", password: "sample",
+                                                       origin: try XCTUnwrap(URL(string: "https://\(site)"))), tabID: tab)
+            passwords.neverSave(for: try XCTUnwrap(passwords.prompt(for: tab)))
+        }
+        XCTAssertEqual(passwords.neverSave.count, 2)
         let host = try show(NavigationStack { MobileNeverSavedView(passwords: passwords) })
-        _ = try await element("Allow saving passwords on example.com", in: host)
-        let swipe = try XCTUnwrap(AccessibilityTree.action("Allow", in: host.view.window), "The row has no swipe action")
-        XCTAssertTrue(AccessibilityTree.run(swipe))
-        try await eventually("the site is allowed again") { passwords.neverSave.isEmpty }
+        try await press("Allow saving passwords on one.example", in: host)
+        try await eventually("the first site is allowed again") { passwords.neverSave.count == 1 }
+        XCTAssertTrue(passwords.neverSave.first?.contains("two.example") == true)
+
+        try await eventually("only the second row is left") { AccessibilityTree.list(in: host.view.window)?.indexPathsForVisibleItems.count == 1 }
+        let swipes = try AccessibilityTree.swipes(in: host.view.window)
+        XCTAssertEqual(swipes.map(\.title), ["Allow"])
+        let allow = try XCTUnwrap(swipes.first, "The row has no swipe action")
+        allow.handler(allow, UIView()) { _ in }
+        try await eventually("the second site is allowed again") { passwords.neverSave.isEmpty }
+        unmount?(); unmount = nil
+
+        // A list that doesn't ask for the swipe has none, so the search above can tell.
+        let plain = try show(NavigationStack {
+            MobileSiteList(title: "Sites", sites: ["one.example"], footer: "", action: "Reset", spoken: { "Reset \($0)" }) { _ in }
+        })
+        _ = try await element("Reset one.example", in: plain)
+        XCTAssertTrue(try AccessibilityTree.swipes(in: plain.view.window).isEmpty)
     }
 
     func testTheProfileInUseCanNotBeRemoved() throws {
@@ -220,9 +252,18 @@ import XCTest
             if !UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory {
                 window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
             }
-            try await eventually("\(hint) is there") { find(UISearchTextField.self, in: window) != nil }
-            // The bar takes its size and fades in one of the next layouts.
-            try await Task.sleep(for: .milliseconds(800))
+            // The bar takes its size and fades in one of the next layouts, so it has to have the large text and
+            // then stay the same for a while.
+            var last: [CGFloat] = [], unchanged = 0
+            try await eventually("\(hint) is there and at rest") {
+                guard let field = find(UISearchTextField.self, in: window),
+                      field.traitCollection.preferredContentSizeCategory.isAccessibilityCategory, AccessibilityTree.isStill(host) else { return false }
+                let label = find(UILabel.self, in: field) { $0.text == hint }, symbol = find(UIImageView.self, in: field)
+                let look = [field.bounds.width, field.bounds.height, label?.bounds.height ?? -1, label?.alpha ?? -1, symbol?.alpha ?? -1]
+                unchanged = look == last ? unchanged + 1 : 0
+                last = look
+                return unchanged >= 20
+            }
             let field = try XCTUnwrap(find(UISearchTextField.self, in: window))
             let label = try XCTUnwrap(find(UILabel.self, in: field) { $0.text == hint }, "The field doesn't say \(hint)")
             let symbol = try XCTUnwrap(find(UIImageView.self, in: field))
@@ -286,21 +327,20 @@ import XCTest
         let order = session.bookmarks.map(\.id)
         let host = try show(NavigationStack { MobileSavedPages(controller: controller, history: false) })
         session.removeBookmark(order[0])
+        try await press("undoRemoval", in: host)
+        try await eventually("it's back") { session.bookmarks.map(\.id) == order }
+        try await eventually("the banner goes with it") { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
+
+        session.removeBookmark(order[0])
         _ = try await element("undoRemoval", in: host)
         try await Task.sleep(for: .seconds(4))
         session.removeBookmark(order[1])
-        // Past the end of the first six seconds, and well inside the second.
-        try await Task.sleep(for: .seconds(3))
-        XCTAssertNotNil(AccessibilityTree.first("undoRemoval", in: host.view.window), "A second removal starts the time again")
-        try await press("undoRemoval", in: host)
-        try await eventually("the second one is back") { session.bookmarks.map(\.id) == [order[1], order[2]] }
-        try await eventually("the banner goes with it") { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
-
-        session.removeBookmark(order[2])
-        _ = try await element("undoRemoval", in: host)
-        try await eventually("the banner leaves by itself", timeout: 12) { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
-        XCTAssertNil(session.bookmarkUndoOffer)
-        XCTAssertEqual(session.bookmarks.map(\.id), [order[1]])
+        // Only a lower limit can be read off a clock on any machine: with the first one's time it would leave after two seconds.
+        let second = ContinuousClock.now
+        try await eventually("the banner leaves by itself", timeout: 12) { session.bookmarkUndoOffer == nil }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - second, OrivNoticeLifetime.undo - .milliseconds(100), "A second removal starts the time again")
+        try await eventually("nothing of it is left") { AccessibilityTree.first("undoRemoval", in: host.view.window) == nil }
+        XCTAssertEqual(session.bookmarks.map(\.id), [order[2]])
     }
 
     func testClearingHistoryAsksFirstAndSaysWhatGoes() async throws {
@@ -401,13 +441,14 @@ import XCTest
     func testADownloadSaysSoOnceAndLeavesTheCountRight() async throws {
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
-        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        view.startDownload(using: URLRequest(url: URL(string: "http://127.0.0.1:8768/large-download")!)) { controller.begin($0) }
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration()), held = HeldDownload()
+        view.startDownload(using: held.request) { controller.begin($0) }
         try await waitForFixtureCondition("the download says it started", timeout: 20) { controller.notice != nil }
         let notice = try XCTUnwrap(controller.notice)
-        XCTAssertEqual(notice.message, "Downloading quality-download.bin…")
+        XCTAssertEqual(notice.message, "Downloading \(HeldDownload.name)…")
         XCTAssertEqual(controller.activeDownloads, 1)
         controller.notice = nil
+        try await held.finish()
         try await waitForFixtureCondition("the download is finished", timeout: 30) { controller.finishedDownloads == 1 }
         XCTAssertEqual(controller.activeDownloads, 0)
         XCTAssertNil(controller.notice, "Its progress must not bring the notice back")
@@ -428,16 +469,20 @@ import XCTest
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
         let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration()), downloads = controller.downloads
-        func start() { view.startDownload(using: URLRequest(url: URL(string: "http://127.0.0.1:8768/large-download")!)) { controller.begin($0) } }
-        start()
+        let first = HeldDownload(), second = HeldDownload()
+        view.startDownload(using: first.request) { controller.begin($0) }
+        try await first.finish()
         try await waitForFixtureCondition("the first download is finished", timeout: 30) { controller.finishedDownloads == 1 }
         let seen = try XCTUnwrap(downloads.entries.first?.id)
-        start()
-        try await waitForFixtureCondition("the second download runs", timeout: 20) { controller.activeDownloads == 1 }
+        view.startDownload(using: second.request) { controller.begin($0) }
+        try await waitForFixtureCondition("the second download runs", timeout: 20) {
+            downloads.entries.contains { $0.id != seen && $0.name == HeldDownload.name && $0.isActive }
+        }
         let host = try show(NavigationStack { MobileDownloadsView(downloads: downloads) })
         try await press("clearFinishedDownloads", in: host)
         let ask = try await question(over: host)
         XCTAssertEqual(controller.activeDownloads, 1, "The second one must still be running when the question opens")
+        try await second.finish()
         try await waitForFixtureCondition("the second download is finished", timeout: 30) { controller.finishedDownloads == 2 }
         let late = try XCTUnwrap(downloads.entries.first { $0.id != seen }), file = try XCTUnwrap(late.url)
         try AccessibilityTree.choose("Clear Finished", in: ask)
@@ -453,28 +498,33 @@ import XCTest
         let controller = profiles.current, session = controller.session
         let regular = session.addTab(select: true, load: false)
         let tab = session.addTab(isPrivate: true, select: true, load: false)
-        tab.webView.startDownload(using: URLRequest(url: URL(string: "http://127.0.0.1:8768/large-download")!)) { controller.begin($0) }
+        let held = HeldDownload()
+        tab.webView.startDownload(using: held.request) { controller.begin($0) }
         try await waitForFixtureCondition("the download says it started", timeout: 20) { controller.notice != nil }
-        let notice = try XCTUnwrap(controller.notice), named = "Downloading quality-download.bin…", unnamed = "Downloading a file…"
+        let notice = try XCTUnwrap(controller.notice), named = "Downloading \(HeldDownload.name)…", unnamed = "Downloading a file…"
+        /// The notice leaves after four seconds, so on a slow machine it's shown again until it has been read.
+        func says(_ words: String, in host: UIViewController, line: UInt = #line) async throws {
+            controller.notice = notice
+            try await eventually("the notice says \(words)", line: line) {
+                if controller.notice == nil { controller.notice = notice }
+                return AccessibilityTree.first(words, in: host.view.window) != nil
+            }
+        }
 
         let library = try show(NavigationStack { MobileSavedPages(controller: controller, history: true) })
-        controller.notice = notice
-        _ = try await element(unnamed, in: library)
+        try await says(unnamed, in: library)
         XCTAssertNil(AccessibilityTree.first(named, in: library.view.window), "The Library must not name it")
         unmount?(); unmount = nil
 
         let browser = try show(MobileBrowserView(controller: controller, profiles: profiles)
             .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
-        controller.notice = notice
-        _ = try await element(named, in: browser)
+        try await says(named, in: browser)
         session.selectTab(regular.id)
-        controller.notice = notice
-        _ = try await element(unnamed, in: browser)
+        try await says(unnamed, in: browser)
         XCTAssertNil(AccessibilityTree.first(named, in: browser.view.window), "A regular page must not name it")
         session.selectTab(tab.id)
         controller.sheet = .tabs
-        controller.notice = notice
-        _ = try await element(unnamed, in: browser)
+        try await says(unnamed, in: browser)
 
         controller.notice = notice
         session.closeTab(tab.id)
@@ -507,7 +557,7 @@ import XCTest
             (view as? TabSwitchCover) ?? view?.subviews.lazy.compactMap { cover(in: $0) }.first
         }
         let shown = try XCTUnwrap(cover(in: host.view.window), "The page has no cover to test")
-        try await eventually("the cover leaves", timeout: 3) { shown.isHidden }
+        try await waitForFixtureCondition("the cover leaves", timeout: 3) { shown.isHidden }
         XCTAssertNil(tab.switchPresentation)
     }
 
@@ -525,7 +575,7 @@ import XCTest
                 tab.webView.loadHTMLString("<title>Example</title><img alt='Harbour' src='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='>", baseURL: url)
             }
             controller.showPageImages()
-            try await eventually("the images are listed") { controller.sheet == .images }
+            try await waitForFixtureCondition("the images are listed", timeout: 5) { controller.sheet == .images }
             XCTAssertEqual(controller.pageImages?.items.map(\.title), ["Harbour"])
             return tab.id
         }
@@ -566,7 +616,20 @@ import XCTest
             .menu(controller: profiles.current, profiles: profiles)
         XCTAssertEqual(menu.children.map(\.title), ["Not available in private browsing"])
         XCTAssertEqual((menu.children.first as? UIAction)?.attributes, .disabled)
+        let early = MobileSendDestinations(url: URL(string: "https://example.com"), title: "Example", isPrivate: false,
+                                           controller: profiles.current, profiles: nil)
+            .menu(controller: profiles.current, profiles: nil)
+        XCTAssertEqual(early.children.map(\.title), ["Sync isn’t ready"])
     }
+}
+
+/// A local download that stays under way until the test finishes it, however fast the machine is.
+private struct HeldDownload {
+    static let name = "held-download.bin"
+    private let id = UUID().uuidString
+    private func address(_ path: String) -> URL { URL(string: "http://127.0.0.1:8768/\(path)?id=\(id)")! }
+    var request: URLRequest { URLRequest(url: address("held-download")) }
+    func finish() async throws { _ = try await URLSession.shared.data(from: address("finish-held-download")) }
 }
 
 @MainActor private final class Counter { var value = 0 }
@@ -631,21 +694,29 @@ private struct ForgetFixture: View {
         find(host)?.popToRootViewController(animated: false)
     }
 
-    /// An action VoiceOver offers on something, such as a swipe on a row.
-    static func action(_ name: String, in window: UIWindow?) -> UIAccessibilityCustomAction? {
-        guard let window else { return nil }
-        var seen: Set<ObjectIdentifier> = [], found: UIAccessibilityCustomAction?
-        _ = search(window, &seen) { item in
-            found = item.accessibilityCustomActions?.first { $0.name == name }
-            return found != nil
-        }
-        return found
+    /// The list on screen. It keeps the views of removed rows, so only the list itself knows which are left.
+    static func list(in view: UIView?) -> UICollectionView? {
+        (view as? UICollectionView) ?? view?.subviews.lazy.compactMap { list(in: $0) }.first
     }
-    static func run(_ action: UIAccessibilityCustomAction) -> Bool {
-        if let handler = action.actionHandler { return handler(action) }
-        guard let target = action.target as? NSObject, target.responds(to: action.selector) else { return false }
-        _ = target.perform(action.selector, with: action)
-        return true
+
+    /// What swiping the rows on screen from the trailing edge offers. A finger's swipe asks a list's layout the
+    /// same question. UIKit has no public way to ask it; both iOS 26 and iOS 27 have this one.
+    static func swipes(in window: UIWindow?) throws -> [UIContextualAction] {
+        let ask = NSSelectorFromString("_trailingSwipeActionsConfigurationForIndexPath:")
+        let list = try XCTUnwrap(Self.list(in: window), "No list on screen"), layout = list.collectionViewLayout
+        XCTAssertTrue(layout.responds(to: ask), "This version of iOS answers another question about swipes")
+        guard layout.responds(to: ask) else { return [] }
+        return list.indexPathsForVisibleItems.sorted().flatMap { row in
+            (layout.perform(ask, with: row)?.takeUnretainedValue() as? UISwipeActionsConfiguration)?.actions ?? []
+        }
+    }
+
+    /// No screen is being pushed, popped, presented or dismissed.
+    static func isStill(_ host: UIViewController) -> Bool {
+        func moves(_ controller: UIViewController) -> Bool {
+            controller.transitionCoordinator != nil || controller.isBeingPresented || controller.isBeingDismissed || controller.children.contains(where: moves)
+        }
+        return !([host] + presented(over: host)).contains(where: moves)
     }
 
     /// For a failed search: everything that could have been found.
@@ -659,12 +730,32 @@ private struct ForgetFixture: View {
         return list
     }
 
-    /// UIKit's own buttons, in a navigation bar, take a press as an action.
-    static func press(_ item: NSObject) -> Bool {
-        if item.accessibilityActivate() { return true }
-        guard let control = item as? UIControl, control.isEnabled else { return false }
-        control.sendActions(for: .primaryActionTriggered)
+    /// The button itself answers VoiceOver, or one inside what carries its name: iOS 26 builds a navigation bar
+    /// with UIKit and iOS 27 with SwiftUI. UIKit's own buttons don't answer. VoiceOver then taps the middle of
+    /// them, so whatever a finger reaches there has to be a working control.
+    static func press(_ item: NSObject, in window: UIWindow?) -> Bool {
+        let item = (item as? UIBarButtonItem)?.value(forKey: "view") as? NSObject ?? item
+        var seen: Set<ObjectIdentifier> = []
+        if search(item, &seen, { $0.accessibilityActivate() }) != nil { return true }
+        guard let control = control(under: item, in: window), control.isEnabled else { return false }
+        control.sendActions(for: control.allControlEvents.contains(.primaryActionTriggered) ? .primaryActionTriggered : .touchUpInside)
         return true
+    }
+    private static func touched(_ item: NSObject, in window: UIWindow?) -> [UIView] {
+        guard let window else { return [] }
+        let point = window.convert(item.accessibilityActivationPoint, from: window.screen.coordinateSpace)
+        return window.hitTest(point, with: nil).map { Array(sequence(first: $0, next: \.superview)) } ?? []
+    }
+    /// The nearest control there that does something. A bar can put its own button inside another one.
+    private static func control(under item: NSObject, in window: UIWindow?) -> UIControl? {
+        touched(item, in: window).lazy.compactMap { $0 as? UIControl }.first { !$0.allControlEvents.isDisjoint(with: [.primaryActionTriggered, .touchUpInside]) }
+    }
+    /// For a press nothing answered: what was found, and what a finger would have reached.
+    static func describe(_ item: NSObject, in window: UIWindow?) -> String {
+        let reached = touched(item, in: window).map { view in
+            "\(type(of: view))" + ((view as? UIControl).map { " enabled=\($0.isEnabled) events=\($0.allControlEvents.rawValue)" } ?? "")
+        }
+        return "\(type(of: item)) at \(item.accessibilityActivationPoint), a finger reaches \(reached)"
     }
 
     private static func identifier(of item: NSObject) -> String? {

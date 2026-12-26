@@ -18,6 +18,9 @@ MEDIA = ROOT / 'build' / 'media-fixtures'
 # Download ids whose first attempt was already cut off; later attempts succeed.
 DROPPED_DOWNLOADS = set()
 DROPPED_LOCK = threading.Lock()
+# Set once a test lets the held download with that id finish.
+HELD_DOWNLOADS = {}
+HELD_LOCK = threading.Lock()
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
 <style>body{{font:18px -apple-system,sans-serif;max-width:800px;margin:70px auto;padding:24px;color:#172536;background:#f7f9fc}}h1{{font-size:44px}}a{{color:#246bce}}input,button{{font:inherit;padding:10px}}section{{margin:28px 0;padding:24px;background:white;border-radius:12px}}nav{{display:flex;gap:24px}}</style></head>
@@ -351,6 +354,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/drop-download', '/drop-resumable-download'):
             self.dropping_download(path == '/drop-resumable-download')
             return
+        if path in ('/held-download', '/finish-held-download'):
+            self.held_download(finish=path == '/finish-held-download')
+            return
         if path == '/large-download':
             length = 8 * 1024 * 1024
             match = re.fullmatch(r'bytes=(\d+)-', self.headers.get('Range', ''))
@@ -543,6 +549,35 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 self.connection.shutdown(socket.SHUT_RDWR)
         except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def held_download(self, finish):
+        """A download that sends its first part and then waits until /finish-held-download?id= lets it
+        end, so a test decides how long it runs, whatever the speed of the machine."""
+        token = parse_qs(urlsplit(self.path).query).get('id', [''])[0]
+        with HELD_LOCK:
+            released = HELD_DOWNLOADS.setdefault(token, threading.Event())
+        if finish:
+            released.set()
+            self.send_bytes(b'Finishing', 'text/plain; charset=utf-8', no_store=True)
+            return
+        part, parts = b'H' * 65536, 4
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Content-Disposition', 'attachment; filename="held-download.bin"')
+        self.send_header('Content-Length', str(len(part) * parts))
+        self.end_headers()
+        try:
+            self.wfile.write(part)
+            self.wfile.flush()
+            # Longer than any test may take. The thread ends with the server.
+            if not released.wait(300):
+                self.close_connection = True
+                return
+            for _ in range(parts - 1):
+                self.wfile.write(part)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
             pass
 
     def page(self, title, body):

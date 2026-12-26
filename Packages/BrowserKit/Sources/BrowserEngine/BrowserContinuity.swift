@@ -567,8 +567,9 @@ import Observation
             return known != record && (state.seedKeys.contains(record.id) || record.supersedes(known))
         }
         if !news.isEmpty { otherChanges += 1 }
+        // Also when the merge fails part way: by then the records can hold the device, and it isn't news again.
+        defer { if news.contains(where: { $0.id.hasPrefix("device.") }) { updateOtherDevices() } }
         try state.merge(records)
-        if news.contains(where: { $0.id.hasPrefix("device.") }) { updateOtherDevices() }
         return news.contains { !$0.id.hasPrefix("tab.") && !$0.id.hasPrefix("device.") }
     }
     /// Received changes are a transaction. They're on disk before they reach a session, or a crash in

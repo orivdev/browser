@@ -178,10 +178,8 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
             action("Copy Original Link", "link") { [weak controller] in controller?.copyLink(url, original: true) },
             action("Share", "square.and.arrow.up") { [weak controller] in controller?.share([URLCleaner.clean(url)]) }
         ]
-        if let profiles {
-            items.append(MobileSendDestinations(url: url, title: url.host ?? "Page", isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
-                .menu(controller: controller, profiles: profiles) { [weak self] in self?.contextIsCurrent(revision) == true })
-        }
+        items.append(MobileSendDestinations(url: url, title: url.host ?? "Page", isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
+            .menu(controller: controller, profiles: profiles) { [weak self] in self?.contextIsCurrent(revision) == true })
         return items
     }
     private func imageActions(_ url: URL, revision: Int) -> [UIMenuElement] {
