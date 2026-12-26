@@ -65,9 +65,13 @@ private final class Flag: @unchecked Sendable { var isSet = false }
         let vault = try makeVault()
         for index in 0..<500 { try vault.add(VaultEdit(sites: ["https://site\(index).example"], password: "password\(index)")) }
         let id = try XCTUnwrap(vault.entries.first?.id)
+        #if DEBUG
         let start = vault.securityChecks
+        #endif
         for _ in 0..<4 { XCTAssertEqual(vault.securityIssues.count, 500) }
+        #if DEBUG
         XCTAssertEqual(vault.securityChecks - start, 500)
+        #endif
 
         // Everything the warnings depend on must show at once, and to views watching them.
         func changes(_ name: String, _ change: () throws -> Void) throws {

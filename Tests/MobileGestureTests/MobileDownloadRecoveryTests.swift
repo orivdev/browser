@@ -107,9 +107,10 @@ extension MobileDownloadRecoveryTests {
         list.watch { _ = downloads.entries }
         browser.watch { _ = downloads.hasActivity }
         let started = ContinuousClock.now
+        let attempt = downloads.beginAttempt(id)
         await Task.detached {
             for received in 1...total {
-                downloads.progressed(id, received: received, total: total)
+                downloads.progressed(id, attempt: attempt, received: received, total: total)
                 try? await Task.sleep(for: .milliseconds(1))
             }
         }.value
@@ -123,6 +124,24 @@ extension MobileDownloadRecoveryTests {
         downloads.entries = []
         try await eventually("the browser view hears that nothing is left") { browser.count == 1 }
         XCTAssertFalse(downloads.hasActivity)
+    }
+    /// WebKit reports from any thread, so a value can still be on its way when its download has failed.
+    func testLateProgressFromAnEndedAttemptDoesNotReachTheRetry() async throws {
+        let downloads = manager(), id = UUID()
+        downloads.entries = [.init(id: id, name: "Example", status: "Downloading")]
+        let first = downloads.beginAttempt(id)
+        downloads.progressed(id, attempt: first, received: 900, total: 1_000)
+        try await eventually("the first attempt shows") { downloads.entries.first?.bytesReceived == 900 }
+        let second = downloads.beginAttempt(id)
+        downloads.progressed(id, attempt: second, received: 10, total: 1_000)
+        downloads.progressed(id, attempt: first, received: 950, total: 1_000)
+        try await eventually("a value for the retry shows") { downloads.entries.first?.bytesReceived != 900 }
+        XCTAssertEqual(downloads.entries.first?.bytesReceived, 10)
+        downloads.progressed(id, attempt: first, received: 960, total: 1_000)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(downloads.entries.first?.bytesReceived, 10)
+        downloads.progressed(id, attempt: second, received: 20, total: 1_000)
+        try await eventually("the retry goes on") { downloads.entries.first?.bytesReceived == 20 }
     }
     func testCompletedDownloadShowsItsWholeSize() async throws {
         let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())

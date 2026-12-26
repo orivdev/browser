@@ -10,21 +10,40 @@ import SwiftUI
 @MainActor @Observable final class PasswordsExchange {
     static let shared = PasswordsExchange()
 
-    /// One finished import: what the other app sent, or why it couldn't be read, for the person.
+    /// One import: what the other app sent, or why it couldn't be read, for the person.
     enum Arrival {
         case file(VaultImportFile)
         case problem(String)
     }
 
-    /// Finished imports waiting to be shown, oldest first. A second export can finish before the
-    /// first is reviewed, and neither may replace the other.
-    private var arrivals: [Arrival] = []
-    private var importsInProgress = 0
-    /// Whether an import is still on its way from the other app.
-    var isReceiving: Bool { importsInProgress > 0 }
-    /// How many finished imports wait to be shown.
-    var pendingCount: Int { arrivals.count }
-    var hasPending: Bool { !arrivals.isEmpty }
+    /// An export that waits for the person. It holds only the system's one-use token: the
+    /// passwords themselves are asked for when they can be reviewed.
+    struct Request: Identifiable {
+        let id = UUID()
+        fileprivate let token: UUID?
+        let problem: String?
+        fileprivate let arrived: Date
+    }
+
+    /// Exports waiting to be reviewed, oldest first. A second one can arrive before the first is
+    /// reviewed, and neither may replace the other.
+    private var waiting: [Request] = []
+    /// What the Mac window asked for, until it shows it. Never outlives the unlocked window.
+    private var opened: Arrival?
+    private var opening: UUID?
+    /// Imports being read. Locking empties this, and a late answer is then dropped.
+    private var reads: Set<UUID> = []
+    /// Whether an import is being read from the other app.
+    var isReceiving: Bool { !reads.isEmpty }
+    /// Changes whenever there may be something new to show.
+    private(set) var changes = 0
+    var hasPending: Bool { opened != nil || !waiting.isEmpty }
+    /// How long an export waits for Passwords to be turned on, set up and unlocked.
+    static let waitingLimit: TimeInterval = 10 * 60
+    @ObservationIgnored var now: () -> Date = { .now }
+    static let failedMessage = "Oriv couldn’t receive the passwords. Export them again from the other app."
+    static let lockedMessage = "Passwords locked before you could review what the other app sent, so nothing was imported. Export it again from the other app."
+    static let expiredMessage = "The export waited too long, so nothing was imported. Export it again from the other app."
     /// Set by the Mac app: opens the Passwords window so the person can review what arrived.
     /// iPhone shows a sheet from the browser instead.
     @ObservationIgnored var present: () -> Void = {}
@@ -42,28 +61,20 @@ import SwiftUI
         guard let token = Self.token(in: activity.userInfo) else {
             let found = activity.userInfo?[ASCredentialImportToken].map { String(describing: type(of: $0)) } ?? "nothing"
             Self.log.error("Credential Exchange activity without a usable token: \(found, privacy: .public)")
-            deliver(.problem("Oriv couldn’t receive the passwords. Export them again from the other app."))
+            deliver(problem: Self.failedMessage)
             present()
             return
         }
         guard tokens.insert(token).inserted else { return }
         Self.log.notice("Receiving passwords with Credential Exchange")
-        importsInProgress += 1
-        // Show the Passwords window now, so it can unlock while the other app sends.
+        wait(for: Request(token: token, problem: nil, arrived: now()))
+        // Show the Passwords window now, so it can unlock.
         present()
-        Task {
-            defer { importsInProgress -= 1 }
-            do {
-                let file = try await importer(token)
-                deliver(.file(file))
-                Self.log.notice("Received \(file.records.count, privacy: .public) records with Credential Exchange")
-            } catch VaultImportError.empty {
-                deliver(.problem("The other app didn’t send any logins or notes Oriv Passwords can hold."))
-            } catch {
-                Self.log.error("Credential Exchange import failed: \(String(describing: error), privacy: .public)")
-                deliver(.problem("Oriv couldn’t receive the passwords. Export them again from the other app."))
-            }
-        }
+    }
+
+    private func wait(for request: Request) {
+        waiting.append(request)
+        changes += 1
     }
 
     /// The import token, however the system packed it.
@@ -75,16 +86,74 @@ import SwiftUI
         }
     }
 
-    func deliver(_ arrival: Arrival) { arrivals.append(arrival) }
+    func deliver(problem: String) { wait(for: Request(token: nil, problem: problem, arrived: now())) }
 
-    /// Takes the import that arrived first, once the person is looking at it. The next one waits
-    /// for the following call.
-    func take() -> (file: VaultImportFile?, error: String?) {
-        guard !arrivals.isEmpty else { return (nil, nil) }
-        return switch arrivals.removeFirst() {
-        case .file(let file): (file, nil)
-        case .problem(let message): (nil, message)
+    /// Hands over the export that arrived first. Whoever takes it reads it once Passwords is unlocked.
+    func next() -> Request? { waiting.isEmpty ? nil : waiting.removeFirst() }
+
+    /// Asks the other app's export for its passwords. Call this only when they can be reviewed.
+    func read(_ request: Request) async -> Arrival {
+        if let problem = request.problem { return .problem(problem) }
+        guard let token = request.token, now().timeIntervalSince(request.arrived) < Self.waitingLimit else {
+            return .problem(Self.expiredMessage)
         }
+        reads.insert(request.id)
+        defer { reads.remove(request.id) }
+        do {
+            let file = try await importer(token)
+            guard reads.contains(request.id) else { return .problem(Self.lockedMessage) }
+            Self.log.notice("Received \(file.records.count, privacy: .public) records with Credential Exchange")
+            return .file(file)
+        } catch VaultImportError.empty {
+            return .problem("The other app didn’t send any logins or notes Oriv Passwords can hold.")
+        } catch {
+            guard reads.contains(request.id) else { return .problem(Self.lockedMessage) }
+            Self.log.error("Credential Exchange import failed: \(String(describing: error), privacy: .public)")
+            return .problem(Self.failedMessage)
+        }
+    }
+
+    /// For the unlocked Passwords window with nothing else open: returns the import that's ready,
+    /// or starts to read the one that arrived first. `changes` tells when to call again.
+    func take() -> (file: VaultImportFile?, error: String?) {
+        if let opened {
+            self.opened = nil
+            return switch opened {
+            case .file(let file): (file, nil)
+            case .problem(let message): (nil, message)
+            }
+        }
+        guard opening == nil, let request = next() else { return (nil, nil) }
+        if let problem = request.problem { return (nil, problem) }
+        opening = request.id
+        Task {
+            let arrival = await read(request)
+            guard opening == request.id else { return }
+            opening = nil
+            opened = arrival
+            changes += 1
+        }
+        return (nil, nil)
+    }
+
+    /// Passwords locked, which closing its window or turning it off does too. Whatever was read but
+    /// not reviewed is forgotten, and the person hears about it when they next unlock. Exports not
+    /// read yet hold no passwords, so they wait on.
+    func passwordsLocked() {
+        reads.removeAll()
+        guard opening != nil || opened != nil else { return }
+        opening = nil
+        opened = nil
+        waiting.insert(Request(token: nil, problem: Self.lockedMessage, arrived: now()), at: 0)
+        changes += 1
+    }
+
+    /// Oriv Passwords was turned off, so nothing may wait for it any longer.
+    func passwordsTurnedOff() {
+        passwordsLocked()
+        guard waiting.contains(where: { $0.token != nil }) else { return }
+        waiting = [Request(token: nil, problem: Self.lockedMessage, arrived: now())]
+        changes += 1
     }
 
     /// Sends every login and note to the app the person picks in the system's sheet, after Touch

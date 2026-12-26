@@ -8,46 +8,52 @@ struct MobilePasswordsExchangeSheet: ViewModifier {
     @Environment(\.browserTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.siteIcons) private var siteIcons
+    @Environment(\.scenePhase) private var phase
     private let exchange: PasswordsExchange
-    @State private var arrival: Arrival?
+    private let passwords: OrivPasswords
+    @State private var request: PasswordsExchange.Request?
 
-    init(exchange: PasswordsExchange = .shared) { self.exchange = exchange }
-
-    struct Arrival: Identifiable {
-        let id = UUID()
-        let file: VaultImportFile?
-        let error: String?
+    init(exchange: PasswordsExchange = .shared, passwords: OrivPasswords = .shared) {
+        self.exchange = exchange
+        self.passwords = passwords
     }
+
+    /// An export can launch Oriv. Face ID needs the app in front, and until Passwords has finished
+    /// starting nobody can say whether it's on.
+    private var canReview: Bool { phase == .active && !passwords.isStarting }
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: exchange.pendingCount, initial: true) { _, _ in takePending() }
-            .sheet(item: $arrival, onDismiss: takePending) { arrival in
-                NavigationStack { MobilePasswordsExchangeImport(passwords: .shared, arrival: arrival) }
+            .onChange(of: exchange.changes, initial: true) { _, _ in takeNext() }
+            .onChange(of: canReview) { _, _ in takeNext() }
+            .sheet(item: $request, onDismiss: takeNext) { request in
+                NavigationStack { MobilePasswordsExchangeImport(passwords: passwords, exchange: exchange, request: request) }
                     .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
             }
     }
 
-    private func takePending() {
-        guard arrival == nil, exchange.hasPending else { return }
-        let (file, error) = exchange.take()
-        arrival = Arrival(file: file, error: error)
+    private func takeNext() {
+        guard request == nil, canReview else { return }
+        request = exchange.next()
     }
 }
 
-/// Unlocks Oriv Passwords, then hands what arrived to the usual import review.
+/// Unlocks Oriv Passwords, asks the other app's export for its passwords, then hands them to the
+/// usual import review.
 struct MobilePasswordsExchangeImport: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     let passwords: OrivPasswords
-    let arrival: MobilePasswordsExchangeSheet.Arrival
+    let exchange: PasswordsExchange
+    let request: PasswordsExchange.Request
     @State private var plan: VaultImportPlan?
+    @State private var sourceName: String?
     @State private var failure: String?
 
     var body: some View {
         Group {
             if let plan, passwords.isWindowUnlocked {
-                MobilePasswordsImport(passwords: passwords, step: .review(plan, source: .app(arrival.file?.sourceName)))
+                MobilePasswordsImport(passwords: passwords, step: .review(plan, source: .app(sourceName)))
             } else if let failure {
                 ContentUnavailableView {
                     Label("Passwords Not Imported", systemImage: "exclamationmark.triangle")
@@ -64,27 +70,39 @@ struct MobilePasswordsExchangeImport: View {
         }
         .task { await prepare() }
         .onChange(of: passwords.isWindowUnlocked) { _, unlocked in
-            if !unlocked, plan != nil { dismiss() }
+            guard !unlocked else { return }
+            if plan != nil { dismiss() } else if failure == nil { failure = PasswordsExchange.lockedMessage }
         }
     }
 
     private func prepare() async {
-        guard let file = arrival.file else {
-            failure = arrival.error ?? "Oriv couldn’t receive the passwords. Export them again from the other app."
-            return
-        }
+        if let problem = request.problem { failure = problem; return }
         guard passwords.isReady else {
-            failure = "Turn on Oriv Passwords in Settings → Passwords, then export from the other app again."
+            failure = switch passwords.status {
+            case .failed(let message): message
+            case .needsRecoveryKey: "Finish setting up Oriv Passwords in Settings → Passwords, then export from the other app again."
+            default: "Turn on Oriv Passwords in Settings → Passwords, then export from the other app again."
+            }
             return
         }
         guard await passwords.unlockWindow() else {
-            failure = "Oriv Passwords stayed locked, so nothing was imported. Export from the other app again when you’re ready."
+            if failure == nil {
+                failure = "Oriv Passwords stayed locked, so nothing was imported. Export from the other app again when you’re ready."
+            }
             return
         }
-        do {
-            plan = try passwords.importPlan(for: file)
-        } catch {
-            failure = PasswordImportText.message(for: error)
+        let arrival = await exchange.read(request)
+        // Locked or closed while the other app was sending: the passwords go no further.
+        guard failure == nil, !Task.isCancelled else { return }
+        switch arrival {
+        case .problem(let message): failure = message
+        case .file(let file):
+            do {
+                sourceName = file.sourceName
+                plan = try passwords.importPlan(for: file)
+            } catch {
+                failure = PasswordImportText.message(for: error)
+            }
         }
     }
 }

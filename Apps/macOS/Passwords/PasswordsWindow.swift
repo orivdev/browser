@@ -288,7 +288,7 @@ struct PasswordsWindowView: View {
             }
         }
         .onChange(of: state.importRequested) { _, _ in takeRequests() }
-        .onChange(of: PasswordsExchange.shared.pendingCount) { _, _ in takeRequests() }
+        .onChange(of: PasswordsExchange.shared.changes) { _, _ in takeRequests() }
         .onChange(of: PasswordsCodeSetup.shared.pending != nil) { _, _ in takeRequests() }
         // A setup link that arrived during an edit waits for it to finish.
         .onChange(of: state.editID == nil) { _, finished in if finished { takeRequests() } }
@@ -303,15 +303,17 @@ struct PasswordsWindowView: View {
         if state.importRequested { state.importRequested = false; state.endEditing(); showImport = true }
         if PasswordsExchange.shared.hasPending, !showImport, state.editID == nil {
             // Another app sent its passwords with Credential Exchange: review them like a file.
+            // They're read now that nothing is in the way, so the first call may bring nothing yet.
             let (file, error) = PasswordsExchange.shared.take()
             if let file, let plan = try? passwords.importPlan(for: file) {
                 importStep = .review(plan, source: .app(file.sourceName))
                 importError = nil
-            } else {
+                showImport = true
+            } else if file != nil || error != nil {
                 importStep = .choose
-                importError = error ?? "Oriv couldn’t receive the passwords. Export them again from the other app."
+                importError = error ?? PasswordsExchange.failedMessage
+                showImport = true
             }
-            showImport = true
         }
         if !showImport, state.editID == nil, let collector = PasswordsCodeSetup.shared.take() {
             codes = CodesRequest(collector: collector, step: PasswordsAddCodesSheet.step(for: collector, passwords: passwords))

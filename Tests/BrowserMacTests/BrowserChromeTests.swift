@@ -130,6 +130,35 @@ import XCTest
         try await eventually("the header added while unwatched is known") { abs((chrome.sampledTop?.blue ?? -1) - 0.8) < 0.002 }
     }
 
+    /// Catching up looks at only so many elements, so a header at the end of a large page needs remembering.
+    func testHeaderAddedDeepInALargePageWhileUnwatchedIsKnown() async throws {
+        let web = makeWebView(), chrome = PageChrome()
+        let window = samplingWindow(web); defer { chrome.observe(nil); window.close() }
+        PageChrome.install(on: web)
+        web.loadHTMLString("""
+            <style>body{margin:0;height:9000px;background:white}</style>
+            <div id="feed" style="height:1500px;overflow:hidden">\(String(repeating: "<i></i>", count: 3_000))</div>
+            """, baseURL: nil)
+        try await wait { !web.isLoading && web.url != nil }
+        _ = try await web.evaluateJavaScript("""
+            const feed = document.querySelector('#feed');
+            for (let i = 0; i < 200; ++i) feed.append(document.createElement('b'));
+            const band = document.createElement('div');
+            band.style = 'position:sticky;top:0;height:80px;background:#6600cc'; document.body.append(band);
+            """)
+        try await Task.sleep(for: .milliseconds(300))
+        chrome.observe(web)
+        try await wait { chrome.sampleCount > 0 && !chrome.isDark }
+        // Leaving the top looks at the page anyway. Further down, only a header Oriv knows of is noticed.
+        let samples = chrome.edgeMessageCount
+        _ = try await web.evaluateJavaScript("window.scrollTo(0,600);window.dispatchEvent(new Event('scroll'))")
+        try await wait { chrome.edgeMessageCount > samples }
+        try await Task.sleep(for: .milliseconds(1_200))
+        XCTAssertEqual(chrome.sampledTop?.blue ?? 1, 1, accuracy: 0.002, "The header isn't at the top yet")
+        _ = try await web.evaluateJavaScript("window.scrollTo(0,1800);window.dispatchEvent(new Event('scroll'))")
+        try await eventually("the header is known") { abs((chrome.sampledTop?.blue ?? -1) - 0.8) < 0.002 }
+    }
+
     /// A page that was open before Oriv watched it gets the observer by a script call, which can fail.
     func testObserverIsInstalledAgainAfterTheFirstTryFails() async throws {
         let configuration = WKWebViewConfiguration()

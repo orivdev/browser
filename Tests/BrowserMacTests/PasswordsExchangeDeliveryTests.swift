@@ -16,11 +16,26 @@ import XCTest
         guard !listening else { return }
         listening = true
         let exchange = PasswordsExchange.shared
-        while exchange.hasPending { _ = exchange.take() }
+        Self.empty(exchange)
         let previous = exchange.present
         presented = 0
         exchange.present = { [weak self] in self?.presented += 1 }
-        addTeardownBlock { @MainActor in exchange.present = previous; while exchange.hasPending { _ = exchange.take() } }
+        addTeardownBlock { @MainActor in exchange.present = previous; Self.empty(exchange) }
+    }
+
+    private static func empty(_ exchange: PasswordsExchange) {
+        exchange.passwordsLocked()
+        while exchange.next() != nil {}
+    }
+
+    /// Asks for the next import as the unlocked window does, until it's there.
+    private func review(_ exchange: PasswordsExchange) async throws -> (file: VaultImportFile?, error: String?) {
+        var result: (file: VaultImportFile?, error: String?) = (nil, nil)
+        try await eventually("the import is read") {
+            result = exchange.take()
+            return result.file != nil || result.error != nil
+        }
+        return result
     }
 
     private func continueActivity(_ userInfo: [AnyHashable: Any]) throws -> Bool? {
@@ -34,11 +49,11 @@ import XCTest
 
     func testAppDelegateTakesTheExportWithoutABrowserWindow() async throws {
         XCTAssertEqual(try continueActivity([ASCredentialImportToken: UUID()]), true)
-        XCTAssertEqual(presented, 1, "The Passwords window opens while the other app sends")
-        XCTAssertTrue(PasswordsExchange.shared.isReceiving)
+        XCTAssertEqual(presented, 1, "The Passwords window opens so it can unlock")
+        XCTAssertTrue(PasswordsExchange.shared.hasPending)
         // A made-up token can't be redeemed, so this ends in a message rather than silence.
-        try await eventually("the import finishes") { !PasswordsExchange.shared.isReceiving }
-        XCTAssertNotNil(PasswordsExchange.shared.take().error)
+        let result = try await review(.shared)
+        XCTAssertNotNil(result.error)
     }
 
     func testTheSameExportIsTakenOnce() async throws {
@@ -46,9 +61,8 @@ import XCTest
         XCTAssertEqual(try continueActivity([ASCredentialImportToken: token]), true)
         XCTAssertEqual(try continueActivity([ASCredentialImportToken: token]), true)
         XCTAssertEqual(presented, 1)
-        // Let teardown consume the invalid token’s error before another test opens Passwords.
-        try await eventually("the import finishes") { !PasswordsExchange.shared.isReceiving }
-        XCTAssertNotNil(PasswordsExchange.shared.take().error)
+        XCTAssertNotNil(PasswordsExchange.shared.next())
+        XCTAssertNil(PasswordsExchange.shared.next())
     }
 
     func testAnExportWithoutATokenSaysSo() throws {
@@ -68,20 +82,22 @@ import XCTest
     /// An exchange whose imports finish when the test says so.
     @MainActor private final class Sender {
         let exchange = PasswordsExchange()
+        private(set) var asked: [UUID] = []
         private var waiting: [UUID: CheckedContinuation<VaultImportFile, any Error>] = [:]
         init() {
             exchange.importer = { [unowned self] token in
-                try await withCheckedThrowingContinuation { waiting[token] = $0 }
+                asked.append(token)
+                return try await withCheckedThrowingContinuation { waiting[token] = $0 }
             }
         }
-        func send() async throws -> UUID {
+        func send() -> UUID {
             let token = UUID(), activity = NSUserActivity(activityType: ASCredentialExchangeActivity)
             activity.userInfo = [ASCredentialImportToken: token]
             exchange.receive(activity)
-            try await eventually("the import starts") { self.waiting[token] != nil }
             return token
         }
         func finish(_ token: UUID, _ result: Result<VaultImportFile, any Error>) async throws {
+            try await eventually("the import is asked for") { self.waiting[token] != nil }
             try XCTUnwrap(waiting.removeValue(forKey: token)).resume(with: result)
             for _ in 0..<20 { await Task.yield() }
         }
@@ -91,20 +107,23 @@ import XCTest
         }
     }
 
-    func testTwoExportsAreBothKeptWhicheverFinishesFirst() async throws {
-        for reversed in [false, true] {
-            let sender = Sender(), exchange = sender.exchange
-            let first = try await sender.send(), second = try await sender.send()
-            let order = reversed ? [(second, "Second"), (first, "First")] : [(first, "First"), (second, "Second")]
-            try await sender.finish(order[0].0, .success(Sender.file(order[0].1)))
-            XCTAssertTrue(exchange.isReceiving, "one import is still on its way")
-            try await sender.finish(order[1].0, .success(Sender.file(order[1].1)))
-            XCTAssertFalse(exchange.isReceiving)
-            XCTAssertEqual(exchange.take().file?.sourceName, order[0].1)
-            XCTAssertTrue(exchange.hasPending, "the other import still waits")
-            XCTAssertEqual(exchange.take().file?.sourceName, order[1].1)
-            XCTAssertFalse(exchange.hasPending)
-        }
+    func testExportsAreAskedForOneAtATimeAndOnlyForAReview() async throws {
+        let sender = Sender(), exchange = sender.exchange
+        let first = sender.send(), second = sender.send()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(sender.asked, [], "nothing is read until it can be reviewed")
+        XCTAssertTrue(exchange.hasPending)
+        // The window can ask as often as it likes.
+        for _ in 0..<3 { XCTAssertNil(exchange.take().file) }
+        try await sender.finish(first, .success(Sender.file("First")))
+        XCTAssertEqual(sender.asked, [first])
+        XCTAssertEqual(exchange.take().file?.sourceName, "First")
+        XCTAssertTrue(exchange.hasPending, "the other one still waits")
+        XCTAssertNil(exchange.take().file)
+        try await sender.finish(second, .success(Sender.file("Second")))
+        XCTAssertEqual(exchange.take().file?.sourceName, "Second")
+        XCTAssertFalse(exchange.hasPending)
+        XCTAssertFalse(exchange.isReceiving)
     }
 
     func testAFailedOrEmptyExportLeavesTheOtherOneWaiting() async throws {
@@ -112,29 +131,77 @@ import XCTest
         for (problem, message) in [(Refused() as any Error, "couldn’t receive"), (VaultImportError.empty, "didn’t send any")] {
             for failsFirst in [false, true] {
                 let sender = Sender(), exchange = sender.exchange
-                let good = try await sender.send(), bad = try await sender.send()
-                if failsFirst { try await sender.finish(bad, .failure(problem)) }
-                try await sender.finish(good, .success(Sender.file("Good")))
-                if !failsFirst { try await sender.finish(bad, .failure(problem)) }
-                var files: [String?] = [], errors: [String] = []
-                while exchange.hasPending {
+                for (token, fails) in [(sender.send(), failsFirst), (sender.send(), !failsFirst)] {
+                    _ = exchange.take()
+                    try await sender.finish(token, fails ? .failure(problem) : .success(Sender.file("Good")))
                     let (file, error) = exchange.take()
-                    if let file { files.append(file.sourceName) }
-                    if let error { errors.append(error) }
+                    XCTAssertEqual(file?.sourceName, fails ? nil : "Good", "failsFirst: \(failsFirst)")
+                    XCTAssertEqual(error?.contains(message), fails ? true : nil, error ?? "nothing")
                 }
-                XCTAssertEqual(files, ["Good"], "failsFirst: \(failsFirst)")
-                XCTAssertEqual(errors.count, 1, "failsFirst: \(failsFirst)")
-                XCTAssertTrue(errors.first?.contains(message) == true, errors.first ?? "nothing")
+                XCTAssertFalse(exchange.hasPending)
             }
         }
     }
 
     func testAnExportWithoutATokenLeavesTheOneBeforeItWaiting() async throws {
         let sender = Sender(), exchange = sender.exchange
-        try await sender.finish(try await sender.send(), .success(Sender.file("Good")))
+        let token = sender.send()
         exchange.receive(NSUserActivity(activityType: ASCredentialExchangeActivity))
+        _ = exchange.take()
+        try await sender.finish(token, .success(Sender.file("Good")))
         XCTAssertEqual(exchange.take().file?.sourceName, "Good")
         XCTAssertNotNil(exchange.take().error)
+    }
+
+    func testLockingDropsWhatWasReadAndKeepsWhatWasNot() async throws {
+        for finishesFirst in [true, false] {
+            let sender = Sender(), exchange = sender.exchange
+            let first = sender.send(), second = sender.send()
+            _ = exchange.take()
+            if finishesFirst { try await sender.finish(first, .success(Sender.file("First"))) }
+            exchange.passwordsLocked()
+            if !finishesFirst { try await sender.finish(first, .success(Sender.file("First"))) }
+            XCTAssertFalse(exchange.isReceiving)
+            let (file, error) = exchange.take()
+            XCTAssertNil(file)
+            XCTAssertEqual(error, PasswordsExchange.lockedMessage)
+            // Locking again, before the person is back, changes nothing for the one not read yet.
+            exchange.passwordsLocked()
+            _ = exchange.take()
+            try await sender.finish(second, .success(Sender.file("Second")))
+            XCTAssertEqual(exchange.take().file?.sourceName, "Second")
+            XCTAssertFalse(exchange.hasPending)
+        }
+    }
+
+    func testAnExportWaitsTenMinutesForAReview() async throws {
+        let sender = Sender(), exchange = sender.exchange, start = Date.now
+        exchange.now = { start }
+        let token = sender.send()
+        exchange.now = { start.addingTimeInterval(9 * 60) }
+        _ = exchange.take()
+        try await sender.finish(token, .success(Sender.file("Example")))
+        XCTAssertEqual(exchange.take().file?.sourceName, "Example")
+
+        exchange.now = { start }
+        _ = sender.send()
+        exchange.now = { start.addingTimeInterval(10 * 60) }
+        let late = try await review(exchange)
+        XCTAssertEqual(late.error, PasswordsExchange.expiredMessage)
+        XCTAssertEqual(sender.asked, [token], "too late to ask for the passwords")
+    }
+
+    func testTurningPasswordsOffEndsTheWait() async throws {
+        let sender = Sender(), exchange = sender.exchange
+        _ = sender.send(); _ = sender.send()
+        exchange.passwordsTurnedOff()
+        let (file, error) = exchange.take()
+        XCTAssertNil(file)
+        XCTAssertNotNil(error)
+        XCTAssertFalse(exchange.hasPending, "one message for all of them")
+        XCTAssertEqual(sender.asked, [])
+        exchange.passwordsTurnedOff()
+        XCTAssertFalse(exchange.hasPending, "nothing waited, so there's nothing to say")
     }
 
     func testTokenIsReadHoweverItIsPacked() {
