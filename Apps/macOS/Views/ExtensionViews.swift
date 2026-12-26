@@ -59,7 +59,7 @@ struct ExtensionSettings: View {
                 Text(item.summary).font(OrivType.body)
                 Text(item.access).font(OrivType.detail).foregroundStyle(theme.textSecondary)
                 switch state {
-                case .failed(let problem): note(problem, tone: .danger)
+                case .failed(let problem), .notRemoved(let problem): note(problem, tone: .danger)
                 case .review: note("Oriv has a new version of this. It’s off until you agree to what it can see.", tone: .warning)
                 case .on where extensions.added.contains(item.id): Text("Reload the pages you have open to use it there.").font(OrivType.detail)
                 default: EmptyView()
@@ -90,6 +90,8 @@ struct ExtensionSettings: View {
                 Button(OrivStrings.tryAgain) { extensions.add(item) }.orivButton(.secondary).accessibilityLabel("Try adding \(item.name) again")
                 removeButton(item)
             }
+        case .notRemoved:
+            Button(OrivStrings.tryAgain) { Task { await extensions.remove(item) } }.orivButton(.secondary).accessibilityLabel("Try removing \(item.name) again")
         case .review:
             HStack(spacing: OrivSpacing.small) {
                 Button("Review…") { adding = item }.orivButton(.secondary).accessibilityLabel("Review \(item.name)")
