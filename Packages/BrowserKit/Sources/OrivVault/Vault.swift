@@ -157,9 +157,11 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         var skipped = 0
         var otherKey = 0
 
-        init(_ storage: any VaultStorage, key: VaultKey) throws {
-            for sealed in try storage.loadAll() {
-                try Task.checkCancellation()
+        /// `check` can stop the read by throwing. Only a read in the background may be stopped: an ordinary
+        /// unlock must finish, even in a task that was cancelled meanwhile.
+        init(_ storage: any VaultStorage, key: VaultKey, checking check: () throws -> Void = {}) throws {
+            for sealed in try storage.loadAll(checking: check) {
+                try check()
                 do { items[sealed.id] = try sealed.open(with: key) }
                 catch VaultCryptoError.wrongKey { otherKey += 1 }
                 catch { skipped += 1 }
@@ -177,7 +179,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public func unlockInBackground(with key: VaultKey) async throws -> Bool {
         guard isLocked else { return false }
         let started = lockChanges, storage = storage, id = UUID()
-        let reading = Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key) } }
+        let reading = Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key, checking: Task.checkCancellation) } }
         readings[id] = reading
         defer { readings[id] = nil }
         let read = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }

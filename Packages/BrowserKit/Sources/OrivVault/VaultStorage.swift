@@ -4,8 +4,18 @@ import Synchronization
 /// Where sealed items live on this device. Storage only ever sees ciphertext.
 public protocol VaultStorage: Sendable {
     func loadAll() throws -> [SealedItem]
+    /// Reads all items, but gives up when `check` throws.
+    func loadAll(checking check: () throws -> Void) throws -> [SealedItem]
     func save(_ item: SealedItem) throws
     func remove(id: UUID) throws
+}
+
+public extension VaultStorage {
+    func loadAll(checking check: () throws -> Void) throws -> [SealedItem] {
+        let items = try loadAll()
+        try check()
+        return items
+    }
 }
 
 /// Only the app that syncs the vault needs to remember permanent deletions.
@@ -42,7 +52,9 @@ public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
 
     public init(directory: URL) { self.directory = directory }
 
-    public func loadAll() throws -> [SealedItem] {
+    public func loadAll() throws -> [SealedItem] { try loadAll {} }
+
+    public func loadAll(checking check: () throws -> Void) throws -> [SealedItem] {
         #if DEBUG
         Self.onLoad.withLock { $0 }?(directory)
         #endif
@@ -50,7 +62,7 @@ public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let decoder = JSONDecoder()
         return try files.filter { $0.pathExtension == Self.fileExtension }.compactMap { file in
-            try Task.checkCancellation()
+            try check()
             guard let data = try? Data(contentsOf: file),
                   let item = try? decoder.decode(SealedItem.self, from: data),
                   file.deletingPathExtension().lastPathComponent == item.id.uuidString else { return nil }
