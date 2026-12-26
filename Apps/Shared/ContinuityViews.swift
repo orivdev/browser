@@ -267,7 +267,7 @@ struct OtherDeviceTabsView: View {
             openSettings()
         }.orivButton(.secondary)
         #else
-        NavigationLink(OrivStrings.setupSync) { ContinuitySettingsView(continuity: continuity) }
+        NavigationLink(OrivStrings.setupSync) { ContinuitySettingsView(continuity: continuity).modifier(MobileSheetDone()) }
         #endif
     }
 }
