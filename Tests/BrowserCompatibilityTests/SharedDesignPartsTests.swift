@@ -72,6 +72,18 @@ private final class ManualClock: Clock, @unchecked Sendable {
         XCTAssertEqual(OrivBannerTiming.undo("a") {}.lifetime, .seconds(6))
     }
 
+    func testAPrivatePagesNoticeNamesNothingAwayFromThatPage() {
+        let open = OrivNotice.Action(title: "Open") {}, tab = UUID()
+        let secret = OrivNotice.downloading("example.pdf", from: .init(id: tab, isPrivate: true), action: open)
+        XCTAssertEqual(secret.message(over: tab), "Downloading example.pdf…")
+        XCTAssertEqual(secret.message(over: UUID()), "Downloading a file…")
+        XCTAssertEqual(secret.message(over: nil), "Downloading a file…", "A list or the tab grid")
+        XCTAssertEqual(OrivNotice.downloaded("example.pdf", from: .init(id: tab, isPrivate: true), action: open).message(over: nil), "Downloaded a file")
+        for page in [nil, OrivNotice.Page(id: tab, isPrivate: false)] {
+            XCTAssertEqual(OrivNotice.downloading("example.pdf", from: page, action: open).message(over: nil), "Downloading example.pdf…")
+        }
+    }
+
     func testANoticeLeavesOnceItsTimeIsUp() async throws {
         let clock = ManualClock(), timer = OrivNoticeTimer(clock: clock)
         var expired = 0

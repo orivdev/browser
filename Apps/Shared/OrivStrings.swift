@@ -90,6 +90,9 @@ enum OrivStrings {
     static let archivedTabs = "Archived tabs"
     static let earlierTabs = "Earlier tabs"
     static let downloads = "Downloads"
+    /// For a private page's download, wherever that page isn't on screen.
+    static let downloadingAFile = "Downloading a file…"
+    static let downloadedAFile = "Downloaded a file"
     static let privateBrowsing = "Private browsing"
     static let externalPrivateTabs = "Private tabs from other apps"
 

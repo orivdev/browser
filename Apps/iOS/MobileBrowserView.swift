@@ -335,7 +335,7 @@ struct MobileBrowserView: View {
                     Button("OK") {}
                 }
             } message: { Text($0.message) }
-            .modifier(OrivNoticeFeedback(notice: controller.sheet == nil ? controller.notice : nil))
+            .modifier(OrivNoticeFeedback(notice: controller.sheet == nil ? controller.notice : nil, page: controller.pageOnScreen))
             .modifier(MobileUndoAnnouncement(offer: controller.sheet == nil ? controller.bookmarkUndo : nil))
             // Counted here, so a bookmark that arrives by Sync isn't felt.
             .sensoryFeedback(.impact(weight: .light), trigger: bookmarksAdded)

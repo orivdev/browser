@@ -71,7 +71,7 @@ struct MobileFloatingNotices: View {
     var body: some View {
         VStack(spacing: OrivSpacing.small) {
             if let offer = controller.bookmarkUndo { MobileUndoBanner(offer: offer, style: .floating) }
-            OrivNoticeBanner(notice: $controller.notice, style: .floating)
+            OrivNoticeBanner(notice: $controller.notice, style: .floating, page: controller.pageOnScreen)
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, OrivSpacing.small)
@@ -87,6 +87,8 @@ struct MobileFailure {
 }
 
 extension MobileController {
+    /// The tab whose page can be seen. The grid, the Library and every other sheet hide it.
+    var pageOnScreen: UUID? { sheet == nil ? session.selectedTabID : nil }
     var hasFloatingNotice: Bool { notice != nil || session.bookmarkUndoOffer != nil }
 
     /// iPhone has no Edit menu, so the offer is the only way back and takes the bookmark with it.
