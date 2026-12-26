@@ -48,6 +48,13 @@ import WebKit
     }
     private func sheet(_ name: String, _ controller: MobileController, _ sheet: MobileSheet, bottom: Bool = false, wait: Int = 1300) async throws {
         controller.sheet = sheet
+        if sheet != .tabs {
+            // The first one can still be sliding in when a busy Mac takes the picture.
+            try await eventually("\(name) has settled") {
+                guard let shown = self.window.rootViewController?.presentedViewController else { return false }
+                return !shown.isBeingPresented && shown.transitionCoordinator == nil
+            }
+        }
         try await shot(name, wait: wait)
         if sheet == .tabs, let selected = controller.session.selectedTab, selected.isPrivate {
             let grid = try XCTUnwrap(window.rootViewController.flatMap(findGrid))

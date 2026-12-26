@@ -18,6 +18,7 @@ extension Theme {
 /// switches to it. Its button opens the screen where it's renamed, archived or deleted.
 struct MobileProfileChooser: View {
     @Environment(\.browserTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let controller: MobileController
     let profiles: MobileProfiles
     @State private var error: String?
@@ -128,13 +129,17 @@ struct MobileProfileChooser: View {
     }
 
     private func archivedRow(_ profile: BrowserProfile) -> some View {
-        HStack(spacing: OrivSpacing.small) {
+        // In large text the buttons go under the name, which would otherwise break mid-word.
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: .zero)) : AnyLayout(HStackLayout(spacing: OrivSpacing.small))
+        return layout {
             label(profile).accessibilityElement(children: .combine)
-            Button("Restore") { profiles.restore(profile.id) }
-                .buttonStyle(.borderless).foregroundStyle(theme.accent)
-                .frame(minHeight: OrivTarget.touch.height)
-                .accessibilityLabel("Restore \(profile.name)")
-            info(profile)
+            HStack(spacing: OrivSpacing.small) {
+                Button("Restore") { profiles.restore(profile.id) }
+                    .buttonStyle(.borderless).foregroundStyle(theme.accent)
+                    .frame(minHeight: OrivTarget.touch.height)
+                    .accessibilityLabel("Restore \(profile.name)")
+                info(profile)
+            }
         }
         .swipeActions(allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { deleting = profile }
