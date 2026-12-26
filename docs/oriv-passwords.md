@@ -26,7 +26,7 @@ Open it from **Library → Passwords…**, **Settings → Passwords → Open Pas
 - **Codes** (above the list) shows every login that has a verification code, with the current code, the time it has left and a copy button.
 - **Delete** moves an item to Recently Deleted for 30 days, with **Undo** for a few seconds.
 - **Security** (above the list) shows logins whose password is weak, used on more than one login, or, once you turn on **Detect compromised passwords**, found in a known data leak. Each login's details explain the warning, with **Change Password on Website** (the site's `/.well-known/change-password` page, opened in Oriv) and **Hide Warning**. The shield button in the Security header goes back to the overview and the leak check switch.
-- **Recently Deleted** (above the list, while it has items) shows each item and how many days it has left, with **Recover**, **Delete Now…** and **Delete All…**. Delete Now removes the item here. The next sync removes it from iCloud, even if you quit first. ⌘[ goes back to all passwords.
+- **Recently Deleted** (above the list, while it has items) shows each item and how many days it has left, with **Recover**, **Delete Now…** and **Delete All…**. Delete Now removes the item here. If another device recovers an item and deletes it again while a question is open, that newer deletion stays. The next sync removes it from iCloud, even if you quit first. ⌘[ goes back to all passwords.
 
 **In the menu bar:** turn on **Settings → Passwords → Show in the menu bar** to find a login from any app while Oriv is running, and copy its user name, password or code. Logins for the page in front in Oriv come first. It asks for Touch ID. When the Passwords window is closed, the menu locks a minute after you close it.
 

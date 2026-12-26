@@ -201,7 +201,7 @@ struct MobilePasswordsDeletedView: View {
     @State private var chosen: VaultEntry?
     @State private var pendingRemoval: VaultEntry?
     @State private var confirmsEmpty = false
-    @State private var emptying: Set<UUID> = []
+    @State private var emptying: [VaultEntry] = []
     @State private var feedback = 0
 
     private var largeText: Bool { typeSize.isAccessibilitySize }
@@ -244,7 +244,7 @@ struct MobilePasswordsDeletedView: View {
         .toolbar {
             if !deleted.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Delete All…", role: .destructive) { emptying = Set(deleted.map(\.id)); confirmsEmpty = true }
+                    Button("Delete All…", role: .destructive) { emptying = deleted; confirmsEmpty = true }
                         .accessibilityIdentifier("passwordsEmptyDeleted")
                 }
             }

@@ -287,6 +287,30 @@ private final class Clock: Sendable {
         XCTAssertEqual(again.removed, 0, "each removal is sent once")
     }
 
+    func testDeleteNowLeavesAnItemAnotherDeviceDeletedAgain() async throws {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key)
+        let phone = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(sites: ["example.com"], password: "old"))
+        try mac.vault.moveToRecentlyDeleted(entry.id)
+        try await mac.sync.sync()
+        try await phone.sync.sync()
+        // The Mac asks about this deletion. Before the answer, the iPhone changes what it's about.
+        let asked = try XCTUnwrap(mac.vault.entry(entry.id)?.deletedAt)
+        try await Task.sleep(for: .milliseconds(5))
+        try phone.vault.restore(entry.id)
+        try phone.vault.update(entry.id, with: VaultEdit(password: "new"))
+        try phone.vault.moveToRecentlyDeleted(entry.id)
+        try await phone.sync.sync()
+        try await mac.sync.sync()
+        XCTAssertNotEqual(mac.vault.entry(entry.id)?.deletedAt, asked)
+        XCTAssertEqual(try mac.vault.emptyRecentlyDeleted([entry.id: asked]), 0)
+        try mac.vault.deletePermanently(entry.id, deletedAt: asked)
+        XCTAssertNotNil(mac.vault.entry(entry.id))
+        let current = try XCTUnwrap(mac.vault.entry(entry.id)?.deletedAt)
+        XCTAssertEqual(try mac.vault.emptyRecentlyDeleted([entry.id: current]), 1)
+    }
+
     func testAdditionsMergeOnTheirOwnDatesAndSurviveAnOlderCopy() throws {
         var mac = VaultItem(sites: ["example.com"], password: "x", createdAt: clock.now)
         var phone = mac
