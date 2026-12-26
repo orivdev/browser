@@ -158,12 +158,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         super.init()
     }
 
-    func begin(_ download: WKDownload) {
+    /// `tab` is where it began. A tab can close before WebKit reports its download, whose web view is then
+    /// gone, so the tab is asked first. When nobody knows where it began, it counts as private.
+    func begin(_ download: WKDownload, from tab: BrowserTab? = nil) {
         guard !isShutDown else { return }  // Left unclaimed, WebKit declines it.
         let item = DownloadItem()
         item.sourceView = download.webView
-        item.isPrivate = download.webView?.configuration.websiteDataStore.isPersistent == false
-        item.dataStore = download.webView?.configuration.websiteDataStore
+        let store = download.webView?.configuration.websiteDataStore
+        item.isPrivate = tab?.isPrivate ?? store.map { !$0.isPersistent } ?? true
+        item.dataStore = store
         item.sourceURL = download.originalRequest?.url
         item.retryRequest = download.originalRequest.flatMap(DownloadRecovery.retryableRequest)
         items.insert(item, at: 0)
