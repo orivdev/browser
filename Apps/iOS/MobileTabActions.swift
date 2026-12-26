@@ -20,21 +20,26 @@ extension MobileController {
     }
     func close(_ ids: [UUID], keeping kept: UUID? = nil, confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
-        var seen = Set<UUID>()
-        let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
+        let open = Set(session.tabs.map(\.id))
+        var closing = Set<UUID>()
+        let ids = ids.filter { open.contains($0) && closing.insert($0).inserted }
         guard !ids.isEmpty else { completion?(); return }
-        let privateTabs = session.tabs.contains { ids.contains($0.id) && $0.isPrivate }
+        let privateTabs = session.tabs.contains { closing.contains($0.id) && $0.isPrivate }
         let risk = session.closeRisk(ids)
         let operation = { [weak self] in
             guard let self else { return }
             let finish = { [weak self] in
                 guard let self, ifStillValid?() != false else { cancelled?(); return }
+                // While the question was open, the tab that stays can have closed itself, and others been pinned.
+                let others = kept.map { Set(self.session.otherTabIDs($0)) }
+                let ids = ids.filter { others?.contains($0) != false }
+                guard !ids.isEmpty else { cancelled?(); return }
                 finishClosing(ids, keeping: kept)
                 completion?()
             }
             if let animation { animation(finish) } else { finish() }
         }
-        guard closeNeedsConfirmation(ids, confirmAll: confirmAll) else { operation(); return }
+        guard confirmAll || risk != nil else { operation(); return }
         guard closeConfirmation == nil, let presenter = MobileWebDelegate.presenter,
               !(presenter is UIAlertController) else { cancelled?(); return }
         let title = confirmAll ? (privateTabs ? "Close All Private Tabs?" : "Close All Tabs?") : risk?.title ?? "Close Tabs?"
@@ -161,27 +166,67 @@ extension MobileController {
             guard let self else { return }
             defer { isMakingPicture = false }
             guard let tab, session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive else { return }
-            do {
-                let shot = try await PageShot.whole(tab.webView), paper = Self.paper
-                let data = try await Task.detached(priority: .userInitiated) {
-                    copy == .picture ? try shot.picture().png : try shot.pdf(paper: paper, margin: 28, title: title)
-                }.value
-                guard session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil,
-                      MobileWebDelegate.idlePresenter != nil else { return }
-                if copy == .print { printPage(data, title: title); return }
-                let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
-                try? FileManager.default.removeItem(at: folder)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let file = folder.appending(path: Self.pictureName(title, ending: copy == .pdf ? "pdf" : "png"))
-                try data.write(to: file, options: [.atomic, .completeFileProtection])
-                // Nothing of the page stays behind once the sheet closes.
-                share([file], of: tab.id) { try? FileManager.default.removeItem(at: folder) }
-            } catch {
+            do { try await handOver(PageShot.whole(tab.webView), as: copy, of: tab, revision: revision, title: title) }
+            catch {
                 if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive {
                     fail(copy == .print ? "print the page" : "save the page", error)
                 }
             }
         }
+    }
+    /// A page that didn't fit is only handed over once the person knows.
+    func handOver(_ shot: PageShot, as copy: PageCopy, of tab: BrowserTab, revision: Int, title: String) async throws {
+        let paper = Self.paper
+        let (data, isCutShort) = try await Task.detached(priority: .userInitiated) {
+            guard copy == .picture else { return (try shot.pdf(paper: paper, margin: 28, title: title), shot.isCutShort) }
+            let picture = try shot.picture()
+            return (picture.png, picture.isCutShort)
+        }.value
+        guard session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil,
+              let presenter = MobileWebDelegate.idlePresenter else { return }
+        guard isCutShort else { try open(data, as: copy, of: tab.id, title: title); return }
+        // Only the picture is too short when the page itself was read to its end.
+        let hasWholePDF = !shot.isCutShort
+        let part = shot.isTooWide ? "left" : "top"
+        let alert = UIAlertController(title: "Only the \(part) of this page", message: hasWholePDF
+            ? "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page."
+            : "This page is very \(shot.isTooWide ? "wide" : "long"), so only its \(part) part can be \(copy == .print ? "printed" : "saved").", preferredStyle: .alert)
+        func choice(_ title: String, _ action: @escaping @MainActor (MobileController) async throws -> Void) {
+            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self, weak tab] _ in
+                Task { @MainActor in
+                    // The alert has to be gone before anything else opens.
+                    for _ in 0..<20 where MobileWebDelegate.idlePresenter == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    guard let self, let tab, self.session.selectedTab === tab, self.session.isProfileActive else { return }
+                    let task = copy == .print ? "print the page" : "save the page"
+                    guard tab.documentRevision == revision else { self.fail(task, "The page changed in the meantime. Try again."); return }
+                    guard self.sheet == nil, MobileWebDelegate.idlePresenter != nil else { return }
+                    do { try await action(self) } catch { self.fail(task, error) }
+                }
+            })
+        }
+        if hasWholePDF {
+            choice("Save as PDF") { [weak tab] controller in
+                guard let tab, !controller.isMakingPicture else { return }
+                controller.isMakingPicture = true
+                defer { controller.isMakingPicture = false }
+                try await controller.handOver(shot, as: .pdf, of: tab, revision: revision, title: title)
+            }
+        }
+        choice("\(copy == .print ? "Print" : "Save") \(part.capitalized) Part") { [id = tab.id] in try $0.open(data, as: copy, of: id, title: title) }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
+        pageCover = MobilePageCover(tab: tab.id, controller: alert)
+    }
+    /// The share sheet, or iOS's print screen.
+    private func open(_ data: Data, as copy: PageCopy, of tab: UUID, title: String) throws {
+        if copy == .print { printPage(data, title: title); return }
+        let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: Self.pictureName(title, ending: copy == .pdf ? "pdf" : "png"))
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        // Nothing of the page stays behind once the sheet closes.
+        share([file], of: tab) { try? FileManager.default.removeItem(at: folder) }
     }
     /// The sheets are already laid out, so iOS shows and prints them as they are.
     private func printPage(_ data: Data, title: String) {

@@ -15,20 +15,25 @@ extension BrowserController {
             let panel = NSOpenPanel(); panel.allowedContentTypes = [.html]; panel.allowsMultipleSelection = false
             panel.message = "Choose an HTML bookmark export from your other browser. Only links and titles are imported."
             guard await panel.begin() == .OK, let url = panel.url else { return }
-            let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 5_000_000 else { throw BookmarkTransferError.tooLarge }
-                let parsed = try BookmarkTransfer.parse(Data(contentsOf: url))
-                let alert = NSAlert(); alert.messageText = "Import \(parsed.bookmarks.count) bookmark link\(parsed.bookmarks.count == 1 ? "" : "s")?"
-                alert.informativeText = "Links will be added to Bookmarks. Existing links are skipped. Folders, passwords, history and website data are not imported. \(parsed.skipped) invalid or duplicate entries were skipped."
-                alert.addButton(withTitle: "Import"); alert.addButton(withTitle: "Cancel")
-                guard !parsed.bookmarks.isEmpty else { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: "The file had no HTTP or HTTPS bookmark links."); return }
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-                let count = self.session.importBookmarks(parsed.bookmarks)
-                browserNotice = "Imported \(count) new bookmark link\(count == 1 ? "" : "s"). Bookmarks you already had were kept."
-            } catch { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: error.localizedDescription) }
+            await importBookmarks(from: url)
         }
+    }
+    func importBookmarks(from url: URL, asks: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }) async {
+        let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let parsed = try await BookmarkTransfer.read(from: url)
+            // The person can leave this profile meanwhile, and archive it.
+            let left = BrowserActionError(title: "Couldn’t import bookmarks", message: "You left this profile before the import finished, so nothing was added.")
+            guard session.isProfileActive else { browserError = left; return }
+            let alert = NSAlert(); alert.messageText = "Import \(parsed.bookmarks.count) bookmark link\(parsed.bookmarks.count == 1 ? "" : "s")?"
+            alert.informativeText = "Links will be added to Bookmarks. Existing links are skipped. Folders, passwords, history and website data are not imported. \(parsed.skipped) invalid or duplicate entries were skipped."
+            alert.addButton(withTitle: "Import"); alert.addButton(withTitle: "Cancel")
+            guard !parsed.bookmarks.isEmpty else { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: "The file had no HTTP or HTTPS bookmark links."); return }
+            guard asks(alert) else { return }
+            guard session.isProfileActive else { browserError = left; return }
+            let count = self.session.importBookmarks(parsed.bookmarks)
+            browserNotice = "Imported \(count) new bookmark link\(count == 1 ? "" : "s"). Bookmarks you already had were kept."
+        } catch { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: error.localizedDescription) }
     }
     func exportBookmarks() {
         let data = BookmarkTransfer.export(savedBookmarks)

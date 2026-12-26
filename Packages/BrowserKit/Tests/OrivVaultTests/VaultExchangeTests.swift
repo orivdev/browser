@@ -72,7 +72,7 @@ import Testing
         #expect(file.records.first { $0.title == "Codes only" }?.password == "")
     }
 
-    @Test func passkeysMoveBetweenPasswordManagersAndStillSignIn() throws {
+    @Test func passkeysMoveBetweenPasswordManagersAndStillSignIn() async throws {
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
         let source = try vault()
         let made = try source.createPasskey(relyingParty: "example.com", userName: "ann", userHandle: Data("ann".utf8), requester: person)
@@ -87,14 +87,14 @@ import Testing
         #expect(file.unsupported == 0)
         let plan = try target.importPlan(for: file)
         #expect(plan.newPasskeys.count == 1)
-        #expect(try target.apply(plan, replacingConflicts: false).added == 1)
+        #expect(try await target.apply(plan, replacingConflicts: false).added == 1)
         #expect(target.entry(saved.id)?.passkey?.credentialID == made.credentialID, "joins the saved login for that account")
         let signed = try target.passkeyAssertion(saved.id, relyingParty: "example.com", clientDataHash: Data(count: 32), requester: person)
         #expect(signed.credentialID == made.credentialID)
         #expect(try target.importPlan(for: file).newPasskeys.isEmpty, "importing again adds nothing")
     }
 
-    @Test func importingAnotherPasskeyForTheSameAccountKeepsBoth() throws {
+    @Test func importingAnotherPasskeyForTheSameAccountKeepsBoth() async throws {
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
         let target = try vault()
         let source = try vault()
@@ -102,7 +102,7 @@ import Testing
         let other = try source.createPasskey(relyingParty: "example.com", userName: "sam", userHandle: Data([1]), requester: person)
         let file = try VaultExchange.file(from: source.exchangeExport(for: person))
         let plan = try target.importPlan(for: file)
-        #expect(try target.apply(plan, replacingConflicts: true) == plan.changes(replacingConflicts: true))
+        #expect(try await target.apply(plan, replacingConflicts: true) == plan.changes(replacingConflicts: true))
         #expect(target.entry(saved.itemID)?.passkey?.credentialID == saved.credentialID)
         #expect(target.entries.count == 2)
         #expect(target.entries.contains { $0.id != saved.itemID && $0.passkey?.credentialID == other.credentialID })

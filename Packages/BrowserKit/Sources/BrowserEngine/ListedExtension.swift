@@ -108,6 +108,9 @@ enum ExtensionStore {
         // The record is written last, so an interrupted copy never counts as added.
         try archive.write(to: root.appendingPathComponent(archiveName), options: .atomic)
         let folder = try unpack(files, in: root)
+        // Added again after a removal that couldn't be finished, or was missed when Oriv opened.
+        let mark = Self.root(removedPrefix + item.id, directory)
+        if FileManager.default.fileExists(atPath: mark.path) { try FileManager.default.removeItem(at: mark) }
         try JSONEncoder().encode(record).write(to: root.appendingPathComponent(recordName), options: .atomic)
         return folder
     }
@@ -142,12 +145,26 @@ enum ExtensionStore {
     static func record(_ id: String, in directory: URL) -> Record? {
         (try? Data(contentsOf: root(id, directory).appendingPathComponent(recordName))).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
     }
+    private static func names(in directory: URL) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] }
     /// Everything with files here, listed or not.
-    static func present(in directory: URL) -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []) }
+    static func present(in directory: URL) -> Set<String> { Set(names(in: directory).filter { !$0.hasPrefix(removedPrefix) }) }
+
+    private static let removedPrefix = ".removed-"
+    /// The ones the person removed whose files may still be here. They never start again.
+    static func removed(in directory: URL) -> Set<String> {
+        Set(names(in: directory).filter { $0.hasPrefix(removedPrefix) }.map { String($0.dropFirst(removedPrefix.count)) })
+    }
+    /// Written before anything is deleted, so an extension stays away even if deleting fails or Oriv quits halfway.
+    static func markRemoved(_ id: String, in directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data().write(to: root(removedPrefix + id, directory))
+    }
 
     static func remove(_ id: String, from directory: URL) throws {
-        let root = root(id, directory)
-        if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
+        // The mark goes last. One left behind would remove the extension again after it's added.
+        for item in [root(id, directory), root(removedPrefix + id, directory)] where FileManager.default.fileExists(atPath: item.path) {
+            try FileManager.default.removeItem(at: item)
+        }
     }
     private static func root(_ id: String, _ directory: URL) -> URL { directory.appendingPathComponent(id, isDirectory: true) }
 }

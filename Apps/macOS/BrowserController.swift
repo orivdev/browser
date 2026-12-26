@@ -334,6 +334,7 @@ final class BrowserController {
             PageChrome.install(on: view, isPrivate: tab.isPrivate)
             guard let self else { return }
             let adapter = MacWebUIDelegate(session: self.session, tab: tab)
+            adapter.closeTab = { [weak self] in self?.closeByPage($0) }
             self.adapters[tab.id] = adapter
             SessionFactory.attach(adapter, to: view, tab: tab)
             self.privacyMenus.removeValue(forKey: tab.id)?.invalidate()
@@ -371,6 +372,8 @@ final class BrowserController {
             confirm(.downloading(item.name, from: source, action: .init(title: "Open") { [weak self] in self?.showDownloads(from: page) }), on: page)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
+        downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
+        session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
             self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()

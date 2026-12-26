@@ -300,6 +300,28 @@ import XCTest
         try await job.value
     }
 
+    func testCopyingAPictureCutShortSaysSo() async throws {
+        // A clipboard of its own, so the person's stays as it is.
+        let pasteboard = NSPasteboard(name: .init("PagePrintingTests-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        for (height, isCutShort) in [(2_000, false), (36_000, true)] {
+            _ = try await open("<style>*{margin:0}div{height:\(height)px;background:#0a0}</style><div></div>")
+            _ = try await preview(.capture)
+            let presenter = try XCTUnwrap(PagePreviewPresenter.presenter(on: window)), sheet = try XCTUnwrap(presenter.sheet)
+            pasteboard.clearContents()
+            presenter.copyPicture(to: pasteboard)
+            try await eventually("copied", timeout: 20) { pasteboard.data(forType: .png) != nil }
+            if isCutShort {
+                try await eventually("it says so") { sheet.attachedSheet != nil }
+                XCTAssertTrue(PagePreviewPresenter.isOpen(on: window), "Save as PDF is still there")
+                sheet.endSheet(try XCTUnwrap(sheet.attachedSheet))
+                presenter.close()
+            }
+            try await eventually("closed") { self.window.attachedSheet == nil && !self.controller.isExportingPage }
+            window.close()
+        }
+    }
+
     func testClosingParentWindowEndsPreview() async throws {
         _ = try await open("<p>Print preview</p>")
         controller.preview(for: .print)

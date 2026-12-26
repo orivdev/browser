@@ -5,7 +5,8 @@ import Foundation
 @MainActor public enum UpdateRelaunch {
     nonisolated static let key = "browser.updateRelaunchAt"
     nonisolated static let profilesKey = "browser.updateRelaunchProfiles"
-    /// How long after "Relaunch to Update" a launch still counts as that relaunch.
+    nonisolated static let versionKey = "browser.updateRelaunchVersion"
+    /// How long after quitting a launch of the same version still counts as that relaunch.
     nonisolated static let window: TimeInterval = 120
 
     /// Whether this launch is such a relaunch, decided once as Oriv starts.
@@ -13,15 +14,22 @@ import Foundation
     /// Profiles that were open before the update and haven't loaded since.
     private static var waiting: Set<UUID> = []
 
-    /// `profiles` are the open ones. Any still waiting from an earlier update stay on the list.
-    public static func mark(profiles: [UUID], _ defaults: UserDefaults = .standard, now: Date = .now) {
+    public nonisolated static var currentVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
+
+    /// Call as Oriv quits for an update. `profiles` are the open ones. Any still waiting from an earlier
+    /// update stay on the list.
+    public static func mark(profiles: [UUID], _ defaults: UserDefaults = .standard, now: Date = .now, version: String = currentVersion) {
         defaults.set(now, forKey: key)
+        defaults.set(version, forKey: versionKey)
         defaults.set(waiting.union(profiles).map(\.uuidString), forKey: profilesKey)
     }
 
-    /// Call before any profile loads. Versions up to 1.7.5 didn't say which profiles were open, so then it's all of them.
-    public static func begin(profiles: [UUID], _ defaults: UserDefaults = .standard, now: Date = .now) {
-        isThisLaunch = isRecent(defaults, now: now)
+    /// Call before any profile loads. A newer version than the one that quit is the update, however long it
+    /// took to install. For the same or an older one, as when that failed, the time decides. Versions up to
+    /// 1.7.6 didn't note theirs, nor which profiles were open, so then it's the time too, and all of them.
+    public static func begin(profiles: [UUID], _ defaults: UserDefaults = .standard, now: Date = .now, version: String = currentVersion) {
+        let isNewer = defaults.string(forKey: versionKey).map { $0.compare(version, options: .numeric) == .orderedAscending } == true
+        isThisLaunch = isNewer && defaults.object(forKey: key) != nil || isRecent(defaults, now: now)
         let open = defaults.stringArray(forKey: profilesKey)?.compactMap(UUID.init(uuidString:)) ?? profiles
         waiting = isThisLaunch ? Set(open) : []
         clear(defaults)
@@ -37,6 +45,6 @@ import Foundation
     }
 
     nonisolated static func clear(_ defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: key); defaults.removeObject(forKey: profilesKey)
+        defaults.removeObject(forKey: key); defaults.removeObject(forKey: profilesKey); defaults.removeObject(forKey: versionKey)
     }
 }

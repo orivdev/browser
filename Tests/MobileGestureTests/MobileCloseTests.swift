@@ -33,6 +33,26 @@ import WebKit
         XCTAssertEqual(c.session.tabs.map(\.id), [other.id])
     }
 
+    func testClosingOthersClosesNothingOnceTheTabThatStaysHasGone() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        let s = c.session, edited = try XCTUnwrap(s.selectedTab)
+        let detach = try mountWebFixture(edited); defer { detach() }
+        try await edit(edited)
+        let stays = s.addTab(url: URL(string: "https://example.test/stays"), select: false, load: false)
+        let pinned = s.addTab(url: URL(string: "https://example.test/pinned"), select: false, load: false)
+        let other = s.addTab(url: URL(string: "https://example.test/other"), select: false, load: false)
+        c.closeOtherTabs(stays)
+        c.closeByPage(stays)
+        try answer(c, close: true)
+        XCTAssertEqual(s.tabs.map(\.id), [edited.id, pinned.id, other.id], "Nothing was left to keep, so nothing closes")
+
+        try await waitForFixtureCondition("the question is gone", timeout: 5) { MobileWebDelegate.presenter?.presentingViewController == nil }
+        c.closeOtherTabs(other)
+        s.togglePinned(pinned.id)
+        try answer(c, close: true)
+        XCTAssertEqual(Set(s.tabs.map(\.id)), [pinned.id, other.id], "A tab pinned meanwhile stays too")
+    }
+
     func testMovingAnEditedRegularTabToAProfileAsksFirst() async throws {
         let profiles = MobileProfiles(forceEphemeral: true)
         defer { profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }

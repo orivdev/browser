@@ -4,20 +4,30 @@ import SwiftUI
 
 /// What quitting Oriv, or closing a private window, would stop or lose.
 @MainActor struct UnfinishedWork {
-    let downloads, privateDownloads, edited: Bool
+    let downloads, privateDownloads, unsavedDownloads, edited: Bool
+    /// Passwords are being imported. Only quitting stops that.
+    let importing: Bool
 
-    init(in controllers: [BrowserController]) {
-        downloads = controllers.contains { $0.downloads.hasActiveDownloads }
-        privateDownloads = controllers.contains { $0.downloads.items.contains { !$0.isFinished && $0.isPrivate } }
-        edited = controllers.contains { $0.session.livePages.contains(where: \.hasEditedFields) }
+    /// `closed` is a page that is going anyway.
+    init(in controllers: [BrowserController], without closed: BrowserTab? = nil, importing: Bool = false) {
+        self.importing = importing
+        let items = controllers.flatMap(\.downloads.items)
+        downloads = items.contains { !$0.isFinished }
+        privateDownloads = items.contains { !$0.isFinished && $0.isPrivate }
+        // Paused, or waiting for a place to save. Oriv keeps a regular one for the next launch.
+        unsavedDownloads = items.contains { $0.isPrivate && ($0.isPaused || $0.needsSaveLocation) }
+        edited = controllers.contains { $0.session.livePages.contains { $0 !== closed && $0.hasEditedFields } }
     }
 
-    var isEmpty: Bool { !downloads && !edited }
+    var losesDownloads: Bool { downloads || unsavedDownloads }
+    var isEmpty: Bool { !losesDownloads && !edited && !importing }
 
     func message(quitting: Bool) -> String {
         let paused = quitting && downloads ? "Downloads will pause and continue when you next open Oriv. " : ""
         let stopped = quitting ? privateDownloads : downloads
         return paused + (stopped ? "Private downloads will stop. " : "")
+            + (unsavedDownloads ? "Private downloads that aren’t saved yet will be deleted. " : "")
+            + (importing ? "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again. " : "")
             + (edited ? "Some pages have text you typed that hasn’t been sent." : "")
     }
 }
@@ -33,6 +43,15 @@ extension BrowserController {
         alert.informativeText = work.message(quitting: false)
         alert.addButton(withTitle: "Keep Browsing"); alert.addButton(withTitle: "Close Window")
         return askBeforeClosing(alert) == .alertSecondButtonReturn
+    }
+
+    /// A page closed itself. After the last one of a private window, an empty tab keeps the window while
+    /// there is something to lose, and closing that asks.
+    func closeByPage(_ tab: BrowserTab) {
+        if session.isExternalPrivate, session.tabs.map(\.id) == [tab.id], !UnfinishedWork(in: [self], without: tab).isEmpty {
+            session.addTab(isPrivate: true)
+        }
+        session.closeTab(tab.id)
     }
 }
 

@@ -42,6 +42,7 @@ struct MobilePasswordsLifecycle: ViewModifier {
     private let passwords: OrivPasswords
     private weak var controller: UIViewController?
     private var shown: RecoveryKey?
+    private var retry: Task<Void, Never>?
     var appearance: () -> BrowserAppearance = { .system }
 
     init(passwords: OrivPasswords) { self.passwords = passwords }
@@ -50,12 +51,13 @@ struct MobilePasswordsLifecycle: ViewModifier {
 
     private func observe() {
         withObservationTracking { _ = passwords.newRecoveryKey } onChange: { [weak self] in
-            Task { @MainActor in self?.update(); self?.observe() }
+            Task { @MainActor in self?.observe() }
         }
         update()
     }
 
     private func update() {
+        retry?.cancel()
         guard let key = passwords.newRecoveryKey else {
             controller?.dismiss(animated: true)
             controller = nil; shown = nil
@@ -84,9 +86,10 @@ struct MobilePasswordsLifecycle: ViewModifier {
     }
 
     private func tryAgainSoon() {
-        Task { @MainActor in
+        retry?.cancel()
+        retry = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
-            self.update()
+            if !Task.isCancelled { self?.update() }
         }
     }
 

@@ -277,7 +277,7 @@ public final class PageTranslator {
     // MARK: The page
 
     private static let script = #"""
-    const state = globalThis.orivTranslation ??= { blocks: new Map(), seen: new WeakMap(), queue: [], next: 1, dirty: true, wake: null, watcher: null, lang: null, source: null, changed: false, asked: false, cost: 0 };
+    const state = globalThis.orivTranslation ??= { blocks: new Map(), seen: new WeakMap(), home: new WeakMap(), queue: [], next: 1, dirty: true, wake: null, watcher: null, lang: null, source: null, changed: false, asked: false, cost: 0 };
     const skipped = 'script,style,noscript,template,textarea,input,select,code,pre,kbd,samp,svg,math,iframe,[translate=no],.notranslate,[contenteditable]:not([contenteditable=false])';
     const wake = () => { const go = state.wake; state.wake = null; go?.(); };
     const inline = e => { const d = getComputedStyle(e).display; return d === 'inline' || d === 'contents'; };
@@ -297,18 +297,32 @@ public final class PageTranslator {
         return { text: text.slice(0, 1500), lang: document.documentElement.lang || document.querySelector('meta[http-equiv=content-language i]')?.content || null };
     }
 
+    // A translated block is kept while its text or ours is on the page. What a site took away holds its own
+    // block, through `home`, so it can still go back if the site shows it again, and leaves memory with it.
+    // A block still waiting goes as soon as any of its text changes or moves elsewhere, and is then looked at afresh.
+    const isCurrent = b => b.before
+        ? b.nodes.some(n => n.isConnected && state.home.get(n) === b) || b.added?.some(n => n.isConnected)
+        : b.nodes.every(n => b.holder.isConnected && b.holder.contains(n) && state.seen.get(n) === n.data);
+    const tidy = () => {
+        for (const [id, b] of state.blocks) {
+            if (isCurrent(b)) continue;
+            state.blocks.delete(id);
+            if (b.before) state.away = true;
+            if (!b.before) b.nodes.forEach(n => state.seen.delete(n));
+        }
+    };
+
     // Text that belongs together: everything in one paragraph, up to a line break or a block inside it.
     const scan = () => {
         state.dirty = false;
-        // A page that keeps replacing its text shouldn't keep all of it.
-        if (state.blocks.size > 5000) for (const [id, b] of state.blocks) if (!b.holder.isConnected) state.blocks.delete(id);
+        tidy();
         let group = null, holder = null;
         const finish = () => {
             if (group && /\p{L}/u.test(group.map(n => n.data).join(''))) {
-                const id = state.next++;
-                state.blocks.set(id, { holder, nodes: group });
+                const id = state.next++, b = { id, holder, nodes: group };
+                state.blocks.set(id, b);
                 state.queue.push(id);
-                for (const n of group) state.seen.set(n, n.data);
+                for (const n of group) { state.seen.set(n, n.data); state.home.set(n, b); }
             }
             group = null; holder = null;
         };
@@ -321,7 +335,11 @@ public final class PageTranslator {
             acceptNode: n => n.nodeType === 1 && n.matches(skipped) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
         for (let n; (n = walker.nextNode());) {
             if (n.nodeType === 1) { if (n.localName === 'br' || (group && !inline(n))) finish(); continue; }
-            if (state.seen.get(n) === n.data) { finish(); continue; }
+            if (state.seen.get(n) === n.data) {
+                const b = state.home.get(n);
+                if (b) state.blocks.set(b.id, b);
+                finish(); continue;
+            }
             const h = holderOf(n.parentElement);
             if (h !== holder) finish();
             if (!group && !n.data.trim()) continue;
@@ -345,11 +363,7 @@ public final class PageTranslator {
         const find = () => {
             if (state.dirty) { const start = performance.now(); scan(); state.cost = performance.now() - start; }
             const near = [];
-            state.queue = state.queue.filter(id => {
-                const b = state.blocks.get(id);
-                if (!b || !b.nodes.every(n => n.isConnected)) { state.blocks.delete(id); return false; }
-                return true;
-            });
+            state.queue = state.queue.filter(id => state.blocks.has(id));
             for (const id of state.queue) {
                 const r = box(state.blocks.get(id));
                 if (!r.width && !r.height) continue;
@@ -395,7 +409,7 @@ public final class PageTranslator {
 
     const apply = ({ id, runs }) => {
         const b = state.blocks.get(id);
-        if (!b || !b.nodes.every(n => n.isConnected && state.seen.get(n) === n.data)) { state.dirty = true; return; }
+        if (!b || b.before || !isCurrent(b)) { state.dirty = true; return; }
         const texts = b.nodes.map(() => '');
         const inOrder = runs.every((r, i) => !i || r.part >= runs[i - 1].part);
         for (const r of runs) texts[r.part] += r.text;
@@ -445,12 +459,24 @@ public final class PageTranslator {
         if (state.scroll) { removeEventListener('scroll', state.scroll, { capture: true }); removeEventListener('resize', state.scroll); }
         wake();
         if (restore) {
-            for (const b of [...state.blocks.values()].reverse()) {
-                if (!b.before) continue;
+            // Something translated may have come back since the last look.
+            if (state.source && state.dirty && document.documentElement) scan();
+            const undo = b => {
+                if (!b.before) return;
                 b.added?.forEach(n => n.remove());
-                b.nodes.forEach((n, i) => { if (state.seen.get(n) === n.data) n.data = b.before[i]; });
+                // Text the site has changed since belongs to a later block.
+                b.nodes.forEach((n, i) => { if (state.home.get(n) === b && state.seen.get(n) === n.data) n.data = b.before[i]; });
                 b.order?.forEach(n => { if (n.parentNode === b.holder) b.holder.appendChild(n); });
-            }
+                b.before = null;
+            };
+            [...state.blocks.values()].sort((a, b) => b.id - a.id).forEach(undo);
+            // What the site holds on to right now goes back when it's shown again.
+            if (state.away) new MutationObserver(records => {
+                for (const record of records) for (const added of record.addedNodes) {
+                    const w = document.createTreeWalker(added, NodeFilter.SHOW_TEXT);
+                    for (let n = added.nodeType === 3 ? added : w.nextNode(); n; n = w.nextNode()) if (state.home.has(n)) undo(state.home.get(n));
+                }
+            }).observe(document.documentElement, { childList: true, subtree: true });
             if (state.lang !== null) { if (state.lang) document.documentElement.lang = state.lang; else document.documentElement.removeAttribute('lang'); }
         }
         delete globalThis.orivTranslation;

@@ -744,6 +744,7 @@ enum PasswordDevice {
         verification = nil
         isWindowUnlocked = false
         proof = nil
+        vault.stopImports()
         if leakTask != nil { leakCheckStopped = true }
         PasswordsExchange.shared.passwordsLocked()
     }
@@ -874,11 +875,14 @@ enum PasswordDevice {
         return try? vault.exchangeExport(for: .person(proof), version: version)
     }
 
-    func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) -> VaultImportResult? {
-        guard windowRequester != nil, let result = try? vault.apply(plan, replacingConflicts: replacingConflicts) else { return nil }
-        syncSoon()
-        checkForLeaks()
-        return result
+    /// Throws `VaultImportStopped` when only part of it could be saved. That part syncs like any other change.
+    func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) async throws -> VaultImportResult {
+        guard windowRequester != nil else { throw VaultError.locked }
+        defer {
+            syncSoon()
+            if isWindowUnlocked { checkForLeaks() }
+        }
+        return try await vault.apply(plan, replacingConflicts: replacingConflicts)
     }
 
     /// Keeps a strong password the moment it goes into a form, so it's never lost if the page

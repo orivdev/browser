@@ -9,7 +9,8 @@ import WebKit
 @MainActor @Observable public final class BrowserExtensions {
     public enum State: Equatable, Sendable {
         /// `review`: Oriv lists a version that asks for more than the person agreed to.
-        case adding, on, removing, review, failed(String)
+        /// `notRemoved`: it's off, but its files are still here. It says whether it can come back.
+        case adding, on, removing, review, failed(String), notRemoved(String)
     }
 
     public private(set) var states: [String: State] = [:]
@@ -67,9 +68,9 @@ import WebKit
         self.dataStore = dataStore
         self.catalog = catalog
         self.fetch = fetch
-        let present = ExtensionStore.present(in: directory)
-        guard !present.isEmpty else { return }
-        for item in catalog where present.contains(item.id) {
+        let present = ExtensionStore.present(in: directory), removed = ExtensionStore.removed(in: directory)
+        guard !present.isEmpty || !removed.isEmpty else { return }
+        for item in catalog where present.contains(item.id) && !removed.contains(item.id) {
             guard let record = ExtensionStore.record(item.id, in: directory) else { continue }
             if record.version == item.version, record.access == item.access {
                 startController()
@@ -85,11 +86,12 @@ import WebKit
                 tasks[item.id] = Task { [weak self] in await self?.replace(item, agreed: record) }
             } else { states[item.id] = .review }
         }
-        // One that left the list goes with everything it saved.
-        let dropped = present.subtracting(catalog.map(\.id))
+        for item in catalog where removed.contains(item.id) { states[item.id] = .removing }
+        // One that left the list goes with everything it saved, like one whose removal didn't finish.
+        let dropped = present.subtracting(catalog.map(\.id)).union(removed)
         if !dropped.isEmpty {
             Task { [weak self] in
-                for id in dropped { await self?.erase(id) }
+                for id in dropped { await self?.finishRemoving(id, staysAway: true) }
             }
         }
     }
@@ -114,14 +116,15 @@ import WebKit
     public func remove(_ item: ListedExtension) async {
         guard let state = states[item.id], state != .removing else { return }
         states[item.id] = .removing
+        let staysAway = (try? ExtensionStore.markRemoved(item.id, in: directory)) != nil
         if let task = tasks.removeValue(forKey: item.id) {
             // It may be writing files, which would come back after this.
             task.cancel()
             await task.value
         }
         if let context = contexts.removeValue(forKey: item.id) { try? controller?.unload(context) }
-        await erase(item.id)
-        states[item.id] = nil; added.remove(item.id); lastUse[item.id] = nil; popUps[item.id] = nil
+        await finishRemoving(item.id, staysAway: staysAway)
+        added.remove(item.id); lastUse[item.id] = nil; popUps[item.id] = nil
         stopControllerIfUnused()
         actionRevision += 1
         session?.sleepBackgroundPages { item.reaches($0) }
@@ -138,15 +141,27 @@ import WebKit
         await controller.dataRecords(ofTypes: [.session])
     }
 
+    /// `staysAway`: the removal is remembered, so what's left is deleted the next time Oriv opens.
+    private func finishRemoving(_ id: String, staysAway: Bool) async {
+        do {
+            try await erase(id)
+            states[id] = nil
+        } catch {
+            guard let name = catalog.first(where: { $0.id == id })?.name else { return }
+            states[id] = .notRemoved(staysAway ? "\(name) is off, but Oriv couldn’t delete its files. It will try again the next time it opens."
+                : "Oriv couldn’t remove \(name). It’s off for now, but it will be back the next time Oriv opens.")
+        }
+    }
+
     /// Deletes files and saved data, whether or not the extension ever started.
-    private func erase(_ id: String) async {
+    private func erase(_ id: String) async throws {
         let controller = controller ?? makeController()
         let types = WKWebExtensionController.allExtensionDataTypes
         let records = await Self.recordsForRemoval(in: controller).filter { $0.uniqueIdentifier.hasPrefix(Self.identifier(id)) }
         if !records.isEmpty {
             await withCheckedContinuation { done in controller.removeData(ofTypes: types, from: records) { done.resume() } }
         }
-        try? ExtensionStore.remove(id, from: directory)
+        try ExtensionStore.remove(id, from: directory)
     }
 
     private func started(_ item: ListedExtension) {

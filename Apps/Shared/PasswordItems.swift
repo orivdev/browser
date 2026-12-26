@@ -139,6 +139,13 @@ enum PasswordImportText {
     }
 
     static func summary(_ result: VaultImportResult) -> String {
+        guard !result.changedSince.isEmpty else { return saved(result) }
+        let changed = result.changedSince.count == 1 ? "1 saved login changed after you reviewed the import, so Oriv left it as it is."
+            : "\(result.changedSince.count) saved logins changed after you reviewed the import, so Oriv left them as they are."
+        return result.total == 0 ? changed : "\(saved(result)) \(changed)"
+    }
+
+    private static func saved(_ result: VaultImportResult) -> String {
         var additions: [String] = []
         if result.newItems > 0 { additions.append(count(result.newItems, "item", "items")) }
         if result.codes > 0 { additions.append(count(result.codes, "verification code", "verification codes")) }
@@ -151,8 +158,14 @@ enum PasswordImportText {
         return result.updated == 0 ? "Added \(added) to Oriv Passwords." : "Added \(added) and updated \(updated)."
     }
 
-    static func skippedLines(_ file: VaultImportFile) -> [String] {
+    static func skippedLines(_ plan: VaultImportPlan) -> [String] {
+        let file = plan.file
         var lines: [String] = []
+        if plan.differentCodes > 0 {
+            lines.append(plan.differentCodes == 1
+                ? "The verification code for 1 login, because a different one is already saved for it. The saved one stays."
+                : "Verification codes for \(plan.differentCodes) logins, because different ones are already saved for them. The saved ones stay.")
+        }
         if file.withoutPassword > 0 { lines.append("\(count(file.withoutPassword, "login", "logins")) without a password") }
         if file.unsupported > 0 {
             lines.append("\(count(file.unsupported, "item", "items")) Oriv Passwords can’t hold yet, such as cards or app-only logins")
@@ -163,6 +176,16 @@ enum PasswordImportText {
                 : "Verification codes for \(file.verificationCodes) logins. The logins come in; keep using your current app for their codes.")
         }
         return lines
+    }
+
+    /// Why an import stopped, with what is saved already.
+    static func stopped(_ error: any Error, replacingConflicts: Bool) -> String {
+        guard let rest = (error as? VaultImportStopped)?.rest, rest.savedEarlier.total > 0 else {
+            return "Oriv couldn’t save the imported passwords. Nothing was changed."
+        }
+        let saved = rest.savedEarlier.total, all = saved + rest.changes(replacingConflicts: replacingConflicts).total
+        // A saved login can get both a password and a code, so these aren't items.
+        return "Oriv saved \(saved) of \(count(all, "change", "changes")), but couldn’t save the rest. Import again to add only what’s missing."
     }
 
     static func message(for error: any Error) -> String {

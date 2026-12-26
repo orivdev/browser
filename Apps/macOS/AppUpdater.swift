@@ -20,6 +20,8 @@ import SwiftUI
     @ObservationIgnored private var installNow: (() -> Void)?
     /// The profiles open now, whose tabs come back after the relaunch.
     @ObservationIgnored var openProfiles: () -> [UUID] = { [] }
+    /// Sparkle reopens Oriv after the next quit, even when the first try at quitting was cancelled.
+    @ObservationIgnored private var relaunches = false
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
     var isAvailable: Bool { controller != nil }
@@ -79,13 +81,19 @@ import SwiftUI
 
     /// Installs the downloaded update and reopens Oriv with every tab, as Chrome and Safari do.
     func relaunchToUpdate() {
-        guard let installNow else { return }
-        UpdateRelaunch.mark(profiles: openProfiles())
-        installNow()
+        installNow?()
+    }
+
+    /// Sparkle is about to ask Oriv to quit, from "Relaunch to Update" or its own update window.
+    func willRelaunch() { relaunches = true }
+
+    /// Oriv is quitting, after any question about it was answered.
+    func willQuit() {
+        if relaunches { UpdateRelaunch.mark(profiles: openProfiles()) }
     }
 
     #if DEBUG
-    func resetForTesting() { readyVersion = nil; installNow = nil; openProfiles = { [] } }
+    func resetForTesting() { readyVersion = nil; installNow = nil; openProfiles = { [] }; relaunches = false }
     #endif
 }
 
@@ -96,6 +104,9 @@ extension AppUpdater: SPUUpdaterDelegate {
         nonisolated(unsafe) let install = immediateInstallHandler
         MainActor.assumeIsolated { updateReady(version: version, install: install) }
         return true
+    }
+    nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated { willRelaunch() }
     }
 }
 
