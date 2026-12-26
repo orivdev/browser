@@ -32,7 +32,21 @@ import WebKit
     /// Set when the person taps Passwords… in the strip.
     var picker: Picker?
     /// Something is being added or edited in the Passwords list.
-    @ObservationIgnored var isEditing = false
+    @ObservationIgnored var isEditing = false {
+        didSet {
+            guard !isEditing, !waiting.isEmpty else { return }
+            let pages = waiting
+            waiting = []
+            Task { pages.forEach(afterEditing) }
+        }
+    }
+    @ObservationIgnored private var waiting: [() -> Void] = []
+
+    /// A page from outside closes whatever covers the browser, so it waits until the person has saved or
+    /// cancelled what they're writing.
+    func afterEditing(_ show: @escaping () -> Void) {
+        if isEditing { waiting.append(show) } else { show() }
+    }
 
     @ObservationIgnored private weak var tab: BrowserTab?
     @ObservationIgnored private var focus: PasswordFormFocus?

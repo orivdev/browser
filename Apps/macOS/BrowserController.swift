@@ -385,12 +385,14 @@ final class BrowserController {
         }
         session.extensions?.isPageOpen = { [weak session] in ExtensionPageWindow.isKey($0, of: session) }
         session.extensions?.openApp = { [weak self] item, url in
-            self?.askToOpen(url, "Open another application for \(item.name)?")
+            if Self.question(url, "Open another application for \(item.name)?").runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
         }
-        session.handleExternalURL = { [weak self] url in
+        session.handleExternalURL = { [weak self] url, tab in
             guard let self, self.session.isProfileActive || !self.session.windowPages.isEmpty else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self.session.frontTab?.url) { return }
-            askToOpen(url, "Open another application?")
+            let alert = Self.question(url, "Open another application?")
+            guard let view = tab.webViewIfLoaded else { return }
+            adapters[tab.id]?.present(alert, on: view) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
         }
     }
 
@@ -408,13 +410,13 @@ final class BrowserController {
         if PrivacyPasteboard.copy(url, original: original) { confirm(OrivNotice(message: OrivStrings.linkCopied), on: page) }
     }
 
-    private func askToOpen(_ url: URL, _ question: String) {
+    private static func question(_ url: URL, _ question: String) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText = ExternalAppText.detail(url)
         alert.addButton(withTitle: "Open")
         alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+        return alert
     }
 
     @ObservationIgnored weak var sidebarWithPendingDrop: SidebarCollectionData?

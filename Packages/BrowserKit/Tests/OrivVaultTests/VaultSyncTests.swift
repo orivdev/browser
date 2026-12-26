@@ -20,6 +20,8 @@ import XCTest
     var pushes = 0
     var uploadAttempts: [UUID: Int] = [:]
     var keySavedByPeerDuringSetup: VaultKey?
+    /// iCloud has the recovery copy, but its answer never arrives.
+    var losesRecoveryAnswer = false
     var beforeNextPush: (() throws -> Void)?
 
     func record(_ id: UUID, deleted: Bool) {
@@ -106,6 +108,12 @@ import XCTest
     func fetchRecovery() async throws -> WrappedVaultKey? { server.recovery }
     func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
         if let existing = server.recovery { return existing }
+        server.recovery = wrapped
+        if server.losesRecoveryAnswer { server.losesRecoveryAnswer = false; throw URLError(.networkConnectionLost) }
+        return wrapped
+    }
+    func replaceRecovery(_ old: WrappedVaultKey, with wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
+        if let held = server.recovery, held != old { return held }
         server.recovery = wrapped
         return wrapped
     }
@@ -811,6 +819,55 @@ private final class Clock: Sendable {
         XCTAssertEqual(key.identifier, peer.identifier)
         XCTAssertEqual(try local.load()?.identifier, peer.identifier)
         XCTAssertEqual(try recovery.unwrap(XCTUnwrap(server.recovery)).identifier, peer.identifier)
+    }
+
+    /// Oriv can stop at any moment between sending the recovery copy and the person saving its key.
+    func testARecoveryKeyIsMadeAgainUntilThePersonHasIt() async throws {
+        for losesAnswer in [true, false] {
+            let server = FakeVaultServer(), keychain = MemoryVaultKeychain()
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OrivVaultRecovery-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            /// A new process on the same files.
+            func sync(_ name: String = "mac") -> VaultSync {
+                VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: directory.appendingPathComponent("\(name).json"))
+            }
+            func start(_ sync: VaultSync, _ keychain: MemoryVaultKeychain) async throws -> RecoveryKey? {
+                guard case .ready(_, let recovery) = try await sync.checkedKeyManager(keychain: keychain).prepare() else { return nil }
+                return recovery
+            }
+            server.losesRecoveryAnswer = losesAnswer
+            let lost = try? await start(sync(), keychain)
+            XCTAssertEqual(lost == nil, losesAnswer)
+            let unseen = try XCTUnwrap(server.recovery)
+
+            let other = try await start(sync("phone"), MemoryVaultKeychain())
+            XCTAssertNil(other, "Another device can't tell, and changes nothing")
+            XCTAssertEqual(server.recovery, unseen)
+
+            let second = sync(), made = try await start(second, keychain), shown = try XCTUnwrap(made)
+            XCTAssertTrue(second.replacesRecoveryKey)
+            let held = try XCTUnwrap(server.recovery)
+            XCTAssertEqual(try shown.unwrap(held).identifier, server.key?.identifier)
+            second.confirmRecoveryKey()
+            let later = try await start(sync(), keychain)
+            XCTAssertNil(later, "The person has it")
+            XCTAssertEqual(server.recovery, held)
+        }
+    }
+
+    func testARecoveryCopyFromAnotherDeviceIsNeverReplaced() async throws {
+        let server = FakeVaultServer(), keychain = MemoryVaultKeychain()
+        let sync = VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: nil)
+        guard case .ready(let key, _?) = try await sync.checkedKeyManager(keychain: keychain).prepare() else { return XCTFail() }
+        let theirs = try RecoveryKey.generate().wrap(key)
+        server.recovery = theirs
+        guard case .ready(_, nil) = try await sync.checkedKeyManager(keychain: keychain).prepare() else { return XCTFail("It isn't this device's to replace") }
+        XCTAssertEqual(server.recovery, theirs)
+    }
+
+    func testSyncProgressFromAnOlderVersionIsStillRead() throws {
+        let state = try JSONDecoder().decode(VaultSyncState.self, from: Data(#"{"account":"a","tags":[],"uploaded":[]}"#.utf8))
+        XCTAssertEqual(state, VaultSyncState(account: "a"))
     }
 
     func testAfterAnICloudEncryptionResetTheRecoveryKeyBringsTheVaultBack() async throws {

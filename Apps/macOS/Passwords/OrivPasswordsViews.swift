@@ -261,7 +261,7 @@ struct PasswordsAutoFillRow: View {
     private func update() {
         guard let key = passwords.newRecoveryKey else { window?.close(); window = nil; return }
         guard window == nil else { return }
-        let view = RecoveryKeyView(recoveryKey: key.displayString) { [weak self] in self?.passwords.newRecoveryKey = nil }
+        let view = RecoveryKeyView(recoveryKey: key.displayString, replacesEarlier: passwords.recoveryKeyReplacesEarlier) { [weak self] in self?.passwords.newRecoveryKey = nil }
             .browserAppearance(appearance())
         let window = BackgroundUIMode.Window(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentViewController = NSHostingController(rootView: view)
@@ -276,6 +276,7 @@ struct PasswordsAutoFillRow: View {
 struct RecoveryKeyView: View {
     @Environment(\.browserTheme) private var theme
     let recoveryKey: String
+    var replacesEarlier = false
     let done: () -> Void
     @State private var saved = false
 
@@ -290,6 +291,10 @@ struct RecoveryKeyView: View {
                 Text("Your Apple devices unlock Oriv Passwords on their own. If you ever lose all of them, or reset iCloud’s end-to-end encryption, this key is the only way to get your passwords back. Oriv can’t show it again.")
                     .font(OrivType.body).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if replacesEarlier {
+                    Text(OrivStrings.recoveryKeyReplacesEarlier).font(OrivType.body).foregroundStyle(theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Text(recoveryKey)
                 .font(OrivType.title.monospaced())

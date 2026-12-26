@@ -291,8 +291,9 @@ import Observation
         guard !applying, canSave, state.enabled || state.accountID != nil else { return }
         perform {
             if !sourcesPrepared { try prepareSources() }
-            for profile in getProfiles() where pendingProfiles.contains(profile.id) ||
-                state.records[ContinuityRecord.profileKey(profile.id)]?.payload != .profile(ContinuityProfile(profile)) { try capture(profile) }
+            try capture(getProfiles().filter {
+                pendingProfiles.contains($0.id) || state.records[ContinuityRecord.profileKey($0.id)]?.payload != .profile(ContinuityProfile($0))
+            })
             try captureHeartbeat()
             schedulePersistence()
             if unfinishedJournal { try writeAndWait() }
@@ -349,6 +350,18 @@ import Observation
             // The session is about to save this change. A relaunch replays the journal on disk, which would
             // undo it, so the journal has to know first.
             if unfinishedJournal { try writeAndWait() }
+        }
+    }
+    /// A damaged profile doesn't keep the others from being read.
+    private func capture(_ profiles: [BrowserProfile]) throws {
+        var failure: (any Error)?
+        for profile in profiles { do { try capture(profile) } catch { failure = failure ?? error } }
+        if let failure { throw failure }
+    }
+    /// Until a profile has been read, nobody knows which of its visits it erased.
+    private var recordsToSend: [ContinuityRecord] {
+        state.dirtyRecords.filter {
+            if case .history(let profile, _) = $0.payload { !pendingProfiles.contains(profile) } else { true }
         }
     }
     private func capture(_ profile: BrowserProfile, readPreferences: Bool = true) throws {
@@ -434,7 +447,7 @@ import Observation
         status = "Syncing with iCloud…"
         do {
             persistenceDelay.cancel()
-            if !sourcesPrepared { try prepareSources(); for profile in getProfiles() { try capture(profile) } }
+            if !sourcesPrepared { try prepareSources(); try capture(getProfiles()) }
             if transport == nil {
                 let created = transportFactory()
                 created.watchAccountChanges { [weak self] in
@@ -481,7 +494,7 @@ import Observation
             try captureHeartbeat(); try state.expireOpenRequests()
             // Applied before the upload, so while iCloud answers, the files agree with what is on screen.
             if reachesSessions || state.pendingApplication || hasReadyOpenRequests { try applyReceived(); needsApplying = false }
-            let changed = state.dirtyRecords
+            let changed = recordsToSend
             var uploadError: (any Error)?
             var conflicts: [ContinuityRecord] = []
             if !changed.isEmpty {
@@ -536,7 +549,7 @@ import Observation
             updateMaintenance()
             if let uploadError { retryUploadLater(); throw uploadError }
             failedUploads = 0
-            if !state.dirtyKeys.isEmpty { needsSync = true }
+            if !recordsToSend.isEmpty { needsSync = true }
             status = conflicts.isEmpty ? (needsSync ? "Local changes waiting to sync…" : "Up to date") : "Changes merged. Finishing sync…"
             pushResult = changedRemote ? .newData : .noData
 

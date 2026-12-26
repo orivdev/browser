@@ -83,8 +83,11 @@ import BrowserEngine
             if updated != self.storedProfiles { self.storedProfiles = updated; self.persist() }
         })
         continuity.didOpenRequest = { [weak self] profileID, tabID in
-            guard let self, self.continuity.isForeground, let profile = self.profiles.first(where: { $0.id == profileID }) else { return }
-            self.current.sheet = nil; self.select(profile); self.current.session.selectTab(tabID)
+            guard let self, self.continuity.isForeground else { return }
+            self.showFromOutside { [weak self] in
+                guard let self, let profile = self.profiles.first(where: { $0.id == profileID }) else { return }
+                self.current.sheet = nil; self.select(profile); self.current.session.selectTab(tabID)
+            }
         }
         finishDeletedProfiles()
     }
@@ -126,7 +129,12 @@ import BrowserEngine
         created.profiles = self
         controllers[profile.id] = created; return created
     }
-    func openContinuityPage(_ page: ContinuityPage) {
+    private func showFromOutside(_ show: @escaping () -> Void) {
+        // An editor can't be left without its sheet.
+        if current.sheet == nil { show() } else { current.passwordAssistant.afterEditing(show) }
+    }
+    func openContinuityPage(_ page: ContinuityPage) { showFromOutside { [weak self] in self?.show(page) } }
+    private func show(_ page: ContinuityPage) {
         current.perform("open this page") {
             guard !continuity.state.isProfileDeleted(page.profile.id) else { throw ProfileError.missing }
             if !profiles.contains(where: { $0.id == page.profile.id }) {
@@ -193,6 +201,9 @@ import BrowserEngine
     func background() { controllers.values.forEach { $0.background() }; externalPrivate?.background(); continuity.setForeground(false) }
     func route(_ url: URL) {
         guard ExternalLinkRouting.accepts(url) else { return }
+        showFromOutside { [weak self] in self?.show(url) }
+    }
+    private func show(_ url: URL) {
         guard openExternalLinksPrivately else {
             if current.profileID == nil, let profile = profiles.first(where: { $0.id == lastRegularProfileID }) { select(profile) }
             current.route(url); return

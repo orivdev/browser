@@ -74,7 +74,7 @@ struct MobilePasswordsView: View {
         .navigationTitle("Passwords")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
-        .overlay { if veiled { veil } }
+        .overlay { if veiled { MobilePasswordsVeil() } }
         .sheet(item: $editor) { request in
             MobilePasswordEditor(draft: request.draft, passwords: passwords, page: request.page) { saved in
                 editor = nil
@@ -177,14 +177,6 @@ struct MobilePasswordsView: View {
     }
 
     // MARK: States
-
-    private var veil: some View {
-        ZStack {
-            theme.surface.ignoresSafeArea()
-            Image(systemName: "lock.fill").font(OrivType.windowTitle).foregroundStyle(theme.textSecondary)
-        }
-        .accessibilityHidden(true)
-    }
 
     private var emptyVault: some View {
         // It scrolls by itself when it doesn't fit.

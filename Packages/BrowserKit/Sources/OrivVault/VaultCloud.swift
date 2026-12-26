@@ -80,4 +80,6 @@ struct VaultChangeCheckpoint {
     func fetchRecovery() async throws -> WrappedVaultKey?
     /// Saves `wrapped` unless iCloud already has one, and returns what iCloud holds afterward.
     func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey
+    /// Saves `wrapped` in place of `old`, unless iCloud has another one by now, and returns what iCloud holds afterward.
+    func replaceRecovery(_ old: WrappedVaultKey, with wrapped: WrappedVaultKey) async throws -> WrappedVaultKey
 }
