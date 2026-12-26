@@ -106,6 +106,20 @@ struct DrawnSize: Layout {
 }
 #endif
 
+#if os(macOS)
+/// Looks like a plain button, and answers to at least 28 × 28 pt.
+private struct PlainTargetStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1).modifier(MinimumTarget())
+    }
+}
+
+extension View {
+    /// For a button that draws all of itself and is smaller than 28 pt. Its place in the layout doesn't change.
+    func plainTarget() -> some View { DrawnSize { buttonStyle(PlainTargetStyle()) } }
+}
+#endif
+
 struct OrivQuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Face(configuration: configuration)

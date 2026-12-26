@@ -113,7 +113,7 @@ struct CommandBarPanel: View {
                     .frame(minHeight: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .plainTarget()
                 .accessibilityLabel("Search \(site.name)")
                 .accessibilityIdentifier("commandBarSiteHint")
             }
@@ -125,7 +125,7 @@ struct CommandBarPanel: View {
                         .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .plainTarget()
                 // The glyph sits flush with the 16-pt edge while the hit target overhangs it.
                 .padding(.trailing, Tokens.clearButtonOverhang)
                 .accessibilityLabel("Clear")
@@ -154,7 +154,7 @@ struct CommandBarPanel: View {
                     .frame(width: OrivTarget.macCompact.width, height: Tokens.scopePillHeight)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .plainTarget()
             .accessibilityLabel("Remove \(site.name) search")
         }
         .foregroundStyle(OrivMacV3.Suggestions.alreadyOpenPillInk(mode))

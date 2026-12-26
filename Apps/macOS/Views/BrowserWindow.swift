@@ -1011,7 +1011,7 @@ struct BrowserWindow: View {
                     .frame(height: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(ToolbarButtonStyle(active: ui.showSiteInfo))
+                .toolbarTarget(active: ui.showSiteInfo)
                 .modifier(OptionalForegroundStyle(color: cueColor))
                 .accessibilityLabel("\(cue.label). Site information and permissions")
                 .help("Site information and permissions")
@@ -1069,7 +1069,7 @@ struct BrowserWindow: View {
                             .padding(.horizontal, OrivSpacing.xs)
                             .frame(minWidth: OrivTarget.macCompact.width, minHeight: OrivTarget.macCompact.height)
                     }
-                    .buttonStyle(ToolbarButtonStyle())
+                    .toolbarTarget()
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                     .accessibilityLabel("Reset Page Zoom")
                     .accessibilityValue("\(tab.zoomPercent) percent")
@@ -1082,7 +1082,7 @@ struct BrowserWindow: View {
                     Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise").font(OrivIcon.toolbarFont)
                         .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .toolbarTarget()
                 .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                 .accessibilityLabel(tab.isLoading ? OrivStrings.stop : OrivStrings.reload)
                 .accessibilityIdentifier("reloadButton")
@@ -1104,7 +1104,7 @@ struct BrowserWindow: View {
             Image(systemName: "translate").font(OrivIcon.toolbarFont)
                 .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
         }
-        .buttonStyle(ToolbarButtonStyle(active: tab.translator != nil))
+        .toolbarTarget(active: tab.translator != nil)
         .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
         .accessibilityLabel(label)
         .accessibilityIdentifier("translateButton")
@@ -1764,9 +1764,8 @@ private struct AddressClearButton<Empty: View>: View {
                 Image(systemName: "xmark.circle.fill").font(OrivIcon.toolbarFont)
                     .foregroundStyle(ink)
                     .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
-                    .contentShape(Circle())
             }
-            .buttonStyle(ToolbarButtonStyle())
+            .toolbarTarget()
             .accessibilityLabel("Clear address")
             .help("Clear Address")
             .browserGeometryMarker("browserAddressClearGeometry")

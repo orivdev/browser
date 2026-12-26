@@ -12,6 +12,55 @@ import XCTest
 private typealias Location = BrowserMacTests.PasswordsLocation
 
 @MainActor final class AutoFillMacCaptureTests: BackgroundUITestCase {
+    /// The × is drawn about 15 pt wide. A press 13 pt from its middle still clears the search.
+    func testClearSearchAnswersNearEachEdge() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("autofill-mac-clear-\(UUID().uuidString)")
+        let suite = "autofill-mac-clear-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let location = Location(directory: root, keychain: MemoryVaultKeychain(), isShared: true, sharedDefaults: defaults)
+        let key = VaultKey.generate()
+        try location.keychain.save(key)
+        let vault = Vault(storage: DirectoryVaultStorage(directory: location.items))
+        try vault.unlock(with: key)
+        _ = try vault.add(VaultEdit(sites: ["https://www.example.com"], username: "me@example.com", password: "a"))
+        defaults.set(true, forKey: Location.enabledKey)
+        let model = AutoFillModel(location: location) { _ in true }
+        model.open(for: [ASCredentialServiceIdentifier(identifier: "www.example.com", type: .domain)])
+        XCTAssertEqual(model.state, .ready)
+
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 460, height: 520),
+                                             styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: AutoFillListView(model: model, fill: { _ in }, cancel: {}))
+        window.contentView = host
+        BackgroundUIMode.show(window, key: true)
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        func field() -> NSRect? { views(host).first { $0 is NSTextField && !$0.bounds.isEmpty && ($0 as? NSTextField)?.isEditable == true }.map { $0.convert($0.bounds, to: nil) } }
+        try await eventually("the search field is drawn") { field() != nil }
+        let empty = try XCTUnwrap(field())
+        for (x, y) in [(CGFloat(-13), CGFloat(0)), (13, 0), (0, -13), (0, 13)] {
+            model.search = "exam"
+            // The field gives up the width of the × and the gap before it.
+            try await eventually("the × is drawn") { host.layoutSubtreeIfNeeded(); return (field()?.maxX ?? .infinity) < empty.maxX - 4 }
+            let typed = try XCTUnwrap(field())
+            XCTAssertEqual(typed.height, empty.height, accuracy: 0.5, "The larger target takes no room")
+            let width = empty.maxX - typed.maxX - OrivSpacing.xs
+            XCTAssertLessThan(width, 24, "Drawn as before")
+            let point = NSPoint(x: empty.maxX - width / 2 + x, y: typed.midY + y)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+            }
+            try await eventually("a press at \(x), \(y) clears the search") { model.search.isEmpty }
+        }
+    }
+
     func testCaptureMacAutoFill() async throws {
         guard ProcessInfo.processInfo.environment["ORIV_PASSWORDS_CAPTURE_DIR"] != nil else {
             throw XCTSkip("Set ORIV_PASSWORDS_CAPTURE_DIR to render the AutoFill extension's sheet.")

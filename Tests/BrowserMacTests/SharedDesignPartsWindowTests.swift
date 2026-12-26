@@ -92,6 +92,30 @@ private struct NoticePage: View {
     }
 
     func testClearingASearchPutsTheCursorBackInTheField() async throws {
+    func testSmallToolbarAndPlainButtonsAnswerNearEachEdgeWithoutGrowing() async throws {
+        final class Presses { var count = 0; var size = CGSize.zero }
+        for (name, style) in [("toolbar", { AnyView($0.toolbarTarget()) }), ("plain", { AnyView($0.plainTarget()) })]
+            as [(String, (Button<AnyView>) -> AnyView)] {
+            let presses = Presses()
+            let button = Button { presses.count += 1 } label: { AnyView(Color.clear.frame(width: 16, height: 16)) }
+            let window = show(NSSize(width: 200, height: 100), style(button)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { presses.size = $0 }
+                .frame(width: 200, height: 100))
+            defer { window.close() }
+            try await eventually("the \(name) button is laid out") { presses.size != .zero }
+            XCTAssertEqual(presses.size, CGSize(width: 16, height: 16), name)
+            for (index, offset) in [(-13, 0), (13, 0), (0, -13), (0, 13)].enumerated() {
+                try click(CGPoint(x: 100 + offset.0, y: 50 + offset.1), in: window)
+                try await eventually("the \(name) button answers at \(offset)") { presses.count == index + 1 }
+            }
+            for offset in [(-16, 0), (16, 0), (0, -16), (0, 16)] {
+                try click(CGPoint(x: 100 + offset.0, y: 50 + offset.1), in: window)
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(presses.count, 4, "\(name): only within its target")
+        }
+    }
+
         let model = PartsModel()
         model.text = "atlas"
         let window = show(NSSize(width: 300, height: 100), SearchPage(model: model))

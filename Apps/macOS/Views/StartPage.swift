@@ -391,7 +391,7 @@ private struct MacStartPageSites: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: .zero)
             Button("Show All", action: showAll)
-                .buttonStyle(.plain)
+                .plainTarget()
                 .font(OrivMacV3.Typography.detail)
                 .foregroundStyle(OrivMacV3.StartPage.linkInk(mode, increasedContrast: increasedContrast))
                 .accessibilityLabel("Show All \(title)")

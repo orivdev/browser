@@ -100,7 +100,7 @@ struct PasswordDetailView: View {
                         Button { Task { await reveal() } } label: {
                             Text("••••••••••••").font(OrivType.body.monospaced()).foregroundStyle(theme.text)
                         }
-                        .buttonStyle(.plain)
+                        .plainTarget()
                         .help("Show password")
                         .accessibilityLabel("Password, hidden")
                         .accessibilityHint("Shows the password after Touch ID")
