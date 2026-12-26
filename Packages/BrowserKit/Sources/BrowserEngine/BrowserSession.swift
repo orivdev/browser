@@ -78,6 +78,9 @@ public final class BrowserSession {
     public var selectedTab: BrowserTab? { tabs.first { $0.id == selectedTabID } }
     public var canReopenTab: Bool { !recentlyClosed.isEmpty }
     public var canUndoBookmarkRemoval: Bool { removedBookmark != nil }
+    /// The removal to offer Undo for on screen, new for each one. Undo itself outlasts the offer: the Mac's
+    /// Edit menu still has it.
+    public private(set) var bookmarkUndoOffer: UUID?
     private var removedBookmark: (bookmark: Bookmark, index: Int)?
     /// Which tab each tab was opened from, for placing the next one. Memory only.
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
@@ -1270,15 +1273,17 @@ public final class BrowserSession {
     public func removeBookmark(_ id: UUID) {
         guard let index = bookmarks.firstIndex(where: { $0.id == id }) else { return }
         removedBookmark = (bookmarks.remove(at: index), index)
+        bookmarkUndoOffer = UUID()
         saveNow()
     }
     public func undoBookmarkRemoval() {
         guard let removed = removedBookmark else { return }
-        removedBookmark = nil
+        dismissBookmarkUndo()
         guard !bookmarks.contains(where: { $0.id == removed.bookmark.id || $0.url == removed.bookmark.url }) else { return }
         bookmarks.insert(removed.bookmark, at: min(removed.index, bookmarks.count)); saveNow()
     }
-    public func dismissBookmarkUndo() { removedBookmark = nil }
+    public func dismissBookmarkUndo() { removedBookmark = nil; endBookmarkUndoOffer() }
+    public func endBookmarkUndoOffer() { bookmarkUndoOffer = nil }
     public func clearHistory(since date: Date = .distantPast) {
         guard let historyStore else { return }
         do {
