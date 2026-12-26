@@ -43,6 +43,10 @@ enum OrivStrings {
     static let clearHistory = "Clear History"
     static let clearHistoryPrompt = "Clear History…"
     static let clearSelectedData = "Clear Selected Data…"
+    /// One choice, because the site's settings are cleared together.
+    static let sitePermissionsZoomAndHiddenParts = "Site permissions, page zoom and hidden parts"
+    /// Said before they go: neither the time range nor private browsing limits them.
+    static let clearsSiteSettingsEverywhere = "Site permissions, page zoom and hidden parts are cleared for every site, whatever the time range, including choices made in private tabs."
     static let removeAll = "Remove All…"
     static let deleteProfile = "Delete Profile"
     static let deleteProfilePrompt = "Delete Profile…"
@@ -90,6 +94,9 @@ enum OrivStrings {
     static let archivedTabs = "Archived tabs"
     static let earlierTabs = "Earlier tabs"
     static let downloads = "Downloads"
+    /// For a private page's download, wherever that page isn't on screen.
+    static let downloadingAFile = "Downloading a file…"
+    static let downloadedAFile = "Downloaded a file"
     static let privateBrowsing = "Private browsing"
     static let externalPrivateTabs = "Private tabs from other apps"
 

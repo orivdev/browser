@@ -333,7 +333,11 @@ iPhone gates and CI. The audited app launches with disposable browser state.
 
 For the 30-private-tab grid timing workload, run
 `ORIV_GRID_TIMING_ONLY=1 ./scripts/check-iphone.sh` headlessly. The original
-workload measures callback gaps over three open, close and select cycles. The
+workload measures callback gaps over three open, close and select cycles. Its
+150 ms limit holds while macOS lets the Mac use all its cores. It waits for that
+first, and measures again when cores were held back during a pass over the limit;
+every pass prints an `ORIV_GRID_CALLBACK` row with its cores, and the last pass
+always counts. The
 opening matrix tests 30 private tabs with isolated and shared stores, with and
 without thumbnail capture. Each configuration uses a fresh grid with two
 mounted-in-turn WebKit fixtures and 28 lazy tabs. It records the first open

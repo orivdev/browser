@@ -211,7 +211,7 @@ struct PasswordsWindowView: View {
     @State private var codes: CodesRequest?
     @State private var exportError: String?
     @State private var exporting = false
-    @State private var undo: VaultEntry?
+    @State private var removal: OrivPasswords.Removal?
     @State private var sharing: VaultEntry?
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
@@ -286,7 +286,7 @@ struct PasswordsWindowView: View {
         .onChange(of: isOpen, initial: true) { _, open in
             if open { takeRequests() } else {
                 state.endEditing()
-                showImport = false; codes = nil; undo = nil; sharing = nil
+                showImport = false; codes = nil; removal = nil; sharing = nil
                 pendingDelete = nil; pendingRemoval = nil; confirmsEmpty = false
             }
         }
@@ -298,7 +298,7 @@ struct PasswordsWindowView: View {
         .onChange(of: state.newItemRequest) { _, _ in takeRequests() }
         .onChange(of: state.searchFocusRequest) { _, _ in if isOpen, state.editID == nil { searchFocused = true } }
         .onChange(of: scoped.map(\.id)) { _, ids in if let id = selection, !ids.contains(id) { selection = nil } }
-        .onChange(of: scope) { _, _ in selection = nil; search = ""; undo = nil }
+        .onChange(of: scope) { _, _ in selection = nil; search = ""; removal = nil }
     }
 
     private func takeRequests() {
@@ -452,16 +452,10 @@ struct PasswordsWindowView: View {
             Divider()
             VStack(spacing: .zero) {
                 detail.frame(maxWidth: .infinity, maxHeight: .infinity).background(theme.surface)
-                if let undo {
+                if let removal, passwords.canUndo(removal) {
                     Divider()
-                    OrivBanner(message: undo.kind == .note ? "Note moved to Recently Deleted." : "Password moved to Recently Deleted.",
-                               timing: .undo(undo.id) { if self.undo?.id == undo.id { self.undo = nil } },
-                               dismiss: { self.undo = nil }) {
-                        Button(OrivStrings.undo) {
-                            if passwords.restore(undo) { selection = undo.id }
-                            self.undo = nil
-                        }.orivButton(.link)
-                    }
+                    PasswordsUndoBanner(removal: removal, passwords: passwords, restored: { selection = removal.itemID },
+                                        ended: { if self.removal?.id == removal.id { self.removal = nil } })
                 }
             }
         }
@@ -687,9 +681,30 @@ struct PasswordsWindowView: View {
     private func deleted(_ entry: VaultEntry) {
         state.endEditing()
         let index = shown.firstIndex { $0.id == entry.id }
-        undo = entry
+        removal = passwords.removal(of: entry)
         let remaining = shown.filter { $0.id != entry.id }
         selection = index.flatMap { remaining.indices.contains($0) ? remaining[$0].id : remaining.last?.id }
+    }
+}
+
+/// Offers to take back one removal. A later removal has an offer of its own.
+struct PasswordsUndoBanner: View {
+    let removal: OrivPasswords.Removal
+    let passwords: OrivPasswords
+    let restored: () -> Void
+    let ended: () -> Void
+
+    var body: some View {
+        OrivBanner(message: removal.kind == .note ? "Note moved to Recently Deleted." : "Password moved to Recently Deleted.",
+                   timing: .undo(removal.id, expired: ended), dismiss: ended) {
+            Button(OrivStrings.undo) {
+                if passwords.undo(removal) { restored() }
+                ended()
+            }
+            .orivButton(.link)
+            .accessibilityIdentifier("passwordsUndo")
+        }
+        .browserGeometryMarker("passwordsUndoBanner")
     }
 }
 

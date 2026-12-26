@@ -430,10 +430,45 @@ import BrowserEngine
     }
     private func descendants(_ view:UIView) -> [UIView] { view.subviews.flatMap { [$0]+descendants($0) } }
 
+    /// The 30 private tabs are timed against a fixed limit, which means something only while the Mac has all its
+    /// cores. macOS holds them back when it's warm, often within seconds of the start, and the same work then takes
+    /// up to twice as long. A pass over the limit counts at once if the Mac kept its cores; otherwise it's
+    /// measured again from the start, and the last pass always counts.
     private func measure(count:Int,privateTab:Bool,raster:Bool = false) async throws {
-        let f = try MorphFixture(count:count,privateTab:privateTab)
-        defer { f.dispose() }
-        try await f.ready(inline: count == 30 && privateTab && !raster)
+        let isTimed = count == 30 && privateTab && !raster
+        let lastStart = CACurrentMediaTime() + 60
+        while true {
+            let f = try MorphFixture(count:count,privateTab:privateTab)
+            defer { f.dispose() }
+            try await f.ready(inline: isTimed)
+            if isTimed { try await f.settle(until: lastStart) }
+            let frames = try await cycle(f, raster: raster)
+            if isTimed {
+                let gaps = try longestGaps(frames.rows), cores = frames.rows.compactMap { $0["cores"] as? Int }.min() ?? 0
+                for (prefix, gap) in gaps { print("ORIV_GRID_CALLBACK \(prefix) max_ms=\(gap) cores=\(cores)/\(MacCores.all)") }
+                if webFixtureTimeoutScale == 1 && ProcessInfo.processInfo.environment["CI"] != "true" {
+                    if gaps.contains(where: { $0.1 >= 150 }), cores < MacCores.all, CACurrentMediaTime() < lastStart { continue }
+                    for (prefix, gap) in gaps {
+                        XCTAssertLessThan(gap, 150, "Long main-thread callback gap during \(prefix), with \(cores) of \(MacCores.all) cores usable")
+                    }
+                }
+            }
+            try check(f, frames, count: count, privateTab: privateTab)
+            return
+        }
+    }
+    private func longestGaps(_ rows: [[String: Any]]) throws -> [(String, Double)] {
+        try ["open-", "close-", "tap-to-open-"].map { prefix in
+            let gaps = zip(rows, rows.dropFirst()).compactMap { previous, next -> Double? in
+                guard let phase = next["phase"] as? String, phase.hasPrefix(prefix),
+                      let start = previous["callback"] as? Double, let end = next["callback"] as? Double else { return nil }
+                return (end - start) * 1000
+            }
+            return (prefix, try XCTUnwrap(gaps.max(), prefix))
+        }
+    }
+    /// Opens and closes the grid by button and by tapping a tab, recording every frame.
+    private func cycle(_ f: MorphFixture, raster: Bool) async throws -> MorphFrames {
         let frames = MorphFrames(f,raster:raster)
         frames.start(); defer { frames.stop() }
         try await Task.sleep(for:.milliseconds(50))
@@ -458,21 +493,10 @@ import BrowserEngine
             try await Task.sleep(for:.milliseconds(200))
         }
         frames.stop()
-        if count == 30 && privateTab && !raster {
-            let paired = zip(frames.rows, frames.rows.dropFirst())
-            for prefix in ["open-", "close-", "tap-to-open-"] {
-                let gaps = paired.compactMap { previous, next -> Double? in
-                    guard let phase = next["phase"] as? String, phase.hasPrefix(prefix),
-                          let start = previous["callback"] as? Double, let end = next["callback"] as? Double else { return nil }
-                    return (end - start) * 1000
-                }
-                let maximum = try XCTUnwrap(gaps.max(), prefix)
-                print("ORIV_GRID_CALLBACK \(prefix) max_ms=\(maximum) samples=\(gaps.count)")
-                if webFixtureTimeoutScale == 1 && ProcessInfo.processInfo.environment["CI"] != "true" {
-                    XCTAssertLessThan(maximum, 150, "Long main-thread callback gap during \(prefix)")
-                }
-            }
-        }
+        return frames
+    }
+    private func check(_ f: MorphFixture, _ frames: MorphFrames, count: Int, privateTab: Bool) throws {
+        let raster = frames.raster
         XCTAssertGreaterThan(frames.rows.count,raster ? 25 : 100)
         XCTAssertLessThanOrEqual(f.controller.tabPresentation.snapshotBytes,24*1_024*1_024)
         XCTAssertLessThanOrEqual(f.controller.tabPresentation.images.count,12)
@@ -528,6 +552,20 @@ import BrowserEngine
             return grid.navigationController != nil && grid.isViewLoaded
                 && source.hasRenderedContent && !source.webView.bounds.isEmpty
         }
+    }
+    /// The state frames are timed from: the page is at rest, no picture of it is still being taken, and the Mac
+    /// has had all its cores for a second. Goes on at the deadline either way.
+    func settle(until deadline: Double) async throws {
+        try await wait(label: "nothing left to do") {
+            !self.source.isLoading && self.source.switchPresentation == nil
+                && self.controller.tabPresentation.activeID == nil && !self.controller.tabPresentation.isCapturing
+        }
+        var steady = 0
+        while steady < 5, CACurrentMediaTime() < deadline {
+            steady = MacCores.usable == MacCores.all ? steady + 1 : 0
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        print("ORIV_GRID_READY cores=\(MacCores.usable)/\(MacCores.all)")
     }
     private func preparedGrid(in parent: UIViewController) -> MobileTabGridController? {
         if let grid = parent as? MobileTabGridController { return grid }
@@ -651,6 +689,17 @@ private struct MorphTimeout: Error {
     }
 }
 
+/// The Mac under the simulator. It turns cores off when it's hot, and everything then takes up to twice as long.
+enum MacCores {
+    static var usable: Int { read("kern.sched_recommended_cores")?.nonzeroBitCount ?? all }
+    static var all: Int { read("hw.ncpu") ?? 0 }
+    private static func read(_ name: String) -> Int? {
+        var value: Int64 = 0, size = MemoryLayout<Int64>.size
+        guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return nil }
+        return Int(value)
+    }
+}
+
 @MainActor private final class MorphFrames:NSObject {
     let fixture:MorphFixture
     var phase = "ready"
@@ -675,7 +724,9 @@ private struct MorphTimeout: Error {
         let c = fixture.controller, tab = c.session.selectedTab
         var row:[String:Any] = ["time":link.timestamp,"callback":CACurrentMediaTime(),"phase":phase,"frame":phaseFrames,
             "selected":tab?.id.uuidString ?? "","active":c.tabPresentation.activeID?.uuidString ?? "","grid":c.sheet == .tabs,
-            "snapshots":c.tabPresentation.images.count,"bytes":c.tabPresentation.snapshotBytes]
+            "snapshots":c.tabPresentation.images.count,"bytes":c.tabPresentation.snapshotBytes,
+            // A long gap with little of this thread's own time in it was a wait, not work.
+            "cpu":Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9,"cores":MacCores.usable]
         #if DEBUG
         row["interpolations"] = MobileTransitionMetrics.gridInterpolations
         row["layouts"] = MobileTransitionMetrics.gridLayouts

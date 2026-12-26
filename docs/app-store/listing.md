@@ -139,7 +139,7 @@ WEB ENGINE
 All pages use WKWebView. The app has the default web browser entitlement (com.apple.developer.web-browser).
 
 AD AND TRACKER BLOCKING
-On by default. It uses WebKit content rules and scripts bundled with the app; no rules or code are downloaded. To see it: open any site, then the page menu (•••) and Site Privacy & Settings. It can be turned off for one site there, or everywhere in Settings.
+On by default. It uses WebKit content rules and scripts bundled with the app; no rules or code are downloaded. To see it: open any site, then the page menu (•••) and Site Privacy. It can be turned off for one site there, or everywhere in Settings.
 
 ORIV PASSWORDS (optional, off by default)
 1. Set a passcode on the device.

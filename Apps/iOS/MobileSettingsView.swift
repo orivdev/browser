@@ -49,13 +49,7 @@ struct MobileSettingsView: View {
                         .accessibilityIdentifier("allowedSites")
                 }
                 if !settings.privacy.regularExceptions.isEmpty {
-                    NavigationLink {
-                        MobileSiteList(title: "Privacy site exceptions", sites: settings.privacy.regularExceptions.keys.sorted(),
-                                       footer: "Some protections are off on these sites. \(OrivStrings.reloadToApply)", action: "Reset",
-                                       spoken: { "Reset privacy exceptions for \($0)" }) { host in
-                            PrivacySettingsControls.resetExceptions(for: host, in: controller.session)
-                        }
-                    } label: { settingsDestination("Privacy site exceptions", symbol: "shield.slash", detail: "\(settings.privacy.regularExceptions.count)") }
+                    NavigationLink { MobilePrivacyExceptions(session: controller.session) } label: { settingsDestination("Privacy site exceptions", symbol: "shield.slash", detail: "\(settings.privacy.regularExceptions.count)") }
                         .accessibilityIdentifier("privacyExceptions")
                 }
                 if !settings.rules.isEmpty {
@@ -119,6 +113,8 @@ struct MobileSiteList: View {
     let spoken: (String) -> String
     /// How a site is written, where the list holds more than its name.
     var name: (String) -> String = { $0 }
+    /// Also offers the action by swiping the row.
+    var swipes = false
     let perform: (String) -> Void
 
     var body: some View {
@@ -134,6 +130,7 @@ struct MobileSiteList: View {
                             .frame(minHeight: OrivTarget.touch.height).contentShape(Rectangle())
                             .accessibilityLabel(spoken(site))
                     }
+                    .swipeActions { if swipes { Button(action) { perform(site) }.tint(theme.accent) } }
                 }
             } footer: { Text(footer) }
             .listRowBackground(theme.surfaceRaised)
@@ -142,6 +139,15 @@ struct MobileSiteList: View {
         .modifier(MobileSheetDone())
         // Its row in Settings goes with the last site.
         .onChange(of: sites.isEmpty) { _, empty in if empty { dismiss() } }
+    }
+}
+
+struct MobilePrivacyExceptions: View {
+    let session: BrowserSession
+    var body: some View {
+        MobileSiteList(title: "Privacy site exceptions", sites: session.settings.privacy.regularExceptions.keys.sorted(),
+                       footer: "Some protections are off on these sites. \(OrivStrings.reloadToApply)", action: "Reset",
+                       spoken: { "Reset privacy exceptions for \($0)" }) { PrivacySettingsControls.resetExceptions(for: $0, in: session) }
     }
 }
 
@@ -191,16 +197,7 @@ struct MobileSiteSettings: View {
     @State private var siteToForget: BrowserSite?
     @State private var forgetError: String?
     @State private var changes = 0
-    /// What the page was loaded with, as far as this screen has seen.
-    @State private var loaded: PageRules?
     private var rule: SiteRule { session.settings.rule(for: tab.url, isPrivate: tab.isPrivate) }
-
-    /// Everything a page takes over only when it loads.
-    private struct PageRules: Equatable {
-        let protections: SiteProtections
-        let automaticPopups: Bool
-    }
-    private var rules: PageRules { PageRules(protections: SiteProtections(session, tab), automaticPopups: rule.allowsAutomaticPopups) }
 
     var body: some View {
         Form {
@@ -250,15 +247,13 @@ struct MobileSiteSettings: View {
             .modifier(MobileSheetDone(identifier: "siteSettingsDone"))
             // Docked, because the protections are longer than the screen and the row would appear out of sight.
             .safeAreaInset(edge: .bottom, spacing: .zero) {
-                if let loaded, loaded != rules {
+                if tab.needsReloadToApply {
                     ReloadToApplyRow(tab: tab) { tab.reload(); dismiss() }
                         .padding(.horizontal, OrivSpacing.large).padding(.vertical, OrivSpacing.small)
                         .background(theme.surface)
                         .overlay(alignment: .top) { Divider() }
                 }
             }
-            .onAppear { if loaded == nil { loaded = rules } }
-            .onChange(of: tab.documentRevision) { _, _ in loaded = rules }
             .confirmationDialog("Reset this site?", isPresented: $resetSite, titleVisibility: .visible, presenting: tab.url) { url in
                 Button("Reset Site", role: .destructive) { reset(url); changes += 1 }.accessibilityIdentifier("confirmResetSite")
             } message: { _ in
@@ -310,7 +305,8 @@ struct MobileClearBrowsingData: View {
                 Toggle("Browsing history", isOn: $history).tint(theme.accent)
                 Toggle("Cached website files", isOn: $cache).tint(theme.accent)
                 Toggle("Cookies and website data", isOn: $sites).tint(theme.accent)
-                Toggle("Site permissions and page zoom", isOn: $permissions).tint(theme.accent)
+                Toggle(OrivStrings.sitePermissionsZoomAndHiddenParts, isOn: $permissions).tint(theme.accent)
+                    .accessibilityIdentifier("clearSiteSettings")
             } footer: {
                 Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Bookmarks, open tabs and files you saved stay.\(history ? " \(Self.historyNote)" : "")")
             }.listRowBackground(theme.surfaceRaised).disabled(working)
@@ -342,10 +338,11 @@ struct MobileClearBrowsingData: View {
 private extension MobileClearBrowsingData {
     /// Names what was chosen, and only what matters for it.
     var confirmation: String {
-        let chosen = [history ? "browsing history" : nil, cache ? "cached website files" : nil, sites ? "cookies and website data" : nil,
-                      permissions ? "site permissions and page zoom" : nil].compactMap(\.self)
+        let chosen = (history ? ["browsing history"] : []) + (cache ? ["cached website files"] : [])
+            + (sites ? ["cookies and website data"] : []) + (permissions ? ["site permissions", "page zoom", "hidden parts"] : [])
         var text = "This clears \(chosen.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))."
         if history { text += " \(Self.historyNote)" }
+        if permissions { text += " \(OrivStrings.clearsSiteSettingsEverywhere)" }
         if sites { text += " You may be signed out of websites. Close website tabs first, or they may create new data." }
         return text + " This can’t be undone."
     }

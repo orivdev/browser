@@ -10,6 +10,7 @@ struct MobilePageImageList {
         let link: URL?
     }
 
+    let tab: UUID
     let items: [Item]
     /// Shows the same menu as touching and holding the picture.
     let choose: (Item) -> Void
@@ -20,13 +21,14 @@ struct MobilePageImageList {
 struct MobilePageImages: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
-    let list: MobilePageImageList
+    /// Its own, because the controller lets go of the list before the sheet has slid away.
+    @State private var list: MobilePageImageList?
+
+    init(list: MobilePageImageList?) { _list = State(initialValue: list) }
 
     var body: some View {
         Group {
-            if list.items.isEmpty {
-                BrowserEmptyState("No images on this page.").frame(maxHeight: .infinity).background(theme.surface)
-            } else {
+            if let list, !list.items.isEmpty {
                 List {
                     Section {
                         ForEach(list.items) { item in
@@ -37,6 +39,8 @@ struct MobilePageImages: View {
                     .listRowBackground(theme.surfaceRaised)
                 }
                 .orivListStyle(theme)
+            } else {
+                BrowserEmptyState("No images on this page.").frame(maxHeight: .infinity).background(theme.surface)
             }
         }
         .navigationTitle("Images on this page").navigationBarTitleDisplayMode(.inline)

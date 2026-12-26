@@ -150,11 +150,11 @@ import XCTest
         return dark ? "dark" : "light"
     }
 
+    /// The strip and prompts on a page, then the lists. The other screens have tests of their own, so each has its own time.
     func testCapturePasswords() async throws {
         #if targetEnvironment(simulator)
         let stage = try await prepareStage()
-        let (shared, passwords, locked, controller) = (stage.shared, stage.passwords, stage.locked, stage.controller)
-        let (example, atlas, garden) = (stage.example, stage.atlas, stage.garden)
+        let (shared, passwords, controller, example) = (stage.shared, stage.passwords, stage.controller, stage.example)
         let session = controller.session
         let icons = session.siteIcons
         // The first page waits for the blocking rules, which a fresh simulator compiles slowly.
@@ -204,6 +204,21 @@ import XCTest
                     MobilePasswordDetail(id: example.id, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
                 }
             }
+            session.closeTab(tab.id)
+        }
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
+    }
+
+    /// Editing, importing and setting up.
+    func testCaptureEditingAndImport() async throws {
+        #if targetEnvironment(simulator)
+        let stage = try await prepareStage()
+        let (passwords, locked, controller, example) = (stage.passwords, stage.locked, stage.controller, stage.example)
+        let icons = controller.session.siteIcons
+        for dark in [false, true] {
+            let p = try await setAppearance(dark: dark, stage)
             let draft = PasswordDraft(entry: example, password: "newer-s3cret", notes: "",
                                       oneTimeCode: "otpauth://totp/Example:me@example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Example")
             try await present("\(p)-08-editor", controller, siteIcons: icons) {
@@ -245,6 +260,20 @@ import XCTest
             try await present("\(p)-16-off", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsView(passwords: OrivPasswords(.testing(presence: CapturePresence())), open: { _ in }) }
             }
+        }
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
+    }
+
+    func testCaptureSecurityAndCodes() async throws {
+        #if targetEnvironment(simulator)
+        let stage = try await prepareStage()
+        let (passwords, locked, controller) = (stage.passwords, stage.locked, stage.controller)
+        let (atlas, garden) = (stage.atlas, stage.garden)
+        let icons = controller.session.siteIcons
+        for dark in [false, true] {
+            let p = try await setAppearance(dark: dark, stage)
             try await present("\(p)-17-security", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsSecurityView(passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in }) }
             }
@@ -277,7 +306,6 @@ import XCTest
                     MobilePasswordDetail(id: garden.id, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in }, delete: { _ in })
                 }
             }
-            session.closeTab(tab.id)
         }
         #else
         throw XCTSkip("Simulator only")

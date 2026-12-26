@@ -28,16 +28,21 @@ struct MobileUndoBanner: View {
 }
 
 extension View {
-    /// Offers Undo at the bottom of a list, above whatever else is docked there.
+    /// Offers Undo at the bottom of a list, above whatever else is docked there. Screens pushed over each
+    /// other can share one offer: only the one the person sees shows it.
     func mobileUndo(_ offer: MobileUndoOffer?) -> some View { modifier(MobileUndoHost(offer: offer)) }
 }
 
 private struct MobileUndoHost: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let offer: MobileUndoOffer?
+    @State private var isOnScreen = false
 
     func body(content: Content) -> some View {
+        let offer = isOnScreen ? offer : nil
         content
+            .onAppear { isOnScreen = true }
+            .onDisappear { isOnScreen = false }
             .safeAreaInset(edge: .bottom, spacing: .zero) {
                 if let offer {
                     MobileUndoBanner(offer: offer)
@@ -71,7 +76,7 @@ struct MobileFloatingNotices: View {
     var body: some View {
         VStack(spacing: OrivSpacing.small) {
             if let offer = controller.bookmarkUndo { MobileUndoBanner(offer: offer, style: .floating) }
-            OrivNoticeBanner(notice: $controller.notice, style: .floating)
+            OrivNoticeBanner(notice: $controller.notice, style: .floating, page: controller.pageOnScreen)
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, OrivSpacing.small)
@@ -87,13 +92,19 @@ struct MobileFailure {
 }
 
 extension MobileController {
+    /// The tab whose page can be seen. The grid, the Library and every other sheet hide it.
+    var pageOnScreen: UUID? { sheet == nil ? session.selectedTabID : nil }
     var hasFloatingNotice: Bool { notice != nil || session.bookmarkUndoOffer != nil }
 
     /// iPhone has no Edit menu, so the offer is the only way back and takes the bookmark with it.
     var bookmarkUndo: MobileUndoOffer? {
         guard let id = session.bookmarkUndoOffer else { return nil }
-        return MobileUndoOffer(id: id, message: "Bookmark removed", undo: { [session] in session.undoBookmarkRemoval() },
-                               end: { [session] in session.dismissBookmarkUndo() })
+        // A press or the end of its time can arrive after another bookmark was removed.
+        func whileCurrent(_ act: @escaping (BrowserSession) -> Void) -> () -> Void {
+            { [session] in if session.bookmarkUndoOffer == id { act(session) } }
+        }
+        return MobileUndoOffer(id: id, message: "Bookmark removed", undo: whileCurrent { $0.undoBookmarkRemoval() },
+                               end: whileCurrent { $0.dismissBookmarkUndo() })
     }
 
     func copyLink(_ url: URL, original: Bool = false) {

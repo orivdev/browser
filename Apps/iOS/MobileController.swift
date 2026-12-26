@@ -10,7 +10,13 @@ import WebKit
     let profileID: UUID?
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
-    var sheet: MobileSheet?
+    var sheet: MobileSheet? {
+        // Both can hold something from a private page, so they go with their sheet.
+        didSet {
+            if sheet != .images, pageImages != nil { pageImages = nil }
+            if sheet != .source, pageSource != nil { pageSource = nil }
+        }
+    }
     var pageSource: PageSource?
     var pageImages: MobilePageImageList?
     var addressFocusRequest = 0
@@ -22,7 +28,7 @@ import WebKit
     /// Counts downloads that finished, for the haptic.
     private(set) var finishedDownloads = 0
     /// Downloads started from a page that haven't said so yet, because their file name isn't known.
-    @ObservationIgnored private var unannouncedDownloads: Set<UUID> = []
+    @ObservationIgnored private var unannouncedDownloads: [UUID: OrivNotice.Page?] = [:]
     var isMakingPicture = false
     let tabPresentation = MobileTabPresentation()
     let tabSwipe = MobileTabSwipe()
@@ -122,6 +128,8 @@ import WebKit
         }
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
+            self?.forgetNotices(of: id)
+            if self?.pageImages?.tab == id { self?.pageImages = nil }
             if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
             self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()
@@ -157,7 +165,18 @@ import WebKit
     /// A download from a page. It says so there once the file has a name.
     func begin(_ download: WKDownload) {
         downloads.begin(download)
-        if let id = downloads.entries.first?.id { unannouncedDownloads.insert(id) }
+        if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page(of: download.webView), forKey: id) }
+    }
+    /// A page that has gone already counts as private when it kept nothing.
+    private func page(of view: WKWebView?) -> OrivNotice.Page? {
+        guard let view else { return nil }
+        if let tab = session.tabs.first(where: { $0.webViewIfLoaded === view }) { return .init(id: tab.id, isPrivate: tab.isPrivate) }
+        return view.configuration.websiteDataStore.isPersistent ? nil : .init(id: UUID(), isPrivate: true)
+    }
+    private func forgetNotices(of tab: UUID) {
+        if notice?.page?.id == tab { notice = nil }
+        // Nothing to say later about a private page that has gone.
+        for (id, page) in unannouncedDownloads where page?.id == tab && page?.isPrivate == true { unannouncedDownloads.removeValue(forKey: id) }
     }
     private func followDownloads() {
         let entries = withObservationTracking { downloads.entries } onChange: { [weak self] in
@@ -167,22 +186,22 @@ import WebKit
         if activeDownloads != active { activeDownloads = active }
         if finishedDownloads != finished { finishedDownloads = finished }
         guard !unannouncedDownloads.isEmpty else { return }
-        for id in unannouncedDownloads {
-            guard let entry = entries.first(where: { $0.id == id }) else { unannouncedDownloads.remove(id); continue }
+        for (id, page) in unannouncedDownloads {
+            guard let entry = entries.first(where: { $0.id == id }) else { unannouncedDownloads.removeValue(forKey: id); continue }
             // “Download” is its name until the server has answered.
             if entry.isActive, entry.name == "Download" { continue }
-            unannouncedDownloads.remove(id)
-            announce(entry)
+            unannouncedDownloads.removeValue(forKey: id)
+            announce(entry, from: page)
         }
     }
-    private func announce(_ entry: MobileDownloads.Entry) {
+    private func announce(_ entry: MobileDownloads.Entry, from page: OrivNotice.Page?) {
         let open = OrivNotice.Action(title: "Open") { [weak self] in self?.sheet = .downloads }
         if entry.isActive {
-            notice = OrivNotice(message: "Downloading \(entry.name)…", tone: .info, symbol: "arrow.down.circle", action: open)
+            notice = .downloading(entry.name, from: page, action: open)
         } else if entry.url != nil {
-            notice = OrivNotice(message: "Downloaded \(entry.name)", action: open)
+            notice = .downloaded(entry.name, from: page, action: open)
         } else if entry.status != "Cancelled" {
-            notice = OrivNotice(message: OrivStrings.couldNot("start the download"), tone: .danger, action: open)
+            notice = OrivNotice(message: OrivStrings.couldNot("start the download"), tone: .danger, action: open, page: page)
         }
     }
     /// Compile ahead of address entry without awaiting launch or weakening the
@@ -275,6 +294,7 @@ import WebKit
         protectionWarmup?.cancel()
         memoryObserver = nil
         discardTransitions()
+        pageImages = nil; pageSource = nil
         session.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()
