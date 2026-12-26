@@ -24,32 +24,32 @@ func logSlowWebWait(_ description: String, started: ContinuousClock.Instant,
     }
 }
 
-/// Looks until the predicate is true or the time is up. A machine that freezes uses up the time without
-/// anything having had a chance to happen, so the time only counts once there have been a few looks.
+/// Looks until the predicate is true or the time is up. Nothing can happen while a busy machine freezes the app,
+/// so that time doesn't count. A wait never takes more than three times its limit.
 @MainActor func eventually(_ description: String, timeout: TimeInterval = 5,
                            poll: Duration = .milliseconds(40), scaleForWebKit: Bool = false,
                            file: StaticString = #filePath, line: UInt = #line,
                            _ predicate: @MainActor () async throws -> Bool) async throws {
     let started = ContinuousClock.now
     let limit = scaleForWebKit ? webFixtureTimeout(timeout) : timeout
-    let deadline = started + .seconds(limit)
-    // A shorter limit measures how fast something is, so it stays exact.
-    let fewest = timeout < 2 ? 1 : min(10, Int(.seconds(limit) / poll))
-    var looks = 0, last = started, frozen = Duration.zero
+    var looks = 0, frozen = Duration.zero
     while true {
-        frozen = max(frozen, last.duration(to: .now))
-        let late = ContinuousClock.now >= deadline
         looks += 1
         if try await predicate() {
             if scaleForWebKit { logSlowWebWait(description, started: started, timeout: timeout, file: file, line: line) }
-            if late, looks > 2 { print("ORIV_FROZEN_WAIT \(description) came after \(looks) looks, with \(frozen) between two of them") }
+            if frozen > .zero, started.duration(to: .now) > .seconds(limit) {
+                print("ORIV_FROZEN_WAIT \(description) came after \(looks) looks and \(frozen) frozen")
+            }
             return
         }
-        last = .now
-        guard last < deadline || looks < fewest else { break }
+        guard started.duration(to: .now) < .seconds(limit) + min(frozen, .seconds(limit * 2)) else { break }
+        let slept = ContinuousClock.now
         try await Task.sleep(for: poll)
+        let extra = slept.duration(to: .now) - poll
+        // A limit under two seconds measures how fast something is, so it stays exact.
+        if timeout >= 2, extra > .milliseconds(250) { frozen += extra }
     }
-    _ = try XCTUnwrap(nil as Bool?, "Timed out waiting for \(description) after \(limit)s, \(looks) looks and at most \(frozen) between two", file: file, line: line)
+    _ = try XCTUnwrap(nil as Bool?, "Timed out waiting for \(description) after \(limit)s, \(looks) looks and \(frozen) frozen", file: file, line: line)
 }
 
 @MainActor func waitForFixtureCondition(_ description: String, timeout: TimeInterval,

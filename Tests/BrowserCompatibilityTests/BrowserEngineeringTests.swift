@@ -50,15 +50,22 @@ private final class CountingSessionStore: BrowserSessionStore {
 }
 
 @MainActor final class BrowserEngineeringTests: XCTestCase {
-    /// A busy test machine can freeze for longer than a wait lasts. What the wait is for gets its chance after that.
+    /// A busy test machine can freeze for longer than a wait lasts. What the wait is for gets its full time after that.
     func testAWaitOutlastsAFrozenMachine() async throws {
         final class Flag { var isSet = false }
         let flag = Flag()
         DispatchQueue.main.async {
             Thread.sleep(forTimeInterval: 2.3)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { flag.isSet = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { flag.isSet = true }
         }
         try await eventually("the answer after a freeze", timeout: 2) { flag.isSet }
+        // Without a freeze, the limit is the limit.
+        let started = ContinuousClock.now
+        let expected = XCTExpectedFailure.Options()
+        expected.issueMatcher = { $0.compactDescription.contains("waiting for nothing") }
+        XCTExpectFailure("Nothing comes", options: expected)
+        do { try await eventually("nothing", timeout: 2) { false } } catch {}
+        XCTAssertLessThan(started.duration(to: .now), .seconds(4))
     }
 
     func testPlatformSessionStorageRootKeepsItsExistingName() {

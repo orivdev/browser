@@ -2,7 +2,7 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
-## 1.7.5 (2026-12-26)
+## 1.7.5 (2026-12-27)
 
 No new features. Oriv's Mac and iPhone screens now look and work the same way everywhere, and it's harder to lose something by accident.
 
