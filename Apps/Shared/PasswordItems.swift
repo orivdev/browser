@@ -165,6 +165,15 @@ enum PasswordImportText {
         return lines
     }
 
+    /// Why an import stopped, with what is saved already.
+    static func stopped(_ error: any Error, replacingConflicts: Bool) -> String {
+        guard let rest = (error as? VaultImportStopped)?.rest, rest.savedEarlier.total > 0 else {
+            return "Oriv couldn’t save the imported passwords. Nothing was changed."
+        }
+        let saved = rest.savedEarlier.total, all = saved + rest.changes(replacingConflicts: replacingConflicts).total
+        return "Oriv saved \(saved) of \(count(all, "item", "items")), but couldn’t save the rest. Import again to add only what’s missing."
+    }
+
     static func message(for error: any Error) -> String {
         switch error {
         case VaultImportError.encrypted:

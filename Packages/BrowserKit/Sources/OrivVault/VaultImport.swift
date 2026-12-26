@@ -289,15 +289,17 @@ public struct VaultImportPlan: Sendable, Equatable {
 
     public let file: VaultImportFile
     /// Not in the vault yet.
-    public let new: [VaultImportRecord]
+    public internal(set) var new: [VaultImportRecord]
     /// Already saved exactly like this, or repeated in the file.
     public let alreadySaved: Int
     /// Same account, different password.
-    public let conflicts: [Conflict]
+    public internal(set) var conflicts: [Conflict]
     /// Saved logins that get the file's verification code, because they have none yet.
-    public let newCodes: [Conflict]
+    public internal(set) var newCodes: [Conflict]
     /// Passkeys not saved yet.
     public var newPasskeys: [VaultPasskey] = []
+    /// What an attempt that stopped halfway already saved. The rest of the plan is still to do.
+    public internal(set) var savedEarlier = VaultImportResult(added: 0, updated: 0)
 
     /// New logins and saved ones that come in with a verification code.
     public var codesAdded: Int { new.filter { !$0.oneTimeCode.isEmpty }.count + newCodes.count }
@@ -309,13 +311,19 @@ public struct VaultImportPlan: Sendable, Equatable {
     }
 }
 
+/// Saving an import stopped before the end. What was saved stays; applying `rest` saves only what is missing.
+public struct VaultImportStopped: Error {
+    public let rest: VaultImportPlan
+    public let reason: any Error
+}
+
 public struct VaultImportResult: Sendable, Equatable {
-    public let added: Int
-    public let updated: Int
+    public internal(set) var added: Int
+    public internal(set) var updated: Int
 
     /// Codes added to existing logins, and passkeys included in `added`.
-    public let codes: Int
-    public let passkeys: Int
+    public internal(set) var codes: Int
+    public internal(set) var passkeys: Int
     public var newItems: Int { added - passkeys }
     public var total: Int { added + updated + codes }
 
@@ -401,9 +409,12 @@ public extension Vault {
 
     /// Saves a reviewed import. With `replacingConflicts`, the imported password becomes current
     /// and the saved one moves to the login's history; otherwise saved passwords stay as they are.
+    /// New items are written off the main actor. What joins a saved login is changed here, where
+    /// sync and pages change it too. Throws `VaultImportStopped` if not everything could be saved.
     @discardableResult
-    func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) throws -> VaultImportResult {
+    func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) async throws -> VaultImportResult {
         guard !isLocked else { throw VaultError.locked }
+        var rest = plan
         // A failed attempt can leave a prefix on disk. Match only items present before
         // this attempt, once each, so every row kept by the review still gets a place.
         enum Match: Hashable {
@@ -418,33 +429,56 @@ public extension Vault {
                 saved[key, default: 0] += 1
             }
         }
-        var added = 0, passkeys = 0, codes = 0, updated = 0
-        for record in plan.new {
+        rest.new.removeAll { record in
             let key: Match = record.kind == .note ? .note(record.title, record.notes)
                 : .login(Set(record.sites), record.username, record.password, record.oneTimeCode)
-            if let count = saved[key], count > 0 {
-                saved[key] = count - 1
-                continue
+            guard let count = saved[key], count > 0 else { return false }
+            saved[key] = count - 1
+            return true
+        }
+        // Lets clicks and drawing through between changes, so each one looks at the vault as it is by then.
+        var changes = 0
+        func pause() async throws {
+            changes += 1
+            if changes.isMultiple(of: 20) { try? await Task.sleep(for: .milliseconds(1)) }
+            try requireUnlocked()
+        }
+        do {
+            let new = try rest.new.map { record in
+                try newItem(VaultEdit(title: record.title, sites: record.sites, username: record.username,
+                                      password: record.password, notes: record.notes,
+                                      oneTimeCode: record.oneTimeCode.isEmpty ? nil : record.oneTimeCode), kind: record.kind)
             }
-            try add(VaultEdit(title: record.title, sites: record.sites, username: record.username,
-                              password: record.password, notes: record.notes,
-                              oneTimeCode: record.oneTimeCode.isEmpty ? nil : record.oneTimeCode), kind: record.kind)
-            added += 1
-        }
-        for passkey in plan.newPasskeys where !holdsPasskey([passkey.credentialID]) {
-            try adopt(passkey)
-            passkeys += 1
-        }
-        for code in plan.newCodes where item(code.existing)?.oneTimeCode.isEmpty == true {
-            try update(code.existing, with: VaultEdit(oneTimeCode: code.record.oneTimeCode))
-            codes += 1
-        }
-        if replacingConflicts {
-            for conflict in plan.conflicts where item(conflict.existing) != nil {
-                try update(conflict.existing, with: VaultEdit(password: conflict.record.password))
-                updated += 1
+            let written = await addInBackground(new)
+            rest.new.removeFirst(written.count)
+            rest.savedEarlier.added += written.count
+            if let failure = written.failure { throw failure }
+            for passkey in plan.newPasskeys {
+                try await pause()
+                if !holdsPasskey([passkey.credentialID]) {
+                    try adopt(passkey)
+                    rest.savedEarlier.added += 1
+                    rest.savedEarlier.passkeys += 1
+                }
+                rest.newPasskeys.removeFirst()
             }
-        }
-        return VaultImportResult(added: added + passkeys, updated: updated, codes: codes, passkeys: passkeys)
+            for code in plan.newCodes {
+                try await pause()
+                if item(code.existing)?.oneTimeCode.isEmpty == true {
+                    try update(code.existing, with: VaultEdit(oneTimeCode: code.record.oneTimeCode))
+                    rest.savedEarlier.codes += 1
+                }
+                rest.newCodes.removeFirst()
+            }
+            for conflict in replacingConflicts ? plan.conflicts : [] {
+                try await pause()
+                if item(conflict.existing) != nil {
+                    try update(conflict.existing, with: VaultEdit(password: conflict.record.password))
+                    rest.savedEarlier.updated += 1
+                }
+                rest.conflicts.removeFirst()
+            }
+        } catch { throw VaultImportStopped(rest: rest, reason: error) }
+        return rest.savedEarlier
     }
 }

@@ -813,7 +813,8 @@ private final class LeakRequests: @unchecked Sendable {
         let file = VaultImportFile(format: .credentialExchange,
                                    records: [VaultImportRecord(title: "Example", username: "ann", password: "sample-fourth")],
                                    withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
-        XCTAssertNotNil(passwords.apply(try passwords.importPlan(for: file), replacingConflicts: false))
+        let imported = try await passwords.apply(passwords.importPlan(for: file), replacingConflicts: false)
+        XCTAssertEqual(imported.added, 1)
         let all = passwords.vault.leakCheckPrefixes()
         XCTAssertEqual(all.count, 4)
         await service.release()

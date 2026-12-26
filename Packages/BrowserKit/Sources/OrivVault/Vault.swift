@@ -123,8 +123,13 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public private(set) var isLocked = true
     /// Counts locks and unlocks, so a read in the background can tell whether it was overtaken.
     /// Each stops the reads under way, however many there are.
-    @ObservationIgnored private var lockChanges = 0 { didSet { for reading in readings.values { reading.cancel() }; readings = [:] } }
+    @ObservationIgnored private var lockChanges = 0 { didSet {
+        for reading in readings.values { reading.cancel() }; readings = [:]
+        // These stay listed until they have really ended, as the next unlock waits for them.
+        for writing in writings.values { writing.cancel() }
+    } }
     @ObservationIgnored private(set) var readings: [UUID: Task<Result<Opening, any Error>, Never>] = [:]
+    @ObservationIgnored private(set) var writings: [UUID: Task<Written, Never>] = [:]
     /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
     /// Kept in memory only, like the passwords themselves.
     var leakedHashes: Set<String> = [] { didSet { knownIssues = nil } }
@@ -171,13 +176,18 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         try open(Opening(storage, key: key), with: key, readOnly: readOnly)
     }
 
-    /// Unlocks like `unlock`, but reads and decrypts off the main actor. Nothing can change the stored
-    /// items while the vault is locked. If it was locked or unlocked during the read, what was read may be
-    /// out of date or no longer wanted, so it stops, what it has is dropped and the answer is false.
+    /// Unlocks like `unlock`, but reads and decrypts off the main actor. An import that locking stopped may
+    /// still be writing one item, so it waits for that. Otherwise nothing can change the stored items while
+    /// the vault is locked. If it was locked or unlocked during the read, what was read may be out of date
+    /// or no longer wanted, so it stops, what it has is dropped and the answer is false.
     public func unlockInBackground(with key: VaultKey) async throws -> Bool {
         guard isLocked else { return false }
         let started = lockChanges, storage = storage, id = UUID()
-        let reading = Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key) } }
+        let writings = Array(writings.values)
+        let reading = Task.detached(priority: .userInitiated) {
+            for writing in writings { _ = await writing.value }
+            return Result { try Opening(storage, key: key) }
+        }
         readings[id] = reading
         defer { readings[id] = nil }
         let read = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
@@ -264,14 +274,51 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     @discardableResult
     public func add(_ edit: VaultEdit, kind: VaultItem.Kind = .login) throws -> VaultEntry {
         try requireUnlocked()
+        let item = try newItem(edit, kind: kind)
+        try persist(item)
+        return VaultEntry(item)
+    }
+
+    func newItem(_ edit: VaultEdit, kind: VaultItem.Kind) throws -> VaultItem {
         let date = now()
         var item = VaultItem(kind: kind, createdAt: date)
         item.apply(try Self.normalized(edit), at: date)
         if item.title.isEmpty, let host = item.sites.first.flatMap(URL.init(string:))?.host {
             item.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
-        try persist(item)
-        return VaultEntry(item)
+        return item
+    }
+
+    /// How many items were saved, in order, and what stopped the rest.
+    struct Written: Sendable {
+        var count = 0
+        var failure: (any Error)?
+    }
+
+    /// Encrypts and writes new items off the main actor, then shows them all at once. Nothing else knows
+    /// a new item yet, so nothing else can change or remove it meanwhile. Locking stops it. What was
+    /// written by then stays, and is there after the next unlock.
+    func addInBackground(_ new: [VaultItem]) async -> Written {
+        guard let key else { return Written(failure: VaultError.locked) }
+        guard !new.isEmpty else { return Written() }
+        let started = lockChanges, storage = storage, id = UUID()
+        let writing = Task.detached(priority: .userInitiated) {
+            var written = Written()
+            do {
+                for item in new {
+                    try Task.checkCancellation()
+                    try storage.save(SealedItem.seal(item, with: key))
+                    written.count += 1
+                }
+            } catch { written.failure = error }
+            return written
+        }
+        writings[id] = writing
+        var written = await writing.value
+        writings[id] = nil
+        guard lockChanges == started else { written.failure = VaultError.locked; return written }
+        items.merge(new.prefix(written.count).map { ($0.id, $0) }) { current, _ in current }
+        return written
     }
 
     public func update(_ id: UUID, with edit: VaultEdit) throws {
