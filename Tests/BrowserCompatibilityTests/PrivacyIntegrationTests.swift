@@ -436,6 +436,8 @@ import UIKit
         let cold = AdBlocker(cacheNamespace: namespace)
         cold.setMode(.strict)
         try await cold.prepare()
+        // The other mode's lists follow before the trackers. They get a wait of their own.
+        try await waitForCNAME { cold.compilationMeasurements.contains { $0.component.hasPrefix("cosmetics-light") } }
         try await waitForCNAME { !cold.isPreparingCNAME }
         XCTAssertNil(cold.cnamePreparationError)
         let warm = AdBlocker(cacheNamespace: namespace)
