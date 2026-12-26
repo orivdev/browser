@@ -19,7 +19,7 @@ No new features. Oriv has less to wait for after an install and when it opens, a
 
 **Fixes**
 
-- **Oriv Passwords and iCloud.** Turning Oriv Passwords off and on in the middle of a sync could leave two syncs planned at once.
+- **Oriv Passwords and iCloud.** Turning Oriv Passwords off, on and off again in the middle of a sync now always stops that sync.
 - **Typing in the address bar.** On Mac, typing the same single letter that was already there, right after opening the address bar, is no longer lost to the next letter.
 - **Block list errors.** An old error in Settings goes away once everything your settings need is ready.
 
