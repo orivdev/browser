@@ -59,6 +59,21 @@ struct MobileWebView: UIViewRepresentable {
     }
 }
 
+/// With no page on screen, as on the start page, WebKit's networking gets next to no time from iOS, and a file
+/// that is still arriving slows to a crawl or stops. A blank page on screen is enough to prevent that.
+struct MobileDownloadKeeper: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.isOpaque = false
+        view.loadHTMLString("", baseURL: nil)
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
 /// UIKit reports floating-bar geometry directly to live hosts, without
 /// publishing a second SwiftUI layout pass for each animation frame.
 @MainActor final class MobileViewportLayout {

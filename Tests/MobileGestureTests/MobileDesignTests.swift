@@ -453,6 +453,7 @@ import XCTest
     // MARK: Notices
 
     func testADownloadSaysSoOnceAndLeavesTheCountRight() async throws {
+        let letSleep = try keepWebKitAwake(); defer { letSleep() }
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
         let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration()), held = HeldDownload()
@@ -480,6 +481,7 @@ import XCTest
     }
 
     func testClearFinishedLeavesADownloadThatFinishedBehindTheQuestion() async throws {
+        let letSleep = try keepWebKitAwake(); defer { letSleep() }
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
         let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration()), downloads = controller.downloads
@@ -505,8 +507,32 @@ import XCTest
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "Its file was never asked about")
     }
 
+    /// With no page on screen, a file that is still arriving slows to a crawl on a busy iPhone.
+    func testADownloadGoesOnWhenOnlyTheStartPageIsLeft() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session, held = HeldDownload()
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        func pages(in view: UIView) -> [WKWebView] { ((view as? WKWebView).map { [$0] } ?? []) + view.subviews.flatMap(pages) }
+        func onScreen() -> [WKWebView] { host.view.window.map(pages) ?? [] }
+        let start = session.addTab(select: true, load: false)
+        let tab = session.addTab(select: true, load: false), address = try XCTUnwrap(URL(string: "http://127.0.0.1:8768/two"))
+        try await waitForWebFixture(tab, at: address) { tab.navigate(to: address) }
+        tab.webView.startDownload(using: held.request) { controller.begin($0, from: tab) }
+        try await waitForFixtureCondition("the download is under way", timeout: 20) { controller.activeDownloads == 1 && controller.downloads.entries.first?.name == HeldDownload.name }
+        XCTAssertEqual(onScreen(), [tab.webView], "Its own page is enough")
+        session.selectTab(start.id); session.closeTab(tab.id)
+        XCTAssertNil(session.selectedTab?.url)
+        try await waitForFixtureCondition("a blank page is on screen", timeout: 5) { onScreen().contains { $0 !== tab.webViewIfLoaded && !$0.isLoading } }
+        try await held.finish()
+        try await waitForFixtureCondition("the file has arrived", timeout: 20) { controller.finishedDownloads == 1 }
+        try await eventually("the blank page goes") { onScreen().isEmpty }
+    }
+
     /// The name of a file says what a private page was about.
     func testAPrivateDownloadIsNamedOnlyOverItsOwnPage() async throws {
+        let letSleep = try keepWebKitAwake(); defer { letSleep() }
         let profiles = MobileProfiles(forceEphemeral: true)
         defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
         let controller = profiles.current, session = controller.session
@@ -547,6 +573,7 @@ import XCTest
 
     /// WebKit can hand over a download without the web view it came from, as when that has gone already.
     func testADownloadWithoutItsWebViewIsNeverNamedWhereItCouldBePrivate() async throws {
+        let letSleep = try keepWebKitAwake(); defer { letSleep() }
         let profiles = MobileProfiles(forceEphemeral: true)
         defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
         let controller = profiles.current, session = controller.session

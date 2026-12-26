@@ -3,14 +3,25 @@ import BrowserEngine
 import WebKit
 @testable import OrivMobile
 
+/// Puts a blank page on screen, as the page a download comes from would be. Without one, WebKit's networking gets
+/// next to no time on a busy machine. Returns what takes it away again.
+@MainActor func keepWebKitAwake() throws -> () -> Void {
+    let host = UIViewController(), page = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    host.view.addSubview(page)
+    page.loadHTMLString("", baseURL: nil)
+    return try mountFixtureController(host)
+}
+
 /// Resume, retry and automatic resume of iPhone downloads, against the local fixture server.
 @MainActor final class MobileDownloadRecoveryTests: XCTestCase {
     private let base = URL(string: "http://127.0.0.1:8768")!
     private var staging: URL!
+    private var letSleep: (() -> Void)?
     override func setUp() async throws {
         staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        letSleep = try keepWebKitAwake()
     }
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: staging) }
+    override func tearDown() async throws { letSleep?(); letSleep = nil; try? FileManager.default.removeItem(at: staging) }
     private func dropping(resumable: Bool) -> URL {
         base.appendingPathComponent(resumable ? "drop-resumable-download" : "drop-download")
             .appending(queryItems: [URLQueryItem(name: "id", value: UUID().uuidString)])
