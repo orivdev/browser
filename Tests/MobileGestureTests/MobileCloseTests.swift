@@ -4,7 +4,7 @@ import BrowserEngine
 import WebKit
 @testable import OrivMobile
 
-/// Closing tabs on iPhone: what asks first.
+/// Closing tabs on iPhone: what asks first, and what wakes up.
 @MainActor final class MobileCloseTests: XCTestCase {
     private let page = URL(string: "http://127.0.0.1:8768/quality")!
 
@@ -71,5 +71,43 @@ import WebKit
         XCTAssertNil(c.closeConfirmation)
         XCTAssertFalse(c.session.tabs.contains { $0 === tab })
         XCTAssertTrue(c.session.recentlyClosedTabs.contains { $0.id == tab.id })
+    }
+
+    func testClosingManyTabsWakesNothingInBetween() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        let s = c.session, first = try XCTUnwrap(s.selectedTab)
+        let detach = try mountWebFixture(first); defer { detach() }
+        for number in 0..<15 { s.addTab(url: URL(string: "https://example.test/\(number)"), select: false, load: false) }
+        let stays = s.tabs[9]
+        var selected: [UUID] = []
+        let previous = s.didSelectTab
+        s.didSelectTab = { previous?($0); selected.append($0.id) }
+        c.closeOtherTabs(stays)
+        XCTAssertNil(c.closeConfirmation, "Recently Closed has room for them all")
+        XCTAssertEqual(s.tabs.map(\.id), [stays.id])
+        XCTAssertEqual(selected, [stays.id])
+
+        // Close All leaves the private tab, and selects it before anything goes.
+        for number in 0..<15 { s.addTab(url: URL(string: "https://example.test/more/\(number)"), select: false, load: false) }
+        let kept = s.addTab(url: URL(string: "https://example.test/private"), isPrivate: true, select: false, load: false)
+        selected = []
+        c.closeAllTabs()
+        let alert = try XCTUnwrap(c.closeConfirmation)
+        XCTAssertEqual(alert.message, "This closes 16 tabs. You can reopen them from Recently Closed Tabs.")
+        c.resolveTabClose(confirm: true); alert.dismiss(animated: false)
+        XCTAssertEqual(s.tabs.map(\.id), [kept.id])
+        XCTAssertEqual(selected, [kept.id])
+
+        // With nothing else open, only the new empty tab comes up.
+        s.closeTab(kept.id)
+        for number in 0..<25 { s.addTab(url: URL(string: "https://example.test/last/\(number)"), select: false, load: false) }
+        selected = []
+        try await waitForFixtureCondition("the question is gone", timeout: 5) { MobileWebDelegate.presenter?.presentingViewController == nil }
+        c.closeAllTabs()
+        let last = try XCTUnwrap(c.closeConfirmation)
+        XCTAssertEqual(last.message, "Recently Closed keeps the last 20 tabs, so some of these can’t be reopened.")
+        c.resolveTabClose(confirm: true); last.dismiss(animated: false)
+        XCTAssertEqual(s.tabs.count, 1); XCTAssertNil(s.selectedTab?.url)
+        XCTAssertEqual(selected, [s.selectedTabID])
     }
 }

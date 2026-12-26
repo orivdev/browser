@@ -639,6 +639,24 @@ public final class BrowserSession {
 
     public func closeTab(_ id: UUID) { removeTab(id, rememberInRecentlyClosed: true) }
 
+    /// Closes several tabs. The one that stays, `kept` or the next in line, is selected before any of them
+    /// goes, so none in between wakes up only to close.
+    public func closeTabs(_ ids: [UUID], keeping kept: UUID? = nil) {
+        if kept == nil, ids.count == 1 { closeTab(ids[0]); return }
+        let closing = Set(ids)
+        if let index = tabs.firstIndex(where: { $0.id == selectedTabID }), closing.contains(tabs[index].id) {
+            let stays = { (tab: BrowserTab) in !closing.contains(tab.id) }
+            // Selecting one side of a split wakes the other.
+            splits.removeAll { $0.tabIDs.contains(where: closing.contains) }
+            if let next = tabs.first(where: { $0.id == kept && stays($0) }) ?? tabs[index...].first(where: stays) ?? tabs.last(where: stays) {
+                selectTab(next.id)
+            }
+        }
+        // With no tab left to select, the selected one goes last.
+        for id in ids where id != selectedTabID { closeTab(id) }
+        if let selectedTabID, closing.contains(selectedTabID) { closeTab(selectedTabID) }
+    }
+
     /// A page an agent opened that the person hasn't looked at or pinned. It isn't saved, synced or kept once the
     /// agent is done; its visits are in History.
     private func isUnseenAgentTab(_ tab: BrowserTab) -> Bool {
@@ -1052,7 +1070,7 @@ public final class BrowserSession {
         moveTab(id, offset: end - source)
     }
     public func closeOtherTabs(_ id: UUID, toRight: Bool = false) {
-        otherTabIDs(id, toRight: toRight).forEach { closeTab($0) }
+        closeTabs(otherTabIDs(id, toRight: toRight), keeping: id)
     }
     /// The unpinned tabs in the same privacy group that Close Other Tabs (or Close Tabs to the Right) closes.
     public func otherTabIDs(_ id: UUID, toRight: Bool = false) -> [UUID] {

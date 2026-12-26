@@ -14,10 +14,11 @@ extension MobileController {
     func closeByPage(_ tab: BrowserTab) {
         if tab.isPrivate { close([tab.id]) } else { finishClosing([tab.id]) }
     }
-    private func finishClosing(_ ids: [UUID]) {
-        ids.forEach { session.closeTab($0); tabPresentation.remove($0) }
+    private func finishClosing(_ ids: [UUID], keeping kept: UUID? = nil) {
+        session.closeTabs(ids, keeping: kept)
+        ids.forEach(tabPresentation.remove)
     }
-    func close(_ ids: [UUID], confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
+    func close(_ ids: [UUID], keeping kept: UUID? = nil, confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
         var seen = Set<UUID>()
         let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
@@ -28,7 +29,7 @@ extension MobileController {
             guard let self else { return }
             let finish = { [weak self] in
                 guard let self, ifStillValid?() != false else { cancelled?(); return }
-                finishClosing(ids)
+                finishClosing(ids, keeping: kept)
                 completion?()
             }
             if let animation { animation(finish) } else { finish() }
@@ -60,7 +61,7 @@ extension MobileController {
     func closeAllTabs() { close(session.tabsInSelectedMode.map(\.id), confirmAll: true) }
     func closeOtherTabs(_ tab: BrowserTab) {
         guard session.tabs.contains(where: { $0 === tab }) else { return }
-        close(session.otherTabIDs(tab.id))
+        close(session.otherTabIDs(tab.id), keeping: tab.id)
     }
     func pasteAddress(search: Bool = false) {
         // No pasteboard contents are read while constructing a menu.

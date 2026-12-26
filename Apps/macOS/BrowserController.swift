@@ -575,7 +575,7 @@ final class BrowserController {
         // New arrivals were never confirmed. A tab pinned or moved out of scope also stays.
         let ids = session.otherTabIDs(id, toRight: toRight).filter { confirmed?.contains($0) ?? true }
         guard !ids.isEmpty else { return }
-        undoably(ids.count == 1 ? "Close Tab" : "Close \(ids.count) Tabs") { ids.forEach { session.closeTab($0) } }
+        undoably(ids.count == 1 ? "Close Tab" : "Close \(ids.count) Tabs") { session.closeTabs(ids, keeping: id) }
     }
     /// Works on one kind of tab, regular or private: the kind on screen unless told.
     func closeDuplicateTabs(isPrivate: Bool? = nil) {
