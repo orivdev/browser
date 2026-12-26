@@ -13,6 +13,8 @@ import WebKit
     var sheet: MobileSheet? {
         // These can hold something from a private page, so they go with their sheet.
         didSet {
+            // A password editor goes with the sheet it was opened from.
+            if sheet != oldValue { passwordAssistant.isEditing = false }
             if sheet != .images, pageImages != nil { pageImages = nil }
             if sheet != .source, pageSource != nil { pageSource = nil }
             sharedAddress = sheet == .share ? session.selectedTab?.url.map { URLCleaner.clean($0) } : nil

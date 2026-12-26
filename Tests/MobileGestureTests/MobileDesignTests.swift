@@ -1038,6 +1038,61 @@ import XCTest
         }
     }
 
+    /// A page can arrive while something is being written, such as one opened on the Mac for this iPhone. It waits.
+    func testAPageFromOutsideWaitsForThePasswordEditor() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), personal = profiles.current, assistant = try await unlockedAssistant()
+        defer { profiles.externalPrivate?.shutdown(); personal.shutdown(); profiles.continuity.shutdown(); unmount?(); unmount = nil }
+        personal.passwordAssistant = assistant
+        profiles.continuity.setForeground(true)
+        profiles.openExternalLinksPrivately = false
+        let session = personal.session, link = try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one"))
+        let waiting = session.addTab(isPrivate: false, select: false, load: false)
+        let handoff = try XCTUnwrap(ContinuityPage(url: link, title: "One", profile: .personal, isPrivate: false))
+        let host = try show(ProfileRoot(profiles: profiles))
+        for way in ["Open on iPhone", "Handoff", "a link", "a private link"] {
+            let tab = try await page("closing.example", in: session, isPrivate: false)
+            let field = try await editPassword(from: tab, with: assistant, over: host)
+            switch way {
+            case "Open on iPhone": profiles.continuity.didOpenRequest?(BrowserProfile.personalID, waiting.id)
+            case "Handoff": profiles.openContinuityPage(handoff)
+            case "a link": profiles.route(link)
+            default: profiles.openExternalLinksPrivately = true; profiles.route(link)
+            }
+            try await stays("The draft") { field.window != nil && field.text == "Harbour draft" }
+            guard field.window != nil else { return XCTFail("\(way) closed the editor") }
+            XCTAssertTrue(profiles.current === personal && session.selectedTab === tab, "\(way) waits")
+            try await discardDraft(in: host)
+            try await eventually("\(way) is shown") {
+                let front = profiles.current.session.selectedTab
+                return front !== tab && (way == "Open on iPhone" ? front === waiting : front?.url == link)
+            }
+            XCTAssertEqual(profiles.current === personal, way != "a private link")
+            try await eventually("nothing covers it") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+            XCTAssertNil(personal.sheet)
+        }
+    }
+
+    /// The list in Settings and Library has no login field, and its editor is as safe.
+    func testAPageFromOutsideWaitsForAnEditorOpenedElsewhere() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), session = profiles.current.session, passwords = try await unlockedAssistant().passwords
+        profiles.openExternalLinksPrivately = false
+        defer { MobilePasswordAssistant.shared.isEditing = false; profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let host = try show(NavigationStack { MobilePasswordsView(passwords: passwords, open: { _ in }) })
+        for sheet in [MobileSheet.settings, .library] {
+            let tab = session.selectedTab
+            profiles.current.sheet = sheet
+            try await press("Harbour, me@example.com", in: host)
+            try await press("passwordsEditButton", in: host)
+            try await eventually("the editor is open") { !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+            profiles.route(try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one")))
+            XCTAssertTrue(profiles.current.sheet == sheet && session.selectedTab === tab, "The page waits for the editor in \(sheet)")
+            try await press("passwordsCancelButton", in: host)
+            try await eventually("the page is shown") { profiles.current.sheet == nil && session.selectedTab !== tab }
+            AccessibilityTree.popToRoot(of: host)
+            try await eventually("the list is back") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
+        }
+    }
+
     /// The app switcher keeps the last picture of the screen. The key can't be shown twice, so it's there again after.
     func testTheRecoveryKeyIsCoveredWhileOrivIsntInFront() async throws {
         func settled(_ window: UIWindow) async throws -> Data {
