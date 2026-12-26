@@ -110,6 +110,9 @@ struct PageRowMenu: View {
         Button(OrivStrings.copyLink, systemImage: "link") {
             if PrivacyPasteboard.copy(url) { notice = OrivNotice(message: OrivStrings.linkCopied) }
         }
+        #if os(iOS)
+        ShareLink(item: URLCleaner.clean(url)) { Label("Share", systemImage: "square.and.arrow.up") }
+        #endif
         if remove != nil || forget != nil { Divider() }
         if let remove { Button(removeTitle, systemImage: "xmark", role: .destructive, action: remove) }
         if let forget { Button("Forget This Site…", systemImage: "trash", role: .destructive, action: forget) }

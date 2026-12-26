@@ -39,6 +39,10 @@ enum ConnectionCue: Equatable {
         }
     }
 
+    /// The iPhone's address capsule has room for these alone. A page that couldn't load also reads as
+    /// `mixedContent`, so that stays in Site Privacy.
+    var showsInCapsule: Bool { self == .recording || self == .notSecure }
+
     func color(_ theme: Theme) -> Color {
         switch self {
         case .recording: theme.danger
