@@ -604,6 +604,28 @@ import XCTest
         XCTAssertNil(controller.notice, "It goes with its tab")
     }
 
+    /// WebKit lets iOS suspend its networking when no page is on screen. The simulator goes on regardless, so this
+    /// looks for the page that prevents it.
+    func testADownloadKeepsWebKitAwakeOnTheStartPage() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session, held = HeldDownload()
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        func pages(in view: UIView) -> [WKWebView] { ((view as? WKWebView).map { [$0] } ?? []) + view.subviews.flatMap(pages) }
+        func onScreen() -> [WKWebView] { host.view.window.map(pages) ?? [] }
+        let start = try XCTUnwrap(session.selectedTab), tab = try await page("downloads.example", in: session, isPrivate: true)
+        XCTAssertEqual(onScreen(), [tab.webView], "Nothing is arriving yet")
+        tab.webView.startDownload(using: held.request) { [weak tab] in tab?.onDownload?($0) }
+        try await waitForFixtureCondition("the download is under way", timeout: 20) { controller.downloads.entries.first?.name == HeldDownload.name }
+        session.closeTab(tab.id)
+        XCTAssertTrue(session.selectedTab === start && start.url == nil)
+        try await waitForFixtureCondition("a page keeps WebKit awake", timeout: 5) { onScreen().contains { !$0.isLoading && $0.url?.absoluteString == "about:blank" } }
+        try await held.finish()
+        try await waitForFixtureCondition("the file has arrived", timeout: 20) { controller.finishedDownloads == 1 }
+        try await eventually("nothing more is kept awake") { onScreen().isEmpty }
+    }
+
     func testAFailureNamesWhatDidNotWork() {
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }

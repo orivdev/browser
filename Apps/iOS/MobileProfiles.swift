@@ -6,6 +6,8 @@ import BrowserEngine
 @MainActor @Observable final class MobileProfiles {
     let continuity: BrowserContinuity
     private(set) var current: MobileController
+    /// Files are arriving in any profile, on screen or not.
+    var isDownloading: Bool { openControllers.contains { $0.activeDownloads > 0 } }
     private var storedProfiles: [BrowserProfile]
     var profiles: [BrowserProfile] { storedProfiles.filter { !continuity.state.isProfileDeleted($0.id) } }
     @ObservationIgnored private var deleting: Set<UUID> = []
