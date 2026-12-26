@@ -50,6 +50,17 @@ private final class CountingSessionStore: BrowserSessionStore {
 }
 
 @MainActor final class BrowserEngineeringTests: XCTestCase {
+    /// A busy test machine can freeze for longer than a wait lasts. What the wait is for gets its chance after that.
+    func testAWaitOutlastsAFrozenMachine() async throws {
+        final class Flag { var isSet = false }
+        let flag = Flag()
+        DispatchQueue.main.async {
+            Thread.sleep(forTimeInterval: 2.3)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { flag.isSet = true }
+        }
+        try await eventually("the answer after a freeze", timeout: 2) { flag.isSet }
+    }
+
     func testPlatformSessionStorageRootKeepsItsExistingName() {
         #if os(macOS)
         let component = "PersonalBrowser"
