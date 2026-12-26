@@ -655,8 +655,8 @@ import WebKit
                 arguments: [:], in: frame, contentWorld: .page)
             return (result as? Bool ?? false, nil)
         case "hide":
-            let doc = try? await view.callAsyncJavaScript(Self.documentMark, arguments: [:], in: frame, contentWorld: Self.world)
-            await runFallback(tab: tab, view: view, frame: frame, top: top, topHost: topHost, doc: doc as? String)
+            guard let doc = body["doc"] as? String, !doc.isEmpty else { return (false, nil) }
+            await runFallback(tab: tab, view: view, frame: frame, top: top, topHost: topHost, doc: doc)
         case "handled":
             if let cmp = body["cmp"] as? String, cmp.count <= 100, view.url == top {
                 tab.cookieBannerResult = "Opt-out rule completed (\(cmp))"
@@ -700,8 +700,8 @@ import WebKit
             await page.inject(bundle.source)
         } else {
             _ = await Self.preparedFallbackRules()
-            guard let tab, let view = page.view else { return false }
-            await runFallback(tab: tab, view: view, frame: page.frame, top: url, topHost: host, doc: page.doc)
+            guard let tab, let view = page.view, let doc = page.doc else { return false }
+            await runFallback(tab: tab, view: view, frame: page.frame, top: url, topHost: host, doc: doc)
         }
         return true
     }
@@ -736,19 +736,19 @@ import WebKit
 
     static let pageGlobalsProbe = "return typeof window.Cookiebot === 'object' && window.Cookiebot !== null || typeof window.__cmp === 'function';"
 
-    /// The mark on the frame's document, left by `mainProbeSource` or made here.
-    private static let documentMark = "return window.__orivConsentDoc || (window.__orivConsentDoc = Math.random().toString(36).slice(2));"
-
-    private func runFallback(tab: BrowserTab, view: WKWebView, frame: WKFrameInfo, top: URL, topHost: String, doc: String?) async {
+    /// Adds the hiding rules to the document that asked for them, named by its mark `doc`.
+    private func runFallback(tab: BrowserTab, view: WKWebView, frame: WKFrameInfo, top: URL, topHost: String, doc: String) async {
+        let revision = tab.documentRevision
         let rules = await Self.preparedFallbackRules()
         guard view.url?.host == top.host, tab.allowsCookieRejection(on: top) else { return }
         // Close to a thousand patterns. The rules never change, so they're matched away from the main thread.
         let selectors = await Task.detached(priority: .userInitiated) { rules.selectors(for: top, host: topHost) }.value
         guard view.url?.host == top.host, tab.allowsCookieRejection(on: top) else { return }
-        await applyFallback(selectors, to: view, frame: frame, doc: doc)
+        guard await applyFallback(selectors, to: view, frame: frame, doc: doc) else { return }
         // The main frame answers when someone asks (`checkCookieBanner`). A platform's own frame may
         // be gone by then, so it answers now; there are few of these.
-        if !frame.isMainFrame, await Self.hidesBanner(in: view, frame: frame), view.url?.host == top.host, tab.cookieBannerResult == nil {
+        if !frame.isMainFrame, await Self.hidesBanner(in: view, frame: frame), view === tab.webViewIfLoaded,
+           tab.documentRevision == revision, view.url?.host == top.host, tab.cookieBannerResult == nil {
             tab.cookieBannerResult = Self.hiddenOnly
         }
     }
@@ -764,21 +764,23 @@ import WebKit
         return value as? Bool ?? false
     }
 
-    private func applyFallback(_ selectors: [String], to view: WKWebView, frame: WKFrameInfo, doc: String?) async {
+    /// Returns false if the page moved on while its rules were matched.
+    private func applyFallback(_ selectors: [String], to view: WKWebView, frame: WKFrameInfo, doc: String) async -> Bool {
         do {
-            // The page may have moved on while its rules were matched.
-            _ = try await view.callAsyncJavaScript("""
-                if (doc && window.__orivConsentDoc !== doc) return;
+            return try await view.callAsyncJavaScript("""
+                if (!doc || window.__orivConsentDoc !== doc) return false;
                 const sheet = new CSSStyleSheet();
                 sheet.replaceSync(selectors.map(selector => selector + '{display:none!important}').join('\\n'));
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
                 (window.__orivConsentSheets ??= []).push(sheet);
                 \(CookieBannerRestoration.source)
-                """, arguments: ["selectors": selectors, "doc": doc ?? ""], in: frame, contentWorld: Self.world)
+                return true;
+                """, arguments: ["selectors": selectors, "doc": doc], in: frame, contentWorld: Self.world) as? Bool ?? false
         } catch {
             #if DEBUG
             print("Oriv: cookie fallback CSS could not be applied: \(error.localizedDescription)")
             #endif
+            return false
         }
     }
 }
