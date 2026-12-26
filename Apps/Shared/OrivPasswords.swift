@@ -187,6 +187,7 @@ enum PasswordDevice {
     @ObservationIgnored private var leakTask: Task<Void, Never>?
     /// Passwords changed during a check, so it's followed by another for the ones it missed.
     @ObservationIgnored private var leakCheckAgain = false
+    @ObservationIgnored private var changesAwaitLeakCheck = false
     /// Prefixes the service last gave no answer for. Only the person's own actions ask again.
     @ObservationIgnored private var failedLeakPrefixes: Set<String> = []
     @ObservationIgnored private var defaults: UserDefaults? { configuration.defaults }
@@ -219,6 +220,7 @@ enum PasswordDevice {
         sort = configuration.defaults?.string(forKey: Self.sortKey).flatMap(VaultSort.init) ?? .title
         configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
+        vault.onChange = { [weak self] in self?.checkChangedPasswords() }
     }
 
     /// Called once at launch.
@@ -436,8 +438,6 @@ enum PasswordDevice {
             }
             let report = try await sync.sync()
             syncStatus = report.tooLarge > 0 ? .partial(Self.sizeWarning(report.tooLarge)) : .synced(configuration.now())
-            // Another device may have sent a password nobody has checked.
-            if report.received > 0, isWindowUnlocked { checkForLeaks(retryingFailed: false) }
         } catch is CancellationError {
             syncStatus = .waiting
         } catch {
@@ -1057,7 +1057,20 @@ enum PasswordDevice {
             leakCheck = failedLeakPrefixes.isEmpty ? .checked(configuration.now()) : .failed
             guard leakCheckAgain else { return }
             leakCheckAgain = false
-            checkForLeaks(retryingFailed: false)
+            // Unlocking checks whatever is still open.
+            if isWindowUnlocked { checkForLeaks(retryingFailed: false) }
+        }
+    }
+
+    /// However a password got into the vault, it's checked while Passwords is open. Many changes
+    /// at once, as from an import or sync, make one check.
+    private func checkChangedPasswords() {
+        guard leakCheckEnabled, isWindowUnlocked, !changesAwaitLeakCheck else { return }
+        changesAwaitLeakCheck = true
+        Task { [weak self] in
+            guard let self else { return }
+            changesAwaitLeakCheck = false
+            if isWindowUnlocked { checkForLeaks(retryingFailed: false) }
         }
     }
 

@@ -115,7 +115,9 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     @ObservationIgnored let storage: any VaultStorage
     @ObservationIgnored let now: @Sendable () -> Date
     @ObservationIgnored private var key: VaultKey?
-    private var items: [UUID: VaultItem] = [:] { didSet { knownIssues = nil } }
+    private var items: [UUID: VaultItem] = [:] { didSet { knownIssues = nil; onChange?() } }
+    /// Called after each change to the items, whether made here, by a website or by sync.
+    @ObservationIgnored public var onChange: (() -> Void)?
     /// Stored items this key or app version can't open. They stay on disk untouched.
     public private(set) var unreadableCount = 0
     public private(set) var isLocked = true
