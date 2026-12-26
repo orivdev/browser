@@ -8,6 +8,8 @@ import WebKit
     private weak var session: BrowserSession?
     private weak var tab: BrowserTab?
     private weak var pending: WebsitePanel?
+    /// Closes a tab whose page closed itself.
+    var closeTab: ((BrowserTab) -> Void)?
 
     func cancelPendingPanel() { pending?.cancel() }
 
@@ -196,7 +198,7 @@ import WebKit
         guard let tab, tab.webViewIfLoaded === webView else { return }
         if session?.linkPreview?.tab === tab { session?.closePreview() }
         else if session?.isWindowPage(tab) == true { session?.closeWindowPage(tab) }
-        else { session?.closeTab(tab.id) }
+        else if let closeTab { closeTab(tab) } else { session?.closeTab(tab.id) }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,

@@ -95,6 +95,14 @@ import SwiftUI
         if endsSession(item) { item.controller.shutdown() }
     }
 
+    /// The page went by itself. Downloads left in its private session move to a full window.
+    func pageLeft(_ item: SmallWindow) {
+        guard open.contains(where: { $0 === item }) else { return }
+        let full = endsSession(item) && !UnfinishedWork(in: [item.controller]).isEmpty ? profiles?.adoptPrivateWindow(item.controller) : nil
+        dismiss(item)
+        if let full { profiles?.showPrivateWindow?(full) }
+    }
+
     /// Whether a private session has no window but this one.
     func endsSession(_ item: SmallWindow) -> Bool {
         item.isPrivateSession && !open.contains { $0 !== item && $0.controller === item.controller }
@@ -207,7 +215,7 @@ import SwiftUI
     func requestClose() { window?.performClose(nil) }
     func confirmClosing() -> Bool {
         // The last window of a private session takes its downloads with it.
-        if owner?.endsSession(self) == true, controller.downloads.hasActiveDownloads { return controller.confirmEndingSession() }
+        if owner?.endsSession(self) == true, UnfinishedWork(in: [controller]).losesDownloads { return controller.confirmEndingSession() }
         return controller.confirmClosing(tab, title: "Keep Window", close: "Close Window", closing: "Closing the window")
     }
     /// Closes what floats over the page first, then the window.
@@ -239,7 +247,7 @@ import SwiftUI
 
     // MARK: Window
     /// The page left by itself: it closed its window, or its site's data was removed.
-    func pageLeft() { owner?.dismiss(self) }
+    func pageLeft() { owner?.pageLeft(self) }
     func close() {
         guard let window else { return }
         self.window = nil
