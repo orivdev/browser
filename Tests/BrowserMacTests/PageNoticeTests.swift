@@ -284,12 +284,13 @@ import XCTest
         BackgroundUIMode.show(panel, key: true)
         try await eventually("the panel is drawn") { self.marker("siteInformationPanelGeometry", in: panel) != nil }
         XCTAssertNil(marker("reloadToApplyRow", in: panel))
-        var rule = controller.session.settings.rule(for: tab.url, isPrivate: false)
+        let url = try XCTUnwrap(tab.url)
+        var rule = controller.session.settings.rule(for: url, isPrivate: false)
         rule.allowsAutomaticPopups.toggle()
-        controller.session.settings.setRule(rule, for: tab.url, isPrivate: false)
+        controller.session.settings.setRule(rule, for: url, isPrivate: false)
         try await eventually("the row offers a reload") { self.marker("reloadToApplyRow", in: panel) != nil }
         rule.allowsAutomaticPopups.toggle()
-        controller.session.settings.setRule(rule, for: tab.url, isPrivate: false)
+        controller.session.settings.setRule(rule, for: url, isPrivate: false)
         try await eventually("changing it back needs no reload") { self.marker("reloadToApplyRow", in: panel) == nil }
     }
 
