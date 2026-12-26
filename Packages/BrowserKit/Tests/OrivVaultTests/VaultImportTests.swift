@@ -44,6 +44,19 @@ private final class HeldWrites: VaultStorage {
     func letGo() { goOn.signal() }
 }
 
+/// Every write takes a moment, and says when it begins.
+private final class SlowWrites: VaultStorage {
+    private let items = MemoryVaultStorage()
+    let started = Mutex(0)
+    func loadAll() throws -> [SealedItem] { try items.loadAll() }
+    func remove(id: UUID) throws { try items.remove(id: id) }
+    func save(_ item: SealedItem) throws {
+        started.withLock { $0 += 1 }
+        Thread.sleep(forTimeInterval: 0.02)
+        try items.save(item)
+    }
+}
+
 @MainActor final class VaultImportTests: XCTestCase {
     private static let fiveLogins = "url,username,password\n" + (1...5).map { "site\($0).example,user,pw\($0)" }.joined(separator: "\n")
 
@@ -174,6 +187,166 @@ private final class HeldWrites: VaultStorage {
         XCTAssertEqual(vault.entries.count, 1)
         XCTAssertEqual(try storage.loadAll().count, 1)
         XCTAssertTrue(vault.writings.isEmpty)
+    }
+
+    func testNothingIsWrittenOnceAnImportIsStopped() async throws {
+        for locks in [true, false] {
+            let storage = SlowWrites(), vault = Vault(storage: storage)
+            try vault.unlock(with: .generate())
+            let importing = Task { try await vault.apply(vault.importPlan(for: read(Self.fiveLogins)), replacingConflicts: false) }
+            try await eventually("the second write starts") { storage.started.withLock { $0 } == 2 }
+            if locks { vault.lock() } else { vault.stopImports() }
+            let written = try storage.loadAll().count
+            XCTAssertEqual(written, 2, "The write under way is waited for")
+            do { _ = try await importing.value; XCTFail("It went on") }
+            catch let stopped as VaultImportStopped {
+                XCTAssertEqual(stopped.reason as? VaultError, .locked)
+                XCTAssertEqual([stopped.rest.savedEarlier.added, stopped.rest.new.count], [2, 3])
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(try storage.loadAll().count, written)
+            XCTAssertEqual(vault.entries.count, locks ? 0 : 2)
+            XCTAssertFalse(vault.isImporting)
+        }
+    }
+
+    func testImportsRunOneAfterTheOtherAndAddNothingTwice() async throws {
+        let storage = HeldWrites(), vault = Vault(storage: storage)
+        try vault.unlock(with: .generate())
+        let plan = try vault.importPlan(for: read(Self.fiveLogins))
+        // Another file has one of the same logins, one with another password, one with a code, and one of its own.
+        let other = try vault.importPlan(for: read("""
+            url,username,password,totp
+            site1.example,user,pw1,
+            site2.example,user,other,
+            site3.example,user,pw3,JBSWY3DPEHPK3PXP
+            site6.example,user,pw6,
+            """))
+        XCTAssertEqual(other.new.count, 4)
+        let first = Task { try await vault.apply(plan, replacingConflicts: true) }
+        try await eventually("writing starts") { storage.hasStarted() }
+        let second = Task { try await vault.apply(plan, replacingConflicts: true) }
+        let third = Task { try await vault.apply(other, replacingConflicts: true) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(vault.isImporting)
+        storage.letGo()
+        let results = try await [first.value, second.value, third.value]
+        XCTAssertEqual(results.map(\.added), [5, 0, 1])
+        XCTAssertEqual(results.map(\.codes), [0, 0, 1])
+        XCTAssertEqual(results.map(\.changedSince.count), [0, 0, 1], "Nobody chose between those two passwords")
+        XCTAssertEqual(vault.allItems.map { "\($0.title) \($0.password)" }.sorted(), (1...6).map { "site\($0).example pw\($0)" })
+        XCTAssertEqual(vault.entries.filter(\.hasOneTimeCode).map(\.title), ["site3.example"])
+        XCTAssertFalse(vault.isImporting)
+    }
+
+    func testStoppingAlsoStopsTheImportsThatWait() async throws {
+        let storage = HeldWrites(), vault = Vault(storage: storage)
+        try vault.unlock(with: .generate())
+        let plan = try vault.importPlan(for: read(Self.fiveLogins)), other = try vault.importPlan(for: read("url,username,password\nother.example,me,pw"))
+        let first = Task { try await vault.apply(plan, replacingConflicts: false) }
+        try await eventually("writing starts") { storage.hasStarted() }
+        let second = Task { try await vault.apply(other, replacingConflicts: false) }
+        try await Task.sleep(for: .milliseconds(50))
+        vault.stopImports()
+        storage.letGo()
+        for task in [first, second] { do { _ = try await task.value; XCTFail("It went on") } catch {} }
+        XCTAssertEqual(try storage.loadAll().count, 1)
+        // Asked for again, it goes ahead.
+        let again = try await vault.apply(other, replacingConflicts: false)
+        XCTAssertEqual(again.added, 1)
+    }
+
+    func testALoginThatChangedSinceTheReviewIsLeftAsItIs() async throws {
+        let vault = try makeVault()
+        var ids: [String: UUID] = [:]
+        for name in ["ann", "bo", "cy", "di", "ed", "flo", "gil"] {
+            ids[name] = try vault.add(VaultEdit(sites: ["https://demo.example"], username: name, password: "old")).id
+        }
+        let code = try XCTUnwrap(OneTimeCodeSetup("JBSWY3DPEHPK3PXP")?.link), mine = try XCTUnwrap(OneTimeCodeSetup("KRSXG5CTMVRXEZLU")?.link)
+        let plan = try vault.importPlan(for: read("""
+            url,username,password,totp
+            demo.example,ann,new,
+            demo.example,bo,new,
+            demo.example,cy,new,
+            demo.example,di,old,JBSWY3DPEHPK3PXP
+            demo.example,ed,new,JBSWY3DPEHPK3PXP
+            demo.example,flo,new,
+            demo.example,gil,old,JBSWY3DPEHPK3PXP
+            """))
+        XCTAssertEqual([plan.conflicts.count, plan.newCodes.count], [5, 3])
+        try vault.update(ids["ann"]!, with: VaultEdit(password: "newest"))
+        try vault.moveToRecentlyDeleted(ids["bo"]!)
+        try vault.update(ids["cy"]!, with: VaultEdit(username: "cyril"))
+        try vault.update(ids["di"]!, with: VaultEdit(oneTimeCode: mine))
+        try vault.update(ids["flo"]!, with: VaultEdit(password: "new"))
+        try vault.moveToRecentlyDeleted(ids["gil"]!)
+        let result = try await vault.apply(plan, replacingConflicts: true)
+        XCTAssertEqual([result.updated, result.codes], [1, 1], "Only ed is still as it was")
+        XCTAssertEqual(result.changedSince, Set(["ann", "bo", "cy", "di", "gil"].map { ids[$0]! }))
+        func values(_ name: String) -> [String] { vault.item(ids[name]!).map { [$0.username, $0.password, $0.oneTimeCode] } ?? [] }
+        XCTAssertEqual(values("ann"), ["ann", "newest", ""])
+        XCTAssertEqual(values("bo"), ["bo", "old", ""])
+        XCTAssertEqual(values("cy"), ["cyril", "old", ""])
+        XCTAssertEqual(values("di"), ["di", "old", mine])
+        XCTAssertEqual(values("ed"), ["ed", "new", code])
+        XCTAssertEqual(values("flo"), ["flo", "new", ""])
+        XCTAssertEqual(values("gil"), ["gil", "old", ""])
+    }
+
+    func testAPasskeyJoiningALoginDoesntHideAnotherChange() async throws {
+        let person = VaultRequester.person(PresenceProof(verifiedAt: .now)), sender = try makeVault()
+        _ = try sender.createPasskey(relyingParty: "demo.example", userName: "sam", userHandle: Data([1]), requester: person)
+        for changes in [false, true] {
+            let vault = try makeVault()
+            let id = try vault.add(VaultEdit(sites: ["https://demo.example"], username: "sam", password: "old")).id
+            var file = try read("url,username,password,totp\ndemo.example,sam,new,JBSWY3DPEHPK3PXP")
+            file.passkeys = try VaultExchange.file(from: sender.exchangeExport(for: person)).passkeys
+            let plan = try vault.importPlan(for: file)
+            if changes { try vault.update(id, with: VaultEdit(password: "newest")) }
+            let result = try await vault.apply(plan, replacingConflicts: true)
+            XCTAssertEqual([result.passkeys, result.updated, result.codes, result.changedSince.count], changes ? [1, 0, 0, 1] : [1, 1, 1, 0])
+            XCTAssertEqual(vault.item(id)?.password, changes ? "newest" : "new")
+            XCTAssertNotNil(vault.item(id)?.passkey)
+        }
+    }
+
+    func testAChangeWhileTheImportRunsIsKeptToo() async throws {
+        let held = Vault(storage: MemoryVaultStorage()), other = Vault(storage: MemoryVaultStorage()), key = VaultKey.generate()
+        try held.unlock(with: key); try other.unlock(with: key)
+        let id = try other.add(VaultEdit(sites: ["https://demo.example"], username: "ann", password: "old")).id
+        try held.receive(other.sealed(id))
+        let plan = try held.importPlan(for: read("url,username,password\nnew.example,one,1\ndemo.example,ann,imported"))
+        try other.update(id, with: VaultEdit(password: "from the phone"))
+        let newer = try other.sealed(id)
+        var received = false
+        held.onChange = { if !received { received = true; try? held.receive(newer) } }
+        let result = try await held.apply(plan, replacingConflicts: true)
+        held.onChange = nil
+        XCTAssertEqual([result.added, result.updated, result.changedSince.count], [1, 0, 1])
+        XCTAssertEqual(held.item(id)?.password, "from the phone")
+    }
+
+    func testADifferentVerificationCodeIsReportedAsKeptOut() async throws {
+        let vault = try makeVault()
+        for name in ["ann", "bo", "cy"] {
+            try vault.add(VaultEdit(sites: ["https://demo.example"], username: name, password: "pw", oneTimeCode: "otpauth://totp/Demo:\(name)?secret=KRSXG5CTMVRXEZLU&issuer=Demo"))
+        }
+        let plan = try vault.importPlan(for: read("""
+            url,username,password,totp
+            demo.example,ann,pw,JBSWY3DPEHPK3PXP
+            demo.example,bo,pw,KRSXG5CTMVRXEZLU
+            demo.example,cy,new,JBSWY3DPEHPK3PXP
+            new.example,di,pw,JBSWY3DPEHPK3PXP
+            new.example,di,pw,KRSXG5CTMVRXEZLU
+            """))
+        XCTAssertEqual(plan.alreadySaved, 1, "Only bo's code makes the same codes")
+        XCTAssertEqual(plan.differentCodes, 3)
+        XCTAssertEqual([plan.new.count, plan.conflicts.count, plan.newCodes.count], [1, 1, 0])
+        try await vault.apply(plan, replacingConflicts: true)
+        let saved = try XCTUnwrap(OneTimeCodeSetup("KRSXG5CTMVRXEZLU")), other = try XCTUnwrap(OneTimeCodeSetup("JBSWY3DPEHPK3PXP"))
+        for item in vault.allItems {
+            XCTAssertEqual(OneTimeCodeSetup(item.oneTimeCode)?.makesSameCodes(as: item.username == "di" ? other : saved), true, item.username)
+        }
     }
 
     func testLockingWhileSavedLoginsChangeStopsThereToo() async throws {
@@ -336,7 +509,7 @@ private final class HeldWrites: VaultStorage {
             // Every other field the row leaves empty stays as it is too.
             let plan = try vault.importPlan(for: read("title,url,username,password,notes,totp\n,demo.example,SAM,,,JBSWY3DPEHPK3PXP"))
             XCTAssertTrue(plan.conflicts.isEmpty && plan.new.isEmpty, "Nothing to choose between")
-            XCTAssertEqual(plan.alreadySaved, 1)
+            XCTAssertEqual([plan.alreadySaved, plan.differentCodes], savedCode.isEmpty ? [1, 0] : [0, 1])
             XCTAssertEqual(plan.newCodes.count, savedCode.isEmpty ? 1 : 0)
             try await vault.apply(plan, replacingConflicts: true)
             let item = try XCTUnwrap(vault.item(entry.id))

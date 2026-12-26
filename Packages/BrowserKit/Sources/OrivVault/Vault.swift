@@ -125,11 +125,17 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     /// Each stops the reads under way, however many there are.
     @ObservationIgnored private var lockChanges = 0 { didSet {
         for reading in readings.values { reading.cancel() }; readings = [:]
-        // These stay listed until they have really ended, as the next unlock waits for them.
-        for writing in writings.values { writing.cancel() }
+        stopImports()
     } }
     @ObservationIgnored private(set) var readings: [UUID: Task<Result<Opening, any Error>, Never>] = [:]
+    /// These stay listed until they have really ended, as the next unlock waits for them.
     @ObservationIgnored private(set) var writings: [UUID: Task<Written, Never>] = [:]
+    @ObservationIgnored private var gates: [UUID: WriteGate] = [:]
+    /// Counts the times imports were stopped, so one can tell whether that happened since it began.
+    @ObservationIgnored private(set) var importStops = 0
+    /// The last import in line. Each waits for the one before it.
+    @ObservationIgnored var lastImport: Task<VaultImportResult, any Error>?
+    public var isImporting: Bool { lastImport != nil }
     /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
     /// Kept in memory only, like the passwords themselves.
     var leakedHashes: Set<String> = [] { didSet { knownIssues = nil } }
@@ -295,27 +301,54 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         var failure: (any Error)?
     }
 
+    /// Stops the import under way and those waiting. What is saved stays, and nothing is written after this.
+    public func stopImports() {
+        importStops += 1
+        for writing in writings.values { writing.cancel() }
+        for gate in gates.values { gate.close() }
+    }
+
+    /// Lets an import be stopped between two writes.
+    private final class WriteGate: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var isClosed = false, isWriting = false
+
+        func write(_ save: () throws -> Void) throws {
+            guard condition.withLock({ isWriting = !isClosed; return isWriting }) else { throw VaultError.locked }
+            defer { condition.withLock { isWriting = false; condition.broadcast() } }
+            try save()
+        }
+        /// Waits for the one small file being written. Only a disk that hangs takes longer, and doesn't hang Oriv.
+        func close() {
+            let limit = Date(timeIntervalSinceNow: 0.25)
+            condition.withLock {
+                isClosed = true
+                while isWriting, condition.wait(until: limit) {}
+            }
+        }
+    }
+
     /// Encrypts and writes new items off the main actor, then shows them all at once. Nothing else knows
     /// a new item yet, so nothing else can change or remove it meanwhile. Locking stops it. What was
     /// written by then stays, and is there after the next unlock.
     func addInBackground(_ new: [VaultItem]) async -> Written {
         guard let key else { return Written(failure: VaultError.locked) }
         guard !new.isEmpty else { return Written() }
-        let started = lockChanges, storage = storage, id = UUID()
+        let started = lockChanges, storage = storage, id = UUID(), gate = WriteGate()
         let writing = Task.detached(priority: .userInitiated) {
             var written = Written()
             do {
                 for item in new {
-                    try Task.checkCancellation()
-                    try storage.save(SealedItem.seal(item, with: key))
+                    let sealed = try SealedItem.seal(item, with: key)
+                    try gate.write { try storage.save(sealed) }
                     written.count += 1
                 }
             } catch { written.failure = error }
             return written
         }
-        writings[id] = writing
+        writings[id] = writing; gates[id] = gate
         var written = await writing.value
-        writings[id] = nil
+        writings[id] = nil; gates[id] = nil
         guard lockChanges == started else { written.failure = VaultError.locked; return written }
         items.merge(new.prefix(written.count).map { ($0.id, $0) }) { current, _ in current }
         return written

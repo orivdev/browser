@@ -294,7 +294,7 @@ private final class TestClock: @unchecked Sendable {
         let plan = try passwords.importPlan(for: Data(csv.utf8))
         XCTAssertEqual(plan.new.count, 1)
         XCTAssertEqual(plan.conflicts.count, 1)
-        XCTAssertEqual(PasswordImportText.skippedLines(plan.file).count, 2)
+        XCTAssertEqual(PasswordImportText.skippedLines(plan).count, 2)
         let result = try await passwords.apply(plan, replacingConflicts: true)
         XCTAssertEqual(result, VaultImportResult(added: 1, updated: 1))
         XCTAssertEqual(PasswordImportText.summary(result), "Added 1 item and updated 1 password.")
@@ -325,13 +325,13 @@ private final class TestClock: @unchecked Sendable {
         } catch let stopped as VaultImportStopped {
             rest = stopped.rest
             XCTAssertEqual(PasswordImportText.stopped(stopped, replacingConflicts: false),
-                           "Oriv saved 1 of 2 items, but couldn’t save the rest. Import again to add only what’s missing.")
+                           "Oriv saved 1 of 2 changes, but couldn’t save the rest. Import again to add only what’s missing.")
         }
         XCTAssertEqual(passwords.vault.entries.count, 2)
         do {
             _ = try await passwords.apply(rest, replacingConflicts: false)
             XCTFail("The file still can't be replaced")
-        } catch { XCTAssertTrue(PasswordImportText.stopped(error, replacingConflicts: false).hasPrefix("Oriv saved 1 of 2 items")) }
+        } catch { XCTAssertTrue(PasswordImportText.stopped(error, replacingConflicts: false).hasPrefix("Oriv saved 1 of 2 changes")) }
         try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path)
         let result = try await passwords.apply(rest, replacingConflicts: false)
         XCTAssertEqual(PasswordImportText.summary(result), "Added 1 item and 1 verification code to Oriv Passwords.")
@@ -340,6 +340,72 @@ private final class TestClock: @unchecked Sendable {
         passwords.lockWindow()
         do { _ = try await passwords.apply(plan, replacingConflicts: false); XCTFail("Passwords are locked") }
         catch { XCTAssertEqual(PasswordImportText.stopped(error, replacingConflicts: false), "Oriv couldn’t save the imported passwords. Nothing was changed.") }
+    }
+
+    /// A new vault in a folder of its own, and an import that takes a while.
+    private func importMany() async throws -> (passwords: OrivPasswords, importing: Task<VaultImportResult, any Error>, saved: () -> Int) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let passwords = try await makePasswords(CountingPresence(clock: clock), directory: root)
+        _ = await passwords.unlockWindow()
+        let rows = (0..<4_000).map { "site\($0).example,user,pw\($0)" }.joined(separator: "\n")
+        let plan = try passwords.importPlan(for: Data(("url,username,password\n" + rows).utf8))
+        let items = root.appendingPathComponent("Items")
+        let saved = { ((try? FileManager.default.contentsOfDirectory(atPath: items.path)) ?? []).count { $0.hasSuffix(".vaultitem") } }
+        let importing = Task { try await passwords.apply(plan, replacingConflicts: false) }
+        try await eventually("saving starts") { saved() > 0 }
+        return (passwords, importing, saved)
+    }
+
+    func testLockingOrTurningOffStopsAnImport() async throws {
+        for turnsOff in [false, true] {
+            let (passwords, importing, saved) = try await importMany()
+            if turnsOff { passwords.isEnabled = false } else { passwords.lockWindow() }
+            let atLock = saved()
+            XCTAssertLessThan(atLock, 4_000)
+            do { _ = try await importing.value; XCTFail("It went on after locking") }
+            catch let stopped as VaultImportStopped { XCTAssertEqual(stopped.rest.savedEarlier.added, atLock) }
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(saved(), atLock, "Something was written after locking")
+            if !turnsOff { XCTAssertEqual(passwords.vault.entries.count, atLock) }
+            passwords.isEnabled = false
+        }
+    }
+
+    func testQuittingDuringAnImportAsksFirst() async throws {
+        let (passwords, importing, _) = try await importMany()
+        let app = AppDelegate()
+        app.passwords = passwords
+        var question: String?
+        app.asksToQuit = { question = $0.informativeText; return false }
+        XCTAssertEqual(app.applicationShouldTerminate(NSApp), .terminateCancel)
+        XCTAssertEqual(question, "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again.")
+        app.asksToQuit = { _ in true }
+        XCTAssertEqual(app.applicationShouldTerminate(NSApp), .terminateNow)
+        let result = try await importing.value
+        XCTAssertEqual(result.added, 4_000, "Keep Browsing lets it finish")
+        question = nil
+        app.asksToQuit = { question = $0.informativeText; return false }
+        XCTAssertEqual(app.applicationShouldTerminate(NSApp), .terminateNow)
+        XCTAssertNil(question, "Nothing to ask once it's done")
+        passwords.isEnabled = false
+    }
+
+    func testAnImportSaysWhatItLeftOutAndWhy() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let sam = try passwords.vault.add(VaultEdit(sites: ["https://demo.example"], username: "sam", password: "old", oneTimeCode: "KRSXG5CTMVRXEZLU"))
+        let code = try passwords.importPlan(for: Data("url,username,password,totp\ndemo.example,sam,old,JBSWY3DPEHPK3PXP".utf8))
+        XCTAssertEqual(code.alreadySaved, 0)
+        XCTAssertEqual(PasswordImportText.skippedLines(code), ["The verification code for 1 login, because a different one is already saved for it. The saved one stays."])
+
+        let plan = try passwords.importPlan(for: Data("url,username,password\ndemo.example,sam,new\nmail.example,kim,pw".utf8))
+        try passwords.vault.update(sam.id, with: VaultEdit(password: "newest"))
+        let result = try await passwords.apply(plan, replacingConflicts: true)
+        XCTAssertEqual(PasswordImportText.summary(result),
+                       "Added 1 item to Oriv Passwords. 1 saved login changed after you reviewed the import, so Oriv left it as it is.")
+        let again = try await passwords.apply(plan, replacingConflicts: true)
+        XCTAssertEqual(PasswordImportText.summary(again), "1 saved login changed after you reviewed the import, so Oriv left it as it is.")
     }
 
     func testCodeOnlyDraftShowsItsCodeAndRemainingTimeUntilLocked() async throws {

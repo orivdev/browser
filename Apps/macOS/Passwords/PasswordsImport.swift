@@ -125,7 +125,7 @@ struct PasswordsImportSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .settingsGroupSurface()
             }
-            let skipped = PasswordImportText.skippedLines(plan.file)
+            let skipped = PasswordImportText.skippedLines(plan)
             if !skipped.isEmpty {
                 VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                     Text("Not imported").font(OrivType.sectionLabel).foregroundStyle(theme.textSecondary)
@@ -135,7 +135,7 @@ struct PasswordsImportSheet: View {
                     }
                 }
             }
-            if saving == 0 && plan.conflicts.isEmpty {
+            if saving == 0 && plan.conflicts.isEmpty && plan.differentCodes == 0 {
                 Text("Everything here is already in Oriv Passwords.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }

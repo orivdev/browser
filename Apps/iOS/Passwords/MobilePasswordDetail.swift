@@ -779,7 +779,7 @@ struct MobilePasswordsImport: View {
                 .disabled(isSaving)
                 .accessibilityIdentifier("passwordsImportConflictChoice")
             }
-            let skipped = PasswordImportText.skippedLines(plan.file)
+            let skipped = PasswordImportText.skippedLines(plan)
             if !skipped.isEmpty {
                 Section("Not imported") {
                     ForEach(skipped, id: \.self) { line in
@@ -788,7 +788,7 @@ struct MobilePasswordsImport: View {
                 }
                 .listRowBackground(theme.surfaceRaised)
             }
-            if saving == 0 && plan.conflicts.isEmpty {
+            if saving == 0 && plan.conflicts.isEmpty && plan.differentCodes == 0 {
                 Section {} footer: { Text("Everything here is already in Oriv Passwords.") }
             }
         }

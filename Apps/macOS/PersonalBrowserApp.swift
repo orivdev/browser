@@ -133,6 +133,9 @@ struct PersonalBrowserApp: App {
     weak var profiles: BrowserProfiles? {
         didSet { flushPendingIncomingURLs() }
     }
+    /// Tests ask about a vault of their own, without a dialog.
+    var passwords = OrivPasswords.shared
+    var asksToQuit: (NSAlert) -> Bool = { $0.runModal() == .alertSecondButtonReturn }
     private var pendingIncomingURLs: [(url: URL, source: (name: String?, id: String?))] = []
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -271,14 +274,17 @@ struct PersonalBrowserApp: App {
         let downloads = controllers.contains { $0.downloads.hasActiveDownloads }
         let privateDownloads = controllers.contains { $0.downloads.items.contains { !$0.isFinished && $0.isPrivate } }
         let edited = controllers.contains { $0.session.livePages.contains(where: \.hasEditedFields) }
-        guard downloads || edited else { return .terminateNow }
+        let importing = passwords.vault.isImporting
+        guard downloads || edited || importing else { return .terminateNow }
         let alert = NSAlert(); alert.messageText = "Quit Oriv?"
         let downloadNote = privateDownloads
-            ? "Downloads will pause and continue when you next open Oriv. Private downloads will stop. "
-            : "Downloads will pause and continue when you next open Oriv. "
-        alert.informativeText = (downloads ? downloadNote : "") + (edited ? "Some pages have text you typed that hasn’t been sent." : "")
+            ? "Downloads will pause and continue when you next open Oriv. Private downloads will stop."
+            : "Downloads will pause and continue when you next open Oriv."
+        alert.informativeText = [downloads ? downloadNote : nil,
+                                 importing ? "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again." : nil,
+                                 edited ? "Some pages have text you typed that hasn’t been sent." : nil].compactMap(\.self).joined(separator: " ")
         alert.addButton(withTitle: "Keep Browsing"); alert.addButton(withTitle: "Quit")
-        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        guard asksToQuit(alert) else { return .terminateCancel }
         guard downloads else { return .terminateNow }
         // Pause running downloads first so their resume data is saved; this waits at most a few seconds.
         Task { @MainActor in

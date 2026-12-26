@@ -292,14 +292,29 @@ public struct VaultImportPlan: Sendable, Equatable {
     public internal(set) var new: [VaultImportRecord]
     /// Already saved exactly like this, or repeated in the file.
     public let alreadySaved: Int
+    /// Verification codes left out because the login already has a different one.
+    public var differentCodes = 0
     /// Same account, different password.
     public internal(set) var conflicts: [Conflict]
     /// Saved logins that get the file's verification code, because they have none yet.
     public internal(set) var newCodes: [Conflict]
     /// Passkeys not saved yet.
     public var newPasskeys: [VaultPasskey] = []
+    /// The saved logins as they were at the review. Only those still like this are changed.
+    var reviewed: [UUID: Revision] = [:]
     /// What an attempt that stopped halfway already saved. The rest of the plan is still to do.
     public internal(set) var savedEarlier = VaultImportResult(added: 0, updated: 0)
+
+    /// When each part of a saved login last changed. Holds no secrets.
+    struct Revision: Sendable, Equatable {
+        let sites: [String], username: String
+        let fields: [VaultItem.Field: Date]
+        let additions: [String: Date]?
+        init(_ item: VaultItem) {
+            sites = item.sites; username = item.username
+            fields = item.fieldDates; additions = item.additions?.mapValues(\.date)
+        }
+    }
 
     /// New logins and saved ones that come in with a verification code.
     public var codesAdded: Int { new.filter { !$0.oneTimeCode.isEmpty }.count + newCodes.count }
@@ -324,6 +339,8 @@ public struct VaultImportResult: Sendable, Equatable {
     /// Codes added to existing logins, and passkeys included in `added`.
     public internal(set) var codes: Int
     public internal(set) var passkeys: Int
+    /// Saved logins that changed after the review, so what the file had for them was left out.
+    public internal(set) var changedSince: Set<UUID> = []
     public var newItems: Int { added - passkeys }
     public var total: Int { added + updated + codes }
 
@@ -338,7 +355,10 @@ public struct VaultImportResult: Sendable, Equatable {
 public extension Vault {
     func importPlan(for file: VaultImportFile) throws -> VaultImportPlan {
         guard !isLocked else { throw VaultError.locked }
-        let saved = itemIDs.compactMap(item).filter { !$0.isDeleted }
+        return importPlan(for: file, comparedWith: allItems.filter { !$0.isDeleted })
+    }
+
+    private func importPlan(for file: VaultImportFile, comparedWith saved: [VaultItem]) -> VaultImportPlan {
         var new: [VaultImportRecord] = []
         var conflicts: [VaultImportPlan.Conflict] = []
         var alreadySaved = 0
@@ -349,7 +369,7 @@ public extension Vault {
             let site: String
             let password: String
         }
-        var planned: [SitePassword: [String]] = [:]
+        var planned: [SitePassword: [VaultImportRecord]] = [:]
         struct Note: Hashable {
             let title: String
             let contents: String
@@ -363,7 +383,11 @@ public extension Vault {
                 for site in item.sites.isEmpty ? [""] : item.sites { savedBySite[site, default: []].append(index) }
             }
         }
-        var addingCode = Set<UUID>()
+        var addingCode: [UUID: String] = [:], differentCodes = 0
+        func isSameCode(_ one: String, _ other: String) -> Bool {
+            guard let first = OneTimeCodeSetup(one), let second = OneTimeCodeSetup(other) else { return one == other }
+            return first.makesSameCodes(as: second)
+        }
         for record in file.records {
             switch record.kind {
             case .note:
@@ -377,21 +401,28 @@ public extension Vault {
                     $0.username.compare(record.username, options: .caseInsensitive) == .orderedSame
                 }
                 let latest = logins.max(by: { $0.modifiedAt < $1.modifiedAt })
-                if !record.oneTimeCode.isEmpty, let login = latest, login.oneTimeCode.isEmpty,
-                   addingCode.insert(login.id).inserted {
-                    newCodes.append(.init(existing: login.id, record: record))
-                }
                 let keys = sites.map { SitePassword(site: $0, password: record.password) }
-                let repeated = keys.contains { key in
-                    planned[key]?.contains { $0.compare(record.username, options: .caseInsensitive) == .orderedSame } == true
+                let repeated = keys.lazy.compactMap { key in
+                    planned[key]?.first { $0.username.compare(record.username, options: .caseInsensitive) == .orderedSame }
+                }.first
+                var hasDifferentCode = false
+                if !record.oneTimeCode.isEmpty {
+                    let held = latest.map { addingCode[$0.id] ?? $0.oneTimeCode } ?? repeated?.oneTimeCode ?? ""
+                    if let login = latest, held.isEmpty {
+                        addingCode[login.id] = record.oneTimeCode
+                        newCodes.append(.init(existing: login.id, record: record))
+                    } else if !held.isEmpty {
+                        hasDifferentCode = !([held] + logins.map(\.oneTimeCode)).contains { isSameCode($0, record.oneTimeCode) }
+                    }
                 }
+                if hasDifferentCode { differentCodes += 1 }
                 // Without a password a row only brings its code. It never takes a saved password away.
                 let onlyCode = record.password.isEmpty && latest != nil
-                if repeated || onlyCode || logins.contains(where: { $0.password == record.password }) {
-                    alreadySaved += 1
+                if repeated != nil || onlyCode || logins.contains(where: { $0.password == record.password }) {
+                    if !hasDifferentCode { alreadySaved += 1 }
                     continue
                 }
-                for key in keys { planned[key, default: []].append(record.username) }
+                for key in keys { planned[key, default: []].append(record) }
                 if let login = latest {
                     conflicts.append(.init(existing: login.id, record: record))
                 } else {
@@ -403,45 +434,83 @@ public extension Vault {
         var seen = Set<Data>()
         let newPasskeys = file.passkeys.filter { !holdsPasskey([$0.credentialID]) && seen.insert($0.credentialID).inserted }
         alreadySaved += file.passkeys.count - newPasskeys.count
-        return VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, conflicts: conflicts,
-                               newCodes: newCodes, newPasskeys: newPasskeys)
+        return VaultImportPlan(file: file, new: new, alreadySaved: alreadySaved, differentCodes: differentCodes, conflicts: conflicts,
+                               newCodes: newCodes, newPasskeys: newPasskeys,
+                               reviewed: Dictionary(uniqueKeysWithValues: saved.map { ($0.id, .init($0)) }))
     }
 
     /// Saves a reviewed import. With `replacingConflicts`, the imported password becomes current
     /// and the saved one moves to the login's history; otherwise saved passwords stay as they are.
     /// New items are written off the main actor. What joins a saved login is changed here, where
     /// sync and pages change it too. Throws `VaultImportStopped` if not everything could be saved.
+    /// Imports run one after the other, and locking stops those still waiting as well.
     @discardableResult
     func apply(_ plan: VaultImportPlan, replacingConflicts: Bool) async throws -> VaultImportResult {
         guard !isLocked else { throw VaultError.locked }
+        let stops = importStops, before = lastImport
+        let task = Task {
+            _ = await before?.result
+            return try await save(plan, replacingConflicts: replacingConflicts, unlessStoppedSince: stops)
+        }
+        lastImport = task
+        defer { if lastImport == task { lastImport = nil } }
+        return try await task.value
+    }
+
+    private func save(_ plan: VaultImportPlan, replacingConflicts: Bool, unlessStoppedSince stops: Int) async throws -> VaultImportResult {
+        guard !isLocked, importStops == stops else { throw VaultError.locked }
         var rest = plan
-        // A failed attempt can leave a prefix on disk. Match only items present before
-        // this attempt, once each, so every row kept by the review still gets a place.
+        // What was saved or changed since the review: by a failed attempt, another import, a website or another
+        // device. Rows found there exactly are done, once each, so every row kept by the review still gets a place.
+        var arrived = plan.new.isEmpty ? [] : allItems.filter { !$0.isDeleted && plan.reviewed[$0.id] != .init($0) }
         enum Match: Hashable {
             case login(Set<String>, String, String, String)
             case note(String, String)
         }
-        var saved: [Match: Int] = [:]
-        if !plan.new.isEmpty {
-            for item in allItems where !item.isDeleted {
-                let key: Match = item.kind == .note ? .note(item.title, item.notes)
-                    : .login(Set(item.sites), item.username, item.password, item.oneTimeCode)
-                saved[key, default: 0] += 1
-            }
+        var saved: [Match: [UUID]] = [:]
+        for item in arrived {
+            let key: Match = item.kind == .note ? .note(item.title, item.notes)
+                : .login(Set(item.sites), item.username, item.password, item.oneTimeCode)
+            saved[key, default: []].append(item.id)
         }
+        var found = Set<UUID>()
         rest.new.removeAll { record in
             let key: Match = record.kind == .note ? .note(record.title, record.notes)
                 : .login(Set(record.sites), record.username, record.password, record.oneTimeCode)
-            guard let count = saved[key], count > 0 else { return false }
-            saved[key] = count - 1
+            guard let id = saved[key]?.popLast() else { return false }
+            found.insert(id)
             return true
+        }
+        // The others are compared again. A different password for one of them was never reviewed, so it stays out.
+        arrived.removeAll { found.contains($0.id) }
+        if !arrived.isEmpty, !rest.new.isEmpty {
+            let again = importPlan(for: VaultImportFile(format: plan.file.format, records: rest.new, withoutPassword: 0,
+                                                        verificationCodes: 0, unsupported: 0), comparedWith: arrived)
+            rest.new = again.new
+            rest.differentCodes += again.differentCodes
+            rest.savedEarlier.changedSince.formUnion(again.conflicts.map(\.existing))
+            for code in again.newCodes where !rest.savedEarlier.changedSince.contains(code.existing) {
+                if plan.reviewed[code.existing] == nil {
+                    rest.newCodes.append(code)
+                    rest.reviewed[code.existing] = again.reviewed[code.existing]
+                } else { rest.savedEarlier.changedSince.insert(code.existing) }
+            }
         }
         // Lets clicks and drawing through between changes, so each one looks at the vault as it is by then.
         var changes = 0
         func pause() async throws {
             changes += 1
             if changes.isMultiple(of: 20) { try? await Task.sleep(for: .milliseconds(1)) }
-            try requireUnlocked()
+            guard importStops == stops else { throw VaultError.locked }
+        }
+        /// Changes a saved login only while it's the one that was reviewed. False if it was left as it is.
+        func change(_ id: UUID, with edit: VaultEdit, unless isDone: (VaultItem) -> Bool) throws -> Bool {
+            let saved = item(id).flatMap { $0.isDeleted ? nil : $0 }
+            if let saved, isDone(saved) { return false }
+            guard let saved, rest.reviewed[id] == .init(saved) else { rest.savedEarlier.changedSince.insert(id); return false }
+            try update(id, with: edit)
+            rest.reviewed[id] = item(id).map { .init($0) }
+            return true
         }
         do {
             let new = try rest.new.map { record in
@@ -452,30 +521,30 @@ public extension Vault {
             let written = await addInBackground(new)
             rest.new.removeFirst(written.count)
             rest.savedEarlier.added += written.count
+            for item in new.prefix(written.count) { rest.reviewed[item.id] = .init(item) }
             if let failure = written.failure { throw failure }
             for passkey in plan.newPasskeys {
                 try await pause()
                 if !holdsPasskey([passkey.credentialID]) {
+                    // It can join a login that gets more from this import. Only our own change counts as reviewed.
+                    let home = home(for: passkey).flatMap { rest.reviewed[$0.id] == .init($0) ? $0.id : nil }
                     try adopt(passkey)
+                    if let home { rest.reviewed[home] = item(home).map { .init($0) } }
                     rest.savedEarlier.added += 1
                     rest.savedEarlier.passkeys += 1
                 }
                 rest.newPasskeys.removeFirst()
             }
-            for code in plan.newCodes {
+            for code in rest.newCodes {
                 try await pause()
-                if item(code.existing)?.oneTimeCode.isEmpty == true {
-                    try update(code.existing, with: VaultEdit(oneTimeCode: code.record.oneTimeCode))
-                    rest.savedEarlier.codes += 1
-                }
+                if try change(code.existing, with: VaultEdit(oneTimeCode: code.record.oneTimeCode),
+                              unless: { $0.oneTimeCode == code.record.oneTimeCode }) { rest.savedEarlier.codes += 1 }
                 rest.newCodes.removeFirst()
             }
             for conflict in replacingConflicts ? plan.conflicts : [] {
                 try await pause()
-                if item(conflict.existing) != nil {
-                    try update(conflict.existing, with: VaultEdit(password: conflict.record.password))
-                    rest.savedEarlier.updated += 1
-                }
+                if try change(conflict.existing, with: VaultEdit(password: conflict.record.password),
+                              unless: { $0.password == conflict.record.password }) { rest.savedEarlier.updated += 1 }
                 rest.conflicts.removeFirst()
             }
         } catch { throw VaultImportStopped(rest: rest, reason: error) }

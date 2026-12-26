@@ -717,6 +717,7 @@ enum PasswordDevice {
         verification = nil
         isWindowUnlocked = false
         proof = nil
+        vault.stopImports()
         if leakTask != nil { leakCheckStopped = true }
         PasswordsExchange.shared.passwordsLocked()
     }
