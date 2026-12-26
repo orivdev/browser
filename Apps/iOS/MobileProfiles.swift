@@ -68,7 +68,7 @@ import BrowserEngine
         current = MobileController(profile: initialProfile, privateTabIsolation: privateTabIsolation, forceEphemeral: forceEphemeral)
         controllers[current.profileID!] = current
         current.profiles = self
-        if !canEditProfiles { current.message = ProfileError.invalidRegistry.localizedDescription }
+        if !canEditProfiles { current.fail("open your profiles", ProfileError.invalidRegistry) }
         continuity.configure(profiles: { [weak self] in self?.profiles.filter { $0.archivedAt == nil } ?? [] }, source: { [weak self] profile in
             guard let self else { return nil }
             return self.obtain(profile).continuitySource
@@ -93,7 +93,7 @@ import BrowserEngine
             Task { [weak self] in
                 guard let self else { return }
                 do { try await self.eraseProfileData(profile) }
-                catch { self.current.message = error.localizedDescription }
+                catch { self.current.fail("delete the profile", error) }
             }
         }
     }
@@ -124,7 +124,7 @@ import BrowserEngine
         controllers[profile.id] = created; return created
     }
     func openContinuityPage(_ page: ContinuityPage) {
-        current.perform {
+        current.perform("open this page") {
             guard !continuity.state.isProfileDeleted(page.profile.id) else { throw ProfileError.missing }
             if !profiles.contains(where: { $0.id == page.profile.id }) {
                 guard canEditProfiles else { throw ProfileError.invalidRegistry }

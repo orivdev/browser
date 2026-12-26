@@ -323,6 +323,18 @@ assert "OrivMacV3.Handoff.bar" in handoff_bar_source
 assert "OrivMacV3.Handoff.moveButtonGradient" in handoff_bar_source
 assert "OrivMacV3.Handoff.moveButtonSolid" in handoff_bar_source
 
+# The AutoFill sheets have their own copy of the graphite colors.
+autofill = adaptive_tokens((ROOT / "Apps/AutoFill/AutoFillPalette.swift").read_text())
+assert set(autofill) == {"surface", "surfaceRaised", "fill", "text", "textSecondary", "highContrastSecondary", "success", "warning"}
+for mode, (_, _, palette, _) in enumerate(palettes[:2]):
+    graphite = {**palette, "highContrastSecondary": adaptive_constant("highContrastSecondary", mode)}
+    for role, values in autofill.items():
+        assert graphite[role] == values[mode], f"AutoFill {role} is {values[mode]}, graphite is {graphite[role]}"
+    for role in ("text", "textSecondary", "highContrastSecondary", "success", "warning"):
+        for surface in ("surface", "surfaceRaised", "fill"):
+            ink = autofill[surface if "--negative-autofill-test" in sys.argv else role][mode]
+            checks.append((f"AutoFill {('light', 'dark')[mode]}", role, ink, surface, autofill[surface][mode], 4.5))
+
 page_colours = {f"{r:02X}{g:02X}{b:02X}" for r in range(0, 256, 17) for g in range(0, 256, 17) for b in range(0, 256, 17)}
 page_colours.update(f"{c:02X}{c:02X}{c:02X}" for c in range(256))
 page_colours.update(("1F6F5C", "FBFBF9", "111111"))

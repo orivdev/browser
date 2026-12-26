@@ -4,7 +4,6 @@ import UIKit
 
 struct MobilePageSource: View {
     @Environment(\.browserTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
     let source: PageSource
 
     var body: some View {
@@ -15,12 +14,16 @@ struct MobilePageSource: View {
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 .padding(.horizontal)
         }
-        .navigationTitle("Page Source").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Page source").navigationBarTitleDisplayMode(.inline)
+        .modifier(MobileSheetDone())
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Copy") { UIPasteboard.general.string = source.markup }
+            ToolbarItem(placement: .bottomBar) {
+                OrivCopyButton(name: "Copy page source", role: .link, announcement: "Page source copied") {
+                    UIPasteboard.general.string = source.markup
+                    return true
+                }
+                .accessibilityIdentifier("copyPageSource")
             }
-            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
     }
 }

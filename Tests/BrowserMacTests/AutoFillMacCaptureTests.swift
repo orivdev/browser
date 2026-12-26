@@ -6,18 +6,16 @@ import XCTest
 @testable import PersonalBrowser
 
 /// Renders the Mac AutoFill extension's sheet for design review, from a sample vault. Run with
-/// `ORIV_PASSWORDS_CAPTURE_DIR` (passed as `TEST_RUNNER_ORIV_PASSWORDS_CAPTURE_DIR`).
+/// `ORIV_PASSWORDS_CAPTURE_DIR` (passed as `TEST_RUNNER_ORIV_PASSWORDS_CAPTURE_DIR`). The sandboxed test
+/// app can't write to that folder, so the pictures are attached to the test results.
 /// `PasswordsLocation` here is this bundle's copy, the one the extension's model is built with.
 private typealias Location = BrowserMacTests.PasswordsLocation
 
 @MainActor final class AutoFillMacCaptureTests: BackgroundUITestCase {
     func testCaptureMacAutoFill() async throws {
-        guard let path = ProcessInfo.processInfo.environment["ORIV_PASSWORDS_CAPTURE_DIR"] else {
+        guard ProcessInfo.processInfo.environment["ORIV_PASSWORDS_CAPTURE_DIR"] != nil else {
             throw XCTSkip("Set ORIV_PASSWORDS_CAPTURE_DIR to render the AutoFill extension's sheet.")
         }
-        let directory = URL(fileURLWithPath: path, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("autofill-mac-capture-\(UUID().uuidString)")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "autofill-mac-capture-\(UUID().uuidString)"))
         let keychain = DeviceVaultKeychain(service: "dev.oriv.vault.autofill-mac-capture.\(UUID().uuidString)")
@@ -48,8 +46,9 @@ private typealias Location = BrowserMacTests.PasswordsLocation
             host.layoutSubtreeIfNeeded()
             let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)
-            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                .write(to: directory.appendingPathComponent("autofill-mac-\(name).png"))
+            let picture = XCTAttachment(data: try XCTUnwrap(rep.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
+            picture.name = "autofill-mac-\(name)"; picture.lifetime = .keepAlways
+            add(picture)
         }
 
         for dark in [false, true] {

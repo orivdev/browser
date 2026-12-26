@@ -21,7 +21,7 @@ struct PendingPasswordView: View {
                 .font(OrivType.detail).foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: OrivSpacing.small) { buttons }
+                HStack(spacing: OrivSpacing.small) { buttons }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: OrivSpacing.small) { buttons }
             }
         }

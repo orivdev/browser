@@ -85,6 +85,12 @@ extension RealDeviceTests {
         let menu = app.buttons["browserPageMenu"]; wait(menu); menu.tap()
         let button = app.buttons[item]; wait(button); button.tap()
     }
+    /// iOS leaves Cancel out where a tap beside the question does the same.
+    func cancel(_ question: XCUIElement) {
+        let button = question.buttons["Cancel"]
+        if button.exists { button.tap() } else { point(app.frame.midX, 120).tap() }
+        gone(question)
+    }
     func dismissLinkPreview() {
         waitForUnobstructedTopBar()
         XCTAssertFalse(app.buttons["tabGridDone"].exists,"A hidden grid must not expose its close control behind a preview")
@@ -95,8 +101,8 @@ extension RealDeviceTests {
     func dismissSiteSettings() {
         waitForUnobstructedTopBar()
         XCTAssertFalse(app.buttons["tabGridDone"].exists,"A hidden grid must not expose its close control behind site settings")
-        let done = app.navigationBars["Site settings"].buttons.matching(identifier:"siteSettingsDone")
-        XCTAssertEqual(done.count,1,"Site settings must expose exactly one close control")
+        let done = app.navigationBars["Site Privacy"].buttons.matching(identifier:"siteSettingsDone")
+        XCTAssertEqual(done.count,1,"Site Privacy must expose exactly one close control")
         done.element.tap()
     }
     func measureGesture(signpost: Bool = false, scroll: Bool = false, iterations: Int = 3, _ action: () -> Void) {
@@ -138,10 +144,10 @@ extension RealDeviceTests {
         grid(); let cells = app.collectionViews.cells
         let n = cells.count; XCTAssertEqual(n, 2)
         cells.matching(NSPredicate(format: "label CONTAINS %@", "Second page")).firstMatch.swipeLeft()
-        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists || app.sheets.firstMatch.exists)
         XCTAssertEqual(cells.count, n - 1)
         cells.firstMatch.swipeLeft()
-        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists || app.sheets.firstMatch.exists)
         attachTree("Last normal tab close")
         XCTAssertEqual(cells.count, 1) // BrowserSession keeps a fresh normal tab.
     }
@@ -151,16 +157,16 @@ extension RealDeviceTests {
         grid(); app.buttons["Done"].tap(); wait(address)
         // One private tab without typed text closes without asking; Close All still asks.
         grid(); app.buttons["Tab actions"].tap(); app.buttons["Close All Tabs"].tap()
-        let alert = app.alerts["Close All Private Tabs?"]; wait(alert)
-        alert.buttons["Cancel"].tap(); XCTAssertEqual(app.collectionViews.cells.count, 1)
+        let alert = app.sheets["Close All Private Tabs?"]; wait(alert)
+        cancel(alert); XCTAssertEqual(app.collectionViews.cells.count, 1)
         app.collectionViews.cells.firstMatch.swipeLeft()
         attachTree("Last private tab closed")
-        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists || app.sheets.firstMatch.exists)
     }
     func test06CloseAllConfirmation() throws {
         try launchPage(); grid(); app.buttons["Tab actions"].tap(); app.buttons["Close All Tabs"].tap()
-        let alert = app.alerts["Close All Tabs?"]; wait(alert)
-        alert.buttons["Cancel"].tap(); XCTAssertEqual(app.collectionViews.cells.count, 1)
+        let alert = app.sheets["Close All Tabs?"]; wait(alert)
+        cancel(alert); XCTAssertEqual(app.collectionViews.cells.count, 1)
         app.buttons["Tab actions"].tap(); app.buttons["Close All Tabs"].tap(); wait(alert)
         alert.buttons["Close All Tabs"].tap()
         gone(alert); XCTAssertEqual(app.collectionViews.cells.count, 1)
@@ -253,11 +259,11 @@ extension RealDeviceTests {
         try launchPage()
         navigate(fixture + "/gestures?utm_source=deviceqa&keep=1")
         wait(web.staticTexts["Gesture Lab"])
-        pageMenu("Site Privacy & Settings"); attachTree("Site Privacy panel")
-        XCTAssertTrue(app.navigationBars["Site settings"].exists)
+        pageMenu("Site Privacy"); attachTree("Site Privacy panel")
+        XCTAssertTrue(app.navigationBars["Site Privacy"].exists)
         XCTAssertTrue(app.staticTexts["Protection"].exists)
         dismissSiteSettings(); wait(address)
-        address.press(forDuration: 1); wait(app.buttons["Copy"]); app.buttons["Copy"].tap()
+        address.press(forDuration: 1); wait(app.buttons["Copy Link"]); app.buttons["Copy Link"].tap()
         address.press(forDuration: 1); wait(app.buttons["Paste and Go"]); app.buttons["Paste and Go"].tap()
         wait(web.staticTexts["Gesture Lab"])
         XCTAssertTrue(address.label.contains("keep=1"))
@@ -475,7 +481,7 @@ extension RealDeviceTests {
             self.newTab(); self.app.buttons["Cancel address editing"].tap(); self.grid()
             self.app.collectionViews.cells.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch.swipeLeft()
             self.app.buttons["Done"].tap(); self.wait(self.address)
-            XCTAssertEqual(self.tabs.value as? String, "1 tabs")
+            XCTAssertEqual(self.tabs.value as? String, "1 tab")
         }
     }
 }
@@ -512,7 +518,7 @@ extension RealDeviceTests {
     func test34PrivacyPanelHitches() throws {
         try launchPage()
         measureGesture(iterations: 1) {
-            self.pageMenu("Site Privacy & Settings"); self.wait(self.app.navigationBars["Site settings"])
+            self.pageMenu("Site Privacy"); self.wait(self.app.navigationBars["Site Privacy"])
             self.dismissSiteSettings(); self.wait(self.address)
         }
     }
@@ -520,16 +526,16 @@ extension RealDeviceTests {
         try launchPage(); newTab(privateMode: true); navigate(fixture + "/two"); wait(web.staticTexts["Second page"]); grid()
         measureGesture(iterations: 1) {
             self.app.buttons["Tab actions"].tap(); self.app.buttons["Close All Tabs"].tap()
-            self.wait(self.app.alerts["Close All Private Tabs?"])
-            self.app.alerts["Close All Private Tabs?"].buttons["Cancel"].tap()
+            self.wait(self.app.sheets["Close All Private Tabs?"])
+            self.cancel(self.app.sheets["Close All Private Tabs?"])
         }
     }
     func test36CloseAllConfirmationHitches() throws {
         try launchPage(); grid()
         measureGesture(iterations: 1) {
             self.app.buttons["Tab actions"].tap(); self.app.buttons["Close All Tabs"].tap()
-            self.wait(self.app.alerts["Close All Tabs?"])
-            self.app.alerts["Close All Tabs?"].buttons["Cancel"].tap()
+            self.wait(self.app.sheets["Close All Tabs?"])
+            self.cancel(self.app.sheets["Close All Tabs?"])
         }
     }
 }
@@ -591,8 +597,8 @@ extension RealDeviceTests {
         newTab(privateMode: true); navigate(fixture + "/gestures"); wait(web.staticTexts["Gesture Lab"])
         grid(); XCTAssertEqual(app.collectionViews.cells.count, 2)
         app.buttons["Tab actions"].tap(); app.buttons["Close All Tabs"].tap()
-        let alert = app.alerts["Close All Private Tabs?"]; wait(alert)
-        alert.buttons["Cancel"].tap(); XCTAssertEqual(app.collectionViews.cells.count, 2)
+        let alert = app.sheets["Close All Private Tabs?"]; wait(alert)
+        cancel(alert); XCTAssertEqual(app.collectionViews.cells.count, 2)
         app.buttons["Tab actions"].tap(); app.buttons["Close All Tabs"].tap(); wait(alert)
         alert.buttons["Close All Tabs"].tap(); gone(alert)
         XCTAssertFalse(app.collectionViews.cells.matching(NSPredicate(format: "label CONTAINS %@", "Second page")).firstMatch.exists)

@@ -26,7 +26,7 @@ struct MobileAutoFillRow: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await refresh() } } }
     }
 
-    private var label: some View { rowLabel("Use in Other Apps", "rectangle.and.pencil.and.ellipsis", theme) }
+    private var label: some View { rowLabel("Use in other apps", "rectangle.and.pencil.and.ellipsis", theme) }
 
     @ViewBuilder private var control: some View {
         switch isOn {

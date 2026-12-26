@@ -55,17 +55,13 @@ struct MobilePasswordsSettings: View {
         case .needsRecoveryKey:
             SettingRow(detail: "Passwords from your other devices are in iCloud. Enter the recovery key you saved when you set up Oriv Passwords.") {
                 VStack(spacing: OrivSpacing.small) {
+                    if let recoveryError { OrivErrorLabel(recoveryError).frame(maxWidth: .infinity, alignment: .leading) }
                     TextField("Recovery key", text: $recoveryText, prompt: Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"))
                         .font(OrivType.body.monospaced())
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .onSubmit(recover)
                         .accessibilityIdentifier("passwordsRecoveryField")
-                    if let recoveryError {
-                        Text(recoveryError).font(OrivType.caption).foregroundStyle(theme.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                     Button(action: recover) { Text("Unlock").frame(maxWidth: .infinity) }
                         .orivButton(.primary, busy: recovering)
                         .controlSize(.large)
@@ -77,11 +73,11 @@ struct MobilePasswordsSettings: View {
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: OrivSpacing.small) {
                         Text("Oriv Passwords couldn’t open")
-                        Button("Try Again") { passwords.retry() }.orivButton(.secondary)
+                        Button(OrivStrings.tryAgain) { passwords.retry() }.orivButton(.secondary)
                     }
                 } else {
                     LabeledContent("Oriv Passwords couldn’t open") {
-                        Button("Try Again") { passwords.retry() }.orivButton(.secondary)
+                        Button(OrivStrings.tryAgain) { passwords.retry() }.orivButton(.secondary)
                     }
                 }
             }
@@ -136,35 +132,17 @@ struct MobilePasswordsSettings: View {
 
 /// Websites where Oriv won't offer to save passwords.
 struct MobileNeverSavedView: View {
-    @Environment(\.browserTheme) private var theme
     let passwords: OrivPasswords
     @State private var allowed = 0
 
     var body: some View {
-        List {
-            Section {
-                ForEach(passwords.neverSave, id: \.self) { origin in
-                    let host = URL(string: origin)?.host(percentEncoded: false) ?? origin
-                    HStack {
-                        Text(host).font(OrivType.body).foregroundStyle(theme.text).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: OrivSpacing.small)
-                        Button("Allow") { allow(origin) }
-                            .orivButton(.secondary)
-                            .accessibilityLabel("Allow saving passwords on \(host)")
-                    }
-                    .frame(minHeight: OrivTarget.touch.height)
-                    .swipeActions { Button("Allow") { allow(origin) }.tint(theme.accent) }
-                }
-            } footer: {
-                Text("Oriv won’t offer to save passwords on these websites. This list stays on this iPhone.")
-            }
-            .listRowBackground(theme.surfaceRaised)
-        }
-        .orivListStyle(theme)
-        .navigationTitle("Never Saved")
-        .navigationBarTitleDisplayMode(.inline)
-        .sensoryFeedback(.success, trigger: allowed)
+        MobileSiteList(title: "Never saved", sites: passwords.neverSave,
+                       footer: "Oriv won’t offer to save passwords on these websites. This list stays on this iPhone.",
+                       action: "Allow", spoken: { "Allow saving passwords on \(Self.host($0))" }, name: Self.host, perform: allow)
+            .sensoryFeedback(.success, trigger: allowed)
     }
+
+    nonisolated private static func host(_ origin: String) -> String { URL(string: origin)?.host(percentEncoded: false) ?? origin }
 
     private func allow(_ origin: String) {
         passwords.allowSaving(origin)
