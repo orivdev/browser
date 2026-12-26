@@ -277,7 +277,7 @@ struct MobileRecoveryKeyView: View {
             .frame(maxWidth: OrivLayout.contentMaxWidth)
             .frame(maxWidth: .infinity)
         }
-        .background(theme.canvas.ignoresSafeArea())
+        .background(theme.surface.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             VStack(spacing: OrivSpacing.medium) {
                 Toggle("I’ve saved my recovery key", isOn: $saved)

@@ -25,7 +25,7 @@ struct MobileShareLoginView: View {
             .padding(OrivSpacing.large)
         }
         .background(theme.surface)
-        .navigationTitle("Share Login")
+        .navigationTitle("Share login")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("passwordsShareDone") } }
         // Face ID makes Oriv inactive for a moment, so only leaving hides the code; the app
@@ -91,7 +91,7 @@ struct MobileSharedLoginView: View {
             }
             .listRowBackground(theme.surfaceRaised)
         }
-        .navigationTitle("Scan a Login")
+        .navigationTitle("Scan a login")
         .onChange(of: picture) { _, item in
             guard let item else { return }
             Task {
@@ -127,7 +127,7 @@ struct MobileSharedLoginView: View {
                 Text(PasswordsSharingText.review(plan)).accessibilityIdentifier("passwordsSharedPlan")
             }
         }
-        .navigationTitle("Shared Login")
+        .navigationTitle("Shared login")
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             MobilePasswordsBottomButton(title: PasswordsSharingText.save(plan), id: "passwordsSharedSave") {
                 if case .alreadySaved = plan { close(); return }

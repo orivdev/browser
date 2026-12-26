@@ -30,7 +30,7 @@ struct MobilePasswordDetail: View {
 
     var body: some View {
         Group {
-            if let entry { content(entry) } else { theme.canvas.onAppear { dismiss() } }
+            if let entry { content(entry) } else { theme.surface.onAppear { dismiss() } }
         }
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: maskGeneration) { _, _ in mask() }
@@ -613,10 +613,10 @@ struct MobilePasswordEditor: View {
 
     private var title: String {
         switch (draft.isNew, draft.kind) {
-        case (true, .note): "New Secure Note"
-        case (true, _): "New Password"
-        case (false, .note): "Edit Note"
-        case (false, _): draft.entry.map(PasswordsPasskeyText.isPasskeyOnly) == true ? "Edit Passkey" : "Edit Password"
+        case (true, .note): "New secure note"
+        case (true, _): "New password"
+        case (false, .note): "Edit note"
+        case (false, _): draft.entry.map(PasswordsPasskeyText.isPasskeyOnly) == true ? "Edit passkey" : "Edit password"
         }
     }
 
@@ -729,7 +729,7 @@ struct MobilePasswordsImport: View {
             .listRowBackground(theme.surfaceRaised)
             if let open { MobileAuthenticatorRows(passwords: passwords, open: open, close: close) }
         }
-        .navigationTitle("Import Passwords")
+        .navigationTitle("Import passwords")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             bottomButton("Choose File…", id: "passwordsImportChooseButton") { choosing = true }
@@ -782,7 +782,7 @@ struct MobilePasswordsImport: View {
                 Section {} footer: { Text("Everything here is already in Oriv Passwords.") }
             }
         }
-        .navigationTitle("Review Import")
+        .navigationTitle("Review import")
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -843,7 +843,7 @@ struct MobilePasswordsImport: View {
             .listRowBackground(theme.surfaceRaised)
             }
         }
-        .navigationTitle("Import Complete")
+        .navigationTitle("Import complete")
         .navigationBarBackButtonHidden()
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             bottomButton("Done", id: "passwordsImportDoneButton") { dismiss() }

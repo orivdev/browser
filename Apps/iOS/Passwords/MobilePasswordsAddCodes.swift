@@ -150,7 +150,7 @@ struct MobilePasswordsAddCodes: View {
                 Section {} footer: { Text("Oriv Passwords already has every one of these codes.") }
             }
         }
-        .navigationTitle("Review Codes")
+        .navigationTitle("Review codes")
         .navigationBarBackButtonHidden()
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: close) } }
         .safeAreaInset(edge: .bottom, spacing: .zero) {
@@ -247,7 +247,7 @@ struct MobilePasswordsAddCodes: View {
                 .listRowBackground(theme.surfaceRaised)
             }
         }
-        .navigationTitle("Codes Added")
+        .navigationTitle("Codes added")
         .navigationBarBackButtonHidden()
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             MobilePasswordsBottomButton(title: "Done", id: "passwordsCodesDone", action: close)
@@ -526,7 +526,7 @@ struct MobilePasswordsCodeSetupView: View {
                         .containerRelativeFrame(.vertical, alignment: .center)
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
-                .background(theme.canvas)
+                .background(theme.surface)
                 .navigationTitle(PasswordsCodeSetupText.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: close) } }

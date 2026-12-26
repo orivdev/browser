@@ -14,7 +14,7 @@ struct MobilePageSource: View {
                 .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 .padding(.horizontal)
         }
-        .navigationTitle("Page Source").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Page source").navigationBarTitleDisplayMode(.inline)
         .modifier(MobileSheetDone())
         .toolbar {
             ToolbarItem(placement: .bottomBar) {

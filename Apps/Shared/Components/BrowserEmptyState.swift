@@ -63,7 +63,7 @@ struct BrowserOnboardingState: View {
             VStack(spacing: OrivSpacing.small) { buttons }.fixedSize(horizontal: true, vertical: false)
             #else
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: OrivSpacing.small) { buttons }
+                HStack(spacing: OrivSpacing.small) { buttons }.fixedSize(horizontal: true, vertical: false)
                 VStack(spacing: OrivSpacing.small) { buttons }
             }
             .controlSize(.large)

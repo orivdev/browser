@@ -66,7 +66,7 @@ struct MobilePasswordsView: View {
                         .containerRelativeFrame(.vertical, alignment: .center)
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
-                .background(theme.canvas)
+                .background(theme.surface)
             }
         }
         .navigationTitle("Passwords")
@@ -188,7 +188,7 @@ struct MobilePasswordsView: View {
 
     private var veil: some View {
         ZStack {
-            theme.canvas.ignoresSafeArea()
+            theme.surface.ignoresSafeArea()
             Image(systemName: "lock.fill").font(OrivType.windowTitle).foregroundStyle(theme.textSecondary)
         }
         .accessibilityHidden(true)
@@ -207,7 +207,7 @@ struct MobilePasswordsView: View {
             .containerRelativeFrame(.vertical, alignment: .center)
         }
         .defaultScrollAnchor(.center, for: .alignment)
-        .background(theme.canvas)
+        .background(theme.surface)
         .safeAreaInset(edge: .bottom, spacing: .zero) { MobilePasswordsSyncBar(passwords: passwords) }
     }
 
