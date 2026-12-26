@@ -265,7 +265,80 @@ private final class LeakRequests: @unchecked Sendable {
         try await eventually("opens despite backup failure") { passwords.isReady }
         try FileManager.default.removeItem(at: backups)
         passwords.appDidBecomeActive()
-        XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 1)
+        try await eventually("backed up") { VaultBackup.snapshots(in: backups).count == 1 }
+    }
+
+    /// Puts three logins and yesterday's backup in `root`, for a launch that makes today's.
+    private func vaultDueForABackup(in root: URL) throws -> (OrivPasswords.Configuration, DirectoryVaultStorage, yesterday: URL) {
+        let key = VaultKey.generate(), disk = DirectoryVaultStorage(directory: root.appendingPathComponent("Items"))
+        for title in ["first", "second", "third"] { try disk.save(SealedItem.seal(VaultItem(title: title), with: key)) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        config.keychain = MemoryVaultKeychain(key)
+        let yesterday = try XCTUnwrap(VaultBackup.snapshotIfNeeded(items: disk.directory, backups: root.appendingPathComponent("Backups"),
+                                                                   now: .now.addingTimeInterval(-86400)))
+        return (config, disk, yesterday)
+    }
+
+    func testTheDailyBackupLeavesTheMainThreadFree() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let (config, disk, _) = try vaultDueForABackup(in: root), onMain = Mutex<[Bool]>([])
+        DirectoryVaultStorage.onBackupCopy.withLock { $0 = { url in
+            if url == disk.directory { onMain.withLock { $0.append(Thread.isMainThread) } }
+        } }
+        defer { DirectoryVaultStorage.onBackupCopy.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("backed up") { VaultBackup.snapshots(in: root.appendingPathComponent("Backups")).count == 2 }
+        XCTAssertGreaterThanOrEqual(onMain.withLock { $0.count }, 3)
+        XCTAssertFalse(onMain.withLock { $0.contains(true) })
+        passwords.isEnabled = false
+    }
+
+    func testLockingAndChangingPasswordsDuringTheDailyBackup() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let backups = root.appendingPathComponent("Backups")
+        let (config, disk, yesterday) = try vaultDueForABackup(in: root)
+        func files(_ folder: URL) throws -> [String: Data] {
+            try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+        }
+        let before = try files(disk.directory), goOn = DispatchSemaphore(value: 0)
+        DirectoryVaultStorage.onBackupCopy.withLock { $0 = { url in
+            guard url == disk.directory, !Thread.isMainThread else { return }  // there the test itself would stop
+            goOn.wait(); goOn.signal()
+        } }
+        defer { DirectoryVaultStorage.onBackupCopy.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("opened") { passwords.isReady }
+        XCTAssertTrue(passwords.isBackingUp)
+        XCTAssertEqual(VaultBackup.snapshots(in: backups), [yesterday], "Today's isn't there before it's whole")
+        let first = try XCTUnwrap(passwords.vault.entries.first { $0.title == "first" })
+        let second = try XCTUnwrap(passwords.vault.entries.first { $0.title == "second" })
+        try passwords.vault.update(first.id, with: VaultEdit(title: "changed"))
+        try passwords.vault.moveToRecentlyDeleted(second.id)
+        try passwords.vault.deletePermanently(second.id)
+        passwords.isEnabled = false
+        XCTAssertTrue(passwords.vault.isLocked)
+        XCTAssertEqual(try files(yesterday), before)
+        // Opening again doesn't begin a second one.
+        passwords.isEnabled = true
+        try await eventually("opened again") { passwords.isReady }
+        try passwords.vault.add(VaultEdit(title: "new"))
+        passwords.appDidBecomeActive()
+        let partial = try FileManager.default.contentsOfDirectory(atPath: backups.path).filter { $0.hasPrefix(".") }
+        XCTAssertEqual(partial.count, 1)
+        goOn.signal()
+        try await eventually("backed up") { !passwords.isBackingUp }
+        let made = VaultBackup.snapshots(in: backups)
+        XCTAssertEqual(made.count, 2)
+        XCTAssertEqual(try files(XCTUnwrap(made.first)), before, "It holds the moment it began")
+        XCTAssertEqual(Set(passwords.vault.entries.map(\.title)), ["changed", "third", "new"])
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: backups.path).contains { $0.hasPrefix(".") })
+        passwords.isEnabled = false
     }
 
     func testSavePromptSavesUpdatesAndStaysQuietForKnownLogins() async throws {
@@ -867,11 +940,13 @@ private final class LeakRequests: @unchecked Sendable {
         defer { passwords.isEnabled = false }
         passwords.isEnabled = true
         try await eventually("first sync") { passwords.syncStatus == .synced(today) }
+        try await eventually("first backup") { !passwords.isBackingUp }
         XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 1)
         clock.withLock { $0 = tomorrow }
         try passwords.vault.add(VaultEdit(title: "second day"))
         passwords.appDidBecomeActive()
         try await eventually("next day sync") { passwords.syncStatus == .synced(tomorrow) }
+        try await eventually("next day backup") { !passwords.isBackingUp }
         XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 2)
     }
 
@@ -967,6 +1042,7 @@ private final class LeakRequests: @unchecked Sendable {
         passwords.appDidBecomeActive()
         XCTAssertNil(passwords.vault.entry(expired.id))
         let backups = root.appendingPathComponent("Backups")
+        try await eventually("backed up") { !passwords.isBackingUp }
         XCTAssertEqual(VaultBackup.snapshots(in: backups).count, 1)
         let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Items").path)
         XCTAssertEqual(files.count, 1)

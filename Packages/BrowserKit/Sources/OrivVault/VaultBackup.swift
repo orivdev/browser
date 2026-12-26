@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Daily copies of the vault's sealed files on this device, the newest seven kept. They're as
 /// encrypted as the vault itself, and they're the last line of defense if a sync bug or a
@@ -6,29 +7,74 @@ import Foundation
 public enum VaultBackup {
     public static let keepCount = 7
 
+    enum Failure: Error { case alreadyRunning }
+
+    /// One process keeps one set of backups. Putting one in place and removing old ones never
+    /// happens while another is read.
+    static let folders = Mutex(())
+
     /// Copies `items` into a folder named for today's date (UTC) unless one exists, then prunes
     /// older copies. Returns the new folder, or nil if today's copy already existed.
     @discardableResult
     public static func snapshotIfNeeded(items: URL, backups: URL, now: Date = .now, keep: Int = keepCount) throws -> URL? {
+        try begin(DirectoryVaultStorage(directory: items), backups: backups, now: now, keep: keep)?.finish()
+    }
+
+    /// Settles what today's backup holds: every item in `storage` as it is now. That's quick, so it
+    /// can happen between two changes. `finish` does the copying, on any thread, while the vault is
+    /// used, locked or changed through `storage`. Nil if today's backup exists or there's nothing to copy.
+    public static func begin(_ storage: DirectoryVaultStorage, backups: URL, now: Date = .now, keep: Int = keepCount) throws -> Copy? {
         let manager = FileManager.default
         try manager.createDirectory(at: backups, withIntermediateDirectories: true)
         let destination = backups.appendingPathComponent(folderName(for: now), isDirectory: true)
         guard !manager.fileExists(atPath: destination.path) else { return nil }
-        let files = (try? manager.contentsOfDirectory(at: items, includingPropertiesForKeys: nil)) ?? []
-        let sealed = files.filter { $0.pathExtension == DirectoryVaultStorage.fileExtension }
-        guard !sealed.isEmpty else { return nil }
         // Copy into a hidden folder first so a half-written backup never looks complete.
-        let partial = backups.appendingPathComponent(".partial-\(UUID().uuidString)", isDirectory: true)
-        try manager.createDirectory(at: partial, withIntermediateDirectories: true)
-        do {
-            for file in sealed { try manager.copyItem(at: file, to: partial.appendingPathComponent(file.lastPathComponent)) }
-            try manager.moveItem(at: partial, to: destination)
-        } catch {
-            try? manager.removeItem(at: partial)
-            throw error
+        let partial = backups.appendingPathComponent(partialPrefix + UUID().uuidString, isDirectory: true)
+        guard try storage.beginBackup(into: partial) > 0 else { return nil }
+        return Copy(storage: storage, partial: partial, destination: destination, keep: keep)
+    }
+
+    /// A backup that has begun. It isn't there until `finish` returns.
+    public struct Copy: Sendable {
+        let storage: DirectoryVaultStorage
+        let partial: URL
+        let destination: URL
+        let keep: Int
+
+        @discardableResult
+        public func finish() throws -> URL {
+            let manager = FileManager.default, backups = destination.deletingLastPathComponent()
+            do {
+                defer { storage.endBackup() }
+                while try storage.copyNextForBackup() {}
+            } catch {
+                try? manager.removeItem(at: partial)
+                throw error
+            }
+            try VaultBackup.folders.withLock { _ in
+                do { try manager.moveItem(at: partial, to: destination) }
+                catch {
+                    try? manager.removeItem(at: partial)
+                    throw error
+                }
+                removeAbandoned(in: backups)
+                for old in snapshots(in: backups).dropFirst(keep) { try manager.removeItem(at: old) }
+            }
+            return destination
         }
-        for old in snapshots(in: backups).dropFirst(keep) { try manager.removeItem(at: old) }
-        return destination
+    }
+
+    private static let partialPrefix = ".partial-"
+
+    /// Quitting part way leaves a hidden folder that nothing will complete.
+    private static func removeAbandoned(in backups: URL) {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        for folder in folders where folder.lastPathComponent.hasPrefix(partialPrefix) {
+            // Another copy of Oriv may be filling a recent one.
+            guard let made = try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate,
+                  made < .now.addingTimeInterval(-60 * 60) else { continue }
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     /// Backup folders, newest first.
@@ -57,7 +103,8 @@ public extension Vault {
     func restoreMissingItems(from backup: URL, includingPendingRemovals: Bool = true) throws -> Int {
         guard !isLocked else { throw VaultError.locked }
         var restored = 0
-        for sealed in try DirectoryVaultStorage(directory: backup).loadAll() where item(sealed.id) == nil {
+        let sealed = try VaultBackup.folders.withLock { _ in try DirectoryVaultStorage(directory: backup).loadAll() }
+        for sealed in sealed where item(sealed.id) == nil {
             guard includingPendingRemovals || !removedSinceSync.contains(sealed.id),
                   (try? open(sealed)) != nil else { continue }
             try receive(sealed)

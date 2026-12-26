@@ -201,16 +201,20 @@ enum PasswordDevice {
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var maintenanceDay: String?
+    /// The item files, when they're on disk. The vault changes them only through this.
+    @ObservationIgnored private let itemFiles: DirectoryVaultStorage?
+    @ObservationIgnored private var backup: Task<Void, Never>?
+    var isBackingUp: Bool { backup != nil }
     @ObservationIgnored private var proof: PresenceProof?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
     @ObservationIgnored private var usernames: [UUID: (origin: URL, username: String, at: Date)] = [:]
 
     init(_ configuration: Configuration) {
         self.configuration = configuration
-        let storage: any VaultStorage = configuration.directory.map {
+        itemFiles = configuration.directory.map {
             DirectoryVaultStorage(directory: $0.appendingPathComponent("Items", isDirectory: true))
-        } ?? MemoryVaultStorage()
-        let vault = Vault(storage: storage, now: configuration.now)
+        }
+        let vault = Vault(storage: itemFiles ?? MemoryVaultStorage(), now: configuration.now)
         self.vault = vault
         sync = configuration.cloud.map {
             VaultSync(vault: vault, transport: $0, stateURL: configuration.directory?.appendingPathComponent("sync-state.json"))
@@ -364,11 +368,13 @@ enum PasswordDevice {
         let day = VaultBackup.folderName(for: now)
         guard maintenanceDay != day else { return false }
         if !cloudPrepared { _ = try? vault.purgeExpired() }
-        if let directory = configuration.directory {
+        guard backup == nil else { return false }
+        if let directory = configuration.directory, let itemFiles {
             do {
-                try VaultBackup.snapshotIfNeeded(items: directory.appendingPathComponent("Items", isDirectory: true),
-                                                backups: directory.appendingPathComponent("Backups", isDirectory: true),
-                                                now: now)
+                if let copy = try VaultBackup.begin(itemFiles, backups: directory.appendingPathComponent("Backups", isDirectory: true), now: now) {
+                    finishBackup(copy, day: day)
+                    return true
+                }
             } catch {
                 // Retry on the next maintenance pass instead of waiting until tomorrow.
                 return false
@@ -376,6 +382,18 @@ enum PasswordDevice {
         }
         maintenanceDay = day
         return true
+    }
+
+    /// Only sealed files are copied, so locking or turning off Oriv Passwords doesn't stop it. The day
+    /// is done once the backup is in place. If it fails, the next maintenance pass tries again.
+    private func finishBackup(_ copy: VaultBackup.Copy, day: String) {
+        let session = self.session
+        backup = Task { [weak self] in
+            let isDone = await Task.detached(priority: .utility) { (try? copy.finish()) != nil }.value
+            guard let self else { return }
+            backup = nil
+            if isDone, self.session == session { maintenanceDay = day }
+        }
     }
 
     /// Sends the system AutoFill list now and after every change to the vault's logins.
