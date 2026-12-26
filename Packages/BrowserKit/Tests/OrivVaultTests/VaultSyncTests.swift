@@ -704,6 +704,66 @@ private final class Clock: Sendable {
         catch { XCTAssertEqual(error as? VaultError, .locked) }
         XCTAssertTrue(server.records.isEmpty)
     }
+
+    /// Two devices with the same item, which the other one has changed since.
+    private func devicesWithAChange(uploaded: Bool) async throws -> (mac: Device, phone: Device, id: UUID, key: VaultKey) {
+        let key = VaultKey.generate()
+        let mac = try makeDevice(key: key), phone = try makeDevice(key: key)
+        let entry = try mac.vault.add(VaultEdit(title: "original"))
+        try await mac.sync.sync()
+        try await phone.sync.sync()
+        clock.advance(5)
+        try phone.vault.update(entry.id, with: VaultEdit(title: "phone"))
+        if uploaded { try await phone.sync.sync() }
+        return (mac, phone, entry.id, key)
+    }
+
+    /// If Oriv ended before the backup did, a replaced passkey would be nowhere.
+    func testDownloadedChangesAndConflictsWaitForTheBackupUnderWay() async throws {
+        for isConflict in [false, true] {
+            let (mac, phone, id, _) = try await devicesWithAChange(uploaded: !isConflict)
+            let (held, goOn) = AsyncStream<Void>.makeStream()
+            var backup: Task<Void, Never>?
+            func beginBackup() { backup = Task { for await _ in held {}; backup = nil } }
+            mac.sync.backupUnderWay = { backup }
+            if isConflict {
+                try mac.vault.update(id, with: VaultEdit(notes: "mac"))
+                server.beforeNextPush = { [server] in
+                    server.records[id] = .init(sealed: try phone.vault.sealed(id), version: 2)
+                    server.record(id, deleted: false)
+                    beginBackup()
+                }
+            } else { beginBackup() }
+            let syncing = Task { try await mac.sync.sync() }
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertNotNil(backup)
+            XCTAssertEqual(mac.vault.item(id)?.title, "original")
+            goOn.finish()
+            _ = try await syncing.value
+            XCTAssertEqual(mac.vault.item(id)?.title, "phone")
+        }
+    }
+
+    func testLockingOrStoppingDuringThatWaitAppliesNothingAndTheNextSyncBringsIt() async throws {
+        for locks in [true, false] {
+            let (mac, _, id, key) = try await devicesWithAChange(uploaded: true)
+            let (held, goOn) = AsyncStream<Void>.makeStream()
+            var backup: Task<Void, Never>? = Task { for await _ in held {} }
+            mac.sync.backupUnderWay = { backup }
+            let syncing = Task { try await mac.sync.sync() }
+            try await Task.sleep(for: .milliseconds(50))
+            if locks { mac.vault.lock() } else { syncing.cancel() }
+            backup = nil
+            goOn.finish()
+            do { _ = try await syncing.value; XCTFail("It must stop") }
+            catch { XCTAssertTrue(locks ? error as? VaultError == .locked : error is CancellationError) }
+            if locks { try mac.vault.unlock(with: key) }
+            XCTAssertEqual(mac.vault.item(id)?.title, "original")
+            let next = try await mac.sync.sync()
+            XCTAssertEqual(next.received, 1)
+            XCTAssertEqual(mac.vault.item(id)?.title, "phone")
+        }
+    }
 }
 
 @MainActor final class VaultKeyManagerTests: XCTestCase {

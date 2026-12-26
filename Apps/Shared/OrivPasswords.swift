@@ -227,6 +227,7 @@ enum PasswordDevice {
         sort = configuration.defaults?.string(forKey: Self.sortKey).flatMap(VaultSort.init) ?? .title
         configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
+        sync?.backupUnderWay = { [weak self] in self?.backup }
         vault.onChange = { [weak self] in self?.checkChangedPasswords() }
     }
 
@@ -466,7 +467,8 @@ enum PasswordDevice {
             if syncAgain { syncAgain = false; syncSoon() }
         }
         guard let sync, status == .ready, !Task.isCancelled else { return }
-        guard backup == nil else { syncAgain = true; return }
+        // A sync cancelled by turning Oriv Passwords off may still be ending. This one follows it.
+        guard backup == nil, !sync.isRunning else { syncAgain = true; return }
         syncStatus = .syncing
         do {
             if !cloudPrepared {
