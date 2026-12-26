@@ -187,6 +187,11 @@ public final class BrowserSession {
     @ObservationIgnored var now: () -> Date = { Date() }
     @ObservationIgnored private let regularDataStore: WKWebsiteDataStore
     @ObservationIgnored private var privateDataStore: WKWebsiteDataStore?
+    /// Private stores whose pages have gone while a download still needs them. They end with the private
+    /// session at the latest.
+    @ObservationIgnored private var downloadStores: [WKWebsiteDataStore] = []
+    /// Whether a download from this store is running or can go on.
+    @ObservationIgnored public var downloadNeedsStore: ((WKWebsiteDataStore) -> Bool)?
     @ObservationIgnored private var prewarmWebView: WKWebView?
     @ObservationIgnored private var prewarmReleaseTask: Task<Void, Never>?
     @ObservationIgnored private var didPrewarmWebKit = false
@@ -330,13 +335,24 @@ public final class BrowserSession {
     public var regularWebsiteDataStore: WKWebsiteDataStore { regularDataStore }
 
     /// A blank, detached web view in `store`, used to resume or retry a download after the
-    /// tab that started it has closed. A private store only qualifies while one of this
-    /// session's tabs still uses it, so a private download never outlives its private session.
+    /// tab that started it has closed. A private store only qualifies while one of this session's
+    /// tabs, or an unfinished download, still uses it, and a private download never outlives its
+    /// private session.
     public func makeDownloadHost(for store: WKWebsiteDataStore) -> WKWebView? {
-        guard !isShutDown, store === regularDataStore || livePages.contains(where: { $0.websiteDataStore === store }) else { return nil }
+        guard !isShutDown, store === regularDataStore || livePages.contains(where: { $0.websiteDataStore === store })
+                || downloadStores.contains(where: { $0 === store }) else { return nil }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         return WKWebView(frame: .zero, configuration: configuration)
+    }
+    /// Call when a download has ended.
+    public func releaseDownloadStores() { downloadStores.removeAll { downloadNeedsStore?($0) != true } }
+    private func close(_ tab: BrowserTab) {
+        if tab.isPrivate, let store = tab.websiteDataStore, !downloadStores.contains(where: { $0 === store }), downloadNeedsStore?(store) == true {
+            downloadStores.append(store)
+        }
+        tab.close()
+        didCloseTab?(tab.id)
     }
 
     /// Start WebKit and its networking process for the active regular profile at launch, along
@@ -419,7 +435,7 @@ public final class BrowserSession {
             tabs.removeAll()
             selectedTabID = nil
         }
-        privateDataStore = nil
+        privateDataStore = nil; downloadStores = []; downloadNeedsStore = nil
         adBlocker.endPrivateSession()
         settings.endPrivateSession()
         tabSnapshots.removeAll()
@@ -759,12 +775,12 @@ public final class BrowserSession {
         // Releasing the view can synchronously finish a WebKit request and re-enter closeTab.
         tabs.remove(at: index)
         openers[id] = nil
-        tab.close()
-        didCloseTab?(id)
+        close(tab)
         if let privateDataStore, !tabs.contains(where: { $0.isPrivate && $0.websiteDataStore === privateDataStore }) {
             self.privateDataStore = nil
         }
         if !tabs.contains(where: \.isPrivate) {
+            downloadStores = []
             siteIcons.endPrivateSession()
             adBlocker.endPrivateSession()
             settings.endPrivateSession()
@@ -858,8 +874,7 @@ public final class BrowserSession {
     public func closePreview() {
         guard let preview = linkPreview else { return }
         linkPreview = nil; previewVisits = []
-        preview.tab.close()
-        didCloseTab?(preview.tab.id)
+        close(preview.tab)
     }
 
     // MARK: Small windows (Mac)
@@ -894,8 +909,7 @@ public final class BrowserSession {
     public func closeWindowPage(_ tab: BrowserTab) {
         guard isWindowPage(tab) else { return }
         windowPages.removeAll { $0 === tab }
-        tab.close()
-        didCloseTab?(tab.id)
+        close(tab)
     }
 
     // MARK: Split view

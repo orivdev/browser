@@ -24,12 +24,12 @@ import Foundation
         defaults.set(waiting.union(profiles).map(\.uuidString), forKey: profilesKey)
     }
 
-    /// Call before any profile loads. Another version than the one that quit is the update, however long
-    /// it took to install. Versions up to 1.7.6 didn't note theirs, nor which profiles were open, so then
-    /// the time decides, and it's all of them.
+    /// Call before any profile loads. A newer version than the one that quit is the update, however long it
+    /// took to install. For the same or an older one, as when that failed, the time decides. Versions up to
+    /// 1.7.6 didn't note theirs, nor which profiles were open, so then it's the time too, and all of them.
     public static func begin(profiles: [UUID], _ defaults: UserDefaults = .standard, now: Date = .now, version: String = currentVersion) {
-        let left = defaults.string(forKey: versionKey)
-        isThisLaunch = left.map { $0 != version } == true || isRecent(defaults, now: now)
+        let isNewer = defaults.string(forKey: versionKey).map { $0.compare(version, options: .numeric) == .orderedAscending } == true
+        isThisLaunch = isNewer && defaults.object(forKey: key) != nil || isRecent(defaults, now: now)
         let open = defaults.stringArray(forKey: profilesKey)?.compactMap(UUID.init(uuidString:)) ?? profiles
         waiting = isThisLaunch ? Set(open) : []
         clear(defaults)

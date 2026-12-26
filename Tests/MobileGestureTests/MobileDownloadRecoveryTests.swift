@@ -80,6 +80,32 @@ import WebKit
         try await wait("Resumed on returning to the foreground", downloads, id) { $0.status == self.ready }
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(entry(downloads, id)?.url)), Data(repeating: 68, count: 1024 * 1024))
     }
+    func testAPrivateDownloadGoesOnAfterItsTabClosesUntilPrivateBrowsingEnds() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        let s = c.session
+        c.downloads.autoResumeDelay = { _ in .seconds(600) }
+        let other = s.addTab(isPrivate: true, load: false)
+        func drop() async throws -> UUID {
+            let tab = s.addTab(isPrivate: true, load: false), count = c.downloads.entries.count
+            tab.webView.startDownload(using: URLRequest(url: dropping(resumable: true))) { [weak tab] in tab?.onDownload?($0) }
+            try await waitForFixtureCondition("Download started", timeout: 20) { c.downloads.entries.count > count }
+            let id = c.downloads.entries[0].id
+            try await wait("Download dropped", c.downloads, id) { $0.canResume }
+            weak let view = tab.webView
+            s.closeTab(tab.id)
+            try await waitForFixtureCondition("Its page is gone", timeout: 10) { view == nil }
+            return id
+        }
+        let first = try await drop()
+        c.downloads.resume(first)
+        try await wait("Resumed without its tab", c.downloads, first) { $0.status == self.ready }
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(entry(c.downloads, first)?.url)), Data(repeating: 68, count: 1024 * 1024))
+
+        let second = try await drop()
+        s.closeTab(other.id)
+        c.downloads.resume(second)
+        XCTAssertEqual(entry(c.downloads, second)?.status, "Can’t resume after its private tabs closed")
+    }
     func testDownloadWithoutResumeSupportRetries() async throws {
         let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         let id = try await start(dropping(resumable: false), in: downloads, from: view)

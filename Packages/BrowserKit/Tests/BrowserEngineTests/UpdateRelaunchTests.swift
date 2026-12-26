@@ -73,6 +73,33 @@ import XCTest
         XCTAssertFalse(UpdateRelaunch.isThisLaunch, "Only once")
     }
 
+    func testOnlyANewerVersionCountsLongAfterQuitting() {
+        // The install failed, and Oriv was opened again later.
+        UpdateRelaunch.mark(profiles: [work.id], defaults, now: launch, version: "115")
+        UpdateRelaunch.begin(profiles: [work.id], defaults, now: launch.addingTimeInterval(3600), version: "115")
+        XCTAssertFalse(UpdateRelaunch.isThisLaunch)
+        // Opened at once, it still brings back what was open.
+        UpdateRelaunch.mark(profiles: [work.id], defaults, now: launch, version: "115")
+        UpdateRelaunch.begin(profiles: [work.id], defaults, now: launch.addingTimeInterval(20), version: "115")
+        XCTAssertTrue(UpdateRelaunch.isThisLaunch)
+        // Someone went back to an older version. 99 comes before 115.
+        UpdateRelaunch.mark(profiles: [work.id], defaults, now: launch, version: "115")
+        UpdateRelaunch.begin(profiles: [work.id], defaults, now: launch.addingTimeInterval(3600), version: "99")
+        XCTAssertFalse(UpdateRelaunch.isThisLaunch)
+        UpdateRelaunch.mark(profiles: [work.id], defaults, now: launch, version: "99")
+        UpdateRelaunch.begin(profiles: [work.id], defaults, now: launch.addingTimeInterval(3600), version: "115")
+        XCTAssertTrue(UpdateRelaunch.isThisLaunch)
+    }
+
+    func testAVersionLeftBehindWithoutItsTimeIsIgnored() {
+        defaults.set("1", forKey: UpdateRelaunch.versionKey)
+        defaults.set([work.id.uuidString], forKey: UpdateRelaunch.profilesKey)
+        UpdateRelaunch.begin(profiles: [work.id], defaults, now: launch, version: "2")
+        XCTAssertFalse(UpdateRelaunch.isThisLaunch)
+        XCTAssertEqual(load(work), [1, 0])
+        XCTAssertNil(defaults.object(forKey: UpdateRelaunch.versionKey), "And cleared")
+    }
+
     func testAnOrdinaryLaunchFollowsTheSetting() {
         UpdateRelaunch.begin(profiles: [personal.id], defaults, now: launch)
         XCTAssertFalse(UpdateRelaunch.isThisLaunch)

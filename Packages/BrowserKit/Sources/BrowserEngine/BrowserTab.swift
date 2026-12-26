@@ -1476,7 +1476,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         const searchWords = /search|query|filter|find/i;
         const before = new WeakMap();
         const touched = new Set(), rich = new WeakSet(), submitted = new WeakMap();
-        let edited = false, timer = 0, following = 0, observer = null;
+        let edited = false, timer = 0, following = 0, observer = null, watching = '';
         function post(value) { window.webkit.messageHandlers.editedField.postMessage({frame, edited: value}); }
         function host(node) {
             let element = node instanceof Element ? node : node && node.parentElement;
@@ -1510,27 +1510,32 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         }
         function measure() {
             clearTimeout(timer); timer = 0;
-            let lines = 0, text = false, away = false;
+            let lines = 0, text = false, awaited = false;
             for (const element of touched) {
+                // A site can take a form away or hide it while it sends, and bring it back when that fails.
+                const recent = performance.now() - submitted.get(element) < 120000;
                 if (!element.isConnected) {
-                    // A site can take a form away while it sends and put it back when that fails.
-                    if (performance.now() - submitted.get(element) < 120000) away = true; else touched.delete(element);
+                    if (recent) awaited = true; else touched.delete(element);
                     continue;
                 }
                 const type = kind(element);
-                if (!type || !changed(element) || submitted.has(element) && !element.checkVisibility()) continue;
-                if (type === 'text') { text = true; break; }
-                lines += 1;
+                if (!type || !changed(element)) continue;
+                if (submitted.has(element) && !element.checkVisibility()) { awaited ||= recent; continue; }
+                if (type === 'text') text = true; else lines += 1;
             }
-            update(text || lines >= 2, away);
+            update(text || lines >= 2, awaited);
         }
-        function update(value, away) {
-            // Only a page with unsent text is watched, so a site that empties, removes or returns it is noticed.
-            if ((value || away) && !observer) {
-                observer = new MutationObserver(() => schedule());
-                observer.observe(document, {childList: true, subtree: true, characterData: true});
-            } else if (!value && !away && observer) {
-                observer.disconnect(); observer = null;
+        function update(value, awaited) {
+            // Only a page with unsent text is watched, so a site that empties or removes it is noticed. While a
+            // form just sent is away or hidden, that includes what can show it again.
+            const watch = value ? 'text' : awaited ? 'form' : '';
+            if (watch !== watching) {
+                watching = watch;
+                if (observer) observer.disconnect();
+                observer = watch ? new MutationObserver(() => schedule()) : null;
+                const changes = {childList: true, subtree: true, characterData: true};
+                if (watch === 'form') changes.attributeFilter = ['class', 'style', 'hidden', 'open'];
+                if (observer) observer.observe(document, changes);
             }
             if (value === edited) return;
             edited = value;

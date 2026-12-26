@@ -397,6 +397,32 @@ import XCTest
         session.closeTab(privateTab.id)
         XCTAssertNil(session.makeDownloadHost(for: privateStore))
     }
+    func testAnUnfinishedDownloadKeepsItsPrivateStoreUntilThePrivateSessionEnds() {
+        let session = BrowserSession(dataStore: .nonPersistent(), settings: BrowserSettings(defaults: nil))
+        defer { session.shutdown() }
+        var needed: WKWebsiteDataStore?
+        session.downloadNeedsStore = { $0 === needed }
+        let source = session.addTab(isPrivate: true), other = session.addTab(isPrivate: true)
+        let store = source.webView.configuration.websiteDataStore
+        XCTAssertFalse(store === other.webView.configuration.websiteDataStore, "Private tabs don't share storage")
+        needed = store
+        session.closeTab(source.id)
+        XCTAssertTrue(session.makeDownloadHost(for: store)?.configuration.websiteDataStore === store)
+        session.releaseDownloadStores()
+        XCTAssertNotNil(session.makeDownloadHost(for: store), "Another download ended, not this one")
+        session.closeTab(other.id)
+        XCTAssertNil(session.makeDownloadHost(for: store), "Its private session is over")
+
+        let second = session.addTab(isPrivate: true), last = session.addTab(isPrivate: true)
+        let released = second.webView.configuration.websiteDataStore
+        needed = released
+        session.closeTab(second.id)
+        XCTAssertNotNil(session.makeDownloadHost(for: released))
+        needed = nil
+        session.releaseDownloadStores()
+        XCTAssertNil(session.makeDownloadHost(for: released))
+        session.closeTab(last.id)
+    }
     private func downloadDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
