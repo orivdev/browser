@@ -75,6 +75,7 @@ import WebKit
         else if environment["ORIV_GLASS_SCENE"] == "phase5" { await renderProfileSwipeScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "settings-v3" { await renderSettingsV3(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "settings-audit" { await renderSettingsAudit(into: directory) }
+        else if environment["ORIV_GLASS_SCENE"] == "panel-states" { await renderPanelStates(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "settings-search" { await renderSettingsSearch(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "passwords" { await renderPasswordScenes(into: directory) }
         else if environment["ORIV_GLASS_SCENE"] == "phase2" { await renderThemeScenes(into: directory) }
@@ -738,6 +739,73 @@ import WebKit
                 }
             }
         }
+    }
+
+    /// What the settings audit doesn't show: Undo, a notice, downloads under way, a protection that needs a
+    /// reload, and the same panels with Increase Contrast.
+    private static func renderPanelStates(into directory: URL) async {
+        for (name, appearance, contrast) in [("light", BrowserAppearance.light, ColorSchemeContrast.standard), ("dark", .dark, .standard),
+                                             ("increased", .light, .increased), ("increased-dark", .dark, .increased)] {
+            let profiles = seededProfiles()
+            defer { profiles.shutdown() }
+            let controller = profiles.controller, session = controller.session
+            controller.appearance = appearance
+            let prefix = "mac-glass-panel-states-\(name)"
+            func shoot<Content: View>(_ surface: String, _ size: CGSize, fitHeight: Bool = false,
+                                      prepare: (NSWindow) async -> Void = { _ in }, @ViewBuilder _ content: () -> Content) async {
+                await capture("\(prefix)-\(surface)", directory, size, key: false, settle: 400, appearance: appearance,
+                              fitHeight: fitHeight, prepare: prepare) {
+                    content().environment(\.chromeContrastOverride, contrast).environment(\.snapshotUnscrolled, true)
+                }
+            }
+            let library = CGSize(width: 760, height: 540)
+            await shoot("library-undo", library, prepare: { _ in
+                if let bookmark = session.bookmarks.first { session.removeBookmark(bookmark.id) }
+            }) { LibraryView(controller: controller, profiles: profiles, section: .bookmarks) }
+            session.dismissBookmarkUndo()
+            await shoot("library-history", library) { LibraryView(controller: controller, profiles: profiles, section: .history) }
+            controller.downloads.items = sampleDownloads()
+            await shoot("library-downloads", library) { LibraryView(controller: controller, profiles: profiles, section: .downloads) }
+            controller.downloads.items = []
+            await shoot("site-privacy-changed", CGSize(width: 360, height: 620), fitHeight: true, prepare: { _ in
+                try? await Task.sleep(for: .milliseconds(200))
+                let privacy = session.settings.privacy, tab = session.selectedTab
+                if let layer = PrivacyLayer.allCases.first(where: { privacy.isEnabled($0, for: tab?.url, isPrivate: false) }) {
+                    privacy.setException(true, layer, for: tab?.url, isPrivate: false)
+                }
+            }) { AdBlockingPopover(session: session) }
+            await shoot("notice", CGSize(width: 1120, height: 700), prepare: { _ in
+                controller.pageNotice = OrivNotice(message: "Downloading Tide tables.pdf…", tone: .info, symbol: "arrow.down.circle",
+                                                   action: .init(title: "Open") {})
+            }) { BrowserWindow(controller: controller, profiles: profiles).environment(\.chromeReduceTransparencyOverride, true) }
+            if contrast == .increased {
+                await shoot("website-data", CGSize(width: 600, height: 520)) { WebsiteDataView(manager: session.websiteData) }
+                await shoot("profiles", CGSize(width: 700, height: 560)) { ProfilesSheet(profiles: profiles) }
+                for pane in SettingsPane.allCases {
+                    await shoot("settings-\(pane.rawValue)", CGSize(width: 640, height: 580)) {
+                        AppearanceSettings(appearance: .constant(appearance), controller: controller, profiles: profiles, initialPane: pane)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func sampleDownloads() -> [DownloadItem] {
+        func item(_ name: String, _ status: String, _ change: (DownloadItem) -> Void) -> DownloadItem {
+            let item = DownloadItem()
+            item.name = name; item.status = status
+            change(item)
+            return item
+        }
+        return [
+            item("Tide tables.pdf", "Downloading") {
+                $0.temporaryURL = URL(fileURLWithPath: "/tmp/tide-tables"); $0.bytesReceived = 3_400_000; $0.totalBytes = 8_200_000
+            },
+            item("Harbour map.png", "Completed") { $0.isFinished = true; $0.destination = URL(fileURLWithPath: "/tmp/Harbour map.png") },
+            item("Ferry timetable with a rather long name for one row.zip", "The network connection was lost.") {
+                $0.isFinished = true; $0.isFailed = true; $0.retryRequest = URLRequest(url: URL(string: "https://example.test/ferry.zip")!)
+            },
+        ]
     }
 
     private static func snapshotMarker(_ identifier: String, in view: NSView?) -> NSView? {
