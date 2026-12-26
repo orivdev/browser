@@ -11,8 +11,8 @@ import XCTest
 @MainActor final class MobileDesignTests: XCTestCase {
     private var unmount: (() -> Void)?
 
-    override func setUp() async throws { try AccessibilityTree.enable() }
-    override func tearDown() async throws { unmount?(); unmount = nil }
+    override func setUp() async throws { try AccessibilityTree.setReading(true) }
+    override func tearDown() async throws { unmount?(); unmount = nil; try AccessibilityTree.setReading(false) }
 
     /// Shows a view on its own and returns what holds it.
     private func show<V: View>(_ view: V) throws -> UIViewController {
@@ -243,13 +243,14 @@ import XCTest
 
 /// Walks what VoiceOver would, in this process only.
 @MainActor private enum AccessibilityTree {
-    /// SwiftUI builds its accessibility elements only while something is there to read them.
-    static func enable() throws {
+    /// SwiftUI builds its accessibility elements only while something is there to read them. The simulator
+    /// remembers this setting, and it slows every page, so each test turns it off again.
+    static func setReading(_ on: Bool) throws {
         let path = "/usr/lib/libAccessibility.dylib"
         let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
         let library = try XCTUnwrap(dlopen(root + path, RTLD_NOW) ?? dlopen(path, RTLD_NOW), "No accessibility library to turn on")
         let symbol = try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled"), "Accessibility can't be turned on")
-        unsafeBitCast(symbol, to: (@convention(c) (Int32) -> Void).self)(1)
+        unsafeBitCast(symbol, to: (@convention(c) (Int32) -> Void).self)(on ? 1 : 0)
     }
 
     static func first(_ identifier: String, in window: UIWindow?) -> NSObject? {

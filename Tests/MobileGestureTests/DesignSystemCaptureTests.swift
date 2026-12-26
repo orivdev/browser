@@ -71,22 +71,28 @@ import WebKit
         for _ in 0..<80 { if !tab.webView.isLoading && tab.webView.url != nil { break }; try await Task.sleep(for: .milliseconds(50)) }
     }
 
-    func testCaptureInventory() async throws {
-        #if targetEnvironment(simulator)
+    /// A window of its own for the pictures. Call the returned closure at the end.
+    private func openWindow() throws -> () -> Void {
         guard let path = ProcessInfo.processInfo.environment["ORIV_DESIGN_CAPTURE_DIR"] else {
             throw XCTSkip("Run with scripts/capture-iphone-design.sh to render the design inventory.")
         }
         directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let profiles = MobileProfiles(forceEphemeral: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.windows.first(where: \.isKeyWindow)
         window = UIWindow(windowScene: scene)
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
+        return { [window] in
+            window?.isHidden = true
+            window?.rootViewController = nil
             previousWindow?.makeKeyAndVisible()
         }
+    }
+
+    func testCaptureInventory() async throws {
+        #if targetEnvironment(simulator)
+        let profiles = MobileProfiles(forceEphemeral: true)
+        let closeWindow = try openWindow()
+        defer { closeWindow() }
         window.rootViewController = UIHostingController(rootView: DesignCaptureRoot(profiles: profiles))
         window.makeKeyAndVisible()
         try await Task.sleep(for: .milliseconds(1200))
@@ -113,15 +119,6 @@ import WebKit
             }
         }
         let session = controller.session
-        // Profiles of their own, because making one switches to it.
-        let sampleProfiles = MobileProfiles(forceEphemeral: true)
-        defer { sampleProfiles.current.shutdown(); sampleProfiles.continuity.shutdown() }
-        for name in ["Work", "Reading"] { try sampleProfiles.saveName(name, for: nil) }
-        let reading = try XCTUnwrap(sampleProfiles.profiles.first { $0.name == "Reading" })
-        sampleProfiles.select(.personal)
-        try sampleProfiles.archive(reading.id)
-        func profilesScreen() -> some View { MobileProfileChooser(controller: sampleProfiles.current, profiles: sampleProfiles) }
-        let source = PageSource(url: URL(string: "https://docs.example/")!, title: "Example", markup: ChromeVisualFixture.html(dark: false, card: 0), isTruncated: false)
         func mode(_ dark: Bool) async throws {
             window.overrideUserInterfaceStyle = dark ? .dark : .light
             controller.appearance = dark ? .dark : .light
@@ -188,23 +185,6 @@ import WebKit
             try await present("\(p)-15-downloads", controller) { MobileDownloadsView(downloads: controller.downloads) }
             try await present("\(p)-16-continuity", controller, bottom: true) { ContinuitySettingsView(continuity: profiles.continuity) }
             try await present("\(p)-17-delete-profile", controller) { DeleteProfileConfirmation(profile: BrowserProfile(name: "Work"), confirm: {}) }
-            try await present("\(p)-50-profiles", controller) { profilesScreen() }
-            if let work = sampleProfiles.profiles.first(where: { $0.name == "Work" }) {
-                try await present("\(p)-51-profile", controller) {
-                    MobileProfileDetails(id: work.id, profiles: sampleProfiles)
-                }
-            }
-            try await present("\(p)-52-page-source", controller) { MobilePageSource(source: source) }
-            // Undo in the list, then the same offer and a notice over the page.
-            if let bookmark = session.bookmarks.dropFirst().first {
-                session.removeBookmark(bookmark.id)
-                try await sheet("\(p)-53-bookmark-undo", controller, .bookmarks)
-                session.undoBookmarkRemoval(); session.removeBookmark(bookmark.id)
-                controller.notice = OrivNotice(message: "Downloading annual-report.pdf…", tone: .info, symbol: "arrow.down.circle",
-                                               action: .init(title: "Open") {})
-                try await shot("\(p)-54-notices-over-page", wait: 700)
-                controller.notice = nil; session.undoBookmarkRemoval()
-            }
             // Private mode.
             if let secret = session.tabs.first(where: \.isPrivate) {
                 session.selectTab(secret.id)
@@ -246,9 +226,6 @@ import WebKit
         try await present("light-34-ax-appearance", controller) {
             MobileAppearanceSettings(appearance: .constant(controller.appearance), profileName: "Personal")
         }
-        try await sheet("light-55-ax-history", controller, .history)
-        try await sheet("light-56-ax-site-privacy", controller, .site, bottom: true)
-        try await present("light-57-ax-profiles", controller) { profilesScreen() }
         let blank = session.addTab()
         try await shot("light-35-ax-start", wait: 1500)
         controller.addressFocusRequest += 1
@@ -273,6 +250,60 @@ import WebKit
         window.overrideUserInterfaceStyle = .dark
         try await shot("dark-40-external-private", wait: 1200)
         try (log.joined(separator: "\n") + "\n").write(to: directory.appendingPathComponent("captures.txt"), atomically: true, encoding: .utf8)
+        #else
+        throw XCTSkip("Design inventory is a simulator fixture.")
+        #endif
+    }
+
+    /// Profiles, page source, Undo and notices, and lists in large text. A test of their own, so each has its own time.
+    func testCaptureProfilesAndNotices() async throws {
+        #if targetEnvironment(simulator)
+        let profiles = MobileProfiles(forceEphemeral: true)
+        let closeWindow = try openWindow()
+        defer { closeWindow() }
+        window.rootViewController = UIHostingController(rootView: DesignCaptureRoot(profiles: profiles))
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(1200))
+        let controller = profiles.current, session = controller.session
+        // Profiles of their own, because making one switches to it.
+        let samples = MobileProfiles(forceEphemeral: true)
+        defer { samples.current.shutdown(); samples.continuity.shutdown() }
+        for name in ["Work", "Reading"] { try samples.saveName(name, for: nil) }
+        let work = try XCTUnwrap(samples.profiles.first { $0.name == "Work" })
+        let reading = try XCTUnwrap(samples.profiles.first { $0.name == "Reading" })
+        samples.select(.personal)
+        try samples.archive(reading.id)
+        session.importBookmarks(["Atlas", "Paper Library", "Evening Radio"].enumerated().map { index, title in
+            Bookmark(title: title, url: URL(string: "https://sample-\(index).example/")!)
+        })
+        let source = PageSource(url: URL(string: "https://docs.example/")!, title: "Example",
+                                markup: ChromeVisualFixture.html(dark: false, card: 0), isTruncated: false)
+        for dark in [false, true] {
+            let p = dark ? "dark" : "light"
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            controller.appearance = dark ? .dark : .light
+            let tab = session.addTab(select: true, load: false)
+            try await Task.sleep(for: .milliseconds(600))
+            try await load(tab, card: dark ? 2 : 0, dark: dark)
+            try await present("\(p)-50-profiles", controller) { MobileProfileChooser(controller: samples.current, profiles: samples) }
+            try await present("\(p)-51-profile", controller) { MobileProfileDetails(id: work.id, profiles: samples) }
+            try await present("\(p)-52-page-source", controller) { MobilePageSource(source: source) }
+            // Undo in the list, then the same offer and a notice over the page.
+            let bookmark = try XCTUnwrap(session.bookmarks.dropFirst().first)
+            session.removeBookmark(bookmark.id)
+            try await sheet("\(p)-53-bookmark-undo", controller, .bookmarks)
+            session.undoBookmarkRemoval(); session.removeBookmark(bookmark.id)
+            controller.notice = OrivNotice(message: "Downloading annual-report.pdf…", tone: .info, symbol: "arrow.down.circle",
+                                           action: .init(title: "Open") {})
+            try await shot("\(p)-54-notices-over-page", wait: 700)
+            controller.notice = nil; session.undoBookmarkRemoval()
+        }
+        window.overrideUserInterfaceStyle = .light
+        controller.appearance = .light
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        try await sheet("light-55-ax-history", controller, .history)
+        try await sheet("light-56-ax-site-privacy", controller, .site, bottom: true)
+        try await present("light-57-ax-profiles", controller) { MobileProfileChooser(controller: samples.current, profiles: samples) }
         #else
         throw XCTSkip("Design inventory is a simulator fixture.")
         #endif
