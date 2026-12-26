@@ -52,7 +52,7 @@ private struct ServiceKey: View {
                 }
             }
             if let problem { OrivErrorLabel(problem) }
-            if let url = URL(string: address) { Link("Get a key from \(service.title)", destination: url).font(OrivType.detail) }
+            if let url = URL(string: address) { Link("Get a key from \(service.title)", destination: url).font(OrivType.detail).foregroundStyle(theme.accent) }
         }
         .onDisappear { input = "" }
         .confirmationDialog("Remove the \(service.title) key?", isPresented: $confirmsRemoval) {
