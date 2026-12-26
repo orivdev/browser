@@ -260,6 +260,7 @@ struct MobileTabGrid: UIViewControllerRepresentable {
             if tab.isPrivate { cell?.restore() }
             controller.close([tab.id], animation: { [weak cell] finish in
                 guard let cell, cell.representedTabID == tab.id else { finish(); return }
+                UIImpactFeedbackGenerator(style: .light, view: cell).impactOccurred()
                 cell.flyAway(velocity:velocity, completion:finish)
             }, cancelled: { [weak cell] in if cell?.representedTabID == tab.id { cell?.restore() } })
         }

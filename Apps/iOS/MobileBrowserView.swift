@@ -58,6 +58,7 @@ struct MobileBrowserView: View {
     private var reduceMotion:Bool { reduceMotionOverride ?? systemReduceMotion }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var bookmarksAdded = 0
     private var tab: BrowserTab? { controller.session.selectedTab }
     private var showsExternalPrivateBar: Bool { controller.session.isExternalPrivate && profiles.externalBannerVisible }
     private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? OrivStrings.externalPrivateTabs }
@@ -334,6 +335,8 @@ struct MobileBrowserView: View {
             } message: { Text($0.message) }
             .modifier(OrivNoticeFeedback(notice: controller.sheet == nil ? controller.notice : nil))
             .modifier(MobileUndoAnnouncement(offer: controller.sheet == nil ? controller.bookmarkUndo : nil))
+            // Counted here, so a bookmark that arrives by Sync isn't felt.
+            .sensoryFeedback(.impact(weight: .light), trigger: bookmarksAdded)
             .sensoryFeedback(trigger: controller.finishedDownloads) { old, new in new > old ? .success : nil }
     }
 
@@ -905,7 +908,7 @@ struct MobileBrowserView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(theme.privateWash, in: .rect(cornerRadius: OrivRadius.card))
                 } else {
-                    StartPageSites(session: controller.session, emptyMessage: "Bookmarks and frequently visited sites appear here.",
+                    StartPageSites(session: controller.session, emptyMessage: "Bookmarks and frequently visited sites appear here.", notice: $controller.notice,
                         open: { editingAddress = false; controller.open($0) },
                         showBookmarks: { editingAddress = false; controller.sheet = .bookmarks },
                         showHistory: { editingAddress = false; controller.sheet = .history })
@@ -982,6 +985,7 @@ struct MobileBrowserView: View {
                 Button(bookmarked ? OrivStrings.removeBookmark : OrivStrings.addBookmark,
                        systemImage: bookmarked ? "bookmark.fill" : "bookmark") {
                     controller.session.toggleBookmark()
+                    if !bookmarked { bookmarksAdded += 1 }
                 }.disabled(tab?.url == nil || tab?.isPrivate == true)
                 if let url = tab?.url {
                     Button(OrivStrings.copyLink, systemImage: "doc.on.doc") { controller.copyLink(url) }

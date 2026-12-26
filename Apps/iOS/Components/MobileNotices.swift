@@ -50,14 +50,16 @@ private struct MobileUndoHost: ViewModifier {
     }
 }
 
-/// VoiceOver may be anywhere in the list, so it hears that Undo is there.
+/// VoiceOver may be anywhere in the list, so it hears that Undo is there. The removal can also be felt.
 struct MobileUndoAnnouncement: ViewModifier {
     let offer: MobileUndoOffer?
 
     func body(content: Content) -> some View {
-        content.onChange(of: offer?.id) { _, id in
-            if id != nil, let offer { AccessibilityNotification.Announcement("\(offer.message). \(OrivStrings.undo) is available.").post() }
-        }
+        content
+            .onChange(of: offer?.id) { _, id in
+                if id != nil, let offer { AccessibilityNotification.Announcement("\(offer.message). \(OrivStrings.undo) is available.").post() }
+            }
+            .sensoryFeedback(trigger: offer?.id) { _, id in id == nil ? nil : .impact(weight: .light) }
     }
 }
 

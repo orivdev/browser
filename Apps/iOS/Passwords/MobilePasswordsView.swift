@@ -43,7 +43,7 @@ struct MobilePasswordsView: View {
 
     /// Haptic triggers.
     struct Feedback: Equatable {
-        var success = 0, warning = 0
+        var success = 0
     }
 
     /// New for each removal, so deleting the same item twice offers Undo twice.
@@ -120,7 +120,6 @@ struct MobilePasswordsView: View {
             if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; undo = nil }
         }
         .sensoryFeedback(.success, trigger: feedback.success)
-        .sensoryFeedback(.warning, trigger: feedback.warning)
     }
 
     static func deleteTitle(_ entry: VaultEntry) -> String {
@@ -390,7 +389,6 @@ struct MobilePasswordsView: View {
 
     private func delete(_ entry: VaultEntry) {
         guard isOpen, passwords.moveToRecentlyDeleted(entry) else { return }
-        feedback.warning += 1
         notice = nil
         undo = Removal(entry: entry)
     }
