@@ -611,6 +611,29 @@ private final class LeakRequests: @unchecked Sendable {
         try await eventually("unlocking checks the other") { await service.requests == [first, second] }
     }
 
+    func testLockingStopsALongLeakCheckAndUnlockingFinishesIt() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks()
+        let passwords = try await unlocked(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
+        for number in 0..<20 { passwords.add(VaultEdit(sites: ["site\(number).example"], password: "sample-long-\(number)"), kind: .login) }
+        let all = passwords.vault.leakCheckPrefixes()
+        XCTAssertGreaterThan(all.count, 6)
+        passwords.leakCheckEnabled = true
+        try await eventually("the first requests wait") { await service.requests.count == 6 }
+        passwords.lockWindow()
+        await service.release()
+        try await eventually("it ends") { passwords.leakCheck != .checking }
+        try await Task.sleep(for: .milliseconds(200))
+        var requests = await service.requests
+        XCTAssertEqual(requests.count, 6, "nothing more is sent after locking")
+        XCTAssertEqual(passwords.leakCheck, .idle, "it doesn't claim to have checked everything")
+        _ = await passwords.unlockWindow()
+        try await eventually("unlocking checks the rest") { if case .checked = passwords.leakCheck { true } else { false } }
+        requests = await service.requests
+        XCTAssertEqual(requests.count, all.count, "none is asked twice")
+        XCTAssertEqual(Set(requests), all)
+    }
+
     func testDeleteNowNeedsTheUnlockedWindowAndOnlyTakesDeletedItems() async throws {
         let passwords = try await makePasswords()
         let unlocked = await passwords.unlockWindow()
