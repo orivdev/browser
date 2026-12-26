@@ -13,7 +13,10 @@ private final class HeldStorage: VaultStorage {
     func loadAll() throws -> [SealedItem] {
         readOnMain.withLock { $0.append(Thread.isMainThread) }
         let read = try items.loadAll()
-        if isHolding.withLock({ $0 }) { started.signal(); goOn.wait() }
+        if isHolding.withLock({ $0 }) {
+            started.signal()
+            if !Thread.isMainThread { goOn.wait() }  // there the test itself would stop
+        }
         return read
     }
     func hasStarted() -> Bool { started.wait(timeout: .now()) == .success }

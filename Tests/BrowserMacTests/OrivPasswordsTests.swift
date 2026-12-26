@@ -212,7 +212,10 @@ private final class LeakRequests: @unchecked Sendable {
         try await eventually("vault opens") { passwords.isReady }
         try passwords.vault.add(VaultEdit(title: "Saved", username: "user", password: "secret"))
         passwords.isEnabled = false
-        DirectoryVaultStorage.onLoad.withLock { $0 = { _ in hasStarted.withLock { $0 = true }; goOn.wait() } }
+        DirectoryVaultStorage.onLoad.withLock { $0 = { _ in
+            hasStarted.withLock { $0 = true }
+            if !Thread.isMainThread { goOn.wait() }  // there the test itself would stop
+        } }
         defer { DirectoryVaultStorage.onLoad.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
         passwords.isEnabled = true
         try await eventually("the read starts") { hasStarted.withLock { $0 } }
