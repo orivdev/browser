@@ -1048,7 +1048,7 @@ enum PasswordDevice {
             await withTaskGroup(of: (String, Set<String>?).self) { group in
                 var pending = prefixes.sorted().makeIterator()
                 // A few requests at a time.
-                for _ in 0..<6 { if let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
+                for _ in 0..<6 { if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
                 for await (prefix, suffixes) in group {
                     if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
                     if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } }
