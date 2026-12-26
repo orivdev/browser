@@ -37,11 +37,14 @@ extension MobileController {
         let message = if let risk, !confirmAll || risk.isUnsentText { risk.message }
             else if privateTabs { "Private tabs can’t be reopened from History or Recently Closed." }
             else { "This closes \(ids.count) tabs. You can reopen them from Recently Closed Tabs." }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        // At the bottom, like every other question before something goes. A tap beside it cancels.
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
+        alert.popoverPresentationController?.sourceView = presenter.view
+        alert.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.maxY - 80, width: 1, height: 1)
         closeConfirmation = alert
         pendingTabClose = MobileTabCloseConfirmation(confirm:operation,cancel:cancelled ?? {})
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.resolveTabClose(confirm:false) })
-        alert.addAction(UIAlertAction(title: confirmAll ? "Close All Tabs" : ids.count == 1 ? "Close Tab" : "Close Tabs", style: .destructive) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: confirmAll ? "Close All Tabs" : ids.count == 1 ? OrivStrings.closeTab : "Close Tabs", style: .destructive) { [weak self] _ in
             self?.resolveTabClose(confirm:true)
         })
         presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -59,7 +62,7 @@ extension MobileController {
     func pasteAddress(search: Bool = false) {
         // No pasteboard contents are read while constructing a menu.
         guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        perform {
+        perform("open what you copied") {
             if search { session.selectedTab?.navigate(to: session.settings.searchEngine.searchURL(text)) }
             else { try session.navigate(text) }
         }
@@ -125,27 +128,6 @@ struct MobileMoveTabMenu: View {
     }
 }
 
-struct MobileSendTabMenu: View {
-    let controller: MobileController
-    let profiles: MobileProfiles
-    let tab: BrowserTab
-    private var page: ContinuityPage? {
-        guard let profile = profiles.profiles.first(where: { $0.id == controller.profileID }) else { return nil }
-        return ContinuityPage(url: tab.url, title: tab.title, profile: profile, isPrivate: tab.isPrivate)
-    }
-    var body: some View {
-        Menu("Open on Mac", systemImage: "paperplane") {
-            if let page, profiles.continuity.canSendPage {
-                ForEach(profiles.continuity.otherDevices) { device in
-                    Button(device.name) { profiles.continuity.sendPage(page, to: device.id) }
-                }
-            } else {
-                Text(tab.isPrivate ? "Unavailable in Private Browsing" : OrivStrings.setupSyncInSettings)
-            }
-        }.disabled(page == nil || !profiles.continuity.canSendPage)
-    }
-}
-
 struct MobileHistoryMenu: View {
     let tab: BrowserTab?
     let forward: Bool
@@ -187,7 +169,9 @@ extension MobileController {
                 // Nothing of the page stays behind once the sheet closes.
                 share([file]) { try? FileManager.default.removeItem(at: folder) }
             } catch {
-                if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive { message = error.localizedDescription }
+                if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive {
+                    fail(copy == .print ? "print the page" : "save the page", error)
+                }
             }
         }
     }
@@ -210,7 +194,7 @@ extension MobileController {
         return (safe.isEmpty ? "Page" : String(safe.prefix(80))) + "." + ending
     }
 
-    /// View Page Source: the selected page's current markup, read on this iPhone and kept in memory.
+    /// Show Page Source: the selected page's current markup, read on this iPhone and kept in memory.
     @discardableResult func showPageSource() -> Task<Void, Never>? {
         guard let tab = session.selectedTab else { return nil }
         let revision = tab.documentRevision
@@ -222,7 +206,7 @@ extension MobileController {
                 pageSource = source
                 sheet = .source
             } catch {
-                if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil { message = error.localizedDescription }
+                if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil { fail("show the page source", error) }
             }
         }
     }
@@ -234,27 +218,25 @@ extension MobileController {
         Task { @MainActor [weak self, weak tab, weak adapter] in
             guard let self, let tab else { return }
             do {
-                let result = try await tab.webView.callAsyncJavaScript("return Array.from(document.images).slice(0,100).map(i=>({image:i.currentSrc||i.src,title:i.alt||'Image',link:i.closest('a[href]')?.href||''}))", arguments: [:], in: nil, contentWorld: .world(name: "OrivContext"))
+                let result = try await tab.webView.callAsyncJavaScript("return Array.from(document.images).slice(0,100).map(i=>({image:i.currentSrc||i.src,title:i.alt||'',link:i.closest('a[href]')?.href||''}))", arguments: [:], in: nil, contentWorld: .world(name: "OrivContext"))
                 guard session.selectedTabID == tab.id, tab.documentRevision == revision, session.isProfileActive else { return }
-                let images = result as? [[String: String]] ?? []
-                let menu = UIAlertController(title: "Images on This Page", message: images.isEmpty ? "No images in this document." : nil, preferredStyle: .actionSheet)
-                for (index, item) in images.enumerated() {
-                    guard let image = item["image"].flatMap(URL.init(string:)) else { continue }
-                    let link = item["link"].flatMap(URL.init(string:)).flatMap { AddressResolver.isWebURL($0) ? $0 : nil }
-                    menu.addAction(UIAlertAction(title: "\(index + 1). \(item["title"] ?? "Image")", style: .default) { _ in
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(350))
-                            guard tab.documentRevision == revision else { return }
-                            adapter?.showImageMenu(image: image, link: link, point: CGPoint(x: tab.webView.bounds.midX, y: tab.webView.bounds.midY), in: tab.webView)
-                        }
-                    })
+                let items = (result as? [[String: String]] ?? []).enumerated().compactMap { index, item in
+                    item["image"].flatMap(URL.init(string:)).map { image in
+                        MobilePageImageList.Item(id: index, title: item["title"].flatMap { $0.isEmpty ? nil : $0 } ?? "Image \(index + 1)", image: image,
+                                                 link: item["link"].flatMap(URL.init(string:)).flatMap { AddressResolver.isWebURL($0) ? $0 : nil })
+                    }
                 }
-                menu.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-                guard let presenter = MobileWebDelegate.presenter else { return }
-                menu.popoverPresentationController?.sourceView = presenter.view
-                menu.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
-                presenter.present(menu, animated: !UIAccessibility.isReduceMotionEnabled)
-            } catch { message = error.localizedDescription }
+                guard sheet == nil else { return }
+                pageImages = MobilePageImageList(items: items) { item in
+                    Task { @MainActor in
+                        // The sheet has to be gone before the page can show a menu.
+                        try? await Task.sleep(for: .milliseconds(350))
+                        guard tab.documentRevision == revision else { return }
+                        adapter?.showImageMenu(image: item.image, link: item.link, point: CGPoint(x: tab.webView.bounds.midX, y: tab.webView.bounds.midY), in: tab.webView)
+                    }
+                }
+                sheet = .images
+            } catch { fail("list the images", error) }
         }
     }
 }
@@ -270,9 +252,11 @@ struct MobileAddressMenuSource: UIViewRepresentable {
     func updateUIView(_ button: MobileAddressMenuButton, context: Context) {
         button.tap = action
         button.tintColor = .label
-        button.accessibilityValue = tab?.isPrivate == true ? "Private browsing" : nil
+        let cue = tab.map { ConnectionCue($0) }
+        let state = [tab?.isPrivate == true ? OrivStrings.privateBrowsing : nil, cue.flatMap { $0.showsInCapsule ? $0.label : nil }].compactMap(\.self)
+        button.accessibilityValue = state.isEmpty ? nil : state.joined(separator: ", ")
         button.accessibilityIdentifier = compact ? "browserCompactAddress" : "browserAddressDisplay"
-        button.accessibilityLabel = compact ? "Expand browser controls, \(tab?.hostname ?? "Oriv")" : "\(tab.map { ConnectionCue($0) == .notSecure } == true ? "Not Secure. " : "")Address and search, \(tab?.url?.absoluteString ?? "new tab")"
+        button.accessibilityLabel = compact ? "Expand browser controls, \(tab?.hostname ?? "Oriv")" : "Address and search, \(tab?.url?.absoluteString ?? "new tab")"
         func item(_ title: String, _ symbol: String, disabled: Bool = false, destructive: Bool = false, _ perform: @escaping () -> Void) -> UIAction {
             item(title, image: UIImage(systemName: symbol), disabled: disabled, destructive: destructive, perform)
         }
@@ -280,8 +264,8 @@ struct MobileAddressMenuSource: UIViewRepresentable {
             UIAction(title: title, image: image, attributes: destructive ? .destructive : disabled ? .disabled : []) { _ in perform() }
         }
         func group(_ children: [UIMenuElement]) -> UIMenu { UIMenu(options: .displayInline, children: children) }
-        let copy = item("Copy", "doc.on.doc", disabled: tab?.url == nil) { if let url = tab?.url { PrivacyPasteboard.copy(url) } }
-        let original = item("Copy Original Link", "link", disabled: tab?.url == nil) { if let url = tab?.url { PrivacyPasteboard.copy(url, original: true) } }
+        let copy = item(OrivStrings.copyLink, "doc.on.doc", disabled: tab?.url == nil) { if let url = tab?.url { controller.copyLink(url) } }
+        let original = item("Copy Original Link", "link", disabled: tab?.url == nil) { if let url = tab?.url { controller.copyLink(url, original: true) } }
         var groups = [group([copy, original,
             item("Paste and Go", "doc.on.clipboard") { controller.pasteAddress() },
             item("Paste and Search", "magnifyingglass") { controller.pasteAddress(search: true) }
@@ -291,14 +275,11 @@ struct MobileAddressMenuSource: UIViewRepresentable {
             sharing.append(UIMenu(title: "Move to Profile", image: UIImage(systemName: "person.crop.circle"), children: profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }.map { profile in
                 item(profile.name, image: profile.displayIcon.uiImage(), disabled: tab.url == nil) { controller.move(tab, to: profile) }
             }))
-            let page = profiles.profiles.first { $0.id == controller.profileID }.flatMap { ContinuityPage(url: tab.url, title: tab.title, profile: $0, isPrivate: tab.isPrivate) }
-            let destinations: [UIMenuElement] = profiles.continuity.otherDevices.map { device in
-                item(device.name, "desktopcomputer", disabled: page == nil || !profiles.continuity.canSendPage) { if let page { profiles.continuity.sendPage(page, to: device.id) } }
-            }
-            sharing.append(UIMenu(title: "Open on Mac", image: UIImage(systemName: "paperplane"), children: destinations.isEmpty ? [item(tab.isPrivate ? "Unavailable in Private Browsing" : OrivStrings.setupSyncInSettings, "desktopcomputer", disabled: true) {}] : destinations))
+            sharing.append(MobileSendDestinations(url: tab.url, title: tab.title, isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
+                .menu(controller: controller, profiles: profiles))
             groups.append(group(sharing))
             groups.append(group([
-                item("Close Tab", "xmark", destructive: true) { controller.close([tab.id]) },
+                item(OrivStrings.closeTab, "xmark", destructive: true) { controller.close([tab.id]) },
                 item("Close All Tabs", "xmark.square", destructive: true) { controller.closeAllTabs() }
             ]))
         } else { groups.append(group(sharing)) }

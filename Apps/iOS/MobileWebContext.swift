@@ -172,20 +172,16 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
             }))
         items += [
             action("Download Linked File", "arrow.down.circle") { [weak controller] in
-                tab.webView.startDownload(using: URLRequest(url: url)) { download in controller?.downloads.begin(download) }
+                tab.webView.startDownload(using: URLRequest(url: url)) { download in controller?.begin(download) }
             },
-            action("Copy Link", "doc.on.doc") { PrivacyPasteboard.copy(url) },
-            action("Copy Original Link", "link") { PrivacyPasteboard.copy(url, original: true) },
+            action(OrivStrings.copyLink, "doc.on.doc") { [weak controller] in controller?.copyLink(url) },
+            action("Copy Original Link", "link") { [weak controller] in controller?.copyLink(url, original: true) },
             action("Share", "square.and.arrow.up") { [weak controller] in controller?.share([URLCleaner.clean(url)]) }
         ]
-        let page = profiles?.profiles.first { $0.id == controller.profileID }.flatMap {
-            ContinuityPage(url: url, title: url.host ?? "Page", profile: $0, isPrivate: tab.isPrivate)
+        if let profiles {
+            items.append(MobileSendDestinations(url: url, title: url.host ?? "Page", isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
+                .menu(controller: controller, profiles: profiles) { [weak self] in self?.contextIsCurrent(revision) == true })
         }
-        let destinations = (profiles?.continuity.otherDevices ?? []).map { device in
-            action(device.name, "laptopcomputer") { if let page { profiles?.continuity.sendPage(page, to: device.id) } }
-        }
-        items.append(UIMenu(title: "Open on Mac", image: UIImage(systemName: "paperplane"), children:
-            page != nil && profiles?.continuity.canSendPage == true ? destinations : [UIAction(title: tab.isPrivate ? "Unavailable in Private Browsing" : OrivStrings.setupSyncInSettings, attributes: .disabled) { _ in }]))
         return items
     }
     private func imageActions(_ url: URL, revision: Int) -> [UIMenuElement] {
@@ -198,18 +194,27 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
                     guard let self else { return }
                     defer { imageTransfers[task.id] = nil }
                     switch result {
-                    case .failure(let error): controller?.message = error.localizedDescription
+                    case .failure(let error): controller?.fail("get the image", error)
                     case .success(let data):
-                        guard let image = UIImage(data: data) else { controller?.message = "This image format could not be opened."; return }
-                        if index == 1 { UIPasteboard.general.image = image }
+                        guard let image = UIImage(data: data) else { controller?.fail("open the image", "Oriv can’t read this image format."); return }
+                        if index == 1 {
+                            UIPasteboard.general.image = image
+                            controller?.notice = OrivNotice(message: "Image copied")
+                        }
                         else if index == 2 { controller?.share([image]) }
                         else {
                             PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
                                 guard status == .authorized || status == .limited else {
-                                    Task { @MainActor in self?.controller?.message = "Allow Photos access in Settings to save this image." }; return
+                                    Task { @MainActor in
+                                        self?.controller?.fail("save the image", "Allow Oriv to add to Photos in iOS Settings.", opensSettings: true)
+                                    }
+                                    return
                                 }
                                 PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: image) }) { success, error in
-                                    if !success { Task { @MainActor in self?.controller?.message = error?.localizedDescription ?? "The image could not be saved." } }
+                                    Task { @MainActor in
+                                        if success { self?.controller?.notice = OrivNotice(message: "Saved to Photos") }
+                                        else { self?.controller?.fail("save the image", error?.localizedDescription ?? "Photos didn’t accept it.") }
+                                    }
                                 }
                             }
                         }

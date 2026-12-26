@@ -328,6 +328,7 @@ targets:
     - Tests/Support
     # The AutoFill extension's model and screens, tested here because extensions can't host tests.
     - path: Apps/AutoFill/AutoFillModel.swift
+    - path: Apps/AutoFill/AutoFillPalette.swift
     - path: Apps/AutoFill/AutoFillViews.swift
     - path: Apps/Shared/PasswordsLocation.swift
     - path: Apps/Shared/Components/PasswordsRowLayout.swift
@@ -355,6 +356,7 @@ targets:
     - Tests/MobileGestureTests
     # The AutoFill extension's model, tested here because extensions can't host tests.
     - path: Apps/AutoFill/AutoFillModel.swift
+    - path: Apps/AutoFill/AutoFillPalette.swift
     - path: Apps/AutoFill/AutoFillViews.swift
     - path: Apps/Shared/PasswordsLocation.swift
     - path: Apps/Shared/Components/PasswordsRowLayout.swift

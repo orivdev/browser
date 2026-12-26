@@ -26,7 +26,7 @@ struct ExternalPrivateBar: View {
         content
             .font(OrivType.detail)
             .padding(OrivSpacing.medium)
-            .background(theme.privateWash, in: RoundedRectangle(cornerRadius: OrivRadius.card))
+            .background(theme.privateWash, in: RoundedRectangle(cornerRadius: OrivRadius.panel))
             .padding(.horizontal, OrivSpacing.large)
             .padding(.vertical, OrivSpacing.small)
         #else
@@ -62,6 +62,7 @@ struct ExternalPrivateBar: View {
 
     private var title: some View {
         OrivBannerLabel(message: message, tone: .privateBrowsing, symbol: "eyeglasses")
+            .font(OrivType.headline)
             .accessibilityIdentifier("externalPrivateNotice")
     }
 

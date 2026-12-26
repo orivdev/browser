@@ -12,8 +12,17 @@ import WebKit
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
     var sheet: MobileSheet?
     var pageSource: PageSource?
+    var pageImages: MobilePageImageList?
     var addressFocusRequest = 0
-    var message: String?
+    var failure: MobileFailure?
+    /// A short confirmation, shown wherever the person is: over the page, the tab grid or a Library list.
+    var notice: OrivNotice?
+    /// Kept apart from the list of downloads, whose progress changes many times a second.
+    private(set) var activeDownloads = 0
+    /// Counts downloads that finished, for the haptic.
+    private(set) var finishedDownloads = 0
+    /// Downloads started from a page that haven't said so yet, because their file name isn't known.
+    @ObservationIgnored private var unannouncedDownloads: Set<UUID> = []
     var isMakingPicture = false
     let tabPresentation = MobileTabPresentation()
     let tabSwipe = MobileTabSwipe()
@@ -112,7 +121,7 @@ import WebKit
             // Before a destination is chosen, WebKit declines an unclaimed download.
             // Explicit cancellation here can remove its IPC receiver before DidFail arrives.
             guard let self, session.isProfileActive else { return }
-            downloads.begin(download)
+            begin(download)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         session.handleExternalURL = { [weak self] url in
@@ -130,7 +139,39 @@ import WebKit
             appearance = source.appearance
             session.inheritPrivatePreferences(from: source.session)
         }
+        followDownloads()
         if !testing { warmProtection() }
+    }
+    /// A download from a page. It says so there once the file has a name.
+    func begin(_ download: WKDownload) {
+        downloads.begin(download)
+        if let id = downloads.entries.first?.id { unannouncedDownloads.insert(id) }
+    }
+    private func followDownloads() {
+        let entries = withObservationTracking { downloads.entries } onChange: { [weak self] in
+            Task { @MainActor in self?.followDownloads() }
+        }
+        let active = entries.count(where: \.isActive), finished = entries.count { $0.url != nil }
+        if activeDownloads != active { activeDownloads = active }
+        if finishedDownloads != finished { finishedDownloads = finished }
+        guard !unannouncedDownloads.isEmpty else { return }
+        for id in unannouncedDownloads {
+            guard let entry = entries.first(where: { $0.id == id }) else { unannouncedDownloads.remove(id); continue }
+            // “Download” is its name until the server has answered.
+            if entry.isActive, entry.name == "Download" { continue }
+            unannouncedDownloads.remove(id)
+            announce(entry)
+        }
+    }
+    private func announce(_ entry: MobileDownloads.Entry) {
+        let open = OrivNotice.Action(title: "Open") { [weak self] in self?.sheet = .downloads }
+        if entry.isActive {
+            notice = OrivNotice(message: "Downloading \(entry.name)…", tone: .info, symbol: "arrow.down.circle", action: open)
+        } else if entry.url != nil {
+            notice = OrivNotice(message: "Downloaded \(entry.name)", action: open)
+        } else if entry.status != "Cancelled" {
+            notice = OrivNotice(message: OrivStrings.couldNot("start the download"), tone: .danger, action: open)
+        }
     }
     /// Compile ahead of address entry without awaiting launch or weakening the
     /// navigation policy. An immediate first URL still waits for protection.
@@ -178,7 +219,8 @@ import WebKit
             }
         }
     }
-    func perform(_ operation: () throws -> Void) { do { try operation() } catch { message = error.localizedDescription } }
+    /// Runs something that can fail, naming it in the alert: “open this address”.
+    func perform(_ action: String, _ operation: () throws -> Void) { do { try operation() } catch { fail(action, error) } }
     func open(_ url: URL) {
         guard AddressResolver.isBookmarkURL(url) else { return }
         session.openSavedPage(url); sheet = nil
@@ -243,7 +285,7 @@ import WebKit
 }
 
 enum MobileSheet: String, Identifiable {
-    case library, bookmarks, history, tabs, settings, site, share, source, passwords
+    case library, bookmarks, history, downloads, tabs, settings, profiles, sync, site, share, source, images, passwords
     var id: String { rawValue }
 }
 
