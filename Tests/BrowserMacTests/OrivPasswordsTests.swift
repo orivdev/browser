@@ -178,6 +178,57 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(passwords.vault.entries.count, 1)
     }
 
+    /// Opening a thousand passwords took a quarter of a second, during which no window drew.
+    func testOpeningReadsPasswordsOffTheMainThread() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let onMain = Mutex<[Bool]>([])
+        DirectoryVaultStorage.onLoad.withLock { $0 = { url in
+            if url.lastPathComponent == "Items" { onMain.withLock { $0.append(Thread.isMainThread) } }
+        } }
+        defer { DirectoryVaultStorage.onLoad.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        try passwords.vault.add(VaultEdit(title: "Saved", username: "user", password: "secret"))
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        try await eventually("vault opens again") { passwords.isReady }
+        XCTAssertEqual(passwords.vault.entries.map(\.title), ["Saved"])
+        XCTAssertEqual(onMain.withLock { $0 }, [false, false])
+        passwords.isEnabled = false
+    }
+
+    func testTurningOffDuringTheReadLeavesTheVaultLocked() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let hasStarted = Mutex(false), goOn = DispatchSemaphore(value: 0)
+        var config = OrivPasswords.Configuration.testing(presence: ApprovingPresence())
+        config.directory = root
+        let passwords = OrivPasswords(config)
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        try passwords.vault.add(VaultEdit(title: "Saved", username: "user", password: "secret"))
+        passwords.isEnabled = false
+        DirectoryVaultStorage.onLoad.withLock { $0 = { _ in hasStarted.withLock { $0 = true }; goOn.wait() } }
+        defer { DirectoryVaultStorage.onLoad.withLock { $0 = nil }; try? FileManager.default.removeItem(at: root) }
+        passwords.isEnabled = true
+        try await eventually("the read starts") { hasStarted.withLock { $0 } }
+        XCTAssertFalse(passwords.isReady)
+        passwords.isEnabled = false
+        DirectoryVaultStorage.onLoad.withLock { $0 = nil }
+        goOn.signal()
+        // Turning it on again opens the vault by a read of its own, whichever of the two ends first.
+        passwords.isEnabled = true
+        try await eventually("vault opens again") { passwords.isReady }
+        XCTAssertEqual(passwords.vault.entries.count, 1)
+        passwords.isEnabled = false
+        XCTAssertTrue(passwords.vault.isLocked)
+        XCTAssertEqual(passwords.status, .off)
+    }
+
     func testRecoveryFinishingAfterTurningOffCannotReopenVault() async throws {
         restoreFormsAfterTest()
         let cloud = MemoryCloud()

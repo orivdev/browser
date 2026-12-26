@@ -20,10 +20,17 @@ public final class DirectoryVaultStorage: VaultStorage, VaultRemovalStorage {
     static let removalsFile = "pending-removals.json"
     static let fileExtension = "vaultitem"
     public let directory: URL
+    #if DEBUG
+    /// Called by every read of a whole folder, on its thread, for tests.
+    public static let onLoad = Mutex<(@Sendable (URL) -> Void)?>(nil)
+    #endif
 
     public init(directory: URL) { self.directory = directory }
 
     public func loadAll() throws -> [SealedItem] {
+        #if DEBUG
+        Self.onLoad.withLock { $0 }?(directory)
+        #endif
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let decoder = JSONDecoder()

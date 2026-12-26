@@ -327,7 +327,7 @@ enum PasswordDevice {
             case .needsRecoveryKey:
                 status = .needsRecoveryKey
             case .ready(let key, let recovery):
-                try unlock(with: key)
+                guard try await unlock(with: key) else { return }
                 if let recovery { newRecoveryKey = recovery }
             }
         } catch {
@@ -336,8 +336,9 @@ enum PasswordDevice {
         }
     }
 
-    private func unlock(with key: VaultKey) throws {
-        try vault.unlock(with: key)
+    /// False if Oriv Passwords was turned off, or opened by something else, during the read.
+    private func unlock(with key: VaultKey) async throws -> Bool {
+        guard try await vault.unlockInBackground(with: key) else { return false }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
@@ -353,6 +354,7 @@ enum PasswordDevice {
         absorbInbox()
         trackEntriesForAutoFill()
         syncSoon(delay: 0)
+        return true
     }
 
     /// The backup day is UTC. With iCloud, pull first so a recent restore can beat expiry.
@@ -396,7 +398,7 @@ enum PasswordDevice {
             let key = try await sync.checkedKeyManager(keychain: configuration.keychain).recover(with: recoveryKey)
             guard isEnabled, self.session == session, !Task.isCancelled else { return nil }
             cloudPrepared = true
-            try unlock(with: key)
+            _ = try await unlock(with: key)
             return nil
         } catch VaultCryptoError.wrongKey {
             return "That recovery key doesn’t match the passwords in iCloud."
