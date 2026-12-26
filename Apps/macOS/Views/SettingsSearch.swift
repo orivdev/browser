@@ -51,7 +51,7 @@ enum SettingsSearch {
         ])
         if available.profiles {
             add(.general, "Tabs", [
-                ("⌃Tab order", "control tab switch recently used sidebar order keyboard shortcut"),
+                ("Control-Tab order", "control tab switch recently used sidebar order keyboard shortcut"),
                 (OrivStrings.previewLinks, "peek glance popup quick look open link over page"),
                 ("Archive unused tabs", "auto close old inactive automatically"),
             ])

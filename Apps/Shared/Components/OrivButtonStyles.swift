@@ -31,7 +31,13 @@ private struct OrivButtonAppearance: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         switch role {
         case .primary: content.buttonStyle(.borderedProminent).tint(theme.accent)
-        case .secondary: content.buttonStyle(.bordered)
+        case .secondary:
+            #if os(macOS)
+            // The window's tint would color these labels blue, and only the main action should stand out.
+            content.buttonStyle(.bordered).foregroundStyle(theme.text)
+            #else
+            content.buttonStyle(.bordered)
+            #endif
         case .quiet:
             #if os(macOS)
             DrawnSize { content.buttonStyle(OrivQuietButtonStyle()) }

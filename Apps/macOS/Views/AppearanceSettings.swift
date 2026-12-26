@@ -231,7 +231,7 @@ struct AppearanceSettings: View {
             if let profiles {
                 SettingsGroup("Tabs", scope: "All profiles on this Mac") {
                     SettingRow(detail: "Recently used: press ⌃Tab and keep ⌃ down to step through tabs, most recent first, then let go to switch. A quick ⌃Tab goes back to the previous tab.") {
-                        BrowsingPreferencePicker(title: "⌃Tab order", selection: Binding(
+                        BrowsingPreferencePicker(title: "Control-Tab order", selection: Binding(
                             get: { profiles.controlTabOrder }, set: { profiles.controlTabOrder = $0 }
                         ), options: ControlTabOrder.allCases, label: \.rawValue)
                     }
