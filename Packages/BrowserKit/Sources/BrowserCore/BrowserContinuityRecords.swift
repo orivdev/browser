@@ -327,6 +327,34 @@ public struct ContinuityReplica: Codable, Sendable {
         try put("clear.\(profile).\(UUID())", .historyClear(profile, since: since, through: through))
         try redactClearedHistory()
     }
+    /// Repeats what the history database erased. The deletions keep their identifiers, so repeating one that
+    /// is already here changes nothing.
+    public mutating func captureHistoryDeletions(profile: UUID, deletions: [UUID: HistoryDeletion]) throws {
+        guard !isProfileDeleted(profile) else { return }
+        var hasCleared = false
+        for (id, deletion) in deletions {
+            switch deletion {
+            case .visit: try removeHistory(profile: profile, id: id)
+            case .range(let range):
+                let key = "clear.\(profile).\(id)"
+                guard records[key] == nil else { continue }
+                try put(key, .historyClear(profile, since: range.lowerBound, through: range.upperBound))
+                hasCleared = true
+            }
+        }
+        if hasCleared { try redactClearedHistory() }
+    }
+    /// For history erased before this profile first took part in sync. Only visits known here go: the
+    /// person's other devices keep theirs.
+    public mutating func dropErasedHistory(profile: UUID, deletions: [UUID: HistoryDeletion]) throws {
+        guard !deletions.isEmpty else { return }
+        let ranges = deletions.values.compactMap { if case .range(let range) = $0 { range } else { nil } }
+        let erased = records.values.compactMap { record -> String? in
+            guard case .history(profile, let visit) = record.payload else { return nil }
+            return deletions[visit.id] == .visit || ranges.contains { $0.contains(visit.visitedAt) } ? record.id : nil
+        }
+        for key in erased { try put(key, nil) }
+    }
     public mutating func captureSiteHistoryDeletions(profile: UUID, deletions: [UUID: SiteHistoryDeletion]) throws {
         guard !isProfileDeleted(profile) else { return }
         let previous = counter

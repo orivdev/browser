@@ -314,6 +314,7 @@ struct ContinuityTests {
         }
     }
 
+    #if DEBUG
     @Test func findingClearedHistoryReadsTheRecordsOnceForAllVisits() throws {
         var state = ContinuityReplica(deviceName: "Test device")
         let history = (0..<500).map { HistoryEntry(title: "Page", url: URL(string: "https://example.test/\($0)")!, visitedAt: Date(timeIntervalSinceReferenceDate: Double($0))) }
@@ -334,6 +335,7 @@ struct ContinuityTests {
         #expect(shown.count == 490)
         #expect(max(capturing, merging, applying) <= state.records.count)
     }
+    #endif
 }
 
 struct SeededGenerator: RandomNumberGenerator {

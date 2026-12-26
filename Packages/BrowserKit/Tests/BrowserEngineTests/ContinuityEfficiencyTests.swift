@@ -260,7 +260,7 @@ import BrowserCore
         let before = spy.saves
         session.importBookmarks([Bookmark(title: "Changed", url: URL(string: "https://example.test/one-write")!)])
         await sync.syncNow()
-        // A cycle that received nothing hands its write over without waiting for it.
+        // What iCloud acknowledges isn't worth a second write.
         try sync.waitForWrites()
         XCTAssertEqual(spy.saves - before, 1)
     }
