@@ -197,6 +197,11 @@ import XCTest
         XCTAssertTrue(filled)
         let values = try await page(tab, "return [...document.querySelectorAll('form input')].map(i => i.value).join('|')") as? String
         XCTAssertEqual(values, "me@example.com|s3cret-pw")
+
+        // A QR code is read only from the page the list was opened for.
+        XCTAssertTrue(picker.page?() === tab.webView)
+        _ = try await page(tab, "history.replaceState(null, '', '#another-account')")
+        try await eventually("the page has changed", scaleForWebKit: true) { picker.page?() == nil }
     }
 
     // MARK: Screens
