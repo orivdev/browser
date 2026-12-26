@@ -2,6 +2,27 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.6 (2026-12-27)
+
+No new features. Oriv has less to wait for after an install and when it opens, and iPhone screens close with the page they belong to without losing what you're writing.
+
+**Speed**
+
+- **The first page after an install or a block list update** waits only for the lists your settings use. The others follow in the background.
+- **Oriv Passwords opens in the background.** With a thousand saved items, that used to stop Oriv for about a fifth of a second at each launch.
+- **The daily backup of your passwords** is made in the background too. With a thousand items, it used to stop Oriv for over a third of a second.
+
+**iPhone**
+
+- **Site Privacy, Share, link previews and the password list** now close when their page closes itself. A password, note, message or longer text you're writing stays until you're done.
+- **Scanning a verification code** from a login field's editor reads only that page.
+
+**Fixes**
+
+- **Oriv Passwords and iCloud.** Turning Oriv Passwords off and on in the middle of a sync could leave two syncs planned at once.
+- **Typing in the address bar.** On Mac, typing the same single letter that was already there, right after opening the address bar, is no longer lost to the next letter.
+- **Block list errors.** An old error in Settings goes away once everything your settings need is ready.
+
 ## 1.7.5 (2026-12-27)
 
 No new features. Oriv's Mac and iPhone screens now look and work the same way everywhere, and it's harder to lose something by accident.
