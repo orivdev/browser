@@ -392,7 +392,7 @@ extension View {
 /// place, which leaves more space under it than under the others. With a row before it, it stays put.
 struct LibraryListTop: View {
     var body: some View {
-        Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowSeparator(.hidden).accessibilityHidden(true)
+        Spacer(minLength: 0).frame(height: 1).listRowInsets(EdgeInsets()).listRowSeparator(.hidden).accessibilityHidden(true)
     }
 }
 

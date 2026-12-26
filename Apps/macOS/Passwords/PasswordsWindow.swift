@@ -641,7 +641,7 @@ struct PasswordsWindowView: View {
             PasswordsSecurityOverview(passwords: passwords, issues: issues)
         } else if shown.isEmpty {
             // The list says why there is nothing to select.
-            Color.clear.accessibilityHidden(true)
+            Spacer().frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
         } else {
             BrowserEmptyState(scope == .codes ? "Select a login to see its details." : "Select a password to see its details.")
                 .frame(maxHeight: .infinity)
