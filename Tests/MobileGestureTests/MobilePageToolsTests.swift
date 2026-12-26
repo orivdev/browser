@@ -158,6 +158,78 @@ import BrowserCore
         XCTAssertNil(controller.failure)
     }
 
+    /// What the alert over `host` offers, and choosing one of its buttons.
+    private func buttons(_ alert: UIAlertController) -> [String] { alert.actions.compactMap(\.title) }
+    private func choose(_ title: String, in alert: UIAlertController) throws {
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let action = try XCTUnwrap(alert.actions.first { $0.title == title }), block = try XCTUnwrap(action.value(forKey: "handler"))
+        alert.dismiss(animated: false)
+        unsafeBitCast(block as AnyObject, to: Handler.self)(action)
+    }
+    private func sharedFile(_ ending: String) -> URL? {
+        let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
+        return (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))?.first { $0.pathExtension == ending }
+    }
+
+    func testAPageTooLongForOnePictureSaysSoAndOffersThePDF() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab)
+        try await controller.session.adBlocker.prepare()
+        let detach = try mountWebFixture(tab), host = try XCTUnwrap(tab.webView.window?.rootViewController)
+        defer { host.dismiss(animated: false); detach() }
+        func load(_ height: Int) async throws {
+            let title = "Page \(height)"
+            tab.webView.loadHTMLString("<title>\(title)</title><meta name=viewport content='width=device-width'><style>*{margin:0}</style><div style='height:\(height)px'>Top</div>",
+                                       baseURL: URL(string: "https://example.test/\(height)"))
+            try await wait("\(title) loads") { tab.title == title && !tab.isLoading }
+        }
+        // A picture holds 30,000 points at most.
+        try await load(31_000)
+        controller.copyPage(as: .picture)
+        try await waitForFixtureCondition("the picture is made", timeout: 60) { host.presentedViewController != nil }
+        let alert = try XCTUnwrap(host.presentedViewController as? UIAlertController, "It shared part of the page without saying so")
+        XCTAssertEqual(alert.message, "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page.")
+        XCTAssertEqual(buttons(alert), ["Save as PDF", "Save Top Part", "Cancel"])
+        XCTAssertFalse(controller.isMakingPicture)
+        try choose("Save as PDF", in: alert)
+        try await waitForFixtureCondition("the PDF is shared", timeout: 30) { host.presentedViewController is UIActivityViewController }
+        XCTAssertGreaterThan(try XCTUnwrap(PDFDocument(url: XCTUnwrap(sharedFile("pdf")))).pageCount, 20)
+        host.dismiss(animated: false)
+        try await wait("sharing closes") { host.presentedViewController == nil }
+
+        // Nothing new for a page that fits.
+        try await load(2_000)
+        controller.copyPage(as: .picture)
+        try await waitForFixtureCondition("it opens", timeout: 30) { host.presentedViewController != nil }
+        XCTAssertTrue(host.presentedViewController is UIActivityViewController)
+        XCTAssertNotNil(sharedFile("png"))
+    }
+
+    func testAPageLongerThanOrivReadsSaysSoBeforeSavingOrPrinting() async throws {
+        let controller = MobileController(forceEphemeral: true)
+        defer { controller.shutdown() }
+        let tab = try XCTUnwrap(controller.session.selectedTab), host = UIViewController()
+        let detach = try mountFixtureController(host)
+        defer { host.dismiss(animated: false); detach() }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 80)).pngData { $0.fill(CGRect(x: 0, y: 0, width: 40, height: 80)) }
+        let size = CGSize(width: 400, height: 800)
+        let shot = PageShot(size: size, isCutShort: true, tiles: [.init(frame: CGRect(origin: .zero, size: size), png: png)], words: .init())
+        for (copy, message, button) in [(MobileController.PageCopy.pdf, "saved", "Save Top Part"), (.picture, "saved", "Save Top Part"), (.print, "printed", "Print Top Part")] {
+            try await controller.handOver(shot, as: copy, of: tab, revision: tab.documentRevision, title: "Long page")
+            let alert = try XCTUnwrap(host.presentedViewController as? UIAlertController)
+            XCTAssertEqual(alert.message, "This page is very long, so only its top part can be \(message).")
+            XCTAssertEqual(buttons(alert), [button, "Cancel"], "A PDF would be cut short too")
+            if copy == .print { alert.dismiss(animated: false) } else {
+                try choose(button, in: alert)
+                try await wait("sharing opens") { host.presentedViewController is UIActivityViewController }
+                XCTAssertNotNil(sharedFile(copy == .pdf ? "pdf" : "png"))
+                host.dismiss(animated: false)
+            }
+            try await wait("it closes") { host.presentedViewController == nil }
+        }
+    }
+
     func testBusySheetDeclinesSharingAndReleasesTheExport() throws {
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
