@@ -213,7 +213,14 @@ import SQLite3
         }
         for step in 0..<1_600 {
             switch Int.random(in: 0..<200, using: &random) {
-            case 0..<150:
+            case 0..<8:
+                // The same visit recorded again: kept as it was, or shared, hidden or dated differently.
+                guard var again = entries.randomElement(using: &random) else { break }
+                if Bool.random(using: &random) { again.visitedAt += 7; again.visitCount += 1 }
+                if Bool.random(using: &random) { again.url = visit().url }
+                again.title = "Again \(step)"
+                try store.record(again, shared: Bool.random(using: &random))
+            case 8..<150:
                 entries.append(visit()); try store.record(entries.last!, shared: Int.random(in: 0..<10, using: &random) > 0)
             case 150..<185:
                 let titles = (0..<Int.random(in: 1...4, using: &random)).compactMap { _ in entries.randomElement(using: &random) }
@@ -234,6 +241,44 @@ import SQLite3
         }
     }
 
+    @Test func erasedHistoryIsListedUntilSyncHasIt() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("history.sqlite")
+        let visits = (0..<3).map { HistoryEntry(title: "Page", url: URL(string: "https://example.test/\($0)")!, visitedAt: Date(timeIntervalSinceReferenceDate: Double($0))) }
+        let store = try VisitHistoryStore(fileURL: file)
+        for visit in visits { try store.record(visit, shared: true) }
+        try store.remove(visits[0].id); try store.remove(visits[0].id)
+        let cleared = try store.clear(since: visits[2].visitedAt)
+        #expect(cleared.range.contains(visits[2].visitedAt) && !cleared.range.contains(visits[1].visitedAt))
+        // Another connection reads what is on disk.
+        #expect(try VisitHistoryStore(fileURL: file).historyDeletions() == [visits[0].id: .visit, cleared.id: .range(cleared.range)])
+        #expect(try store.sharedHistory() == [visits[1]])
+        try store.forgetHistoryDeletions([visits[0].id])
+        #expect(try VisitHistoryStore(fileURL: file).historyDeletions() == [cleared.id: .range(cleared.range)])
+        #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("example.test/0"))
+        // Received deletions are in the replica already.
+        try store.applyShared([], removedIDs: [visits[1].id], clearRanges: [cleared.range]) {}
+        #expect(try store.historyDeletions().count == 1)
+    }
+
+    @Test func aVisitRecordedAgainReadsAsTheDatabaseKeptIt() throws {
+        let store = try VisitHistoryStore()
+        let visit = HistoryEntry(title: "First", url: URL(string: "https://example.test/first")!, visitedAt: Date(timeIntervalSinceReferenceDate: 100))
+        try store.record(visit, shared: true)
+        #expect(try store.sharedHistory().map(\.id) == [visit.id])
+        try store.record(visit, shared: false)
+        #expect(try store.sharedHistory().isEmpty)
+        var again = visit
+        again.title = "Again"; again.visitedAt += 50; again.visitCount = 9
+        try store.record(again, shared: true)
+        let shown = try #require(try store.sharedHistory().first)
+        #expect(shown.title == "Again")
+        #expect(shown.visitedAt == visit.visitedAt && shown.visitCount == visit.visitCount)
+        #expect(try store.page() == [shown])
+    }
+
+    #if DEBUG
     @Test func aVisitDoesNotReadSharedHistoryOrCountEveryVisitAgain() throws {
         let store = try VisitHistoryStore()
         func visit(_ number: Int) -> HistoryEntry {
@@ -248,6 +293,7 @@ import SQLite3
         #expect(store.rowsRead - rows <= 200)
         #expect(try store.sharedHistory().first?.url == visit(699).url)
     }
+    #endif
 
     @Test func theOldestVisitsGoInGroups() throws {
         let store = try VisitHistoryStore(limit: 2_000)

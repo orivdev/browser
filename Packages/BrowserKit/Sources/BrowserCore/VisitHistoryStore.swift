@@ -1,6 +1,13 @@
 import Foundation
 import SQLite3
 
+/// History this device erased, kept beside it until sync has saved the same deletion.
+public enum HistoryDeletion: Equatable, Sendable {
+    /// One visit, whose identifier the deletion has.
+    case visit
+    case range(ClosedRange<Date>)
+}
+
 /// A single SQLite connection protected by a lock. The session writes and pages
 /// on the main actor; the suggestion actor reads and consumes its own change set.
 public final class VisitHistoryStore: @unchecked Sendable {
@@ -59,12 +66,14 @@ public final class VisitHistoryStore: @unchecked Sendable {
             COMMIT;
             """)
         }
-        // Additive table. Older releases can still open the existing visits schema.
+        // Additive tables. Older releases can still open the existing visits schema.
         try run("""
             CREATE TABLE IF NOT EXISTS site_history_deletions (
                 domain TEXT PRIMARY KEY NOT NULL, id TEXT NOT NULL, through REAL NOT NULL
             )
             """)
+        // A removed visit's identifier, or the range that was cleared. Never an address or a title.
+        try run("CREATE TABLE IF NOT EXISTS history_deletions (id TEXT PRIMARY KEY NOT NULL, since REAL, through REAL)")
         if let fileURL {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         }
@@ -94,9 +103,14 @@ public final class VisitHistoryStore: @unchecked Sendable {
 
     public func record(_ entry: HistoryEntry, shared: Bool) throws {
         guard AddressResolver.isWebURL(entry.url) else { return }
-        try write(prune: true, adding: 1, sharedRows: { shared ? Self.adding(entry, to: $0) : $0 }) {
+        var isAsRecorded = false
+        try write(prune: true, adding: 1, sharedRows: { rows in
+            // Recorded before, the visit keeps its old address, date and counts, or stops being shared.
+            guard isAsRecorded, !rows.contains(where: { $0.id == entry.id }) else { return nil }
+            return shared ? Self.adding(entry, to: rows) : rows
+        }) {
             if shared { _ = try demoteShared(where: "url = ?", [.text(entry.url.absoluteString)]) }
-            try insert(entry, local: true, shared: shared)
+            isAsRecorded = try insert(entry, local: true, shared: shared)
             return [entry.url]
         }
     }
@@ -105,7 +119,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
     private static func adding(_ entry: HistoryEntry, to rows: [HistoryEntry]) -> [HistoryEntry]? {
         let address = entry.url.absoluteString
         // Rows carry the address as it reads back from the database.
-        guard let url = URL(string: address), !rows.contains(where: { $0.id == entry.id }) else { return nil }
+        guard let url = URL(string: address) else { return nil }
         var added = entry
         added.url = url
         var rows = rows.filter { $0.url.absoluteString != address }
@@ -145,8 +159,36 @@ public final class VisitHistoryStore: @unchecked Sendable {
     /// Returns the address of the visit it removed.
     @discardableResult public func remove(_ id: UUID) throws -> URL? {
         var removed: [URL] = []
-        try write { removed = try delete(where: "id = ?", [.text(id.uuidString)]); return removed }
+        try write {
+            try execute("INSERT OR IGNORE INTO history_deletions VALUES (?, NULL, NULL)", [.text(id.uuidString)])
+            removed = try delete(where: "id = ?", [.text(id.uuidString)])
+            return removed
+        }
         return removed.first
+    }
+
+    /// Visits removed and ranges cleared that sync hasn't saved yet. They're written together with the
+    /// deletion itself, so no crash can leave one without the other.
+    public func historyDeletions() throws -> [UUID: HistoryDeletion] {
+        let rows = try lock.withLock {
+            try query("SELECT id, since, through FROM history_deletions") { row -> (UUID, HistoryDeletion) in
+                guard let id = UUID(uuidString: string(row, 0)) else { throw Failure() }
+                guard sqlite3_column_type(row, 1) != SQLITE_NULL else { return (id, .visit) }
+                let since = sqlite3_column_double(row, 1), through = sqlite3_column_double(row, 2)
+                guard since <= through else { throw Failure() }
+                return (id, .range(Date(timeIntervalSinceReferenceDate: since)...Date(timeIntervalSinceReferenceDate: through)))
+            }
+        }
+        return try Dictionary(rows, uniquingKeysWith: { _, _ in throw Failure() })
+    }
+
+    /// Sync has these in its own file now.
+    public func forgetHistoryDeletions(_ ids: Set<UUID>) throws {
+        guard !ids.isEmpty else { return }
+        try write(sharedRows: { $0 }) {
+            for id in ids { try execute("DELETE FROM history_deletions WHERE id = ?", [.text(id.uuidString)]) }
+            return []
+        }
     }
 
     public func forget(_ site: BrowserSite) throws -> [UUID: SiteHistoryDeletion] {
@@ -186,8 +228,13 @@ public final class VisitHistoryStore: @unchecked Sendable {
         return changed
     }
 
-    public func clear(since: Date) throws {
+    /// Returns how the cleared range is remembered until sync has it.
+    @discardableResult public func clear(since: Date) throws -> (id: UUID, range: ClosedRange<Date>) {
+        let id = UUID(), range = since...max(since, .now)
         try write(invalidateSuggestions: true) {
+            try execute("INSERT INTO history_deletions VALUES (?, ?, ?)", [
+                .text(id.uuidString), .real(range.lowerBound.timeIntervalSinceReferenceDate), .real(range.upperBound.timeIntervalSinceReferenceDate)
+            ])
             if since == .distantPast {
                 try run("DELETE FROM visits")
             } else {
@@ -195,6 +242,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
             }
             return []
         }
+        return (id, range)
     }
 
     public var count: Int {
@@ -430,13 +478,18 @@ public final class VisitHistoryStore: @unchecked Sendable {
 
     private let columns = "id, url, title, date, visits, typed"
 
-    private func insert(_ entry: HistoryEntry, local: Bool, shared: Bool) throws {
-        try execute("""
+    /// A visit recorded before keeps its address, date and counts. Returns whether the row is as given.
+    @discardableResult private func insert(_ entry: HistoryEntry, local: Bool, shared: Bool) throws -> Bool {
+        try query("""
             INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET title = excluded.title, search = excluded.search, shared = excluded.shared
+            RETURNING url, date, visits, typed
             """, [.text(entry.id.uuidString), .text(entry.url.absoluteString), .text(entry.title),
                   .real(entry.visitedAt.timeIntervalSinceReferenceDate), .int(entry.visitCount), .int(entry.typedCount),
-                  .int(local ? 1 : 0), .int(shared ? 1 : 0), .text(Self.fold(entry.title + " " + entry.url.absoluteString))])
+                  .int(local ? 1 : 0), .int(shared ? 1 : 0), .text(Self.fold(entry.title + " " + entry.url.absoluteString))]) { row in
+            string(row, 0) == entry.url.absoluteString && sqlite3_column_double(row, 1) == entry.visitedAt.timeIntervalSinceReferenceDate
+                && sqlite3_column_int64(row, 2) == entry.visitCount && sqlite3_column_int64(row, 3) == entry.typedCount
+        }.first == true
     }
 
     private func demoteShared(where predicate: String, _ values: [Binding]) throws -> [URL] {
