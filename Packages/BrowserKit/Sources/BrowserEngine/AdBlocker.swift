@@ -517,7 +517,7 @@ public final class AdBlocker {
     }
 
     /// An earlier failure no longer matters once everything the present settings need is ready.
-    private func dropSettledError() {
+    func dropSettledError() {
         if preparationError != nil, canApplyWithoutPreparing { preparationError = nil }
     }
 
@@ -633,9 +633,11 @@ public final class AdBlocker {
     }
 
     /// Whether pages wait for this list with the present settings. With Off, a page that waits for the
-    /// cookie rules waits for all, so that turning blocking on finds them ready.
+    /// cookie rules waits for all, so that turning blocking on finds them ready. Balanced waits for all
+    /// that Strict stops from loading. Only Strict's larger list of ad spaces to hide may follow later.
     private func usesList(_ key: String) -> Bool {
-        key.hasPrefix("cookies") || mode == .off ? usesCookieHideRules : Self.blocksAds(key, in: mode)
+        if key.hasPrefix("cookies") || mode == .off { return usesCookieHideRules }
+        return key == "original-strict" || Self.blocksAds(key, in: mode)
     }
 
     func applyIfPrepared(to controller:WKUserContentController,url:URL?,isPrivate:Bool) -> Bool {
@@ -672,7 +674,6 @@ public final class AdBlocker {
     }
 
     func refreshPrepared(on controller: WKUserContentController) {
-        dropSettledError()
         guard let installation = installations.object(forKey: controller) else { return }
         applyPolicy(to: controller, installation: installation)
     }

@@ -602,17 +602,17 @@ import UIKit
     }
 
     #if os(macOS) && DEBUG
-    /// Its new web view has the earlier mode's lists at once, whether or not WebKit asks the navigation
-    /// policy, which waits for the new mode's.
-    func testADiscardedPageNeverComesBackWithLessThanBefore() async throws {
+    /// Its new web view has what Strict stops from loading at once, whether or not WebKit asks the navigation
+    /// policy, which waits for all of Strict's lists. The page's script is one that only Strict blocks.
+    func testADiscardedPageComesBackWithWhatStrictBlocks() async throws {
         let (allowed, allow) = AsyncStream<Void>.makeStream()
-        AdBlocker.beforeCompiling = { key in if key == "Strict" { for await _ in allowed {} }; return nil }
-        defer { allow.finish(); AdBlocker.beforeCompiling = nil }
-        func blocking(_ filter: String) -> String {
-            "[{\"trigger\":{\"url-filter\":\"\(filter)\"},\"action\":{\"type\":\"block\"}}]"
+        AdBlocker.beforeCompiling = { key in
+            if key == "cosmetics-strict-0" { for await _ in allowed {} }
+            let filter = key == "original-strict" ? "cname-probe" : "not-here-" + key
+            return "[{\"trigger\":{\"url-filter\":\"\(filter)\"},\"action\":{\"type\":\"block\"}}]"
         }
-        let blocker = AdBlocker(rules: [.balanced: blocking("cname-probe"), .strict: blocking("cname-probe.js")],
-                                cacheNamespace: "oriv.tests.discard." + UUID().uuidString)
+        defer { allow.finish(); AdBlocker.beforeCompiling = nil }
+        let blocker = AdBlocker(cacheNamespace: "oriv.tests.discard." + UUID().uuidString)
         let settings = BrowserSettings(defaults: nil)
         settings.privacy.setCookieBannerMode(.off)
         let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: blocker, settings: settings)
@@ -623,7 +623,7 @@ import UIKit
         tab.navigate(to: base.appendingPathComponent("cname-page"))
         try await wait { tab.title == "CNAME fixture" && !tab.isLoading }
         let before = try await probe()
-        XCTAssertEqual(before, "blocked")
+        XCTAssertEqual(before, "loaded", "Balanced leaves it")
         session.addTab(load: false)
         let discarded = await withCheckedContinuation { reply in tab.discardBackgroundWebView { reply.resume(returning: $0) } }
         XCTAssertTrue(discarded)
@@ -632,7 +632,7 @@ import UIKit
         session.selectTab(tab.id)
         let page = tab.webView.configuration.userContentController
         for _ in 0..<20 {
-            XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Balanced"])
+            XCTAssertEqual(blocker.installedRuleComponents(in: page), ["cosmetics-light-0", "network-0", "original-strict"])
             let meanwhile = try await probe()
             XCTAssertNotEqual(meanwhile, "loaded")
             try await Task.sleep(for: .milliseconds(25))
@@ -641,7 +641,8 @@ import UIKit
         try await wait { tab.webView.url != nil && !tab.isLoading && !tab.webView.isLoading }
         let after = try await probe()
         XCTAssertEqual(after, "blocked")
-        XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Strict"])
+        // The disguised trackers' lists follow when they're ready.
+        XCTAssertEqual(blocker.installedRuleComponents(in: page).filter { !$0.hasPrefix("network-cname") }, ["cosmetics-strict-0", "network-0", "original-strict"])
         for identifier in Set(blocker.compilationMeasurements.map(\.identifier)) {
             try await WKContentRuleListStore.default()!.removeContentRuleList(forIdentifier: identifier)
         }

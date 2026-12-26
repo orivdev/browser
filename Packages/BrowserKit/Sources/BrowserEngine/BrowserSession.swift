@@ -267,6 +267,7 @@ public final class BrowserSession {
         settings.privacy.onChange = { [weak self] in
             guard let self else { return }
             self.adBlocker.cookieBannersEnabled = self.settings.privacy.isEnabled(.cookieBanners)
+            self.adBlocker.dropSettledError()  // also without an open page
             self.livePages.forEach { $0.refreshContentBlocking() }
         }
         adBlocker.onChange = { [weak self] in self?.livePages.forEach { $0.refreshContentBlocking() } }
