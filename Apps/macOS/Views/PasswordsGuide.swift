@@ -51,15 +51,15 @@ struct PasswordsGuide: View {
 
     private var steps: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.medium) {
-            instruction("1", title: "Choose a login field", detail: "Control-click or right-click the username or password field on the website.")
+            instruction("1", title: "Choose a login field", detail: "Control-click or right-click the user name or password field on the website.")
             instruction("2", title: "AutoFill → Passwords…", detail: "Choose Passwords from the field’s native AutoFill menu.")
             instruction("3", title: "Unlock and choose", detail: "Authenticate with macOS, then choose the matching website and account.")
         }
     }
 
     private var managePasswords: some View {
-        Button("Manage Passwords…", systemImage: "arrow.up.forward.app") { ApplePasswords.open() }
-            .orivButton(.secondary).help("Open Apple Passwords to manage your vault")
+        Button(OrivStrings.openApplePasswords, systemImage: "arrow.up.forward.app") { ApplePasswords.open() }
+            .orivButton(.secondary).help("Opens Apple’s Passwords app, where you manage this vault")
     }
 
     private func instruction(_ number: String, title: String, detail: String) -> some View {
