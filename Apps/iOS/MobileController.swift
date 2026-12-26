@@ -20,16 +20,7 @@ import WebKit
         }
     }
     /// The tab the open sheet is about, whichever is selected later. The sheet closes with it.
-    var sheetTab: UUID? { didSet { sheetRevision = sheetPage?.documentRevision } }
-    @ObservationIgnored private var sheetRevision: Int?
-    /// The page the open sheet is about, until it closes or moves on.
-    var sheetWebView: (() -> WKWebView?)? {
-        guard let id = sheetTab, let revision = sheetRevision else { return nil }
-        return { [weak session] in
-            guard let tab = session?.tabs.first(where: { $0.id == id }), tab.documentRevision == revision else { return nil }
-            return tab.webViewIfLoaded
-        }
-    }
+    var sheetTab: UUID?
     var sheetPage: BrowserTab? { session.tabs.first { $0.id == sheetTab } }
     private(set) var sharedAddress: URL?
     /// What a page's own menus opened over the browser. It closes with the page too.
@@ -195,19 +186,17 @@ import WebKit
     /// What only shows the page goes too. What the person is writing stays when the page goes, but only a message
     /// opened from Share can outlast its profile.
     func closeWhatIsAbout(_ tab: UUID? = nil) {
-        guard !MobileWebDelegate.isUsingSharedItem else {
-            // A message is open over its share sheet, which goes once the message has.
-            Task {
-                while MobileWebDelegate.isUsingSharedItem { try? await Task.sleep(for: .milliseconds(50)) }
-                closeWhatIsAbout(tab)
-            }
-            return
-        }
         if let cover = pageCover, tab == nil || (cover.tab == tab && !cover.isEdited()) { pageCover = nil; cover.close() }
         // Before the list opens, or behind an editor that stays, there is no longer a page to fill.
         if let picker = passwordAssistant.picker, tab.map({ $0 == picker.tabID }) ?? isOpen(picker.tabID) { passwordAssistant.picker = nil }
         guard let sheetTab, tab == nil || sheetTab == tab else { return }
-        if tab != nil, sheet == .passwords, passwordAssistant.isEditing { self.sheetTab = nil } else { sheet = nil }
+        if tab != nil, sheet == .passwords, passwordAssistant.isEditing { self.sheetTab = nil }
+        else if tab != nil, sheet == .share, MobileWebDelegate.isUsingSharedItem {
+            Task { [weak self] in
+                while self?.sheetTab == sheetTab, MobileWebDelegate.isUsingSharedItem { try? await Task.sleep(for: .milliseconds(200)) }
+                if self?.sheetTab == sheetTab { self?.sheet = nil }
+            }
+        } else { sheet = nil }
     }
     private func forgetNotices(of tab: UUID) {
         if notice?.page?.id == tab { notice = nil }
@@ -365,8 +354,16 @@ enum MobileSheet: String, Identifiable {
     /// The person has typed something in it.
     var isEdited: () -> Bool = { false }
     var closed: () -> Void = {}
-    /// At once, since what it shows can't be emptied first.
-    func close() { controller?.presentingViewController?.dismiss(animated: false); closed() }
+    /// At once, since what it shows can't be emptied first. Only Share waits, for a message opened from it. UIKit
+    /// doesn't promise to say when that has gone, so this looks, and holds neither the page nor its controller.
+    func close() {
+        guard controller is UIActivityViewController, controller?.presentedViewController != nil else { finish(); return }
+        Task {
+            while controller?.presentedViewController != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            finish()
+        }
+    }
+    private func finish() { controller?.presentingViewController?.dismiss(animated: false); closed() }
 }
 
 @MainActor private final class MobileMemoryObserver: NSObject {

@@ -221,7 +221,7 @@ import BrowserEngine
         }, completion: { [weak self,weak context] in
             guard let self, self.profiles.contains(where: { $0.id == profile.id && $0.archivedAt == nil }) else { return }
             self.select(profile); self.current.session.addTab(url:url)
-            if context?.session.tabs.isEmpty == true { context?.session.shutdown(); self.externalPrivate = nil }
+            if context?.session.tabs.isEmpty == true { context?.shutdown(); self.externalPrivate = nil }
         })
     }
     // A profile can disappear while a menu or a private close confirmation is open.
@@ -242,7 +242,7 @@ import BrowserEngine
         target.session.addTab(url: url, isPrivate: tab.isPrivate, load: false)
         source.session.closeTab(tab.id)
         if source === externalPrivate, source.session.tabs.isEmpty {
-            source.session.shutdown(); externalPrivate = nil
+            source.shutdown(); externalPrivate = nil
         }
         source.sheet = nil
         select(profile)
@@ -258,7 +258,7 @@ import BrowserEngine
     func finishExternalGroupIfEmpty() {
         guard let context = externalPrivate, context.session.tabs.isEmpty else { return }
         if let profile = profiles.first(where: { $0.id == lastRegularProfileID }) { select(profile) }
-        context.session.shutdown(); externalPrivate = nil
+        context.shutdown(); externalPrivate = nil
     }
 }
 

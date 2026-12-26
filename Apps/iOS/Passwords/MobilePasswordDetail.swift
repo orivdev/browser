@@ -472,7 +472,7 @@ struct MobilePasswordEditor: View {
                                 Button(PasswordsCodeText.scanPicture, systemImage: "photo") { choosesPicture = true }
                                     .accessibilityIdentifier("passwordsScanPicture")
                                 Button("On the Current Page", systemImage: "safari", action: scan)
-                                    .disabled(pageHasGone)
+                                    .disabled(pageIsUnavailable)
                                     .accessibilityIdentifier("passwordsScanCodeButton")
                             } label: {
                                 Label("Scan QR Code", systemImage: "qrcode.viewfinder")
@@ -595,7 +595,7 @@ struct MobilePasswordEditor: View {
     }
 
     private static let failureRow = "failure"
-    private var pageHasGone: Bool { page.map { $0() == nil } ?? false }
+    private var pageIsUnavailable: Bool { page.map { $0() == nil } ?? false }
 
     private var passkeyFirst: Bool { draft.entry.map(PasswordsPasskeyText.isPasskeyOnly) == true }
 
@@ -926,10 +926,10 @@ extension MobilePasswordEditor {
         scanning = true
         Task {
             defer { scanning = false }
-            guard !pageHasGone else { return }
+            guard !pageIsUnavailable else { return }
             let outcome = await PasswordsCodeScan.fromCurrentPage(page)
             // The page can go, or move on, while its picture is read.
-            guard !pageHasGone else { return }
+            guard !pageIsUnavailable else { return }
             if case .found(let link, _) = outcome {
                 draft.oneTimeCode = link
                 showsCode = false

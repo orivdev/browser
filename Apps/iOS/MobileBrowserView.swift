@@ -326,7 +326,7 @@ struct MobileBrowserView: View {
                             MobilePasswordsView(passwords: passwordAssistant.passwords, picker: passwordAssistant.picker, fill: { entry in
                                 guard let picker = passwordAssistant.picker else { return false }
                                 return await passwordAssistant.fill(entry, from: picker, in: controller.session.tabs)
-                            }, page: controller.sheetWebView, editing: { passwordAssistant.isEditing = $0 }, open: { controller.route($0) })
+                            }, page: passwordAssistant.picker?.page, editing: { passwordAssistant.isEditing = $0 }, open: { controller.route($0) })
                         }
                     }
                 }.browserAppearance(controller.appearance)
