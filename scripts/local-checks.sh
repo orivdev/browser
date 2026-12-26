@@ -14,7 +14,9 @@ run_alone() {
   # Oriv Layer lines up heavy jobs from every project and agent on this Mac. Wait there first:
   # waiting for our own lock while holding a place in that line would hold up everyone else.
   # Layer runs the script anyway if its queue is broken, so remember that we already asked.
-  if [[ -z "${ORIV_LAYER_JOB:-}${ORIV_ASKED_LAYER:-}" ]]; then
+  # Ask from inside another script's job too: Layer doesn't wait twice, but it can pass the check
+  # to another Mac.
+  if [[ -z "${ORIV_ASKED_LAYER:-}" ]]; then
     local layer
     layer=$(command -v oriv-layer) || layer="$HOME/.local/bin/oriv-layer"
     if [[ -x "$layer" ]]; then
