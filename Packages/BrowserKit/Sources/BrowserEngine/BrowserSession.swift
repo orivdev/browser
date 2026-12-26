@@ -1235,7 +1235,7 @@ public final class BrowserSession {
 
     /// What closing these tabs would lose that the person can't get back, or nil when nothing would be.
     public func closeRisk(_ ids: [UUID]) -> CloseRisk? {
-        let closing = tabs.filter { ids.contains($0.id) }
+        let ids = Set(ids), closing = tabs.filter { ids.contains($0.id) }
         let edited = closing.filter(\.hasEditedFields)
             + (linkPreview.map { ids.contains($0.opener) && $0.tab.hasEditedFields ? [$0.tab] : [] } ?? [])
         if !edited.isEmpty { return .unsentText(pages: edited.map(\.displayTitle)) }
