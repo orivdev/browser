@@ -160,7 +160,9 @@ struct ReloadToApplyRow: View {
                 .accessibilityIdentifier("reloadToApply")
         }
         .onAppear { AccessibilityNotification.Announcement(message).post() }
+        #if os(macOS)
         .browserGeometryMarker("reloadToApplyRow")
+        #endif
     }
 }
 
