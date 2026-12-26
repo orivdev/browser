@@ -297,9 +297,10 @@ private final class Clock: Sendable {
         try await phone.sync.sync()
         // The Mac asks about this deletion. Before the answer, the iPhone changes what it's about.
         let asked = try XCTUnwrap(mac.vault.entry(entry.id)?.deletedAt)
-        try await Task.sleep(for: .milliseconds(5))
+        clock.advance(5)
         try phone.vault.restore(entry.id)
         try phone.vault.update(entry.id, with: VaultEdit(password: "new"))
+        clock.advance(5)
         try phone.vault.moveToRecentlyDeleted(entry.id)
         try await phone.sync.sync()
         try await mac.sync.sync()
