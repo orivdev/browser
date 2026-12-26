@@ -3,6 +3,7 @@ import BrowserEngine
 import UIKit
 import WebKit
 import Observation
+import os
 
 @MainActor final class MobileWebDelegate: NSObject, SessionWebUIDelegate {
     weak var session: BrowserSession?
@@ -185,14 +186,27 @@ import Observation
         }
     }
     private static var cleanedDirectories: Set<String> = []
-    var entries: [Entry] = []
+    var entries: [Entry] = [] {
+        didSet { if entries.isEmpty == hasActivity { hasActivity = !entries.isEmpty } }
+    }
     var activeCount: Int { entries.filter(\.isActive).count }
-    var hasActivity: Bool { !entries.isEmpty }
+    /// Stored on its own: the browser view reads it, and mustn't be redrawn for each piece of progress.
+    private(set) var hasActivity = false
     /// Supplies a web view in a data store when the tab that began a download is gone.
     @ObservationIgnored var makeHostWebView: ((WKWebsiteDataStore) -> WKWebView?)?
     /// How long to wait before automatic resume attempt `n` (1-based).
     @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
     @ObservationIgnored private var observations: [UUID: [NSKeyValueObservation]] = [:]
+    /// Progress not shown yet, newest only.
+    @ObservationIgnored private let progress = OSAllocatedUnfairLock(initialState: WaitingProgress())
+    private struct WaitingProgress: Sendable {
+        var values: [UUID: (received: Int64, total: Int64)] = [:]
+        /// The attempt each download is on. A resumed or retried download has a new one, and a late
+        /// value from the attempt before it counts for nothing.
+        var attempts: [UUID: UUID] = [:]
+        var isScheduled = false
+    }
+    private static let progressInterval: Duration = .milliseconds(125)
     @ObservationIgnored private var active: [ObjectIdentifier: (WKDownload, UUID, URL?)] = [:]
     /// What each download needs to continue or start over after it stops.
     private struct Recovery {
@@ -218,13 +232,53 @@ import Observation
     }
     private func track(_ download: WKDownload, id: UUID, destination: URL?) {
         active[ObjectIdentifier(download)] = (download, id, destination); download.delegate = self
+        let attempt = beginAttempt(id)
         observations[id] = [download.progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak self] value, _ in
-            let received = value.completedUnitCount, total = value.totalUnitCount
-            Task { @MainActor in self?.update(id) { $0.bytesReceived = max(0, received); $0.totalBytes = max(0, total) } }
+            self?.progressed(id, attempt: attempt, received: value.completedUnitCount, total: value.totalUnitCount)
         }, download.progress.observe(\.totalUnitCount, options: [.initial, .new]) { [weak self] value, _ in
-            let total = value.totalUnitCount
-            Task { @MainActor in self?.update(id) { $0.totalBytes = max(0, total) } }
+            self?.progressed(id, attempt: attempt, received: value.completedUnitCount, total: value.totalUnitCount)
         }]
+    }
+    func beginAttempt(_ id: UUID) -> UUID {
+        let attempt = UUID()
+        progress.withLock { $0.attempts[id] = attempt; $0.values[id] = nil }
+        return attempt
+    }
+    private func endAttempt(_ id: UUID) {
+        progress.withLock { $0.attempts[id] = nil; $0.values[id] = nil }
+    }
+    /// WebKit calls this on any thread, far more often than the list needs. Shows the first value
+    /// at once, then the newest one about eight times a second. The last value is always shown.
+    nonisolated func progressed(_ id: UUID, attempt: UUID, received: Int64, total: Int64) {
+        let starts = progress.withLock { waiting in
+            guard waiting.attempts[id] == attempt else { return false }
+            waiting.values[id] = (max(0, received), max(0, total))
+            defer { waiting.isScheduled = true }
+            return !waiting.isScheduled
+        }
+        guard starts else { return }
+        Task { @MainActor [weak self] in
+            while self?.showProgress() == true { try? await Task.sleep(for: Self.progressInterval) }
+        }
+    }
+    /// Returns false once nothing new is waiting; the next value then starts a new round.
+    private func showProgress() -> Bool {
+        let values = progress.withLock { waiting in
+            defer { waiting.values = [:] }
+            if waiting.values.isEmpty { waiting.isScheduled = false }
+            return waiting.values
+        }
+        // A stopped download already shows its final size, which a late value mustn't replace.
+        for (id, value) in values where entries.contains(where: { $0.id == id && $0.isActive }) {
+            update(id) { $0.bytesReceived = value.received; $0.totalBytes = value.total }
+        }
+        return !values.isEmpty
+    }
+    /// The download stopped: shows where it got to without waiting for the next round.
+    private func showFinalProgress(_ download: WKDownload, _ id: UUID) {
+        endAttempt(id)
+        let received = max(0, download.progress.completedUnitCount), total = max(0, download.progress.totalUnitCount)
+        update(id) { $0.bytesReceived = received; $0.totalBytes = total }
     }
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void) {
@@ -243,12 +297,14 @@ import Observation
     func downloadDidFinish(_ download: WKDownload) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
         observations[entry.1] = nil; recovery[entry.1] = nil
+        showFinalProgress(download, entry.1)
         update(entry.1) { $0.url = entry.2; $0.status = "Ready to save to Files or share"; $0.isActive = false; $0.canRetry = false }
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
         let id = entry.1
         observations[id] = nil
+        showFinalProgress(download, id)
         guard var state = recovery[id] else {
             update(id) { $0.status = error.localizedDescription; $0.isActive = false }; return
         }
@@ -336,6 +392,7 @@ import Observation
         if let pair = active.first(where: { $0.value.1 == id }) {
             pair.value.0.cancel { _ in }; active.removeValue(forKey: pair.key); observations[id] = nil
         }
+        endAttempt(id)
         removePartial(id)
         update(id) { $0.status = "Cancelled"; $0.isActive = false; $0.canResume = false; $0.canRetry = false }
     }

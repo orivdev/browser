@@ -159,6 +159,13 @@ struct PrivacyShieldControls: View {
         if let url = tab.url, HTTPSUpgradePolicy.isExempt(url) { Text("Oriv allows HTTP for this local or network sign-in address.").font(.caption).foregroundStyle(theme.textSecondary) }
         if privacy.isEnabled(.cookieBanners, for: tab.url, isPrivate: tab.isPrivate) {
             LabeledContent("Cookie banners", value: tab.cookieBannerResult ?? privacy.cookieBannerMode.rawValue)
+                .task(id: "\(tab.documentRevision) \(tab.isLoading)") {
+                    // Banners often arrive a moment after the page.
+                    for delay in [0, 1, 2] {
+                        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                        await tab.checkCookieBanner()
+                    }
+                }
         }
         HiddenItemsRow(session: session, tab: tab)
         if tab.isPrivate { Label("Exceptions last only for this private session.", systemImage: "eyeglasses").font(.caption) }

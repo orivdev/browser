@@ -80,6 +80,78 @@ import XCTest
         XCTAssertEqual(value as? String, "")
     }
 
+    /// Every frame of a page runs these scripts. Frames without a focused login field have nothing to say.
+    func testFramesWithoutALoginFieldSendNothingUntilTheyHaveSomethingToClear() async throws {
+        let scripts = [("passwordFormFocus", PasswordForms.source(capturing: true), PasswordForms.world, PasswordForms.messageNames),
+                       ("passwordFieldFocus", PasswordFieldFocus.script, PasswordFieldFocus.world,
+                        ["passwordFieldFocus", "passwordFieldGlyphFocus", "passwordFieldGlyphClick"])]
+        for (name, source, world, handlers) in scripts {
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            let recorder = MessageRecorder()
+            for handler in handlers { configuration.userContentController.add(recorder, contentWorld: world, name: handler) }
+            configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                                                           forMainFrameOnly: false, in: world))
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+            let frames = String(repeating: "<iframe srcdoc=\"<input name='q'>\"></iframe>", count: 20)
+            try await load(#"<body id="frames"><input id="q"><form><input id="pass" type="password"></form>\#(frames)</body>"#,
+                           marker: "frames", in: webView)
+            let clock = ContinuousClock(), deadline = clock.now + .seconds(10)
+            while webView.isLoading, clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            // Messages arrive in order, so a real one proves that the quiet ones before it never came.
+            _ = try await webView.evaluateJavaScript("document.querySelector('#pass').focus()")
+            while !recorder.kinds.contains("password"), clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            print("PASSWORDS_EMPTY_MESSAGES \(name) \(recorder.kinds.filter { $0 == nil }.count) from 21 frames")
+            XCTAssertEqual(recorder.kinds, ["password"], name)
+            _ = try await webView.evaluateJavaScript("document.querySelector('#pass').blur()")
+            while recorder.kinds.last != .some(nil), clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(recorder.kinds.last, .some(nil), "Leaving the field still clears it: \(name)")
+        }
+    }
+
+    /// A login frame can be replaced by a page with no login field, which has nothing to say about it.
+    func testALoginFrameThatGoesAwayTakesItsFieldBack() async throws {
+        let tab = BrowserTab(isPrivate: false, dataStore: .nonPersistent())
+        defer { tab.close() }
+        let forms = tab.passwordForms, fields = tab.passwordFields
+        forms.install(in: tab.webView.configuration.userContentController, isPrivate: false)
+        let clock = ContinuousClock()
+        func wait(_ what: String, _ done: () async throws -> Bool) async throws {
+            let deadline = clock.now + .seconds(5)
+            while try await !done(), clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            let finished = try await done()
+            XCTAssertTrue(finished, what)
+        }
+        func run(_ script: String) async throws -> Any? { try await tab.webView.evaluateJavaScript(script + "; undefined ?? null") }
+        func inFrame(_ marker: String) async throws -> Bool {
+            try await tab.webView.evaluateJavaScript("document.querySelector('iframe')?.contentDocument?.body?.id ?? ''") as? String == marker
+        }
+        try await load("""
+            <body id="page"><iframe srcdoc="<body id='login'><form><input type='password'></form></body>"></iframe></body>
+            """, marker: "page", in: tab.webView)
+        try await wait("the login frame loads") { try await inFrame("login") }
+        let window = "document.querySelector('iframe').contentWindow"
+        _ = try await run("\(window).document.querySelector('input').focus()")
+        try await wait("the field is reported") { forms.focus != nil && fields.kind != nil }
+        XCTAssertEqual(forms.focus?.isMainFrame, false)
+
+        // Leaving for the back-forward cache and coming back.
+        _ = try await run("\(window).dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}))")
+        try await wait("leaving clears the field") { forms.focus == nil && fields.kind == nil }
+        _ = try await run("\(window).dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+        try await wait("coming back reports it again") { forms.focus != nil && fields.kind != nil }
+
+        // Another frame's farewell isn't about this field.
+        _ = try await run("window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}))")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNotNil(forms.focus)
+        XCTAssertNotNil(fields.kind)
+
+        _ = try await run("document.querySelector('iframe').srcdoc = `<body id='done'><p>Signed in</p></body>`")
+        try await wait("the next page loads") { try await inFrame("done") }
+        try await wait("the old field is forgotten") { forms.focus == nil && fields.kind == nil }
+    }
+
     func testClassificationAndNativeGlyphInBothStores() async throws {
         for isPrivate in [false, true] {
             let tab = BrowserTab(isPrivate: isPrivate, dataStore: .nonPersistent())
@@ -130,6 +202,13 @@ import XCTest
             XCTAssertEqual(oldGlyph as? Bool, false, "Blur removes the glyph")
             print("PASSWORDS_GLYPH supported=\(supported) privateTab=\(isPrivate)")
         }
+    }
+}
+
+@MainActor private final class MessageRecorder: NSObject, WKScriptMessageHandler {
+    private(set) var kinds: [String?] = []
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        kinds.append((message.body as? [String: Any])?["kind"] as? String)
     }
 }
 #endif

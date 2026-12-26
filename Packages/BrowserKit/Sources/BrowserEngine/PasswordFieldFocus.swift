@@ -125,7 +125,9 @@ public final class PasswordFieldFocus: NSObject, WKScriptMessageHandler {
                 !field.autocomplete.toLowerCase().split(/\s+/).includes("new-password")) ? "username" : null;
         }
 
+        let reported = false;
         function post(handler, kind) {
+            reported = kind !== null;
             handler.postMessage({kind, frame});
         }
 
@@ -170,7 +172,15 @@ public final class PasswordFieldFocus: NSObject, WKScriptMessageHandler {
             if (kind === "username" || kind === "password")
                 post(handlers.passwordFieldGlyphClick, kind);
         }, true);
-        window.addEventListener("pageshow", update);
+        // The next page in this frame says nothing unless it has a login field, so this one takes
+        // its own back. Coming back to it (pageshow) reports the field again.
+        window.addEventListener("pagehide", () => {
+            if (!reported) return;
+            clear();
+            post(handlers.passwordFieldFocus, null);
+        });
+        // Runs in every frame of every page, so a frame with nothing focused stays quiet.
+        window.addEventListener("pageshow", () => { if (reported || classify(activeInput())) update(); });
     })();
     """#
 }

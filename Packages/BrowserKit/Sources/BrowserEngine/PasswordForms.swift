@@ -320,6 +320,8 @@ public enum PasswordFormKey: String, Sendable {
         const valueOf = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
         let focused = null;
         let lastField = null;
+        // Whether Oriv still counts on this frame's field; only then is there something to clear.
+        let reported = false;
         let suggesting = 0;
         let lastSent = "";
         let lastSentAt = 0;
@@ -469,9 +471,11 @@ public enum PasswordFormKey: String, Sendable {
             const kind = focused ? classify(focused) : null;
             if (!kind) {
                 focused = null;
+                reported = false;
                 handlers.passwordFormFocus.postMessage({kind: null});
                 return;
             }
+            reported = true;
             handlers.passwordFormFocus.postMessage({kind, rect: rectOf(focused)});
         }
         function update() {
@@ -554,7 +558,19 @@ public enum PasswordFormKey: String, Sendable {
         }, true);
         window.addEventListener("scroll", moved, {capture: true, passive: true});
         window.addEventListener("resize", moved, {passive: true});
-        window.addEventListener("pageshow", update);
+        // The next page in this frame says nothing unless it has a login field, so this one takes
+        // its own back. Coming back to it (pageshow) reports the field again.
+        window.addEventListener("pagehide", () => {
+            if (!reported) return;
+            focused = null;
+            suggesting = 0;
+            report();
+        });
+        // Runs in every frame of every page, so a frame with nothing focused stays quiet.
+        window.addEventListener("pageshow", () => {
+            const input = activeInput();
+            if (reported || input && classify(input)) update();
+        });
 
         Object.defineProperty(window, "__orivPasswordForms", {value: Object.freeze({
             // Whether this page still asks for a password: the fields just sent, even if switched

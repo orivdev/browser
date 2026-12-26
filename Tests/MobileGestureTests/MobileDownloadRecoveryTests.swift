@@ -91,6 +91,67 @@ import WebKit
 }
 
 extension MobileDownloadRecoveryTests {
+    @MainActor private final class Changes {
+        private(set) var count = 0
+        func watch(_ read: @escaping @MainActor () -> Void) {
+            withObservationTracking { read() } onChange: {
+                Task { @MainActor in self.count += 1; self.watch(read) }
+            }
+        }
+    }
+    /// WebKit reports progress hundreds of times a second, and each change redrew the whole browser.
+    func testProgressRedrawsTheListAFewTimesASecondAndEndsOnTheLastValue() async throws {
+        let downloads = manager(), id = UUID(), total: Int64 = 1_000
+        downloads.entries = [.init(id: id, name: "Example", status: "Downloading")]
+        let list = Changes(), browser = Changes()
+        list.watch { _ = downloads.entries }
+        browser.watch { _ = downloads.hasActivity }
+        let started = ContinuousClock.now
+        let attempt = downloads.beginAttempt(id)
+        await Task.detached {
+            for received in 1...total {
+                downloads.progressed(id, attempt: attempt, received: received, total: total)
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }.value
+        try await eventually("the last value arrives") { downloads.entries.first?.bytesReceived == total }
+        let seconds = Double((ContinuousClock.now - started) / .milliseconds(1)) / 1_000
+        print("DOWNLOAD_PROGRESS \(total) values in \(seconds) s: list \(list.count), browser \(browser.count)")
+        XCTAssertEqual(downloads.entries.first?.totalBytes, total)
+        XCTAssertLessThanOrEqual(list.count, Int(seconds * 8) + 3)
+        XCTAssertGreaterThan(list.count, 1, "Progress still moves while the file arrives")
+        XCTAssertEqual(browser.count, 0, "Only the first and last entry matter to the browser view")
+        downloads.entries = []
+        try await eventually("the browser view hears that nothing is left") { browser.count == 1 }
+        XCTAssertFalse(downloads.hasActivity)
+    }
+    /// WebKit reports from any thread, so a value can still be on its way when its download has failed.
+    func testLateProgressFromAnEndedAttemptDoesNotReachTheRetry() async throws {
+        let downloads = manager(), id = UUID()
+        downloads.entries = [.init(id: id, name: "Example", status: "Downloading")]
+        let first = downloads.beginAttempt(id)
+        downloads.progressed(id, attempt: first, received: 900, total: 1_000)
+        try await eventually("the first attempt shows") { downloads.entries.first?.bytesReceived == 900 }
+        let second = downloads.beginAttempt(id)
+        downloads.progressed(id, attempt: second, received: 10, total: 1_000)
+        downloads.progressed(id, attempt: first, received: 950, total: 1_000)
+        try await eventually("a value for the retry shows") { downloads.entries.first?.bytesReceived != 900 }
+        XCTAssertEqual(downloads.entries.first?.bytesReceived, 10)
+        downloads.progressed(id, attempt: first, received: 960, total: 1_000)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(downloads.entries.first?.bytesReceived, 10)
+        downloads.progressed(id, attempt: second, received: 20, total: 1_000)
+        try await eventually("the retry goes on") { downloads.entries.first?.bytesReceived == 20 }
+    }
+    func testCompletedDownloadShowsItsWholeSize() async throws {
+        let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        downloads.autoResumeDelay = { _ in .milliseconds(50) }
+        let id = try await start(dropping(resumable: true), in: downloads, from: view)
+        try await wait("Download finished", downloads, id) { $0.status == self.ready }
+        let entry = try XCTUnwrap(entry(downloads, id))
+        XCTAssertEqual(entry.bytesReceived, entry.totalBytes)
+        XCTAssertGreaterThan(entry.bytesReceived, 0)
+    }
     func testLateCancelCannotDeleteACompletedDownload() async throws {
         let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         downloads.autoResumeDelay = { _ in .milliseconds(50) }

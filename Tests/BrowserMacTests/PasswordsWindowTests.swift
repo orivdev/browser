@@ -1,4 +1,5 @@
 import AppKit
+import AuthenticationServices
 import BrowserEngine
 import OrivVault
 import SwiftUI
@@ -717,9 +718,9 @@ extension PasswordsWindowTests {
         let presenter = try await openEditor(.login)
         let window = try XCTUnwrap(presenter.window)
         let exchange = PasswordsExchange.shared
-        defer { _ = exchange.take() }
+        defer { while exchange.next() != nil {} }
         try window.type("Example", in: .title)
-        exchange.receiveError = "Import failed."
+        exchange.deliver(problem: "Import failed.")
         window.layoutEditor()
         XCTAssertTrue(exchange.hasPending)
         XCTAssertNil(window.attachedSheet)
@@ -738,6 +739,133 @@ extension PasswordsWindowTests {
         try window.cancel()
         try await eventually("review dismissed") { window.attachedSheet == nil }
     }
+
+    func testSecondIncomingExchangeOpensAfterTheFirstCloses() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let exchange = PasswordsExchange.shared
+        let (present, importer) = (exchange.present, exchange.importer)
+        exchange.present = {}
+        defer { exchange.present = present; exchange.importer = importer; while exchange.next() != nil {} }
+        exchange.importer = { _ in
+            VaultImportFile(format: .credentialExchange, records: [VaultImportRecord(title: "Example", username: "ann", password: "first")],
+                            withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
+        }
+        for _ in 0..<3 {
+            let activity = NSUserActivity(activityType: ASCredentialExchangeActivity)
+            activity.userInfo = [ASCredentialImportToken: UUID()]
+            exchange.receive(activity)
+        }
+        window.layoutEditor()
+        XCTAssertTrue(exchange.hasPending)
+        XCTAssertNil(window.attachedSheet, "an unfinished login keeps them waiting")
+        try window.cancel()
+        // Each review closes before the next one opens, until none waits.
+        for left in [2, 1, 0] {
+            try await eventually("a review opens with \(left) more waiting") { window.attachedSheet != nil && exchange.hasPending == (left > 0) }
+            let sheet = window.attachedSheet
+            try window.cancel()
+            try await eventually("the review closes") { window.attachedSheet !== sheet }
+        }
+        try await eventually("nothing is left") { window.attachedSheet == nil }
+    }
+
+    /// What another app sent holds passwords, so nothing of it may outlast the open window.
+    func testClosingTurningOffOrLockingForgetsIncomingPasswords() async throws {
+        for way in ["lock", "close", "turn off"] {
+            let presenter = try await openEditor(.login)
+            let window = try XCTUnwrap(presenter.window), passwords = presenter.passwords
+            let exchange = PasswordsExchange.shared
+            let (present, importer) = (exchange.present, exchange.importer)
+            exchange.present = {}
+            defer { exchange.present = present; exchange.importer = importer; while exchange.next() != nil {} }
+            var asked = 0, replies: [CheckedContinuation<Void, Never>] = []
+            exchange.importer = { _ in
+                asked += 1
+                if asked == 2 { await withCheckedContinuation { replies.append($0) } }
+                return VaultImportFile(format: .credentialExchange, records: [VaultImportRecord(title: "Example", username: "ann", password: "first")],
+                                       withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
+            }
+            for _ in 0..<3 {
+                let activity = NSUserActivity(activityType: ASCredentialExchangeActivity)
+                activity.userInfo = [ASCredentialImportToken: UUID()]
+                exchange.receive(activity)
+            }
+            for _ in 0..<50 { await Task.yield() }
+            XCTAssertEqual(asked, 0, "an unfinished login is open, so nothing can be reviewed yet: \(way)")
+            try window.cancel()
+            try await eventually("the first review opens") { window.attachedSheet != nil }
+            XCTAssertEqual(asked, 1, "the others wait unread: \(way)")
+            let review = window.attachedSheet
+            try window.cancel()
+            try await eventually("the second is on its way") { window.attachedSheet !== review && asked == 2 && !replies.isEmpty }
+
+            switch way {
+            case "lock": presenter.lock()
+            case "close": window.close()
+            default: passwords.isEnabled = false
+            }
+            replies.forEach { $0.resume() }
+            for _ in 0..<50 { await Task.yield() }
+            XCTAssertFalse(exchange.isReceiving, way)
+            let (file, error) = exchange.take()
+            XCTAssertNil(file, "what was read is gone: \(way)")
+            XCTAssertEqual(error, PasswordsExchange.lockedMessage, way)
+            XCTAssertEqual(exchange.hasPending, way != "turn off", "an export nobody read waits for the next unlock: \(way)")
+            XCTAssertEqual(asked, 2, way)
+            while exchange.next() != nil {}
+            presenter.window?.close()
+        }
+    }
+
+    func testAnExportThatArrivesWhileLockedOpensAfterUnlocking() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        let presenter = PasswordsWindowPresenter(passwords: passwords), exchange = PasswordsExchange.shared
+        addTeardownBlock { @MainActor in presenter.window?.close() }
+        let (present, importer) = (exchange.present, exchange.importer)
+        exchange.present = {}
+        defer { exchange.present = present; exchange.importer = importer; while exchange.next() != nil {} }
+        var asked = 0
+        exchange.importer = { _ in
+            asked += 1
+            return VaultImportFile(format: .credentialExchange, records: [VaultImportRecord(title: "Example", username: "ann", password: "first")],
+                                   withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
+        }
+        let activity = NSUserActivity(activityType: ASCredentialExchangeActivity)
+        activity.userInfo = [ASCredentialImportToken: UUID()]
+        exchange.receive(activity)
+        presenter.show()
+        presenter.lock()
+        let window = try XCTUnwrap(presenter.window)
+        window.layoutEditor()
+        XCTAssertEqual(asked, 0)
+        XCTAssertNil(window.attachedSheet)
+        _ = await passwords.unlockWindow()
+        try await eventually("the review opens") { window.attachedSheet != nil }
+        XCTAssertEqual(asked, 1)
+        XCTAssertFalse(exchange.hasPending)
+        try window.cancel()
+        try await eventually("the review closes") { window.attachedSheet == nil }
+    }
+
+    #if DEBUG
+    /// One redraw read the warnings about four times, and each time looked at every password again.
+    func testDrawingTheWindowWorksOutEachWarningOnce() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        for index in 0..<200 { try passwords.vault.add(VaultEdit(sites: ["https://site\(index).example"], password: "password\(index)")) }
+        _ = await passwords.unlockWindow()
+        let presenter = PasswordsWindowPresenter(passwords: passwords)
+        addTeardownBlock { @MainActor in presenter.window?.close() }
+        let start = passwords.vault.securityChecks
+        presenter.show()
+        let window = try XCTUnwrap(presenter.window)
+        try await eventually("the list is drawn") { window.layoutEditor(); return passwords.vault.securityChecks > start }
+        for _ in 0..<5 { window.layoutEditor(); try await Task.sleep(for: .milliseconds(40)) }
+        let checks = passwords.vault.securityChecks - start
+        print("PASSWORDS_SECURITY_CHECKS \(checks) for 200 logins")
+        XCTAssertEqual(checks, 200)
+    }
+    #endif
 
     func testSetupLinkWaitsForSaveAndImportClosesEditor() async throws {
         let presenter = try await openEditor(.login)

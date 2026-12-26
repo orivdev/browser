@@ -418,15 +418,16 @@ struct CommandBarRow: Identifiable {
     }
 
     /// Archived tabs whose title or address contains the typed text, most recently archived first.
+    /// Stops at the last row shown rather than matching the whole archive on every key.
     static func archivedRows(_ archived: [ArchivedTab], matching text: String) -> [CommandBarRow] {
-        archived.compactMap { item -> CommandBarRow? in
+        Array(archived.lazy.compactMap { item -> CommandBarRow? in
             guard let url = item.record.url,
                   item.record.title.localizedCaseInsensitiveContains(text) || url.absoluteString.localizedCaseInsensitiveContains(text)
             else { return nil }
             let title = item.record.title.isEmpty ? (URLDisplay.site(url) ?? "Page") : item.record.title
             return CommandBarRow(id: "archived-\(item.id)", group: .archived, title: title,
                                  subtitle: displayAddress(url), kind: .archived(item.id, url))
-        }.prefix(OrivMacV3.CommandBar.archivedLimit).map { $0 }
+        }.prefix(OrivMacV3.CommandBar.archivedLimit))
     }
 
     private static func row(_ command: OrivCommand, group: CommandBarRow.Group) -> CommandBarRow {

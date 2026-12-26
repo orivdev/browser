@@ -115,14 +115,22 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     @ObservationIgnored let storage: any VaultStorage
     @ObservationIgnored let now: @Sendable () -> Date
     @ObservationIgnored private var key: VaultKey?
-    private var items: [UUID: VaultItem] = [:]
+    private var items: [UUID: VaultItem] = [:] { didSet { knownIssues = nil; onChange?() } }
+    /// Called after each change to the items, whether made here, by a website or by sync.
+    @ObservationIgnored public var onChange: (() -> Void)?
     /// Stored items this key or app version can't open. They stay on disk untouched.
     public private(set) var unreadableCount = 0
     public private(set) var isLocked = true
     /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
     /// Kept in memory only, like the passwords themselves.
-    var leakedHashes: Set<String> = []
+    var leakedHashes: Set<String> = [] { didSet { knownIssues = nil } }
     @ObservationIgnored var checkedLeakHashes: Set<String> = []
+    /// The warnings last worked out, until an item or a leak result changes. Holds no password or hash.
+    @ObservationIgnored private var knownIssues: [UUID: VaultSecurityIssue]?
+    #if DEBUG
+    /// Passwords looked at to work out warnings, for tests that count repeated work.
+    @ObservationIgnored public internal(set) var securityChecks = 0
+    #endif
     /// Items removed for good on this device that iCloud still has. Sync deletes them there.
     @ObservationIgnored private(set) var removedSinceSync: Set<UUID> = []
     /// Only vaults with a sync engine queue new deletions.
@@ -187,6 +195,19 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     public var entries: [VaultEntry] { sorted(items.values.filter { !$0.isDeleted }) }
     public var recentlyDeleted: [VaultEntry] { sorted(items.values.filter(\.isDeleted)) }
+
+    /// Warnings for every login in the list, keyed by item. Logins the person hid warnings for,
+    /// items in Recently Deleted, and notes have none. Views read this many times per redraw, so
+    /// it's worked out once per change.
+    public var securityIssues: [UUID: VaultSecurityIssue] {
+        // A view that gets the kept answer must still hear about the next change.
+        access(keyPath: \.items)
+        access(keyPath: \.leakedHashes)
+        if let knownIssues { return knownIssues }
+        let issues = findSecurityIssues()
+        knownIssues = issues
+        return issues
+    }
 
     public func entry(_ id: UUID) -> VaultEntry? { items[id].map(VaultEntry.init) }
 

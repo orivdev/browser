@@ -168,8 +168,10 @@ struct MobileBrowserView: View {
         }.ignoresSafeArea()
             .background { MobileGridProgressView(morph:controller.gridMorph).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
             .onChange(of: homeColor, initial: true) { _, color in
-                controller.chrome(for: nil).setEmptyPageColor(color)
+                controller.setHomeColor(color)
             }
+            // With no page open this is the iPhone's own appearance, which the first page starts from.
+            .onChange(of: colorScheme, initial: true) { _, scheme in if tab?.url == nil { pageSystemScheme = scheme } }
             .preferredColorScheme(statusScheme)
     }
     private var browserSurface: some View {

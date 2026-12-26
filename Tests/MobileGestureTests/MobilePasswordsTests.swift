@@ -1,6 +1,8 @@
+import AuthenticationServices
 import BrowserCore
 import BrowserEngine
 import OrivVault
+import SwiftUI
 import UIKit
 import WebKit
 import XCTest
@@ -198,6 +200,113 @@ import XCTest
     }
 
     // MARK: Screens
+
+    /// Two apps, or one app twice, can send passwords before the first review is closed.
+    func testSecondIncomingExchangeOpensAfterTheFirstCloses() async throws {
+        // The app's own window shows what reaches the shared one, so this test uses its own.
+        let exchange = PasswordsExchange()
+        exchange.importer = { _ in
+            VaultImportFile(format: .credentialExchange, records: [VaultImportRecord(title: "Example")],
+                            withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow), window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: Color.clear.modifier(MobilePasswordsExchangeSheet(exchange: exchange))
+            .environment(\.scenePhase, .active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible()
+        }
+        for _ in 0..<2 {
+            let activity = NSUserActivity(activityType: ASCredentialExchangeActivity)
+            activity.userInfo = [ASCredentialImportToken: UUID()]
+            exchange.receive(activity)
+        }
+        try await eventually("the first opens", timeout: 15) { host.presentedViewController?.isBeingPresented == false }
+        XCTAssertTrue(exchange.hasPending, "the second waits behind the first")
+        let first = try XCTUnwrap(host.presentedViewController)
+        // What a swipe down does.
+        let presentation = first.presentationController
+        first.dismiss(animated: false) { if let presentation { presentation.delegate?.presentationControllerDidDismiss?(presentation) } }
+        try await eventually("the second opens", timeout: 15) {
+            !exchange.hasPending && host.presentedViewController != nil && host.presentedViewController !== first
+        }
+    }
+
+    @MainActor @Observable final class Phase { var value = ScenePhase.background }
+    private struct ExchangeHost: View {
+        let phase: Phase, exchange: PasswordsExchange, passwords: OrivPasswords
+        var body: some View {
+            Color.clear.modifier(MobilePasswordsExchangeSheet(exchange: exchange, passwords: passwords))
+                .environment(\.scenePhase, phase.value)
+        }
+    }
+    /// iCloud that answers the first question only when the test says so.
+    @MainActor private final class SlowCloud: VaultCloudTransport {
+        var isHeld = true
+        private var key: VaultKey?, recovery: WrappedVaultKey?
+        func accountIdentifier() async throws -> String {
+            while isHeld { try await Task.sleep(for: .milliseconds(20)) }
+            return "account"
+        }
+        func fetchChanges(since token: Data?) async throws -> VaultCloudChanges { VaultCloudChanges(changed: [], deleted: [], token: Data()) }
+        func push(_ items: [VaultCloudItem]) async throws -> [UUID: VaultPushOutcome] { [:] }
+        func delete(_ ids: [UUID]) async throws {}
+        func fetchKey() async throws -> VaultKey? { key }
+        func saveKeyIfAbsent(_ key: VaultKey) async throws -> VaultKey { self.key = self.key ?? key; return self.key ?? key }
+        func fetchRecovery() async throws -> WrappedVaultKey? { recovery }
+        func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey { recovery = recovery ?? wrapped; return recovery ?? wrapped }
+    }
+
+    /// An export can launch Oriv, long before Passwords has opened.
+    func testAnExportWaitsForPasswordsToStartAndForOrivToBeInFront() async throws {
+        addTeardownBlock { @MainActor in PasswordForms.isEnabled = false; PasswordForms.handler = nil }
+        let presence = ApprovingPresence(), cloud = SlowCloud(), phase = Phase(), exchange = PasswordsExchange()
+        let passwords = OrivPasswords(.testing(cloud: cloud, presence: presence))
+        defer { passwords.isEnabled = false }
+        var asked = 0
+        exchange.importer = { _ in
+            asked += 1
+            return VaultImportFile(format: .credentialExchange, records: [VaultImportRecord(title: "Example", username: "ann", password: "first")],
+                                   withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow), window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: ExchangeHost(phase: phase, exchange: exchange, passwords: passwords))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+        func send() {
+            let activity = NSUserActivity(activityType: ASCredentialExchangeActivity)
+            activity.userInfo = [ASCredentialImportToken: UUID()]
+            exchange.receive(activity)
+        }
+        passwords.isEnabled = true
+        XCTAssertEqual(passwords.status, .starting)
+        send()
+        phase.value = .active
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(host.presentedViewController, "Passwords is still starting")
+        phase.value = .inactive
+        cloud.isHeld = false
+        try await eventually("Passwords opens", timeout: 15) { passwords.isReady }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(host.presentedViewController, "Oriv isn't in front")
+        XCTAssertEqual(asked, 0)
+        phase.value = .active
+        try await eventually("the review opens", timeout: 15) { host.presentedViewController != nil && asked == 1 && passwords.isWindowUnlocked }
+        XCTAssertEqual(presence.requests.count, 1)
+        let sheet = try XCTUnwrap(host.presentedViewController), presentation = sheet.presentationController
+        sheet.dismiss(animated: false) { if let presentation { presentation.delegate?.presentationControllerDidDismiss?(presentation) } }
+        try await eventually("the review closes", timeout: 15) { host.presentedViewController == nil }
+
+        // With Passwords off, the person still hears why nothing arrived, and nothing is read.
+        passwords.isEnabled = false
+        send()
+        try await eventually("the explanation opens", timeout: 15) { host.presentedViewController != nil && !exchange.hasPending }
+        XCTAssertEqual(asked, 1)
+    }
 
     func testRecoveryKeyLinesNeverSplitAGroup() {
         let key = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345"

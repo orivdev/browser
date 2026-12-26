@@ -179,6 +179,64 @@ import XCTest
         XCTAssertEqual(fake.starts, 1)
     }
 
+    /// Never reaches macOS, so it can't ask the person anything.
+    private final class FakeManager: CLLocationManager {
+        var status = CLAuthorizationStatus.authorizedAlways
+        private(set) var asks = 0, starts = 0, stops = 0
+        override var authorizationStatus: CLAuthorizationStatus { status }
+        override func requestWhenInUseAuthorization() { asks += 1 }
+        override func startUpdatingLocation() { starts += 1 }
+        override func stopUpdatingLocation() { stops += 1 }
+    }
+
+    func testSystemLocationIgnoresNotYetAndNothingLateIsKept() {
+        let manager = FakeManager()
+        let source = SystemLocation { manager }
+        let location = PageLocation(source: source)
+        var failures = 0
+        let fail = source.onFailure
+        source.onFailure = { failures += 1; fail?() }
+        manager.status = .notDetermined
+        source.start()
+        XCTAssertEqual([manager.asks, manager.starts], [1, 1])
+        XCTAssertTrue(manager.delegate === source)
+        source.locationManager(manager, didFailWithError: CLError(.locationUnknown))
+        source.locationManager(manager, didFailWithError: NSError(domain: kCLErrorDomain, code: CLError.locationUnknown.rawValue))
+        XCTAssertEqual(failures, 0, "“Unknown” only means not yet")
+        source.locationManager(manager, didFailWithError: CLError(.denied))
+        XCTAssertEqual(failures, 1)
+
+        source.stop()
+        XCTAssertEqual(manager.stops, 1)
+        source.locationManager(manager, didUpdateLocations: [CLLocation(latitude: 12.5, longitude: 80.25)])
+        source.locationManager(manager, didUpdateLocations: [])
+        source.locationManager(manager, didFailWithError: CLError(.network))
+        XCTAssertNil(location.latest, "No page is waiting, so the position isn't kept")
+        manager.status = .denied
+        XCTAssertTrue(source.isRefused)
+        XCTAssertEqual(manager.asks, 1)
+    }
+
+    /// WebKit can free a manager and give its address to a new one, which then has no provider.
+    func testEveryRequestSetsTheProviderUnlessThatManagerIsWaiting() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let (tab, window) = try await open(controller); defer { window.close() }
+        var rule = SiteRule(); rule.location = .allow
+        controller.session.settings.setRule(rule, for: try XCTUnwrap(tab.url), isPrivate: false)
+        let shared = PageLocation.shared
+        let before = shared.providersSet
+        XCTAssertTrue(shared.attach(to: tab.webView)); XCTAssertTrue(shared.attach(to: tab.webView))
+        XCTAssertEqual(shared.providersSet, before + 2)
+        _ = try await tab.webView.evaluateJavaScript("navigator.geolocation.watchPosition(p => answers.push('found')); 0")
+        _ = try await answers(tab, 1)
+        let watching = shared.providersSet
+        XCTAssertTrue(shared.attach(to: tab.webView))
+        XCTAssertEqual(shared.providersSet, watching, "A manager waiting for positions keeps the provider it started")
+        XCTAssertEqual(fake.starts, 1)
+        controller.session.closeTab(tab.id)
+        try await eventually("the watcher stops") { self.fake.stops == 1 }
+    }
+
     func testAFailureReachesThePage() async throws {
         fake.fails = true
         let controller = BrowserController(testing: true); defer { controller.shutdown() }

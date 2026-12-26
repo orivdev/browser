@@ -2,6 +2,31 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.4 (2026-12-26)
+
+No new features. Oriv does less work in the background, and a crash at a bad moment can no longer undo a change you made.
+
+**iCloud sync and history**
+
+- **A crash can't undo your changes.** If Oriv stopped at exactly the wrong moment during a sync, a bookmark you had just deleted could come back, a newer change could be replaced by an older one, or history you had cleared could return. We tested this by stopping Oriv around every save it makes while syncing.
+- **Changes made while sync is paused** are saved for later, even if Oriv then closes unexpectedly.
+- **Less repeated work.** Sync goes through cleared history once instead of over and over, and pages that keep changing their title no longer cause a save each time.
+
+**Less work while you browse**
+
+- **On Mac,** typing an address no longer redraws the whole window, and a new title on one tab no longer redraws the whole sidebar.
+- **Restored tabs** are set up only when you open them.
+- **Download progress, page colours, cookie banners and password warnings** need much less work on Mac and iPhone.
+
+**Fixes**
+
+- **Frequently Visited** stays in place while it updates, instead of disappearing for a moment.
+- **Unsaved profile changes on Mac.** Oriv asks before discarding them.
+- **Mac window buttons** return to their place after you change screens or a page doesn't quite enter full screen.
+- **New tabs on a light iPhone** no longer show a black strip at the top.
+- **Password imports.** Two that arrive close together are both kept, and an import that arrives while Oriv Passwords is locked waits up to 10 minutes for you to unlock it.
+- **Location** is never answered with a position meant for an earlier request.
+
 ## 1.7.3 (2026-12-25)
 
 No new features. We went through every part of Oriv on Mac and iPhone looking for anything that could crash it, freeze it or lose your work, and fixed what we found.

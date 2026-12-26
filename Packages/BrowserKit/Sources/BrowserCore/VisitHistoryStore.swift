@@ -1,6 +1,13 @@
 import Foundation
 import SQLite3
 
+/// History this device erased, kept beside it until sync has saved the same deletion.
+public enum HistoryDeletion: Equatable, Sendable {
+    /// One visit, whose identifier the deletion has.
+    case visit
+    case range(ClosedRange<Date>)
+}
+
 /// A single SQLite connection protected by a lock. The session writes and pages
 /// on the main actor; the suggestion actor reads and consumes its own change set.
 public final class VisitHistoryStore: @unchecked Sendable {
@@ -14,9 +21,23 @@ public final class VisitHistoryStore: @unchecked Sendable {
     private var suggestionChanges: Set<URL> = []
     private var suggestionsSeeded = false
     private static let suggestionDeltaLimit = 256
+    /// The shared rows as they were last read, kept current so that a visit doesn't read them all again.
+    /// Nil after a change it can't follow.
+    private var sharedRows: [HistoryEntry]?
+    /// At least as many rows as there are, or nil before the first count.
+    private var rowBound: Int?
+    /// Counting reads the whole index, so the oldest visits go in groups: about every fiftieth visit.
+    private let trimSlack: Int
+    #if DEBUG
+    /// Statements run on this connection and rows they returned, for tests.
+    private(set) var statementCount = 0, rowsRead = 0
+    /// Lets a crash test look at the files on both sides of each commit.
+    nonisolated(unsafe) static var probe: (() -> Void)?
+    #endif
 
     public init(fileURL: URL? = nil, limit: Int = maximumVisits) throws {
         self.limit = max(1, limit)
+        trimSlack = self.limit / 1_000
         if let fileURL {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
@@ -47,12 +68,14 @@ public final class VisitHistoryStore: @unchecked Sendable {
             COMMIT;
             """)
         }
-        // Additive table. Older releases can still open the existing visits schema.
+        // Additive tables. Older releases can still open the existing visits schema.
         try run("""
             CREATE TABLE IF NOT EXISTS site_history_deletions (
                 domain TEXT PRIMARY KEY NOT NULL, id TEXT NOT NULL, through REAL NOT NULL
             )
             """)
+        // A removed visit's identifier, or the range that was cleared. Never an address or a title.
+        try run("CREATE TABLE IF NOT EXISTS history_deletions (id TEXT PRIMARY KEY NOT NULL, since REAL, through REAL)")
         if let fileURL {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         }
@@ -82,31 +105,92 @@ public final class VisitHistoryStore: @unchecked Sendable {
 
     public func record(_ entry: HistoryEntry, shared: Bool) throws {
         guard AddressResolver.isWebURL(entry.url) else { return }
-        try write(prune: true) {
+        var isAsRecorded = false
+        try write(prune: true, adding: 1, sharedRows: { rows in
+            // Recorded before, the visit keeps its old address, date and counts, or stops being shared.
+            guard isAsRecorded, !rows.contains(where: { $0.id == entry.id }) else { return nil }
+            return shared ? Self.adding(entry, to: rows) : rows
+        }) {
             if shared { _ = try demoteShared(where: "url = ?", [.text(entry.url.absoluteString)]) }
-            try insert(entry, local: true, shared: shared)
+            isAsRecorded = try insert(entry, local: true, shared: shared)
             return [entry.url]
         }
     }
 
-    @discardableResult public func updateTitle(id: UUID, url: URL, title: String) throws -> Bool {
-        var updated = false
-        try write {
-            let urls = try query("""
-                UPDATE visits SET title = ?, search = ?
-                WHERE id = ? AND url = ? AND title != ? RETURNING url
-                """, [.text(title), .text(Self.fold(title + " " + url.absoluteString)), .text(id.uuidString), .text(url.absoluteString), .text(title)], row: readURL)
-            updated = !urls.isEmpty
-            return urls
+    /// What `sharedHistory()` returns after `entry` is recorded as shared, or nil if only reading can tell.
+    private static func adding(_ entry: HistoryEntry, to rows: [HistoryEntry]) -> [HistoryEntry]? {
+        let address = entry.url.absoluteString
+        // Rows carry the address as it reads back from the database.
+        guard let url = URL(string: address) else { return nil }
+        var added = entry
+        added.url = url
+        var rows = rows.filter { $0.url.absoluteString != address }
+        let index = rows.firstIndex {
+            $0.visitedAt == added.visitedAt ? $0.id.uuidString > added.id.uuidString : $0.visitedAt < added.visitedAt
         }
-        return updated
+        rows.insert(added, at: index ?? rows.endIndex)
+        return Array(rows.prefix(sharedLimit))
+    }
+
+    @discardableResult public func updateTitle(id: UUID, url: URL, title: String) throws -> Bool {
+        try updateTitles([(id, url, title)])
+    }
+
+    /// Corrects the titles of visits already recorded, together. Visits that have gone stay gone.
+    @discardableResult public func updateTitles(_ titles: [(id: UUID, url: URL, title: String)]) throws -> Bool {
+        var updated: [UUID: String] = [:]
+        try write(sharedRows: { rows in
+            rows.map { row in
+                var row = row
+                if let title = updated[row.id] { row.title = title }
+                return row
+            }
+        }) {
+            try titles.flatMap { id, url, title in
+                let urls = try query("""
+                    UPDATE visits SET title = ?, search = ?
+                    WHERE id = ? AND url = ? AND title != ? RETURNING url
+                    """, [.text(title), .text(Self.fold(title + " " + url.absoluteString)), .text(id.uuidString), .text(url.absoluteString), .text(title)], row: readURL)
+                if !urls.isEmpty { updated[id] = title }
+                return urls
+            }
+        }
+        return !updated.isEmpty
     }
 
     /// Returns the address of the visit it removed.
     @discardableResult public func remove(_ id: UUID) throws -> URL? {
         var removed: [URL] = []
-        try write { removed = try delete(where: "id = ?", [.text(id.uuidString)]); return removed }
+        try write {
+            try execute("INSERT OR IGNORE INTO history_deletions VALUES (?, NULL, NULL)", [.text(id.uuidString)])
+            removed = try delete(where: "id = ?", [.text(id.uuidString)])
+            return removed
+        }
         return removed.first
+    }
+
+    /// Visits removed and ranges cleared that sync hasn't saved yet. They're written together with the
+    /// deletion itself, so no crash can leave one without the other.
+    public func historyDeletions() throws -> [UUID: HistoryDeletion] {
+        let rows = try lock.withLock {
+            try query("SELECT id, since, through FROM history_deletions") { row -> (UUID, HistoryDeletion) in
+                guard let id = UUID(uuidString: string(row, 0)) else { throw Failure() }
+                guard sqlite3_column_type(row, 1) != SQLITE_NULL else { return (id, .visit) }
+                let since = sqlite3_column_double(row, 1), through = sqlite3_column_double(row, 2)
+                guard since <= through else { throw Failure() }
+                return (id, .range(Date(timeIntervalSinceReferenceDate: since)...Date(timeIntervalSinceReferenceDate: through)))
+            }
+        }
+        return try Dictionary(rows, uniquingKeysWith: { _, _ in throw Failure() })
+    }
+
+    /// Sync has these in its own file now.
+    public func forgetHistoryDeletions(_ ids: Set<UUID>) throws {
+        guard !ids.isEmpty else { return }
+        try write(sharedRows: { $0 }) {
+            for id in ids { try execute("DELETE FROM history_deletions WHERE id = ?", [.text(id.uuidString)]) }
+            return []
+        }
     }
 
     public func forget(_ site: BrowserSite) throws -> [UUID: SiteHistoryDeletion] {
@@ -118,6 +202,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
                 ON CONFLICT(domain) DO UPDATE SET through = max(through, excluded.through)
                 """, [.text(site.domain), .text(UUID().uuidString), .real(cutoff.timeIntervalSinceReferenceDate)])
             deletions = try readSiteHistoryDeletions()
+            try listLaterVisits(than: cutoff) { site.contains($0) }
             return try deleteSiteVisits([site: Date(timeIntervalSinceReferenceDate: .greatestFiniteMagnitude)])
         }
         return deletions
@@ -146,8 +231,23 @@ public final class VisitHistoryStore: @unchecked Sendable {
         return changed
     }
 
-    public func clear(since: Date) throws {
+    /// Lists each visit dated after `date`, as from a device whose clock is fast. A deletion up to now
+    /// doesn't cover those, and one that reaches further would also erase visits still to come.
+    private func listLaterVisits(than date: Date, where isErased: (URL) -> Bool = { _ in true }) throws {
+        let later = try query("SELECT id, url FROM visits WHERE date > ?", [.real(date.timeIntervalSinceReferenceDate)]) { (string($0, 0), URL(string: string($0, 1))) }
+        for (id, url) in later where url.map(isErased) != false {
+            try execute("INSERT OR IGNORE INTO history_deletions VALUES (?, NULL, NULL)", [.text(id)])
+        }
+    }
+
+    /// `historyDeletions` lists the cleared range, and any visit dated after it, until sync has them.
+    @discardableResult public func clear(since: Date) throws -> (id: UUID, range: ClosedRange<Date>) {
+        let id = UUID(), range = since...max(since, .now)
         try write(invalidateSuggestions: true) {
+            try execute("INSERT INTO history_deletions VALUES (?, ?, ?)", [
+                .text(id.uuidString), .real(range.lowerBound.timeIntervalSinceReferenceDate), .real(range.upperBound.timeIntervalSinceReferenceDate)
+            ])
+            try listLaterVisits(than: range.upperBound)
             if since == .distantPast {
                 try run("DELETE FROM visits")
             } else {
@@ -155,6 +255,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
             }
             return []
         }
+        return (id, range)
     }
 
     public var count: Int {
@@ -203,7 +304,10 @@ public final class VisitHistoryStore: @unchecked Sendable {
 
     public func sharedHistory() throws -> [HistoryEntry] {
         try lock.withLock {
-            try query("SELECT \(columns) FROM visits WHERE shared = 1 ORDER BY date DESC, id", row: readEntry)
+            if let sharedRows { return sharedRows }
+            let rows = try query("SELECT \(columns) FROM visits WHERE shared = 1 ORDER BY date DESC, id", row: readEntry)
+            sharedRows = rows
+            return rows
         }
     }
 
@@ -339,21 +443,43 @@ public final class VisitHistoryStore: @unchecked Sendable {
         return (entries, changed)
     }
 
-    private func write(prune: Bool = false, invalidateSuggestions: Bool = false, _ changes: () throws -> [URL]) throws {
+    /// `added` is how many visits the change adds, if it's known. A change that adds any must prune.
+    /// `sharedRows` follows the change in the rows already read; without it they're read again when next needed.
+    private func write(prune: Bool = false, adding added: Int? = nil, invalidateSuggestions: Bool = false,
+                       sharedRows follow: (([HistoryEntry]) -> [HistoryEntry]?)? = nil, _ changes: () throws -> [URL]) throws {
         try lock.withLock {
+            let rows = sharedRows
+            // Whatever goes wrong below, the rows are read again rather than guessed.
+            sharedRows = nil
             try run("BEGIN IMMEDIATE")
             do {
                 let changed = try changes()
-                var evicted: [URL] = []
+                var evicted: [URL] = [], trimmed = false
                 if prune {
-                    if try countRows() > limit {
-                        evicted = try delete(where: "id IN (SELECT id FROM visits ORDER BY date DESC, id LIMIT -1 OFFSET ?)", [.int(limit)])
+                    if let added, let bound = rowBound, bound + added <= limit + trimSlack {
+                        rowBound = bound + added
+                    } else {
+                        rowBound = nil
+                        let count = try countRows()
+                        if count > limit {
+                            evicted = try delete(where: "id IN (SELECT id FROM visits ORDER BY date DESC, id LIMIT -1 OFFSET ?)", [.int(limit)])
+                            trimmed = true
+                        }
+                        rowBound = min(count, limit)
                     }
                     let extraShared = try query("SELECT id FROM visits WHERE shared = 1 ORDER BY date DESC, id LIMIT -1 OFFSET ?",
                                                 [.int(Self.sharedLimit)]) { string($0, 0) }
                     for id in extraShared { evicted += try demoteShared(where: "id = ?", [.text(id)]) }
                 }
+                #if DEBUG
+                Self.probe?()
+                #endif
                 try run("COMMIT")
+                #if DEBUG
+                Self.probe?()
+                #endif
+                // The oldest visits can include shared ones.
+                if !trimmed, let rows { sharedRows = follow?(rows) }
                 if invalidateSuggestions {
                     suggestionsSeeded = false
                     suggestionChanges.removeAll()
@@ -363,6 +489,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
                 }
             } catch {
                 try? run("ROLLBACK")
+                rowBound = nil
                 throw error
             }
         }
@@ -370,13 +497,18 @@ public final class VisitHistoryStore: @unchecked Sendable {
 
     private let columns = "id, url, title, date, visits, typed"
 
-    private func insert(_ entry: HistoryEntry, local: Bool, shared: Bool) throws {
-        try execute("""
+    /// A visit recorded before keeps its address, date and counts. Returns whether the row is as given.
+    @discardableResult private func insert(_ entry: HistoryEntry, local: Bool, shared: Bool) throws -> Bool {
+        try query("""
             INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET title = excluded.title, search = excluded.search, shared = excluded.shared
+            RETURNING url, date, visits, typed
             """, [.text(entry.id.uuidString), .text(entry.url.absoluteString), .text(entry.title),
                   .real(entry.visitedAt.timeIntervalSinceReferenceDate), .int(entry.visitCount), .int(entry.typedCount),
-                  .int(local ? 1 : 0), .int(shared ? 1 : 0), .text(Self.fold(entry.title + " " + entry.url.absoluteString))])
+                  .int(local ? 1 : 0), .int(shared ? 1 : 0), .text(Self.fold(entry.title + " " + entry.url.absoluteString))]) { row in
+            string(row, 0) == entry.url.absoluteString && sqlite3_column_double(row, 1) == entry.visitedAt.timeIntervalSinceReferenceDate
+                && sqlite3_column_int64(row, 2) == entry.visitCount && sqlite3_column_int64(row, 3) == entry.typedCount
+        }.first == true
     }
 
     private func demoteShared(where predicate: String, _ values: [Binding]) throws -> [URL] {
@@ -428,6 +560,9 @@ public final class VisitHistoryStore: @unchecked Sendable {
     }
 
     private func run(_ sql: String) throws {
+        #if DEBUG
+        statementCount += 1
+        #endif
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure() }
     }
 
@@ -436,6 +571,9 @@ public final class VisitHistoryStore: @unchecked Sendable {
     }
 
     private func query<T>(_ sql: String, _ values: [Binding] = [], row: (OpaquePointer) throws -> T) throws -> [T] {
+        #if DEBUG
+        statementCount += 1
+        #endif
         var prepared: OpaquePointer?
         defer { sqlite3_finalize(prepared) }
         guard sqlite3_prepare_v2(db, sql, -1, &prepared, nil) == SQLITE_OK, let prepared else { throw Failure() }
@@ -459,6 +597,9 @@ public final class VisitHistoryStore: @unchecked Sendable {
             status = sqlite3_step(prepared)
         }
         guard status == SQLITE_DONE else { throw Failure() }
+        #if DEBUG
+        rowsRead += rows.count
+        #endif
         return rows
     }
 }

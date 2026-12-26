@@ -209,7 +209,7 @@ struct PersonalBrowserApp: App {
         PasswordsCodeSetup.shared.present = { PasswordsWindowPresenter.shared.show() }
         if PasswordsCodeSetup.shared.pending != nil { PasswordsWindowPresenter.shared.show() }
         // An export that launched Oriv can arrive before this point.
-        if PasswordsExchange.shared.isReceiving || PasswordsExchange.shared.hasPending { PasswordsExchange.shared.present() }
+        if PasswordsExchange.shared.hasPending { PasswordsExchange.shared.present() }
         PasswordsMenuBar.shared.appearance = { [weak self] in self?.profiles?.controller.appearance ?? .system }
         PasswordsMenuBar.shared.currentPage = { [weak self] in self?.profiles?.controller.session.frontTab?.url }
         PasswordsMenuBar.shared.update()

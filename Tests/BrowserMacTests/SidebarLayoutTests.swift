@@ -654,6 +654,44 @@ import XCTest
         try await eventually("sidebar fixture state") { self.marker("homeBookmarks", in: window) != nil && self.marker("homeFrequent", in: window) == nil }
     }
 
+    func testFrequentSitesStayThroughNewHistoryAndGoAtOnceWhenItIsDeleted() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionFileStore(fileURL: BrowserProfile.personal.directory(in: root).appendingPathComponent("session.json"))
+        let entries = (1...3).map { HistoryEntry(title: "Page \($0)", url: URL(string: "https://page\($0).example")!, visitCount: 5) }
+        try store.save(BrowserSnapshot(history: entries, legacyBookmarksImported: true))
+        let controller = BrowserController(rootDirectory: root, testing: true)
+        let session = controller.session
+        let window = makeWindow(controller, largestText: false)
+        defer { window.close(); controller.shutdown() }
+        func rows() -> Int { markers("homeFrequent-tile", in: window).count }
+        /// Draws the change before the main thread can receive the reloaded list.
+        func draw() { window.contentView?.layoutSubtreeIfNeeded() }
+        try await eventually("three sites") { rows() == 3 }
+
+        let revision = session.historyRevision
+        let added = HistoryEntry(title: "Page 4", url: URL(string: "https://page4.example")!, visitCount: 5)
+        try XCTUnwrap(session.selectedTab?.recordHistoryVisit)(added, true)
+        XCTAssertNotEqual(session.historyRevision, revision)
+        draw()
+        XCTAssertEqual(rows(), 3, "The list stays while it reloads")
+        try await eventually("the new site joins") { rows() == 4 }
+
+        session.removeHistory(added.id)
+        draw()
+        XCTAssertEqual(rows(), 0, "Deleted history never lingers")
+        try await eventually("the others return") { rows() == 3 }
+        try session.applyContinuity(bookmarks: [], history: Array(session.history.dropFirst()), removedIDs: [try XCTUnwrap(session.history.first?.id)])
+        draw()
+        XCTAssertEqual(rows(), 0, "Nor does history deleted on another device")
+        try await eventually("two remain") { rows() == 2 }
+        session.clearHistory()
+        draw()
+        XCTAssertEqual(rows(), 0)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(rows(), 0)
+    }
+
     func testSitePrivacyPopoverFitsShortContent() async throws {
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }

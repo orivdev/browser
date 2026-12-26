@@ -138,6 +138,20 @@ import XCTest
         let cleared = await first.httpCookieStore.allCookies(), retained = await other.httpCookieStore.allCookies()
         XCTAssertTrue(cleared.isEmpty); XCTAssertEqual(retained.count, 1)
     }
+    func testDownloadProgressIsPassedOnInStepsAndAlwaysEndsOnTheLastValue() async throws {
+        var seen: [DownloadProgressRelay.Progress] = []
+        let relay = DownloadProgressRelay(interval: .milliseconds(20)) { seen.append($0) }
+        // WebKit reports from its own threads.
+        await Task.detached { for received in 1...1_000 { relay.send(.init(received: Int64(received), total: 1_000)) } }.value
+        try await eventually("The last progress arrives") { seen.last?.received == 1_000 }
+        XCTAssertLessThan(seen.count, 100)
+        XCTAssertEqual(seen.map(\.received), seen.map(\.received).sorted())
+
+        // One that comes after the relay went quiet is delivered as well.
+        relay.send(.init(received: 1_001, total: 1_001))
+        try await eventually("Later progress arrives") { seen.last == .init(received: 1_001, total: 1_001) }
+    }
+
     func testDownloadsCompleteWithQuarantineAndCancelPreservesExistingDestination() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

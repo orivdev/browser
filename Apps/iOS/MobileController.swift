@@ -22,13 +22,25 @@ import WebKit
     let viewportLayout = MobileViewportLayout()
     @ObservationIgnored private var chromes: [UUID:PageChrome] = [:]
     @ObservationIgnored private let homeChrome = PageChrome()
+    /// The home screen's colour, which a tab also shows until its first page has a colour of its own.
+    @ObservationIgnored private var homeColor: ChromeColor?
+    func setHomeColor(_ color: ChromeColor) {
+        homeColor = color
+        homeChrome.setEmptyPageColor(color)
+        for tab in session.tabs where !tab.isPrivate { chromes[tab.id]?.setEmptyPageColor(color) }
+    }
+    private func makeChrome(for tab: BrowserTab) -> PageChrome {
+        let chrome = PageChrome()
+        if let homeColor, !tab.isPrivate { chrome.setEmptyPageColor(homeColor) }
+        return chrome
+    }
     func chrome(for tab:BrowserTab?) -> PageChrome {
         guard let tab, tab.url != nil || tab.hasLoaded else { return homeChrome }
         // configureWebView and onWebViewDiscarded own observer attachment.
         // A render-time lookup must stay read-only: reconnecting here can
         // publish PageChrome changes recursively during a hosting-graph update.
         if let chrome = chromes[tab.id] { return chrome }
-        let chrome = PageChrome(); chromes[tab.id] = chrome
+        let chrome = makeChrome(for: tab); chromes[tab.id] = chrome
         if tab.isInstantiated { chrome.observe(tab.webView,isPrivate:tab.isPrivate) }
         return chrome
     }
@@ -78,7 +90,7 @@ import WebKit
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
             viewportLayout.prepare(view,window:scene?.keyWindow)
-            let chrome = chromes[tab.id] ?? PageChrome(); chromes[tab.id] = chrome
+            let chrome = chromes[tab.id] ?? makeChrome(for: tab); chromes[tab.id] = chrome
             chrome.observe(view,isPrivate:tab.isPrivate)
             let adapter = MobileWebDelegate(session: session, tab: tab); adapter.controller = self
             let id = tab.id

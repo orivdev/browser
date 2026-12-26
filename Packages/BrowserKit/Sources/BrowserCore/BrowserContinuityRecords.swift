@@ -197,6 +197,12 @@ public struct ContinuityReplica: Codable, Sendable {
     public var observedBookmarks: [UUID: [Bookmark]] = [:]
     /// Persisted before applying incoming changes. A crash cannot mistake an unapplied remote addition for a local deletion.
     public var pendingApplication = false
+    /// Names the changes being applied. A session saves the name together with them, so a relaunch can tell
+    /// whether they reached it. Missing in a journal from 1.7.3 or older.
+    public var journalID: UUID?
+    /// Each profile's settings when an unfinished journal was saved. A setting that differs after a crash
+    /// was changed since.
+    public var observedPreferences: [UUID: [String: String]]?
     public var seedKeys: Set<String> = []
     // Optional so a version-1 local replica from an older build safely retries all records once.
     private var dirtyRecordKeys: Set<String>? = []
@@ -286,8 +292,9 @@ public struct ContinuityReplica: Codable, Sendable {
         if previous?.history != history {
             let oldHistory = Dictionary((previous?.history ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let cutoffs = SiteHistoryDeletion.cutoffs(siteHistoryDeletions(for: profile.id))
+            let cleared = historyClears(for: profile.id)
             for entry in history where oldHistory[entry.id] != entry && ContinuityRecord.safeURL(entry.url)
-                && !historyWasCleared(profile.id, entry.visitedAt) && !Self.matchesSiteDeletion(entry, cutoffs: cutoffs) {
+                && !cleared.contains(where: { $0.contains(entry.visitedAt) }) && !Self.matchesSiteDeletion(entry, cutoffs: cutoffs) {
                 let key = ContinuityRecord.historyKey(profile.id, entry.id)
                 if records[key] == nil { try put(key, .history(profile.id, entry), seed: true) }
                 else if case .history = records[key]?.payload {
@@ -326,6 +333,34 @@ public struct ContinuityReplica: Codable, Sendable {
         try put("clear.\(profile).\(UUID())", .historyClear(profile, since: since, through: through))
         try redactClearedHistory()
     }
+    /// Repeats what the history database erased. The deletions keep their identifiers, so repeating one that
+    /// is already here changes nothing.
+    public mutating func captureHistoryDeletions(profile: UUID, deletions: [UUID: HistoryDeletion]) throws {
+        guard !isProfileDeleted(profile) else { return }
+        var hasCleared = false
+        for (id, deletion) in deletions {
+            switch deletion {
+            case .visit: try removeHistory(profile: profile, id: id)
+            case .range(let range):
+                let key = "clear.\(profile).\(id)"
+                guard records[key] == nil else { continue }
+                try put(key, .historyClear(profile, since: range.lowerBound, through: range.upperBound))
+                hasCleared = true
+            }
+        }
+        if hasCleared { try redactClearedHistory() }
+    }
+    /// For history erased before this profile first took part in sync. Only visits known here go: the
+    /// person's other devices keep theirs.
+    public mutating func dropErasedHistory(profile: UUID, deletions: [UUID: HistoryDeletion]) throws {
+        guard !deletions.isEmpty else { return }
+        let ranges = deletions.values.compactMap { if case .range(let range) = $0 { range } else { nil } }
+        let erased = records.values.compactMap { record -> String? in
+            guard case .history(profile, let visit) = record.payload else { return nil }
+            return deletions[visit.id] == .visit || ranges.contains { $0.contains(visit.visitedAt) } ? record.id : nil
+        }
+        for key in erased { try put(key, nil) }
+    }
     public mutating func captureSiteHistoryDeletions(profile: UUID, deletions: [UUID: SiteHistoryDeletion]) throws {
         guard !isProfileDeleted(profile) else { return }
         let previous = counter
@@ -351,9 +386,12 @@ public struct ContinuityReplica: Codable, Sendable {
     }
 
     private mutating func redactClearedHistory() throws {
-        var siteDeletions: [UUID: [SiteHistoryDeletion]] = [:]
+        var siteDeletions: [UUID: [SiteHistoryDeletion]] = [:], cleared: [UUID: [ClosedRange<Date>]] = [:]
+        countVisits(records.count)
         for record in records.values {
-            if case .siteHistoryClear(let profile, let domain, let through) = record.payload,
+            if case .historyClear(let profile, let since, let through) = record.payload {
+                cleared[profile, default: []].append(since...through)
+            } else if case .siteHistoryClear(let profile, let domain, let through) = record.payload,
                let site = BrowserSite(host: domain) {
                 siteDeletions[profile, default: []].append(SiteHistoryDeletion(site: site, through: through))
             }
@@ -361,7 +399,7 @@ public struct ContinuityReplica: Codable, Sendable {
         let cutoffs = siteDeletions.mapValues { SiteHistoryDeletion.cutoffs($0) }
         let erased = records.values.compactMap { record -> String? in
             guard case .history(let profile, let value) = record.payload else { return nil }
-            return historyWasCleared(profile, value.visitedAt) || Self.matchesSiteDeletion(value, cutoffs: cutoffs[profile] ?? [:]) ? record.id : nil
+            return cleared[profile]?.contains { $0.contains(value.visitedAt) } == true || Self.matchesSiteDeletion(value, cutoffs: cutoffs[profile] ?? [:]) ? record.id : nil
         }
         for key in erased { try put(key, nil) }
     }
@@ -401,11 +439,26 @@ public struct ContinuityReplica: Codable, Sendable {
         }
         return (removed, cleared)
     }
-    public func historyWasCleared(_ profile: UUID, _ date: Date) -> Bool {
-        records.values.contains { record in
-            if case .historyClear(let owner, let since, let through) = record.payload { return owner == profile && (since...through).contains(date) }
-            return false
+    /// Reads every record, so a pass over the history collects these once and tests each visit against them.
+    private func historyClears(for profile: UUID) -> [ClosedRange<Date>] {
+        countVisits(records.count)
+        return records.values.compactMap { record in
+            guard case .historyClear(let owner, let since, let through) = record.payload, owner == profile else { return nil }
+            return since...through
         }
+    }
+    public func historyWasCleared(_ profile: UUID, _ date: Date) -> Bool {
+        historyClears(for: profile).contains { $0.contains(date) }
+    }
+    #if DEBUG
+    /// Records read while looking for cleared history, counted only inside a test that sets this.
+    final class VisitCounter: @unchecked Sendable { var visits = 0 }
+    @TaskLocal static var visitCounter: VisitCounter?
+    #endif
+    private func countVisits(_ count: Int) {
+        #if DEBUG
+        Self.visitCounter?.visits += count
+        #endif
     }
     public func bookmarks(for profile: UUID) -> [Bookmark] {
         var urls = Set<URL>()
@@ -416,9 +469,10 @@ public struct ContinuityReplica: Codable, Sendable {
     public func history(for profile: UUID) -> [HistoryEntry] {
         var urls = Set<URL>()
         let cutoffs = SiteHistoryDeletion.cutoffs(siteHistoryDeletions(for: profile))
+        let cleared = historyClears(for: profile)
         return Array(records.values.compactMap { record -> HistoryEntry? in
             if case .history(let owner, let value) = record.payload, owner == profile,
-               !historyWasCleared(profile, value.visitedAt), !Self.matchesSiteDeletion(value, cutoffs: cutoffs) { return value }; return nil
+               !cleared.contains(where: { $0.contains(value.visitedAt) }), !Self.matchesSiteDeletion(value, cutoffs: cutoffs) { return value }; return nil
         }.sorted { $0.visitedAt == $1.visitedAt ? $0.id.uuidString < $1.id.uuidString : $0.visitedAt > $1.visitedAt }.filter { urls.insert($0.url).inserted }.prefix(500))
     }
     public func preferences(for profile: UUID) -> [String: String] {

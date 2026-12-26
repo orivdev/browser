@@ -11,13 +11,20 @@ public final class OrderedFileWriter: @unchecked Sendable {
     public init(qos: DispatchQoS = .utility) { queue = DispatchQueue(label: "oriv.file-writer", qos: qos) }
     public func enqueue(_ operation: @escaping @Sendable () throws -> Void) {
         queue.async { [self] in
-            do { try operation() } catch { failure = error }
+            do { try perform(operation) } catch { failure = error }
         }
     }
     public func write(_ operation: @escaping @Sendable () throws -> Void) async throws {
+        try await write(replacingPrevious: false, operation)
+    }
+    /// `replacingPrevious` is only for a complete replacement snapshot. A failed earlier save must not skip it.
+    package func write(replacingPrevious: Bool, _ operation: @escaping @Sendable () throws -> Void) async throws {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
-                do { try checkFailure(); try operation(); continuation.resume() }
+                do {
+                    if replacingPrevious { failure = nil } else { try checkFailure() }
+                    try perform(operation); continuation.resume()
+                }
                 catch { continuation.resume(throwing: error) }
             }
         }
@@ -27,19 +34,39 @@ public final class OrderedFileWriter: @unchecked Sendable {
     }
     /// Only for a complete replacement snapshot. A failed earlier save must not skip this one.
     package func writeAndWait(replacingPrevious: Bool, _ operation: @escaping @Sendable () throws -> Void) throws {
-        let result = WriterResult()
-        let work = DispatchWorkItem { [self] in
-            result.value = Result {
-                if replacingPrevious { failure = nil } else { try checkFailure() }
-                try operation()
-            }
+        try afterQueued { [self] in
+            if replacingPrevious { failure = nil } else { try checkFailure() }
+            try perform(operation)
         }
+    }
+    /// Waits for the queued work, then for `operation`, and leaves an earlier failure for the next write to report.
+    func afterQueued(_ operation: @escaping @Sendable () throws -> Void) throws {
+        let result = WriterResult()
+        let work = DispatchWorkItem { result.value = Result { try operation() } }
         queue.async(execute: work)
         // Dispatch donates the waiter's priority to this barrier and its predecessors.
+        #if DEBUG
+        if let probe = Self.probe { probe.waiting(self) { work.wait() } } else { work.wait() }
+        #else
         work.wait()
+        #endif
         try result.value!.get()
     }
     public func flush() throws { try writeAndWait() }
+    private func perform(_ operation: () throws -> Void) throws {
+        #if DEBUG
+        if let probe = Self.probe { return try probe.run(self, operation) }
+        #endif
+        try operation()
+    }
+    #if DEBUG
+    /// Lets a crash test hold writes back and look at the files around each one.
+    protocol Probe: Sendable {
+        func run(_ writer: OrderedFileWriter, _ operation: () throws -> Void) throws
+        func waiting(_ writer: OrderedFileWriter, _ wait: () -> Void)
+    }
+    nonisolated(unsafe) static var probe: (any Probe)?
+    #endif
     private func checkFailure() throws {
         if let error = failure { failure = nil; throw error }
     }
@@ -54,13 +81,14 @@ private final class WriterResult: @unchecked Sendable {
 public final class OrderedSessionWriter: @unchecked Sendable {
     private let store: any BrowserSessionStore
     /// A crash loses any open tabs not saved yet, so these small writes don't wait for a quiet device.
-    private let writer = OrderedFileWriter(qos: .userInitiated)
+    let writer = OrderedFileWriter(qos: .userInitiated)
     private let lock = NSLock()
     private var completed: [SessionWriteCompletion] = []
+    private var latestFailure: (any Error)?
     public init(store: any BrowserSessionStore) { self.store = store }
     public func enqueue(_ snapshot: BrowserSnapshot, discardPrevious: Bool = false, didFinish: @escaping @Sendable () -> Void = {}) {
         writer.enqueue { [self] in
-            let result = Result { try store.save(snapshot, discardPrevious: discardPrevious) }
+            let result = Result { try save(snapshot, discardPrevious: discardPrevious) }
             lock.lock(); completed.append(SessionWriteCompletion(snapshot: snapshot, result: result)); lock.unlock()
             didFinish()
             _ = try result.get()
@@ -72,9 +100,23 @@ public final class OrderedSessionWriter: @unchecked Sendable {
     }
     public func saveAndWait(_ snapshot: BrowserSnapshot, discardPrevious: Bool = false) throws {
         // A full snapshot supersedes queued saves. Their errors are still in takeCompletions().
-        try writer.writeAndWait(replacingPrevious: true) { [self] in _ = try store.save(snapshot, discardPrevious: discardPrevious) }
+        try writer.writeAndWait(replacingPrevious: true) { [self] in _ = try save(snapshot, discardPrevious: discardPrevious) }
     }
+    private func save(_ snapshot: BrowserSnapshot, discardPrevious: Bool) throws -> Bool {
+        do {
+            let wrote = try store.save(snapshot, discardPrevious: discardPrevious)
+            lock.withLock { latestFailure = nil }
+            return wrote
+        } catch { lock.withLock { latestFailure = error }; throw error }
+    }
+    /// Whether the newest save that ran isn't on disk.
+    package var hasFailed: Bool { lock.withLock { latestFailure != nil } }
     public func flush() throws { try writer.flush() }
+    /// Waits for the queued saves and throws if the newest one isn't on disk. The session still hears of
+    /// the failure itself.
+    package func confirmLatest() throws {
+        try writer.afterQueued { [self] in if let error = lock.withLock({ latestFailure }) { throw error } }
+    }
 }
 
 public struct SessionWriteCompletion: Sendable {

@@ -140,4 +140,68 @@ private struct CompletionFixture: View {
         XCTAssertEqual(editor.selectedRange().length, 0)
         XCTAssertFalse(state.inlineActive)
     }
+
+    func testTypingAnAddressDoesNotRunTheWholeWindow() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        _ = controller.session.importBookmarks([Bookmark(title: "Example saved", url: URL(string: "https://example.test/saved")!)])
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: BrowserWindow(controller: controller).browserAppearance(.light))
+        window.setContentSize(NSSize(width: 1100, height: 700))
+        BackgroundUIMode.show(window, key: true)
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func frame(_ name: String) -> NSRect? {
+            window.contentView.flatMap { descendants($0).first { $0.identifier?.rawValue == name } }.map { $0.convert($0.bounds, to: nil) }
+        }
+        let matches = controller.profileUI.addressMatches
+        controller.focusAddress()
+        try await eventually("address editor focused") { window.firstResponder is PrivacyAddressEditor && controller.profileUI.editingAddress }
+        let editor = try XCTUnwrap(window.firstResponder as? PrivacyAddressEditor)
+        func type(_ text: String) async throws {
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            let typed = controller.profileUI.address
+            try await eventually("suggestions for \(typed)") { matches.query == typed && matches.rows.last?.source == .search }
+        }
+        XCTAssertNil(frame("browserAddressSuggestionsGeometry"))
+        try await type("q"); try await type("z")
+        try await eventually("suggestions appear") { frame("browserAddressSuggestionsGeometry") != nil && frame("browserAddressScrimGeometry") != nil }
+        XCTAssertNotNil(frame("browserAddressClearGeometry"))
+        try await Task.sleep(for: .milliseconds(500))
+
+        let runs = BrowserWindow.bodyRuns
+        for key in "abcdefghijklmnopqrst" {
+            editor.insertText(String(key), replacementRange: editor.selectedRange())
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(controller.profileUI.address, "qzabcdefghijklmnopqrst")
+        XCTAssertEqual(BrowserWindow.bodyRuns - runs, 0, "Twenty keys run no window body")
+        try await eventually("suggestions for the last key") {
+            matches.query == controller.profileUI.address && matches.rows.last?.source == .search
+        }
+
+        // The panel stays under the field, and keys still reach it.
+        let field = try XCTUnwrap(frame("browserAddressGeometry")), panel = try XCTUnwrap(frame("browserAddressSuggestionsGeometry"))
+        XCTAssertEqual(panel.minX, field.minX, accuracy: 1); XCTAssertEqual(panel.width, field.width, accuracy: 1)
+        XCTAssertEqual(field.minY - panel.maxY, OrivMacV3.ToolbarLayout.suggestionsTopGap, accuracy: 1)
+        XCTAssertTrue(window.firstResponder === editor)
+        try sendKey(125, characters: String(UnicodeScalar(NSDownArrowFunctionKey)!), window: window)
+        XCTAssertEqual(matches.selected, 0)
+
+        // Completing a saved address still marks its suffix.
+        editor.selectAll(nil)
+        try await type("exa")
+        try await eventually("the suffix is offered") { editor.string == "example.test" && editor.inlineCompletionRange != nil }
+        try await eventually("the Tab hint appears") { frame("browserAddressTabHintGeometry") != nil }
+
+        // Emptying the field, then Escape, puts everything away.
+        editor.insertText("", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await eventually("suggestions close") {
+            frame("browserAddressSuggestionsGeometry") == nil && frame("browserAddressClearGeometry") == nil && matches.rows.isEmpty
+        }
+        XCTAssertTrue(window.firstResponder === editor)
+        try sendKey(53, characters: "\u{1b}", window: window)
+        try await eventually("editing ends") { !controller.profileUI.editingAddress }
+    }
 }

@@ -116,55 +116,124 @@ import BrowserCore
         XCTAssertTrue(fill.layer.animationKeys()?.isEmpty ?? true)
     }
 
+    /// The strip above the page must become the grid's own background, never a colour of its own.
+    /// That background was always black once; now it follows the appearance.
     func testTopFillGridSelectionAndNewTabHaveNoDefaultDetour() async throws {
-        let profiles = MobileProfiles(), c = profiles.current
-        defer { c.session.shutdown(); profiles.continuity.shutdown() }
-        let source = try XCTUnwrap(c.session.selectedTab)
-        let target = c.session.addTab(select:false,load:false)
+        for appearance in [BrowserAppearance.system, .dark, .t3Code] {
+            let profiles = MobileProfiles(), c = profiles.current
+            defer { c.session.shutdown(); profiles.continuity.shutdown() }
+            c.appearance = appearance
+            let source = try XCTUnwrap(c.session.selectedTab)
+            let target = c.session.addTab(select:false,load:false)
+            let (window,restore) = try topFillWindow(c,profiles)
+            defer { restore() }
+            try await c.session.adBlocker.prepare()
+            for (tab, path) in [(target, "swipe-light"), (source, "chrome-paint?delay=0")] {
+                c.session.selectTab(tab.id)
+                tab.navigate(to:URL(string:"http://127.0.0.1:8768/\(path)")!)
+                try await wait { tab.webView.window === window && !tab.isLoading && c.chrome(for:tab).sampledTop != nil }
+            }
+            let grid = homeColour(appearance,window)
+            let sourceColor = TopFillFrames.rgb(UIColor(c.chrome(for:source).color))
+            let targetColor = TopFillFrames.rgb(UIColor(c.chrome(for:target).color))
+            for (name,a,b,action) in [
+                ("page-grid",sourceColor,grid,{ c.sheet = .tabs }),
+                ("grid-page",grid,targetColor,{ c.tabPresentation.pendingSelection = target.id; c.sheet = nil }),
+                ("page-grid-new",targetColor,grid,{ c.sheet = .tabs }),
+                ("grid-new",grid,grid,{ c.tabPresentation.pendingNewTab = false; c.sheet = nil })
+            ] as [(String,ChromeColor,ChromeColor,() -> Void)] {
+                try await verifyTopFill("\(appearance.rawValue) \(name)",c,window,from:a,to:b,action:action)
+                if c.sheet == .tabs {
+                    // Beside the cards, halfway down: what the person sees the strip join.
+                    XCTAssertLessThanOrEqual(try pixel(in:window,at:CGPoint(x:4,y:window.bounds.midY)).deltaE(b),3,"\(appearance.rawValue) \(name): the strip and the grid are one colour")
+                }
+            }
+            XCTAssertNil(c.session.selectedTab?.url)
+        }
+    }
+
+    /// Until Oriv has seen a page's colour, the top keeps the home page's colour. Black over a white
+    /// home page, or over a page still loading, looks like a fault.
+    func testTopFillKeepsTheHomeColourUntilANewPageHasItsOwn() async throws {
+        for appearance in [BrowserAppearance.system, .dark] {
+            let profiles = MobileProfiles(), c = profiles.current
+            defer { c.session.shutdown(); profiles.continuity.shutdown() }
+            c.appearance = appearance
+            let first = try XCTUnwrap(c.session.selectedTab)
+            let (window,restore) = try topFillWindow(c,profiles)
+            defer { restore() }
+            try await c.session.adBlocker.prepare()
+            let home = homeColour(appearance,window), purple = ChromeColor(0x63/255.0,0,0xDD/255.0)
+            let pale = ChromeColor(0xF7/255.0,0xF6/255.0,0xF2/255.0)
+            try await wait { c.topChrome.hasRendered && c.topChrome.presentationColor.deltaE(home) <= 1 }
+            try await verifyTopFill("\(appearance.rawValue) first page in a new tab",c,window,from:home,to:purple) {
+                first.navigate(to:URL(string:"http://127.0.0.1:8768/chrome-paint?firstByteDelay=0.6&delay=0")!)
+            }
+            // A tab from an earlier session has an address, but nothing has been loaded or measured.
+            let unopened = c.session.addTab(url:URL(string:"http://127.0.0.1:8768/swipe-light")!,select:false,load:false)
+            try await verifyTopFill("\(appearance.rawValue) dark page to grid",c,window,from:purple,to:home) { c.sheet = .tabs }
+            try await verifyTopFill("\(appearance.rawValue) unopened tab chosen in the grid",c,window,from:home,to:pale) {
+                c.tabPresentation.pendingSelection = unopened.id; c.sheet = nil
+            }
+            c.session.selectTab(first.id)
+            try await wait { c.topChrome.presentationColor.deltaE(purple) <= 1 }
+            try await verifyTopFill("\(appearance.rawValue) dark page to grid again",c,window,from:purple,to:home) { c.sheet = .tabs }
+            try await verifyTopFill("\(appearance.rawValue) new tab after a dark page",c,window,from:home,to:home) {
+                c.tabPresentation.pendingNewTab = false; c.sheet = nil
+            }
+        }
+    }
+
+    private func topFillWindow(_ c:MobileController,_ profiles:MobileProfiles) throws -> (UIWindow,() -> Void) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first(where:\.isKeyWindow), window = UIWindow(windowScene:scene)
         window.rootViewController = UIHostingController(rootView:MobileRootView(controller:c,profiles:profiles)
             .browserAppearance(c.appearance,followsPage:true).environment(\.scenePhase,.active))
         window.makeKeyAndVisible()
-        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
-        for (tab, path) in [(target, "swipe-light"), (source, "chrome-paint?delay=0")] {
-            c.session.selectTab(tab.id)
-            tab.navigate(to:URL(string:"http://127.0.0.1:8768/\(path)")!)
-            try await wait { tab.webView.window === window && !tab.isLoading && c.chrome(for:tab).sampledTop != nil }
+        return (window,{ window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() })
+    }
+    private func homeColour(_ appearance:BrowserAppearance,_ window:UIWindow) -> ChromeColor {
+        let system:ColorScheme = window.windowScene?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        return PageChrome.resolveCanvas(appearance.theme.canvas,scheme:appearance.colorScheme ?? system)
+    }
+    private func pixel(in window:UIWindow,at point:CGPoint) throws -> ChromeColor {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let image = UIGraphicsImageRenderer(size:CGSize(width:1,height:1),format:format).image { context in
+            context.cgContext.translateBy(x:-point.x,y:-point.y)
+            window.drawHierarchy(in:window.bounds,afterScreenUpdates:false)
         }
-        let dark = ChromeColor(0,0,0), sourceColor = TopFillFrames.rgb(UIColor(c.chrome(for:source).color))
-        let targetColor = TopFillFrames.rgb(UIColor(c.chrome(for:target).color))
-        for (name,a,b,action) in [
-            ("page-grid",sourceColor,dark,{ c.sheet = .tabs }),
-            ("grid-page",dark,targetColor,{ c.tabPresentation.pendingSelection = target.id; c.sheet = nil }),
-            ("page-grid-new",targetColor,dark,{ c.sheet = .tabs }),
-            ("grid-new",dark,dark,{ c.tabPresentation.pendingNewTab = false; c.sheet = nil })
-        ] as [(String,ChromeColor,ChromeColor,() -> Void)] {
-            let frames = TopFillFrames(window:window,surface:window,from:a,to:b)
-            frames.start()
-            defer { frames.stop() }
-            action()
-            try await wait(timeout:5,context:{ "\(name) never reached its final chrome state" }) {
-                frames.rows.count > 10 && c.tabPresentation.activeID == nil && !c.gridMorph.isAnimating
-                    && c.topChrome.presentationColor.deltaE(b) <= 1
-            }
-            let settledFrame = frames.rows.count
-            try await wait { frames.rows.count > settledFrame }
-            frames.stop()
-            let attachment = XCTAttachment(data:try JSONSerialization.data(withJSONObject:frames.rows,options:[.prettyPrinted,.sortedKeys]),uniformTypeIdentifier:"public.json")
-            attachment.name = "top-fill-\(name)-frames"; attachment.lifetime = .keepAlways; add(attachment)
-            let pixels = frames.rows.compactMap { $0["actual"] as? [Double] }.map { ChromeColor($0[0],$0[1],$0[2]) }
-            XCTAssertGreaterThan(pixels.count,10)
-            for pixel in pixels {
-                let differences = [b.red-a.red,b.green-a.green,b.blue-a.blue]
-                let axis = differences.indices.max(by:{ abs(differences[$0])<abs(differences[$1]) })!
-                let components = [pixel.red-a.red,pixel.green-a.green,pixel.blue-a.blue]
-                let p = abs(differences[axis])<0.001 ? 0 : min(max(components[axis]/differences[axis],0),1)
-                XCTAssertLessThanOrEqual(pixel.deltaE(MobileTopChrome.blend(a,b,p)),3,"\(name): no default or unrelated intermediate fill")
-            }
-            XCTAssertLessThanOrEqual(try XCTUnwrap(pixels.last).deltaE(b),3,"\(name) must land exactly on its visible surface")
+        var bytes = [UInt8](repeating:0,count:4)
+        let context = try XCTUnwrap(CGContext(data:&bytes,width:1,height:1,bitsPerComponent:8,bytesPerRow:4,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(try XCTUnwrap(image.cgImage),in:CGRect(x:0,y:0,width:1,height:1))
+        return ChromeColor(Double(bytes[0])/255,Double(bytes[1])/255,Double(bytes[2])/255)
+    }
+    /// Samples the top of the window on every frame. Only the two colours and the fade between them may show.
+    private func verifyTopFill(_ name:String,_ c:MobileController,_ window:UIWindow,from a:ChromeColor,to b:ChromeColor,action:() -> Void) async throws {
+        let frames = TopFillFrames(window:window,surface:window,from:a,to:b)
+        frames.start()
+        defer { frames.stop() }
+        action()
+        try await wait(timeout:5,context:{ "\(name) never reached its final chrome state: \(c.topChrome.presentationColor), expected \(b)" }) {
+            frames.rows.count > 10 && c.tabPresentation.activeID == nil && !c.gridMorph.isAnimating && c.session.selectedTab?.isLoading != true
+                && c.topChrome.presentationColor.deltaE(b) <= 1
         }
-        XCTAssertNil(c.session.selectedTab?.url)
+        let settledFrame = frames.rows.count
+        try await wait { frames.rows.count > settledFrame }
+        frames.stop()
+        let attachment = XCTAttachment(data:try JSONSerialization.data(withJSONObject:frames.rows,options:[.prettyPrinted,.sortedKeys]),uniformTypeIdentifier:"public.json")
+        attachment.name = "top-fill-\(name)-frames"; attachment.lifetime = .keepAlways; add(attachment)
+        let pixels = frames.rows.compactMap { $0["actual"] as? [Double] }.map { ChromeColor($0[0],$0[1],$0[2]) }
+        XCTAssertGreaterThan(pixels.count,10)
+        let differences = [b.red-a.red,b.green-a.green,b.blue-a.blue]
+        let axis = differences.indices.max(by:{ abs(differences[$0])<abs(differences[$1]) })!
+        let strays = pixels.filter { pixel in
+            let components = [pixel.red-a.red,pixel.green-a.green,pixel.blue-a.blue]
+            let p = abs(differences[axis])<0.001 ? 0 : min(max(components[axis]/differences[axis],0),1)
+            return pixel.deltaE(MobileTopChrome.blend(a,b,p)) > 3
+        }
+        print("TOP_FILL \(name): \(strays.count) of \(pixels.count) frames show another colour, such as \(strays.first.map { "\($0)" } ?? "none")")
+        XCTAssertEqual(strays.count,0,"\(name): no default or unrelated intermediate fill, such as \(strays.first.map { "\($0)" } ?? "none")")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(pixels.last).deltaE(b),3,"\(name) must land exactly on its visible surface")
     }
 
     func testChromeRegistrationsReleaseWithTheirOwnerWithoutExplicitDetach() async throws {

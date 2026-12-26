@@ -459,6 +459,129 @@ import XCTest
         }
     }
 
+    private func setTitle(_ title: String, of tab: BrowserTab) async throws {
+        _ = try await tab.webView.callAsyncJavaScript("document.title = title", arguments: ["title": title], contentWorld: .page)
+        try await waitUntil("the tab is titled \(title)") { tab.title == title }
+    }
+    private func openPage(_ title: String, host: String, in tab: BrowserTab) async throws {
+        tab.webView.loadHTMLString("<title>\(title)</title><p>Text", baseURL: URL(string: "https://\(host)/"))
+        try await eventually("page loads", timeout: 15) { tab.title == title && !tab.isLoading && tab.url?.host == host }
+    }
+    private func row(_ id: UUID, in window: NSWindow) -> NSView? {
+        window.contentView.flatMap { views($0).first { $0.identifier?.rawValue == "sidebarItem-\(id)" } }
+    }
+    private func showsHost(_ id: UUID, in window: NSWindow) -> Bool {
+        // Only in the row itself: the list keeps spare rows, hidden, with what they last showed.
+        row(id, in: window).map { views($0).contains { $0.identifier?.rawValue == "sidebarHost-\(id)" } } ?? false
+    }
+
+    func testOneTitleChangeRedrawsOnlyTheRowsItAffects() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let live = TabRecord()
+        let others = (1...10).map { TabRecord(title: "Page \($0)", url: URL(string: "https://page\($0).example")) }
+        let pinned = TabRecord(title: "Pinned", url: URL(string: "https://pinned.example"), isPinned: true)
+        try SessionFileStore(fileURL: BrowserProfile.personal.directory(in: root).appendingPathComponent("session.json"))
+            .save(BrowserSnapshot(tabs: [pinned, live] + others, selectedTabID: live.id, legacyBookmarksImported: true))
+        let c = BrowserController(rootDirectory: root, testing: true)
+        let w = window(c, solid: true); defer { w.contentView = nil; w.close(); c.shutdown() }
+        let tab = try XCTUnwrap(c.session.selectedTab)
+        try await openPage("Live", host: "live.example", in: tab)
+        try await waitUntil("all rows are drawn") { ([pinned, live] + others).allSatisfy { self.row($0.id, in: w) != nil } }
+        let list = try XCTUnwrap(w.contentView.flatMap { views($0).compactMap { $0 as? SidebarTabCollection }.first })
+        try await settle()
+
+        var count = list.rowRefreshCount
+        for step in 1...10 { try await setTitle("Live \(step)", of: tab) }
+        try await settle()
+        XCTAssertEqual(list.rowRefreshCount - count, 0, "A row draws its own title; no other row changed")
+
+        // Two tabs start and stop sharing a title: both rows change, and no others.
+        let twin = try XCTUnwrap(c.session.tabs.first { $0.id == others[0].id })
+        XCTAssertFalse(showsHost(tab.id, in: w)); XCTAssertFalse(showsHost(twin.id, in: w))
+        count = list.rowRefreshCount
+        try await setTitle("Page 1", of: tab)
+        try await waitUntil("both rows name their site") { self.showsHost(tab.id, in: w) && self.showsHost(twin.id, in: w) }
+        XCTAssertEqual(list.rowRefreshCount - count, 2)
+        count = list.rowRefreshCount
+        try await setTitle("Alone again", of: tab)
+        try await waitUntil("neither names its site") { !self.showsHost(tab.id, in: w) && !self.showsHost(twin.id, in: w) }
+        XCTAssertEqual(list.rowRefreshCount - count, 2)
+
+        // What the rows share still reaches all of them.
+        count = list.rowRefreshCount
+        c.sidebarColor = c.sidebarColor == .rose ? .graphite : .rose
+        try await waitUntil("a new sidebar colour redraws every row") { list.rowRefreshCount - count >= 12 }
+        try await settle()
+        count = list.rowRefreshCount
+        w.appearance = NSAppearance(named: .darkAqua)
+        c.session.selectTab(others[1].id)
+        try await waitUntil("a new selection redraws") { list.rowRefreshCount > count }
+
+        // A pinned tile has no title of its own, so its tooltip must follow the page.
+        c.session.togglePinned(tab.id)
+        try await waitUntil("the tile names its page") { self.row(tab.id, in: w)?.toolTip == "Alone again" }
+        try await setTitle("Renamed", of: tab)
+        try await waitUntil("the tile follows its page") { self.row(tab.id, in: w)?.toolTip == "Renamed" }
+    }
+
+    /// Random valid changes to the tab list. After each one, exactly the rows that share a title name their site.
+    func testDuplicateTitlesStayRightThroughRandomTabChanges() async throws {
+        let seed: UInt64 = 9_603_700_225_162_001_177
+        var state = seed
+        func random(_ limit: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(limit))
+        }
+        let c = BrowserController(testing: true)
+        let w = window(c, solid: true, reduceMotion: true, size: NSSize(width: 1000, height: 1000))
+        defer { w.contentView = nil; w.close(); c.shutdown() }
+        let session = c.session
+        var live: [BrowserTab] = []
+        for index in 0..<4 {
+            let tab = index == 0 ? try XCTUnwrap(session.selectedTab) : session.addTab(select: false, load: false)
+            try await openPage("Start \(index)", host: "live\(index).example", in: tab)
+            live.append(tab)
+        }
+        func wrong() -> [String] {
+            let tabs = session.orderedTabs
+            let titles = Dictionary(grouping: tabs, by: \.displayTitle).mapValues(\.count)
+            return tabs.compactMap { tab in
+                guard let row = self.row(tab.id, in: w) else { return "no row for \(tab.displayTitle)" }
+                let site = tab.url.flatMap(URLDisplay.site)
+                let expected = !tab.isPinned && titles[tab.displayTitle] ?? 0 > 1 && site != nil && site != tab.displayTitle
+                if self.showsHost(tab.id, in: w) != expected { return "\(tab.displayTitle) host \(!expected)" }
+                if tab.isPinned, row.toolTip != tab.displayTitle { return "tooltip \(row.toolTip ?? "none") for \(tab.displayTitle)" }
+                return nil
+            }
+        }
+        for step in 0..<200 {
+            let tab = live[random(live.count)]
+            var change = ""
+            switch random(8) {
+            case 0...2:
+                let title = ["Alpha", "Beta", "Gamma"][random(3)]
+                change = "title \(title)"
+                try await setTitle(title, of: tab)
+            case 3:
+                guard session.tabs.count < 12 else { continue }
+                change = "open"
+                session.addTab(url: URL(string: "https://opened\(step).example/"), select: random(2) == 0, load: false)
+            case 4:
+                guard let extra = session.tabs.last(where: { tab in !live.contains { $0 === tab } }) else { continue }
+                change = "close"
+                session.closeTab(extra.id)
+            case 5: change = "pin"; session.togglePinned(tab.id)
+            case 6: change = "select"; session.selectTab(tab.id)
+            default: change = "move"; session.moveTab(tab.id, offset: random(2) == 0 ? 1 : -1)
+            }
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !wrong().isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(4)) }
+            let problems = wrong()
+            guard problems.isEmpty else { XCTFail("seed \(seed), step \(step), \(change): \(problems)"); return }
+        }
+    }
+
     func testContextMenuCommandsUseExistingSessionAndCloseConfirmationPaths() throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         let first = try XCTUnwrap(c.session.selectedTab), second = c.session.addTab(load: false)

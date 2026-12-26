@@ -260,6 +260,8 @@ import BrowserCore
         let before = spy.saves
         session.importBookmarks([Bookmark(title: "Changed", url: URL(string: "https://example.test/one-write")!)])
         await sync.syncNow()
+        // What iCloud acknowledges isn't worth a second write.
+        try sync.waitForWrites()
         XCTAssertEqual(spy.saves - before, 1)
     }
     func testHistoryDeletionJournalIsDurableBeforeTheNextSync() async throws {

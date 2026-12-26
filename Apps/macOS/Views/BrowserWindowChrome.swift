@@ -141,8 +141,15 @@ struct BrowserWindowChrome: NSViewRepresentable {
         private var lastState: [Bool] = []
         private var configuring = false
         private var enteringFullscreen = false
+        private var fullscreenEntry: Task<Void, Never>?
+        private var ordersAccessibility = false
+        /// How long entering full screen may take. macOS tells only the window's delegate when it fails.
+        var fullscreenEntryLimit: Duration = .seconds(2)
+        /// Tests post window and screen events here, because AppKit acts on the ones in the default center.
+        var notificationCenter = NotificationCenter.default
         #if DEBUG
         var simulatesFullscreenLayout = false
+        private(set) var accessibilityOrderWrites = 0
         #endif
         private weak var observedWindow: NSWindow?
 
@@ -152,22 +159,28 @@ struct BrowserWindowChrome: NSViewRepresentable {
             detach()
             guard let window else { return }
             observedWindow = window
-            let center = NotificationCenter.default
+            let center = notificationCenter
             for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
                          NSWindow.didChangeBackingPropertiesNotification, NSWindow.didBecomeKeyNotification,
                          NSWindow.didResignKeyNotification, NSWindow.willEnterFullScreenNotification,
                          NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
-                         NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] {
+                         NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification,
+                         NSWindow.didChangeScreenNotification, NSWindow.didDeminiaturizeNotification] {
                 observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
                     let entering = note.name == NSWindow.willEnterFullScreenNotification
                     let finished = note.name == NSWindow.didEnterFullScreenNotification || note.name == NSWindow.didExitFullScreenNotification
                     MainActor.assumeIsolated {
-                        if entering { self?.enteringFullscreen = true }
-                        if finished { self?.enteringFullscreen = false }
+                        if entering { self?.beginFullscreenEntry() }
+                        if finished { self?.endFullscreenEntry() }
                         self?.configure()
                     }
                 })
             }
+            // Display changes come from the app, not the window.
+            observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
+                                                queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.configure() }
+            })
             // Never mutate window properties inside SwiftUI's own subview insertion.
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self, let window, self.window === window else { return }
@@ -175,16 +188,31 @@ struct BrowserWindowChrome: NSViewRepresentable {
             }
         }
         override func layout() { super.layout(); configure() }
+        private func beginFullscreenEntry() {
+            enteringFullscreen = true
+            fullscreenEntry?.cancel()
+            fullscreenEntry = Task { [weak self, fullscreenEntryLimit] in
+                do { try await Task.sleep(for: fullscreenEntryLimit) } catch { return }
+                // Once the window is full screen its style says so, and the flag no longer matters.
+                self?.endFullscreenEntry()
+                self?.configure()
+            }
+        }
+        private func endFullscreenEntry() {
+            enteringFullscreen = false
+            fullscreenEntry?.cancel(); fullscreenEntry = nil
+        }
         func detach() {
             widthTask?.cancel(); widthTask = nil; lastContentWidth = nil
             externalPresenter.cancel()
-            observers.forEach(NotificationCenter.default.removeObserver)
+            observers.forEach(notificationCenter.removeObserver)
             observers.removeAll()
             observedWindow?.setAccessibilityChildrenInNavigationOrder(nil)
+            ordersAccessibility = false
             if windowContext?.window === observedWindow { windowContext?.window = nil }
             observedWindow = nil
             lastState = []
-            enteringFullscreen = false
+            endFullscreenEntry()
         }
         func configure() {
             guard let window, !configuring else { return }
@@ -278,8 +306,8 @@ struct BrowserWindowChrome: NSViewRepresentable {
                 .compactMap { $0 as? NSAccessibilityElementProtocol }
             if !fullscreen, elements.count == children.count, lights.count == 3 {
                 let rest = elements.filter { child in !lights.contains { ($0 as AnyObject) === (child as AnyObject) } }
-                if rest.count + lights.count == elements.count { window.setAccessibilityChildrenInNavigationOrder(lights + rest) }
-            } else { window.setAccessibilityChildrenInNavigationOrder(nil) }
+                if rest.count + lights.count == elements.count { setAccessibilityOrder(lights + rest, in: window) }
+            } else { setAccessibilityOrder(nil, in: window) }
             if let width = window.contentView?.bounds.width, width > 0, width != lastContentWidth {
                 lastContentWidth = width; widthTask?.cancel()
                 // Coalesce initial hosting/layout sizes; only the actual window's
@@ -297,6 +325,18 @@ struct BrowserWindowChrome: NSViewRepresentable {
                 lastState = state
                 DispatchQueue.main.async { [weak self] in self?.stateChanged?(state[0], state[1]) }
             }
+        }
+        /// Layout runs this often, and nearly always with the same elements.
+        private func setAccessibilityOrder(_ order: [any NSAccessibilityElementProtocol]?, in window: NSWindow) {
+            if let order, ordersAccessibility, let current = window.accessibilityChildrenInNavigationOrder(),
+               order.count == current.count,
+               zip(order, current).allSatisfy({ ($0 as AnyObject) === ($1 as AnyObject) }) { return }
+            if order == nil, !ordersAccessibility { return }
+            ordersAccessibility = order != nil
+            #if DEBUG
+            accessibilityOrderWrites += 1
+            #endif
+            window.setAccessibilityChildrenInNavigationOrder(order)
         }
     }
 }

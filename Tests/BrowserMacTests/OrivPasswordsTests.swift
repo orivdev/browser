@@ -381,6 +381,259 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(passwords.leakCheck, .idle)
     }
 
+    /// A stand-in leak service that answers when the test says so.
+    private actor HeldLeaks {
+        private(set) var requests: [String] = []
+        private var refused: Set<String> = []
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private var held = true
+        func refuse(_ prefixes: Set<String>) { refused = prefixes }
+        func release() { held = false; waiting.forEach { $0.resume() }; waiting = [] }
+        func hold() { held = true }
+        func lookup(_ prefix: String) async throws -> String {
+            requests.append(prefix)
+            if held { await withCheckedContinuation { waiting.append($0) } }
+            if refused.contains(prefix) { throw URLError(.timedOut) }
+            return ""
+        }
+    }
+
+    private func unlocked(_ configuration: OrivPasswords.Configuration) async throws -> OrivPasswords {
+        let passwords = OrivPasswords(configuration)
+        addTeardownBlock { @MainActor in passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("vault opens") { passwords.isReady }
+        let unlocked = await passwords.unlockWindow()
+        XCTAssertTrue(unlocked)
+        return passwords
+    }
+
+    func testPasswordsChangedDuringALeakCheckAreCheckedNextAndRefusalsAreNotRepeated() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks()
+        let passwords = try await unlocked(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
+        let first = try XCTUnwrap(passwords.add(VaultEdit(sites: ["a.example"], password: "sample-first"), kind: .login))
+        let refused = passwords.vault.leakCheckPrefixes()
+        await service.refuse(refused)
+        passwords.add(VaultEdit(sites: ["b.example"], password: "sample-second"), kind: .login)
+        let before = passwords.vault.leakCheckPrefixes()
+        passwords.leakCheckEnabled = true
+        try await eventually("the check starts") { await service.requests.count == 2 }
+
+        // One new, one changed and one imported while the service has yet to answer.
+        passwords.add(VaultEdit(sites: ["c.example"], password: "sample-third"), kind: .login)
+        XCTAssertTrue(passwords.update(first, with: VaultEdit(username: "someone")))
+        let file = VaultImportFile(format: .credentialExchange,
+                                   records: [VaultImportRecord(title: "Example", username: "ann", password: "sample-fourth")],
+                                   withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
+        XCTAssertNotNil(passwords.apply(try passwords.importPlan(for: file), replacingConflicts: false))
+        let all = passwords.vault.leakCheckPrefixes()
+        XCTAssertEqual(all.count, 4)
+        await service.release()
+        try await eventually("everything has been asked about") { await Set(service.requests) == all && passwords.leakCheck != .checking }
+        XCTAssertEqual(passwords.vault.leakCheckPrefixes(), refused, "only the refused one is still open")
+        XCTAssertEqual(passwords.leakCheck, .failed, "a refusal still shows")
+        try await Task.sleep(for: .milliseconds(200))
+        let requests = await service.requests
+        XCTAssertEqual(requests.sorted(), all.sorted(), "each is asked about once")
+        XCTAssertTrue(before.isSubset(of: all))
+
+        // The person's own next step asks again.
+        await service.refuse([])
+        passwords.checkForLeaks()
+        try await eventually("the refused one is checked") { if case .checked = passwords.leakCheck { true } else { false } }
+        XCTAssertTrue(passwords.vault.leakCheckPrefixes().isEmpty)
+    }
+
+    func testAPasswordFromAnotherDeviceIsCheckedForLeaksOnlyWhileUnlocked() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks(), cloud = MemoryCloud()
+        await service.release()
+        let peer = try await unlocked(.testing(cloud: cloud, presence: ApprovingPresence()))
+        try await eventually("peer synced") { if case .synced = peer.syncStatus { true } else { false } }
+        let passwords = try await unlocked(.testing(cloud: cloud, presence: ApprovingPresence(),
+                                                    leakRange: { try await service.lookup($0) }))
+        try await eventually("synced") { if case .synced = passwords.syncStatus { true } else { false } }
+        passwords.leakCheckEnabled = true
+
+        func send(_ password: String) async throws -> String {
+            let entry = try peer.vault.add(VaultEdit(sites: ["a.example"], username: password, password: password))
+            peer.syncSoon(delay: 0)
+            try await eventually("sent") { cloud.savedIDs.contains(entry.id) }
+            let known = passwords.vault.leakCheckPrefixes(all: true)
+            passwords.syncSoon(delay: 0)
+            try await eventually("received") { passwords.vault.entry(entry.id) != nil }
+            return try XCTUnwrap(passwords.vault.leakCheckPrefixes(all: true).subtracting(known).first)
+        }
+        let first = try await send("sample-first")
+        try await eventually("checked after the pull") { await service.requests == [first] }
+
+        let refusedPrefix = "sample-refused"
+        await service.hold()
+        let refused = try await send(refusedPrefix)
+        await service.refuse([refused])
+        try await eventually("asked") { await service.requests == [first, refused] }
+        await service.release()
+        try await eventually("refused") { passwords.leakCheck == .failed }
+        let third = try await send("sample-third")
+        try await eventually("only the new one is asked about") { await service.requests == [first, refused, third] }
+
+        passwords.lockWindow()
+        _ = try await send("sample-locked")
+        try await Task.sleep(for: .milliseconds(200))
+        let requests = await service.requests
+        XCTAssertEqual(requests, [first, refused, third], "nothing is asked while locked")
+    }
+
+    private func prefix(_ password: String) throws -> String {
+        let vault = Vault(storage: MemoryVaultStorage())
+        try vault.unlock(with: .generate())
+        try vault.add(VaultEdit(sites: ["a.example"], password: password))
+        return try XCTUnwrap(vault.leakCheckPrefixes().first)
+    }
+
+    /// Two devices sharing `cloud`, both synced. Only the second one checks for leaks.
+    private func devices(_ cloud: MemoryCloud, _ service: HeldLeaks) async throws -> (peer: OrivPasswords, mine: OrivPasswords) {
+        let peer = try await unlocked(.testing(cloud: cloud, presence: ApprovingPresence()))
+        try await eventually("peer synced") { if case .synced = peer.syncStatus { true } else { false } }
+        let mine = try await unlocked(.testing(cloud: cloud, presence: ApprovingPresence(),
+                                               leakRange: { try await service.lookup($0) }))
+        try await eventually("synced") { if case .synced = mine.syncStatus { true } else { false } }
+        mine.leakCheckEnabled = true
+        return (peer, mine)
+    }
+
+    func testAPulledPasswordIsCheckedForLeaksWhenTheUploadAfterItFails() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks(), cloud = MemoryCloud()
+        await service.release()
+        let (peer, mine) = try await devices(cloud, service)
+        let sent = try peer.vault.add(VaultEdit(sites: ["a.example"], password: "sample-pulled"))
+        peer.syncSoon(delay: 0)
+        try await eventually("sent") { cloud.savedIDs.contains(sent.id) }
+        // A note has something to upload but no password to check.
+        try mine.vault.add(VaultEdit(title: "note", notes: "example"), kind: .note)
+        cloud.refusingPushes = true
+        mine.syncSoon(delay: 0)
+        try await eventually("the upload fails") { if case .paused = mine.syncStatus { true } else { false } }
+        XCTAssertNotNil(mine.vault.entry(sent.id))
+        let expected = try prefix("sample-pulled")
+        try await eventually("the pulled password is checked") { await service.requests == [expected] }
+
+        // Trying again brings nothing new, so nothing is asked.
+        cloud.refusingPushes = false
+        mine.syncSoon(delay: 0)
+        try await eventually("synced again") { if case .synced = mine.syncStatus { true } else { false } }
+        try await Task.sleep(for: .milliseconds(200))
+        let requests = await service.requests
+        XCTAssertEqual(requests, [expected])
+    }
+
+    func testAPasswordTakenFromAnUploadConflictIsCheckedForLeaks() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks(), cloud = MemoryCloud()
+        await service.release()
+        let (peer, mine) = try await devices(cloud, service)
+        let shared = try peer.vault.add(VaultEdit(sites: ["a.example"], password: "sample-old"))
+        peer.syncSoon(delay: 0)
+        try await eventually("sent") { cloud.savedIDs.contains(shared.id) }
+        mine.syncSoon(delay: 0)
+        let old = try prefix("sample-old"), new = try prefix("sample-conflict")
+        try await eventually("the first password is checked") { await service.requests == [old] }
+
+        // Both change it. This device's pull misses the other change, so its upload runs into it.
+        try mine.vault.update(shared.id, with: VaultEdit(username: "someone"))
+        try await Task.sleep(for: .milliseconds(20))
+        cloud.hidesChanges = true
+        try peer.vault.update(shared.id, with: VaultEdit(password: "sample-conflict"))
+        let pushes = cloud.pushes
+        peer.syncSoon(delay: 0)
+        try await eventually("the other change is sent") { cloud.pushes > pushes && peer.syncStatus != .syncing }
+        cloud.findsConflicts = true
+        mine.syncSoon(delay: 0)
+        try await eventually("the conflict is settled") { cloud.conflicts == 1 && mine.syncStatus != .syncing }
+        try await eventually("the password from it is checked") { await service.requests == [old, new] }
+    }
+
+    func testALoginSavedFromTheBrowserIsCheckedForLeaksOnlyWhileUnlockedAndOn() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks()
+        await service.release()
+        let passwords = try await unlocked(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
+        func save(_ password: String) async throws {
+            let tab = UUID()
+            passwords.submitted(login(password, password), tabID: tab)
+            XCTAssertTrue(passwords.accept(try XCTUnwrap(passwords.prompt(for: tab))))
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await save("sample-off")
+        var requests = await service.requests
+        XCTAssertEqual(requests, [], "the check is off")
+
+        passwords.leakCheckEnabled = true
+        let off = try prefix("sample-off"), saved = try prefix("sample-saved"), locked = try prefix("sample-locked")
+        try await eventually("turned on") { await service.requests == [off] }
+        try await save("sample-saved")
+        try await eventually("the saved login is checked") { await service.requests == [off, saved] }
+
+        passwords.lockWindow()
+        try await save("sample-locked")
+        requests = await service.requests
+        XCTAssertEqual(requests, [off, saved], "nothing is asked while locked")
+        _ = await passwords.unlockWindow()
+        try await eventually("unlocking checks it") { await service.requests == [off, saved, locked] }
+
+        // A refused prefix isn't asked about again because something else was saved.
+        let refused = try prefix("sample-refused"), last = try prefix("sample-last")
+        await service.refuse([refused])
+        try await save("sample-refused")
+        try await eventually("refused") { passwords.leakCheck == .failed }
+        try await save("sample-last")
+        try await eventually("only the new one is asked about") { await service.requests == [off, saved, locked, refused, last] }
+    }
+
+    func testLockingDuringALeakCheckStartsNoOther() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks()
+        let passwords = try await unlocked(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
+        passwords.leakCheckEnabled = true
+        passwords.add(VaultEdit(sites: ["a.example"], password: "sample-first"), kind: .login)
+        let first = try prefix("sample-first"), second = try prefix("sample-second")
+        try await eventually("the check starts") { await service.requests == [first] }
+        passwords.add(VaultEdit(sites: ["b.example"], password: "sample-second"), kind: .login)
+        passwords.lockWindow()
+        await service.release()
+        try await eventually("it ends") { passwords.leakCheck != .checking }
+        try await Task.sleep(for: .milliseconds(200))
+        let requests = await service.requests
+        XCTAssertEqual(requests, [first])
+        _ = await passwords.unlockWindow()
+        try await eventually("unlocking checks the other") { await service.requests == [first, second] }
+    }
+
+    func testLockingStopsALongLeakCheckAndUnlockingFinishesIt() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks()
+        let passwords = try await unlocked(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
+        for number in 0..<20 { passwords.add(VaultEdit(sites: ["site\(number).example"], password: "sample-long-\(number)"), kind: .login) }
+        let all = passwords.vault.leakCheckPrefixes()
+        XCTAssertGreaterThan(all.count, 6)
+        passwords.leakCheckEnabled = true
+        try await eventually("the first requests wait") { await service.requests.count == 6 }
+        passwords.lockWindow()
+        await service.release()
+        try await eventually("it ends") { passwords.leakCheck != .checking }
+        try await Task.sleep(for: .milliseconds(200))
+        var requests = await service.requests
+        XCTAssertEqual(requests.count, 6, "nothing more is sent after locking")
+        XCTAssertEqual(passwords.leakCheck, .idle, "it doesn't claim to have checked everything")
+        _ = await passwords.unlockWindow()
+        try await eventually("unlocking checks the rest") { if case .checked = passwords.leakCheck { true } else { false } }
+        requests = await service.requests
+        XCTAssertEqual(requests.count, all.count, "none is asked twice")
+        XCTAssertEqual(Set(requests), all)
+    }
+
     func testDeleteNowNeedsTheUnlockedWindowAndOnlyTakesDeletedItems() async throws {
         let passwords = try await makePasswords()
         let unlocked = await passwords.unlockWindow()
@@ -1021,6 +1274,12 @@ private final class LeakRequests: @unchecked Sendable {
     private var revision = 0
     var refusingRecords = false
     var offline = false
+    var refusingPushes = false
+    /// Changes other devices made aren't in the next pull, as when they arrive just after it.
+    var hidesChanges = false
+    var findsConflicts = false
+    private(set) var pushes = 0
+    private(set) var conflicts = 0
     private(set) var keySaveAttempts = 0
     var savedIDs: Set<UUID> { Set(items.keys) }
 
@@ -1031,12 +1290,19 @@ private final class LeakRequests: @unchecked Sendable {
     func accountIdentifier() async throws -> String { accountChecks += 1; return account }
     func fetchChanges(since token: Data?) async throws -> VaultCloudChanges {
         if offline { throw VaultSyncError.noAccount }
-        return VaultCloudChanges(changed: Array(items.values), deleted: [], token: Data("\(revision)".utf8))
+        return VaultCloudChanges(changed: hidesChanges ? [] : Array(items.values), deleted: [], token: Data("\(revision)".utf8))
     }
     func push(_ pushed: [VaultCloudItem]) async throws -> [UUID: VaultPushOutcome] {
+        if refusingPushes { throw URLError(.networkConnectionLost) }
         revision += 1
+        pushes += 1
         var outcomes: [UUID: VaultPushOutcome] = [:]
         for item in pushed {
+            if findsConflicts, let current = items[item.sealed.id], current.tag != item.tag {
+                conflicts += 1
+                outcomes[item.sealed.id] = .conflict(current)
+                continue
+            }
             let tag = Data("\(revision)".utf8)
             items[item.sealed.id] = VaultCloudItem(sealed: item.sealed, tag: tag)
             outcomes[item.sealed.id] = .saved(tag: tag)

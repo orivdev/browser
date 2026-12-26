@@ -35,20 +35,25 @@ public final class BrowserSession {
     #endif
     public private(set) var bookmarks: [Bookmark] = [] { didSet { suggestionRevision += 1 } }
     public private(set) var historyRevision = 0
+    /// Rises when history is deleted, here or on another device, but not when pages are added or renamed.
+    public private(set) var historyRemovals = 0
     public var historyCount: Int { _ = historyRevision; return (try? historyStore?.count) ?? 0 }
     public var history: [HistoryEntry] { historyPage(limit: VisitHistoryStore.maximumVisits) }
     public func historyPage(search: String = "", offset: Int = 0, limit: Int = 100) -> [HistoryEntry] {
         _ = historyRevision
+        writeLaterTitles()
         return (try? historyStore?.page(search: search, offset: offset, limit: limit)) ?? []
     }
     public func recentHistory(excluding urls: Set<URL>, limit: Int = 5) -> [HistoryEntry] {
         _ = historyRevision
+        writeLaterTitles()
         let recent = (try? historyStore?.recentDistinct(limit: limit + urls.count)) ?? []
         return Array(recent.lazy.filter { !urls.contains($0.url) }.prefix(limit))
     }
     public func frequentHistory(excluding urls: Set<URL>, isPrivate: Bool) async -> [HistoryEntry] {
         guard !isPrivate, !isExternalPrivate, let historyStore else { return [] }
         let revision = historyRevision
+        writeLaterTitles()
         let limit = 6
         // Over-fetch so that several pages of one site still leave six distinct sites.
         let ranked = await Task.detached(priority: .utility) {
@@ -130,8 +135,17 @@ public final class BrowserSession {
     @ObservationIgnored private let store: (any BrowserSessionStore)?
     @ObservationIgnored private var lastQueuedSnapshot: BrowserSnapshot?
     @ObservationIgnored private var lastSavedSnapshot: BrowserSnapshot?
-    @ObservationIgnored private let writer: OrderedSessionWriter?
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored let writer: OrderedSessionWriter?
+    /// A crash loses what isn't saved yet, so a page that never stops changing can't hold a save back for long.
+    @ObservationIgnored private(set) lazy var saveDelay = ChangeDelay(pause: .milliseconds(350), limit: .seconds(2)) { [weak self] in self?.saveNow() }
+    /// Some pages change their title every second. Everything after a page's first title waits here
+    /// for the next save, which any navigation, close, quit or profile switch brings forward.
+    @ObservationIgnored private(set) lazy var titleDelay = ChangeDelay(pause: .seconds(5), limit: .seconds(10)) { [weak self] in self?.saveNow() }
+    /// The latest title of each visit whose page changed it again. Kept until everyone has been told,
+    /// so a sync applied in between can't put an older title back for good.
+    @ObservationIgnored private var laterTitles: [UUID: (url: URL, title: String)] = [:]
+    @ObservationIgnored private var laterTitlesWritten = true
+    @ObservationIgnored private var laterTitlesChangedHistory = false
     @ObservationIgnored private let suggestionIndex = AddressSuggestionIndex()
     @ObservationIgnored private var historyStore: VisitHistoryStore?
     @ObservationIgnored private let recordsQAFixtureHistory: Bool
@@ -140,6 +154,10 @@ public final class BrowserSession {
     @ObservationIgnored private var appliedHistoryClears = Set<ClosedRange<Date>>()
     @ObservationIgnored private var appliedSiteHistoryDeletions = Set<SiteHistoryDeletion>()
     @ObservationIgnored private(set) var siteHistoryDeletions: [UUID: SiteHistoryDeletion] = [:]
+    /// History erased here that sync hasn't saved yet. The database has the same list.
+    @ObservationIgnored private(set) var historyDeletions: [UUID: HistoryDeletion] = [:]
+    /// The last changes from sync that this session has, saved in the same file as they are.
+    @ObservationIgnored private(set) var appliedJournal: UUID?
     private var forgettingSite: BrowserSite?
     public private(set) var forgottenSiteRevision = 0
     @ObservationIgnored public var didResetSiteTab: ((UUID) -> Void)?
@@ -198,6 +216,7 @@ public final class BrowserSession {
                     lastSavedAt = sessionFile.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
                     legacyBookmarksImported = snapshot.legacyBookmarksImported == true
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
+                    appliedJournal = snapshot.appliedJournal
                     bookmarks = snapshot.bookmarks
                     tabs = (settings.restoresAllTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
                     // A tab with no saved time counts as used now, so an update never archives at once.
@@ -213,6 +232,7 @@ public final class BrowserSession {
                 let historyStore = try VisitHistoryStore(fileURL: fileURL)
                 self.historyStore = historyStore
                 siteHistoryDeletions = try historyStore.siteHistoryDeletions()
+                historyDeletions = try historyStore.historyDeletions()
                 try historyStore.migrate((result?.snapshot?.history ?? []).filter { historyAllows($0.url) })
                 sharedHistory = try historyStore.sharedHistory().map { var entry = $0; entry.typedCount = 0; return entry }
                 if result?.recoveredFromBackup == true { persistenceNotice = "Your last valid session was recovered from a backup." }
@@ -396,7 +416,7 @@ public final class BrowserSession {
         adBlocker.endPrivateSession()
         settings.endPrivateSession()
         tabSnapshots.removeAll()
-        saveTask?.cancel()
+        saveDelay.cancel(); titleDelay.cancel()
         configureWebView = nil; handleDownload = nil; handleExternalURL = nil; didCloseTab = nil; didForgetClosedTabs = nil; shouldSelectTab = nil; didSelectTab = nil
     }
 
@@ -1208,7 +1228,8 @@ public final class BrowserSession {
         }
     }
     public func indexedSuggestions(for query: String, isPrivate: Bool) async -> [BrowserSuggestion] {
-        await suggestionIndex.matches(query, store: isPrivate ? nil : historyStore, bookmarks: isPrivate ? [] : bookmarks,
+        if !isPrivate { writeLaterTitles() }
+        return await suggestionIndex.matches(query, store: isPrivate ? nil : historyStore, bookmarks: isPrivate ? [] : bookmarks,
             revision: suggestionRevision, tabs: suggestionTabs(isPrivate: isPrivate), isPrivate: isPrivate)
     }
 
@@ -1268,11 +1289,12 @@ public final class BrowserSession {
         guard let historyStore else { return }
         do {
             try historyStore.clear(since: date)
+            readHistoryDeletions()
             let index = suggestionIndex
             Task(priority: .utility) { await index.refreshHistory(from: historyStore) }
             livePages.forEach { $0.cancelPendingHistory() }; previewVisits = []
             refreshSharedHistory()
-            historyRevision += 1
+            historyRevision += 1; historyRemovals += 1
             recentlyClosed = []
             archivedTabs = []
             didForgetClosedTabs?()
@@ -1284,12 +1306,26 @@ public final class BrowserSession {
     }
     public func removeHistory(_ id: UUID) {
         do {
-            if let url = try historyStore?.remove(id) { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
+            if let historyStore {
+                let url = try historyStore.remove(id)
+                historyDeletions[id] = .visit
+                if let url { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
+            }
             refreshSharedHistory()
-            historyRevision += 1
+            historyRevision += 1; historyRemovals += 1
             onContinuityHistoryRemoved?(id)
             saveNow(discardPrevious: true)
         } catch { persistenceNotice = error.localizedDescription }
+    }
+
+    private func readHistoryDeletions() {
+        // If this can't be read now, it's read at the next launch.
+        if let deletions = try? historyStore?.historyDeletions() { historyDeletions = deletions }
+    }
+    /// Sync has saved these deletions, so the database needn't keep them.
+    func finishHistoryDeletions(_ ids: Set<UUID>) throws {
+        try historyStore?.forgetHistoryDeletions(ids)
+        for id in ids { historyDeletions[id] = nil }
     }
 
     public func forgettableSite(for tab: BrowserTab?) -> BrowserSite? {
@@ -1311,8 +1347,9 @@ public final class BrowserSession {
         defer { forgettingSite = nil }
 
         siteHistoryDeletions = try historyStore.forget(site)
+        readHistoryDeletions()
         refreshSharedHistory()
-        historyRevision += 1
+        historyRevision += 1; historyRemovals += 1
         forgottenSiteRevision += 1
         recentlyClosed.removeAll { $0.url.map(site.contains) == true }
         archivedTabs.removeAll { $0.record.url.map(site.contains) == true }
@@ -1354,6 +1391,7 @@ public final class BrowserSession {
         let saved = Set(records.map(\.id))
         let savedSplits = splits.filter { $0.tabIDs.allSatisfy(saved.contains) }
         if !savedSplits.isEmpty { snapshot.splits = savedSplits }
+        snapshot.appliedJournal = appliedJournal
         return snapshot
     }
 
@@ -1363,6 +1401,7 @@ public final class BrowserSession {
         snapshot.tabLastActive = nil
         snapshot.archivedTabs = nil
         snapshot.splits = nil
+        snapshot.appliedJournal = nil
         snapshot.history = sharedHistory
         return snapshot
     }
@@ -1377,6 +1416,32 @@ public final class BrowserSession {
         }
     }
 
+    /// Puts waiting titles in the database for a reader. Lists read history while they draw, so this
+    /// changes nothing they observe and leaves the announcement, and any error, to `flushLaterTitles`.
+    private func writeLaterTitles() { try? storeLaterTitles() }
+
+    private func storeLaterTitles() throws {
+        guard !laterTitlesWritten, let historyStore else { return }
+        if try historyStore.updateTitles(laterTitles.map { ($0.key, $0.value.url, $0.value.title) }) { laterTitlesChangedHistory = true }
+        laterTitlesWritten = true
+    }
+
+    /// Writes the waiting titles and announces them. Returns whether shared history changed, which
+    /// the caller must then report to sync.
+    private func flushLaterTitles() -> Bool {
+        guard !laterTitles.isEmpty else { return false }
+        laterTitlesWritten = false
+        do { try storeLaterTitles() }
+        catch { persistenceNotice = error.localizedDescription; return false }
+        laterTitles = [:]
+        guard laterTitlesChangedHistory else { return false }
+        laterTitlesChangedHistory = false
+        let shared = sharedHistory
+        refreshSharedHistory()
+        historyRevision += 1
+        return sharedHistory != shared
+    }
+
     private func historyAllows(_ url: URL) -> Bool {
         #if os(macOS)
         guard !CrashReport.containsDraft(url) else { return false }
@@ -1387,9 +1452,11 @@ public final class BrowserSession {
     }
 
     public func saveNow(discardPrevious: Bool = false) {
-        saveTask?.cancel()
+        saveDelay.cancel(); titleDelay.cancel()
         completeWrites()
-        guard canPersist, !isShutDown else { return }
+        guard !isShutDown else { return }
+        _ = flushLaterTitles()
+        guard canPersist else { return }
         let snapshot = snapshot()
         onContinuitySnapshotChange?()
         guard let writer, discardPrevious || snapshot != lastQueuedSnapshot else { return }
@@ -1407,6 +1474,16 @@ public final class BrowserSession {
             lastQueuedSnapshot = snapshot
             writer.enqueue(snapshot) { [weak self] in Task { @MainActor in self?.completeWrites() } }
         }
+    }
+
+    /// Queues the session as it is now if its last save failed. An idle session has no other reason to
+    /// save, and sync waits until what it has is on disk.
+    func saveAgainIfFailed() {
+        guard let writer, writer.hasFailed, canPersist, !isShutDown else { return }
+        completeWrites()
+        let snapshot = snapshot()
+        lastQueuedSnapshot = snapshot
+        writer.enqueue(snapshot) { [weak self] in Task { @MainActor in self?.completeWrites() } }
     }
 
     private func completeWrites() {
@@ -1514,7 +1591,8 @@ public final class BrowserSession {
     public func applyContinuity(bookmarks: [Bookmark], history: [HistoryEntry],
                                 removedIDs: Set<UUID> = [],
                                 clearRanges: [ClosedRange<Date>] = [],
-                                siteDeletions: Set<SiteHistoryDeletion> = []) throws {
+                                siteDeletions: Set<SiteHistoryDeletion> = [],
+                                journal: UUID? = nil) throws {
         guard canPersist, let historyStore else { throw ContinuityError.invalidData }
         // Data bookmarks are local documents and are outside the continuity URL policy.
         let bookmarks = bookmarks + self.bookmarks.filter { AddressResolver.isDataURL($0.url) }
@@ -1522,6 +1600,9 @@ public final class BrowserSession {
         let removedIDs = removedIDs.subtracting(appliedHistoryRemovals)
         let clearRanges = Set(clearRanges).subtracting(appliedHistoryClears)
         let siteDeletions = siteDeletions.subtracting(appliedSiteHistoryDeletions)
+        // Goes into the file with the next save, here or later, so with any change made after this one.
+        let oldJournal = appliedJournal
+        if let journal { appliedJournal = journal }
         guard self.bookmarks != bookmarks || sharedHistory != history || !removedIDs.isEmpty || !clearRanges.isEmpty || !siteDeletions.isEmpty else { return }
         let oldBookmarks = self.bookmarks
         self.bookmarks = bookmarks
@@ -1540,17 +1621,14 @@ public final class BrowserSession {
             }
             refreshSharedHistory()
             historyRevision += 1
+            if !removedIDs.isEmpty || !clearRanges.isEmpty || !siteDeletions.isEmpty { historyRemovals += 1 }
             if store != nil { completeWrites(); keepTabsOfEarlierDay(); lastSavedSnapshot = current; lastQueuedSnapshot = current; lastSavedAt = now() }
-        } catch { self.bookmarks = oldBookmarks; throw error }
+        } catch { self.bookmarks = oldBookmarks; appliedJournal = oldJournal; throw error }
     }
 
     private func scheduleSave(notifyContinuity: Bool = true) {
         if notifyContinuity { onContinuitySnapshotChange?() }
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-            self?.saveNow()
-        }
+        saveDelay.schedule()
     }
 
     private func makeTab(record: TabRecord = TabRecord(), isPrivate: Bool = false,
@@ -1584,6 +1662,13 @@ public final class BrowserSession {
             self?.extensions?.changed(tab)
             #endif
         }
+        tab.onLaterTitle = { [weak self, weak tab] in
+            guard let tab, !tab.isPrivate else { return }
+            self?.titleDelay.schedule()
+            #if os(macOS)
+            self?.extensions?.changed(tab)
+            #endif
+        }
         #if os(macOS) && ORIV_BENCH
         let recordVisits = !isPrivate && !BenchmarkOptions.disabled.contains("history")
         #else
@@ -1595,33 +1680,31 @@ public final class BrowserSession {
                 guard let self, !self.isShutDown, self.historyAllows(entry.url),
                       self.forgettingSite?.contains(entry.url) != true,
                       let historyStore = self.historyStore else { return }
+                let retitled = self.flushLaterTitles()
+                defer { if shared || retitled { self.onContinuitySnapshotChange?() } }
                 do {
                     try historyStore.record(entry, shared: shared)
                     self.historyRevision += 1
-                    if shared {
-                        self.refreshSharedHistory()
-                        self.onContinuitySnapshotChange?()
-                    }
+                    if shared { self.refreshSharedHistory() }
                 } catch { self.persistenceNotice = error.localizedDescription }
             }
             tab.discardHistoryVisit = { [weak self, weak tab] id in
                 if let self, self.isPreview(tab) { self.previewVisits.removeAll { $0.entry.id == id }; return }
                 self?.removeHistory(id)
             }
+            var titledVisit: UUID?
             tab.correctHistoryTitle = { [weak self, weak tab] id, url, title in
                 if let self, self.isPreview(tab) {
                     if let index = self.previewVisits.firstIndex(where: { $0.entry.id == id }) { self.previewVisits[index].entry.title = title }
                     return
                 }
-                guard let self, !self.isShutDown, let historyStore = self.historyStore else { return }
-                do {
-                    guard try historyStore.updateTitle(id: id, url: url, title: title) else { return }
-                    self.historyRevision += 1
-                    if self.sharedHistory.contains(where: { $0.id == id }) {
-                        self.refreshSharedHistory()
-                        self.onContinuitySnapshotChange?()
-                    }
-                } catch { self.persistenceNotice = error.localizedDescription }
+                guard let self, !self.isShutDown, self.historyStore != nil else { return }
+                self.laterTitles[id] = (url, title)
+                self.laterTitlesWritten = false
+                // The first title belongs to the visit, which usually starts without one.
+                guard titledVisit != id else { self.titleDelay.schedule(); return }
+                titledVisit = id
+                if self.flushLaterTitles() { self.onContinuitySnapshotChange?() }
             }
         }
         tab.onDocumentReady = { [weak self, weak tab] url in

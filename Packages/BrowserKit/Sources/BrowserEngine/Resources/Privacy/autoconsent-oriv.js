@@ -7,13 +7,15 @@ if (!globalThis.orivConsentStarted) {
     const compact = filterCompactRules(indexedRules, {
         url: location.href, mainFrame: window === window.top
     });
+    // Names this document, so a late answer never reaches the one that replaces it.
+    const doc = window.__orivConsentDoc || (window.__orivConsentDoc = Math.random().toString(36).slice(2));
     let attemptingOptOut = false;
     let fallbackRequested = false;
     let finished = false;
     const fallback = () => {
         if (!finished && !fallbackRequested) {
             fallbackRequested = true;
-            void post({ type: 'hide' });
+            void post({ type: 'hide', doc });
         }
     };
     class RejectConsent extends AutoConsent {

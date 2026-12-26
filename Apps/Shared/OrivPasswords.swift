@@ -161,7 +161,7 @@ enum PasswordDevice {
         didSet {
             guard leakCheckEnabled != oldValue else { return }
             defaults?.set(leakCheckEnabled, forKey: Self.leakCheckKey)
-            leakTask?.cancel(); leakTask = nil
+            stopLeakCheck()
             if leakCheckEnabled { checkForLeaks() } else { vault.clearLeakCheck(); leakCheck = .idle }
         }
     }
@@ -185,6 +185,13 @@ enum PasswordDevice {
 
     @ObservationIgnored private let configuration: Configuration
     @ObservationIgnored private var leakTask: Task<Void, Never>?
+    /// Passwords changed during a check, so it's followed by another for the ones it missed.
+    @ObservationIgnored private var leakCheckAgain = false
+    /// Passwords locked during a check. It then sends nothing more, and unlocking checks the rest.
+    @ObservationIgnored private var leakCheckStopped = false
+    @ObservationIgnored private var changesAwaitLeakCheck = false
+    /// Prefixes the service last gave no answer for. Only the person's own actions ask again.
+    @ObservationIgnored private var failedLeakPrefixes: Set<String> = []
     @ObservationIgnored private var defaults: UserDefaults? { configuration.defaults }
     private let sync: VaultSync?
     @ObservationIgnored private var cloudPrepared = false
@@ -215,6 +222,7 @@ enum PasswordDevice {
         sort = configuration.defaults?.string(forKey: Self.sortKey).flatMap(VaultSort.init) ?? .title
         configuration.shared?.set(isEnabled, forKey: PasswordsLocation.enabledKey)
         PasswordForms.isEnabled = isEnabled
+        vault.onChange = { [weak self] in self?.checkChangedPasswords() }
     }
 
     /// Called once at launch.
@@ -277,7 +285,8 @@ enum PasswordDevice {
         prompts = [:]
         usernames = [:]
         lockWindow()
-        leakTask?.cancel(); leakTask = nil
+        PasswordsExchange.shared.passwordsTurnedOff()
+        stopLeakCheck()
         leakCheck = .idle
         newRecoveryKey = nil
         status = .off
@@ -647,7 +656,12 @@ enum PasswordDevice {
         verification = nil
         isWindowUnlocked = false
         proof = nil
+        if leakTask != nil { leakCheckStopped = true }
+        PasswordsExchange.shared.passwordsLocked()
     }
+
+    /// Whether turning on is still under way, so nobody can say yet if passwords can be shown.
+    var isStarting: Bool { isEnabled && (status == .off || status == .starting) }
 
     private var windowRequester: VaultRequester? {
         guard isReady, isWindowUnlocked, let proof else { return nil }
@@ -982,18 +996,22 @@ enum PasswordDevice {
 
     /// Checks passwords not yet checked this session. Each request names only a 5-character
     /// hash prefix shared by many passwords; matching happens inside the vault.
-    func checkForLeaks() {
-        guard leakCheckEnabled, isReady, leakTask == nil else { return }
-        let prefixes = vault.leakCheckPrefixes()
+    func checkForLeaks(retryingFailed: Bool = true) {
+        guard leakCheckEnabled, isReady else { return }
+        guard leakTask == nil else { leakCheckAgain = true; return }
+        var prefixes = vault.leakCheckPrefixes()
+        failedLeakPrefixes = retryingFailed ? [] : failedLeakPrefixes.intersection(prefixes)
+        prefixes.subtract(failedLeakPrefixes)
         guard !prefixes.isEmpty else {
             if leakCheck == .idle { leakCheck = .checked(configuration.now()) }
             return
         }
         leakCheck = .checking
+        leakCheckStopped = false
         let fetch = configuration.leakRange
         leakTask = Task { [weak self] in
             var ranges: [String: Set<String>] = [:]
-            var failed = false
+            var failed: Set<String> = []
             let lookup: @Sendable (String) async -> (String, Set<String>?) = { prefix in
                 (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
             }
@@ -1002,16 +1020,39 @@ enum PasswordDevice {
                 // A few requests at a time.
                 for _ in 0..<6 { if let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
                 for await (prefix, suffixes) in group {
-                    if let suffixes { ranges[prefix] = suffixes } else { failed = true }
-                    if let prefix = pending.next() { group.addTask { await lookup(prefix) } }
+                    if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
+                    if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } }
                 }
             }
             guard let self, !Task.isCancelled else { return }
             leakTask = nil
             guard leakCheckEnabled, isReady else { return }
             vault.recordLeakCheck(ranges)
-            leakCheck = failed ? .failed : .checked(configuration.now())
+            failedLeakPrefixes.formUnion(failed)
+            leakCheck = leakCheckStopped ? .idle : failedLeakPrefixes.isEmpty ? .checked(configuration.now()) : .failed
+            guard leakCheckAgain else { return }
+            leakCheckAgain = false
+            // Unlocking checks whatever is still open.
+            if isWindowUnlocked { checkForLeaks(retryingFailed: false) }
         }
+    }
+
+    /// However a password got into the vault, it's checked while Passwords is open. Many changes
+    /// at once, as from an import or sync, make one check.
+    private func checkChangedPasswords() {
+        guard leakCheckEnabled, isWindowUnlocked, !changesAwaitLeakCheck else { return }
+        changesAwaitLeakCheck = true
+        Task { [weak self] in
+            guard let self else { return }
+            changesAwaitLeakCheck = false
+            if isWindowUnlocked { checkForLeaks(retryingFailed: false) }
+        }
+    }
+
+    private func stopLeakCheck() {
+        leakTask?.cancel(); leakTask = nil
+        leakCheckAgain = false
+        failedLeakPrefixes = []
     }
 }
 
