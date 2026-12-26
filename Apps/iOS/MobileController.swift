@@ -10,7 +10,13 @@ import WebKit
     let profileID: UUID?
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
-    var sheet: MobileSheet?
+    var sheet: MobileSheet? {
+        // Both can hold something from a private page, so they go with their sheet.
+        didSet {
+            if sheet != .images, pageImages != nil { pageImages = nil }
+            if sheet != .source, pageSource != nil { pageSource = nil }
+        }
+    }
     var pageSource: PageSource?
     var pageImages: MobilePageImageList?
     var addressFocusRequest = 0
@@ -123,6 +129,7 @@ import WebKit
         session.didCloseTab = { [weak self] id in
             OrivPasswords.shared.tabClosed(id)
             self?.forgetNotices(of: id)
+            if self?.pageImages?.tab == id { self?.pageImages = nil }
             if let swipe = self?.tabSwipe, swipe.sourceID == id || swipe.destinationID == id { swipe.cancel() }
             self?.lastUsed[id] = nil
             self?.delegates.removeValue(forKey: id)?.invalidate()
@@ -287,6 +294,7 @@ import WebKit
         protectionWarmup?.cancel()
         memoryObserver = nil
         discardTransitions()
+        pageImages = nil; pageSource = nil
         session.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()

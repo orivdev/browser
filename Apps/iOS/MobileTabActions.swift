@@ -227,11 +227,12 @@ extension MobileController {
                     }
                 }
                 guard sheet == nil else { return }
-                pageImages = MobilePageImageList(items: items) { item in
+                pageImages = MobilePageImageList(tab: tab.id, items: items) { [weak self, weak tab, weak adapter] item in
                     Task { @MainActor in
                         // The sheet has to be gone before the page can show a menu.
                         try? await Task.sleep(for: .milliseconds(350))
-                        guard tab.documentRevision == revision else { return }
+                        guard let self, let tab, self.session.selectedTab === tab, tab.documentRevision == revision,
+                              self.session.isProfileActive, self.sheet == nil else { return }
                         adapter?.showImageMenu(image: item.image, link: item.link, point: CGPoint(x: tab.webView.bounds.midX, y: tab.webView.bounds.midY), in: tab.webView)
                     }
                 }
