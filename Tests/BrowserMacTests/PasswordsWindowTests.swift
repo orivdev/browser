@@ -769,6 +769,23 @@ extension PasswordsWindowTests {
         try await eventually("nothing is left") { window.attachedSheet == nil }
     }
 
+    /// One redraw read the warnings about four times, and each time looked at every password again.
+    func testDrawingTheWindowWorksOutEachWarningOnce() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        for index in 0..<200 { try passwords.vault.add(VaultEdit(sites: ["https://site\(index).example"], password: "password\(index)")) }
+        _ = await passwords.unlockWindow()
+        let presenter = PasswordsWindowPresenter(passwords: passwords)
+        addTeardownBlock { @MainActor in presenter.window?.close() }
+        let start = passwords.vault.securityChecks
+        presenter.show()
+        let window = try XCTUnwrap(presenter.window)
+        try await eventually("the list is drawn") { window.layoutEditor(); return passwords.vault.securityChecks > start }
+        for _ in 0..<5 { window.layoutEditor(); try await Task.sleep(for: .milliseconds(40)) }
+        let checks = passwords.vault.securityChecks - start
+        print("PASSWORDS_SECURITY_CHECKS \(checks) for 200 logins")
+        XCTAssertEqual(checks, 200)
+    }
+
     func testSetupLinkWaitsForSaveAndImportClosesEditor() async throws {
         let presenter = try await openEditor(.login)
         let window = try XCTUnwrap(presenter.window)

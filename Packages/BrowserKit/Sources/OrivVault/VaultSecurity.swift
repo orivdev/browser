@@ -83,18 +83,20 @@ public enum PasswordStrength {
 }
 
 extension Vault {
-    /// Warnings for every login in the list, keyed by item. Logins the person hid warnings for,
-    /// items in Recently Deleted, and notes have none.
-    public var securityIssues: [UUID: VaultSecurityIssue] {
+    /// Looks at every login's password. Read `securityIssues`, which keeps the answer.
+    func findSecurityIssues() -> [UUID: VaultSecurityIssue] {
         let logins = activeLogins
         var groups: [String: Int] = [:]
         for item in logins { groups[item.password, default: 0] += 1 }
         var issues: [UUID: VaultSecurityIssue] = [:]
         for item in logins where !item.hidesSecurityWarnings {
+            #if DEBUG
+            securityChecks += 1
+            #endif
             var issue = VaultSecurityIssue()
             issue.isWeak = PasswordStrength.isWeak(item.password)
             issue.reusedWith = (groups[item.password] ?? 1) - 1
-            issue.isLeaked = leakedHashes.contains(Self.leakHash(item.password))
+            issue.isLeaked = !leakedHashes.isEmpty && leakedHashes.contains(Self.leakHash(item.password))
             if !issue.isEmpty { issues[item.id] = issue }
         }
         return issues
