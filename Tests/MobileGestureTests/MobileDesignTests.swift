@@ -1038,6 +1038,34 @@ import XCTest
         }
     }
 
+    /// The app switcher keeps the last picture of the screen. The key can't be shown twice, so it's there again after.
+    func testTheRecoveryKeyIsCoveredWhileOrivIsntInFront() async throws {
+        func settled(_ window: UIWindow) async throws -> Data {
+            var last: Data?, now: Data?
+            try await eventually("the screen stands still") {
+                last = now
+                now = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                return now == last
+            }
+            return try XCTUnwrap(now)
+        }
+        var open: [Data] = [], covered: [Data] = []
+        for key in ["ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345", "2345-WXYZ-STUV-NPQR-JKLM-EFGH-ABCD"] {
+            let host = try show(MobileRecoveryKeyView(recoveryKey: key) {}.browserAppearance(.light)), window = try XCTUnwrap(host.view.window)
+            try await press("recoveryKeySaved", in: host)
+            let before = try await settled(window)
+            NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: UIApplication.shared)
+            covered.append(try await settled(window))
+            NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
+            let after = try await settled(window)
+            XCTAssertEqual(before, after, "The key and the answer are still there")
+            open.append(before)
+            unmount?(); unmount = nil
+        }
+        XCTAssertNotEqual(open[0], open[1])
+        XCTAssertEqual(covered[0], covered[1], "Nothing of the key shows through")
+    }
+
     /// A new recovery key can come up over anything. Nothing can show it again later.
     func testARecoveryKeyOutlivesThePreviewUnderIt() async throws {
         let profiles = MobileProfiles(forceEphemeral: true)

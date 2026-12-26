@@ -216,6 +216,19 @@ struct MobilePasswordSavePrompt: View {
     }
 }
 
+/// Covers secrets in the app switcher while Oriv isn't in front.
+struct MobilePasswordsVeil: View {
+    @Environment(\.browserTheme) private var theme
+
+    var body: some View {
+        ZStack {
+            theme.surface.ignoresSafeArea()
+            Image(systemName: "lock.fill").font(OrivType.windowTitle).foregroundStyle(theme.textSecondary)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// Shows a new recovery key once, over everything, until the person says they've saved it.
 struct MobileRecoveryKeyView: View {
     @Environment(\.browserTheme) private var theme
@@ -226,6 +239,7 @@ struct MobileRecoveryKeyView: View {
     let done: () -> Void
     @State private var saved = false
     @State private var finished = 0
+    @State private var veiled = UIApplication.shared.applicationState != .active
 
     var body: some View {
         ScrollView {
@@ -301,6 +315,10 @@ struct MobileRecoveryKeyView: View {
             .background(theme.surface.ignoresSafeArea(edges: .bottom))
             .overlay(alignment: .top) { Divider() }
         }
+        .overlay { if veiled { MobilePasswordsVeil() } }
+        // UIKit presents this screen, so it gets no scene phase.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in veiled = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in veiled = false }
         .sensoryFeedback(.success, trigger: finished)
         .interactiveDismissDisabled(true)
     }
