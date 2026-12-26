@@ -558,6 +558,14 @@ public enum PasswordFormKey: String, Sendable {
         }, true);
         window.addEventListener("scroll", moved, {capture: true, passive: true});
         window.addEventListener("resize", moved, {passive: true});
+        // The next page in this frame says nothing unless it has a login field, so this one takes
+        // its own back. Coming back to it (pageshow) reports the field again.
+        window.addEventListener("pagehide", () => {
+            if (!reported) return;
+            focused = null;
+            suggesting = 0;
+            report();
+        });
         // Runs in every frame of every page, so a frame with nothing focused stays quiet.
         window.addEventListener("pageshow", () => {
             const input = activeInput();
