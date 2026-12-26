@@ -59,12 +59,15 @@ The Mac header’s **Browser Actions** ellipsis opens a native SwiftUI pull-down
 On iPhone, the bottom browser controls contain Back, Forward when available,
 the address capsule, and Show All Tabs. The capsule keeps Page Menu and Reload
 alongside the address in regular and private browsing. Page Menu groups link
-actions, page tools, site actions and Settings. Open Library from Tab actions
-in the grid. Library links to Bookmarks, History, Other devices and Downloads.
+actions, page tools, site actions, Library and Settings. Library is also in Tab
+actions in the grid. It links to Bookmarks, History, Other devices, Earlier tabs,
+Downloads and Passwords, and both menus say when files are coming in. The capsule
+marks only a page that isn't secure and a page using the camera or microphone.
 
 The iPhone tab grid uses a native **Tabs / Private** segmented control and a
 separate profile chip. The chip shows the active profile name and icon in
-its profile tint. At accessibility text sizes it moves into the top toolbar.
+its profile tint. At accessibility text sizes it moves into the top toolbar. Its
+menu switches profiles and ends with **Manage Profiles…**.
 New Tab follows the selected segment. Done returns to a tab in that mode or
 opens a blank tab when the mode is empty. The grid retains swipe-to-close and
 the browser address capsule retains swipe-up to open the grid. Each title has the
@@ -81,7 +84,7 @@ group, and Up Arrow selects from nearest to farthest. Results scroll when they
 reach the top safe area. Private tabs keep a glasses cue and a private-wash
 top band.
 
-Site settings shows the exact origin, connection state, protections and
+Site Privacy shows the exact origin, connection state, protections and
 permissions. Reload Page applies changes. Reset This Site restores default
 protections and permissions after confirmation. Forget This Site separately
 removes browsing data. Appearance uses a border and checkmark to indicate the
@@ -93,6 +96,10 @@ selected choice, with one column at accessibility text sizes.
 - A saved link reuses an empty regular tab. Otherwise it opens a new regular tab, preserving a loaded page or private tab. An explicit Open in new tab always adds a tab.
 - Both apps confirm closing a page after trusted form input. This is an edited-field signal, not a promise that the website's data is unsaved or saved.
 - Removing a bookmark offers one-level Undo, restoring its metadata and position without creating duplicates. Offer Undo only where the item can really be put back. Otherwise the removal is immediate and says so, or asks first when making the item again takes work.
+- On iPhone, a long swipe removes something at once only when Undo follows, as for a bookmark. Otherwise the swipe shows a button, and the button asks first unless the item is only one page of History.
+- Anything on iPhone that deletes more than one row asks in a `confirmationDialog` with a visible title, a message that names what goes, and a button that names the action. Alerts are for failures and for typing a name.
+- A row on iPhone that opens or switches something keeps its other buttons `.borderless`. List runs a plain button from a tap anywhere in its row.
+- Every iPhone sheet has **Done** at the top right of every screen in it (`MobileSheetDone`), which closes the whole sheet. An editor has Cancel and **Save** instead.
 - A Mac Library row is removed with a quiet `xmark` and a tooltip that names the action. Keep the trash symbol for menus, swipes and anything that deletes a file, password or profile.
 - An Undo banner stays for 6 seconds. A short confirmation stays for 2, or for 4 with an action. The time stops while the pointer or VoiceOver is on it, a new one replaces the old one, and closing it or leaving the screen ends it.
 - Download feedback reports actual activity, bytes, completion or failure. Mobile downloads are temporary until saved or shared; their list is not restored across launches.
@@ -380,6 +387,9 @@ Shared SwiftUI components live in `Apps/Shared/Components`. Platform controls li
 | `OrivCopyButton` | Copies and says **Copied** in place for 2 seconds, only after the copy worked. It never changes width, announces what was copied, and gives a light haptic on iPhone. Its closure returns whether the copy worked; secrets go through `SecretPasteboard`, which keeps them on this device and clears them. |
 | `PageToolBar` (Mac), `PageOverlayCard` (iPhone) | The one container for controls over a page: Find, Translate, Hide Part and Summary. The Mac has rows up to 520 pt and cards up to 380 pt, on glass that turns solid in Black, Reduce Transparency and Increase Contrast. Both close with a trailing ×, except Hide Part, which ends with **Done**. `PageCardHeader` is the shared title line. |
 | `PasswordsRow`, `PasswordsRowLayout` | A login in Oriv’s lists. AutoFill draws the same layout with its own icon and system inks, because it can’t include the browser’s theme. |
+| `mobileUndo(_:)`, `MobileFloatingNotices` | The one Undo on iPhone: docked at the bottom of a list, or floating above the browser bar and the tab grid's controls. |
+| `MobileSiteList` | Every list of websites in iPhone Settings: a screen of its own with one borderless button per site. |
+| `AutoFillPalette`, `AutoFillMessage` | The AutoFill sheets' copy of the graphite colors and their empty, loading and error states. The extension can't compile `Theme` or read a profile's look, so it follows the system. `scripts/check-contrast.py` compares the two. |
 | `DestructiveRow` | A destructive action in an iPhone grouped list: red words across the row. Use `.orivButton(.destructive)` outside lists. |
 | `Badge` | Neutral Already open, private and count labels. Counts may use an unfilled variant. |
 | `BrowserEmptyState`, `BrowserOnboardingState`, `PageErrorState`, `OrivErrorLabel` | Shared empty, loading, first-run and error presentation, described above. Retain the caller’s container, full attempted host and optional recovery action. |

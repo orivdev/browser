@@ -2,7 +2,7 @@
 
 Oriv uses the same privacy engine on Mac and iPhone. Settings → Privacy applies to the selected profile, including its private tabs. Existing users retain their saved Off/Balanced/Strict blocker choice. New settings default to link cleaning on, HTTPS upgrades on, native Global Privacy Control on where available, YouTube filtering on, and cookie-banner handling set to Reject. A saved cookie-banner Off or Hide choice is preserved.
 
-Open **Site Privacy** from the Mac page menu or **Site Privacy & Settings** from the iPhone page menu. Each layer shows its effective setting, the blocker mode, and the bundled list version. Turn off one layer for the current exact hostname, or choose **Site broken? Turn protections off for this site**. Changes offer a reload; choosing Later preserves the current form. Reset Site Protections removes overrides. Off in profile settings takes priority over a site's switch. Scheme/port changes share an exception, while subdomains have separate exceptions. Private exceptions remain memory-only and are erased with the last private tab. The external-private context remains profile-less.
+Open **Site Privacy** from the page menu. Each layer shows its effective setting, the blocker mode, and the bundled list version. Turn off one layer for the current exact hostname, or choose **Site broken? Turn protections off for this site**. Changes offer a reload; choosing Later preserves the current form. Reset Site Protections removes overrides. Off in profile settings takes priority over a site's switch. Scheme/port changes share an exception, while subdomains have separate exceptions. Private exceptions remain memory-only and are erased with the last private tab. The external-private context remains profile-less.
 
 ## Crash reports
 
