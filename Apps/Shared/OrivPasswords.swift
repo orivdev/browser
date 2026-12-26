@@ -187,6 +187,8 @@ enum PasswordDevice {
     @ObservationIgnored private var leakTask: Task<Void, Never>?
     /// Passwords changed during a check, so it's followed by another for the ones it missed.
     @ObservationIgnored private var leakCheckAgain = false
+    /// Passwords locked during a check. It then sends nothing more, and unlocking checks the rest.
+    @ObservationIgnored private var leakCheckStopped = false
     @ObservationIgnored private var changesAwaitLeakCheck = false
     /// Prefixes the service last gave no answer for. Only the person's own actions ask again.
     @ObservationIgnored private var failedLeakPrefixes: Set<String> = []
@@ -654,6 +656,7 @@ enum PasswordDevice {
         verification = nil
         isWindowUnlocked = false
         proof = nil
+        if leakTask != nil { leakCheckStopped = true }
         PasswordsExchange.shared.passwordsLocked()
     }
 
@@ -1004,6 +1007,7 @@ enum PasswordDevice {
             return
         }
         leakCheck = .checking
+        leakCheckStopped = false
         let fetch = configuration.leakRange
         leakTask = Task { [weak self] in
             var ranges: [String: Set<String>] = [:]
@@ -1017,7 +1021,7 @@ enum PasswordDevice {
                 for _ in 0..<6 { if let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
                 for await (prefix, suffixes) in group {
                     if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
-                    if let prefix = pending.next() { group.addTask { await lookup(prefix) } }
+                    if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } }
                 }
             }
             guard let self, !Task.isCancelled else { return }
@@ -1025,7 +1029,7 @@ enum PasswordDevice {
             guard leakCheckEnabled, isReady else { return }
             vault.recordLeakCheck(ranges)
             failedLeakPrefixes.formUnion(failed)
-            leakCheck = failedLeakPrefixes.isEmpty ? .checked(configuration.now()) : .failed
+            leakCheck = leakCheckStopped ? .idle : failedLeakPrefixes.isEmpty ? .checked(configuration.now()) : .failed
             guard leakCheckAgain else { return }
             leakCheckAgain = false
             // Unlocking checks whatever is still open.
