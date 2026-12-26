@@ -7,10 +7,7 @@ import SwiftUI
 /// agents did.
 struct AgentSettings: View {
     @Environment(\.browserTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var systemContrast
-    @Environment(\.chromeContrastOverride) private var captureContrast
     @Bindable var server: AgentServer
-    @State private var copied: AgentServer.Setup?
     /// Moves when the soonest permission runs out, so ended ones leave the list.
     @State private var clock = Date.now
 
@@ -27,13 +24,13 @@ struct AgentSettings: View {
                 }
                 SettingRow(detail: passwords.isReady
                     ? "Oriv fills your login on websites you allow with Touch ID or your Mac password, for up to 8 hours. Agents never see your passwords or codes."
-                    : "Turn on Oriv Passwords first, in Passwords.") {
+                    : "Turn on Oriv Passwords first, in the Passwords window.") {
                     toggle("Let AI agents sign in for you", isOn: $server.isEnabled, id: "orivPasswordsAgentToggle",
                            isAvailable: passwords.isReady || server.isEnabled)
                 }
                 setup(.command)
                 if let failure = server.failure, server.isEnabled || pages.isEnabled {
-                    Text(failure).font(OrivType.caption).foregroundStyle(theme.danger).fixedSize(horizontal: false, vertical: true)
+                    OrivErrorLabel(failure)
                 }
             }
             if server.isEnabled || pages.isEnabled {
@@ -96,10 +93,7 @@ struct AgentSettings: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.surface, in: RoundedRectangle(cornerRadius: OrivRadius.control))
-            .overlay {
-                RoundedRectangle(cornerRadius: OrivRadius.control)
-                    .strokeBorder(theme.separator, lineWidth: increasedContrast ? OrivOutline.enhanced : OrivOutline.hairline)
-            }
+            .orivOutline(OrivRadius.control)
             .padding(.top, OrivSpacing.xs)
         } label: {
             HStack(spacing: OrivSpacing.small) {
@@ -108,16 +102,12 @@ struct AgentSettings: View {
                     Text(kind.steps).font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: OrivSpacing.small)
-                Button(copied == kind ? "Copied" : "Copy", systemImage: copied == kind ? "checkmark" : "doc.on.doc") { copy(kind) }
-                    .orivButton(.secondary)
-                    .accessibilityLabel(copied == kind ? "Copied" : "Copy for \(kind.title)")
+                OrivCopyButton(name: "Copy for \(kind.title)", role: .secondary) { copy(kind) }
                     .accessibilityIdentifier("orivAgentCopy-\(kind)")
             }
         }
         .font(OrivType.body)
     }
-
-    private var increasedContrast: Bool { (captureContrast ?? systemContrast) == .increased }
 
     private func permission(_ title: String, until end: Date, stop: @escaping () -> Void) -> some View {
         HStack(spacing: OrivSpacing.small) {
@@ -131,12 +121,10 @@ struct AgentSettings: View {
         }
     }
 
-    private func copy(_ kind: AgentServer.Setup) {
+    private func copy(_ kind: AgentServer.Setup) -> Bool {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(server.setup(kind), forType: .string)
-        copied = kind
-        Task { try? await Task.sleep(for: .seconds(2)); if copied == kind { copied = nil } }
+        return pasteboard.setString(server.setup(kind), forType: .string)
     }
 
     static func host(_ site: String) -> String {

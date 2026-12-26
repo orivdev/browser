@@ -73,6 +73,24 @@ private struct NoticePage: View {
         XCTAssertEqual(presses.count, 2)
     }
 
+    /// A page row in the Library is a wide quiet button with a time and a small button after it.
+    func testAWideQuietButtonFillsItsRow() async throws {
+        final class Row { var button = CGRect.zero; var time = CGRect.zero }
+        let row = Row()
+        let window = show(NSSize(width: 500, height: 60), HStack(spacing: 12) {
+            Button {} label: { Text("Example").frame(maxWidth: .infinity, alignment: .leading) }
+                .orivButton(.quiet)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { row.button = $0 }
+            Color.clear.frame(width: 40, height: 10)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { row.time = $0 }
+        }
+        .frame(width: 500, height: 60))
+        defer { window.close() }
+        try await eventually("the row is laid out") { row.button != .zero && row.time != .zero }
+        XCTAssertEqual(row.button.width, 448, accuracy: 0.5)
+        XCTAssertEqual(row.time.maxX, 500, accuracy: 0.5)
+    }
+
     func testClearingASearchPutsTheCursorBackInTheField() async throws {
         let model = PartsModel()
         model.text = "atlas"

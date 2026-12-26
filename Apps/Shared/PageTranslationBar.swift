@@ -82,13 +82,13 @@ struct PageTranslationBar: View {
             }
             .orivButton(.primary).disabled(download != nil).accessibilityIdentifier("translationDownload")
         case .failed:
-            Button("Try Again") { tab.translatePage() }.orivButton(.secondary).accessibilityIdentifier("translationRetry")
+            Button(OrivStrings.tryAgain) { tab.translatePage() }.orivButton(.secondary).accessibilityIdentifier("translationRetry")
         default:
-            Button("Show Original") { tab.showOriginalPage() }.orivButton(.secondary).accessibilityIdentifier("translationOriginal")
+            Button(OrivStrings.showOriginal) { tab.showOriginalPage() }.orivButton(.secondary).accessibilityIdentifier("translationOriginal")
         }
     }
     /// A translation that is under way goes on without the controls. Anything else ends with them.
-    private func close() {
+    static func close(_ translator: PageTranslator, on tab: BrowserTab) {
         switch translator.state {
         case .needsDownload, .failed: tab.showOriginalPage()
         default: translator.showsBar = false
@@ -96,7 +96,9 @@ struct PageTranslationBar: View {
     }
 
     private var closing: PageBarClose {
-        PageBarClose(label: "Hide translation controls", help: "Hide Translation Controls", identifier: "translationClose", action: close)
+        PageBarClose(label: "Hide translation controls", help: "Hide Translation Controls (Esc)", identifier: "translationClose") {
+            Self.close(translator, on: tab)
+        }
     }
 
     #if os(macOS)

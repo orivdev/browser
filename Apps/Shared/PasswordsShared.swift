@@ -122,7 +122,7 @@ struct PasswordsGate: View {
             case .failed(let message):
                 PasswordsCenteredState(symbol: "exclamationmark.triangle.fill", ink: theme.warning,
                                        title: "Oriv Passwords couldn’t open", message: message) {
-                    Button("Try Again") { passwords.retry() }.orivButton(.primary).controlSize(Self.buttonSize)
+                    Button(OrivStrings.tryAgain) { passwords.retry() }.orivButton(.primary).controlSize(Self.buttonSize)
                 }
             case .ready:
                 PasswordsCenteredState(symbol: "lock.fill", ink: theme.accent, title: "Oriv Passwords is locked",

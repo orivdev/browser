@@ -118,7 +118,7 @@ struct PasswordShareCode: View {
             // oriv:raw-metric Large enough for a phone to read a dense code from arm's length.
             .frame(width: 260, height: 260)
             .clipShape(RoundedRectangle(cornerRadius: OrivRadius.panel))
-            .overlay { RoundedRectangle(cornerRadius: OrivRadius.panel).strokeBorder(theme.separator, lineWidth: OrivOutline.hairline) }
+            .orivOutline()
             Text(PasswordsSharingText.steps).font(OrivType.body).foregroundStyle(theme.text)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             Label(PasswordsSharingText.warning, systemImage: "exclamationmark.triangle.fill")

@@ -31,7 +31,13 @@ private struct OrivButtonAppearance: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         switch role {
         case .primary: content.buttonStyle(.borderedProminent).tint(theme.accent)
-        case .secondary: content.buttonStyle(.bordered)
+        case .secondary:
+            #if os(macOS)
+            // The window's tint would color these labels blue, and only the main action should stand out.
+            content.buttonStyle(.bordered).foregroundStyle(theme.text)
+            #else
+            content.buttonStyle(.bordered)
+            #endif
         case .quiet:
             #if os(macOS)
             DrawnSize { content.buttonStyle(OrivQuietButtonStyle()) }
@@ -78,7 +84,10 @@ struct DrawnSize: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let button = subviews.first?.dimensions(in: proposal) else { return .zero }
-        return CGSize(width: button[Self.right] - button[Self.left], height: button[Self.bottom] - button[Self.top])
+        let width = button[Self.right] - button[Self.left], height = button[Self.bottom] - button[Self.top]
+        // A row asks how wide a button could get by offering it endless room. Edges taken from an
+        // endless width are not numbers, and the row would then give the button only a share of its room.
+        return CGSize(width: width.isFinite ? width : button.width, height: height.isFinite ? height : button.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

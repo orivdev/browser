@@ -11,6 +11,8 @@ import WebKit
     private var destination: URL?
     private var revision = 0
     private var hidePoint = CGPoint.zero
+    /// Copies a link, with its parameters when `true`, and says so over the page.
+    private let copy: (URL, Bool) -> Void
     private weak var contentController: WKUserContentController?
     private static let script = """
         document.addEventListener('contextmenu', event => {
@@ -20,8 +22,8 @@ import WebKit
             window.webkit.messageHandlers.privacyLink.postMessage({url:link.href});
         }, true);
         """
-    init(tab: BrowserTab, session: BrowserSession, view: WKWebView) {
-        self.tab = tab; self.session = session
+    init(tab: BrowserTab, session: BrowserSession, view: WKWebView, copy: @escaping (URL, Bool) -> Void) {
+        self.tab = tab; self.session = session; self.copy = copy
         super.init()
         #if ORIV_BENCH
         guard !BenchmarkOptions.disabled.contains("link-menu") else { return }
@@ -48,14 +50,14 @@ import WebKit
         let menu = NSMenu(title: url.host ?? "Link")
         // Inside a preview or a small window "Open Link" already stays in it.
         let inPreview = session.linkPreview?.tab === tab || session.isWindowPage(tab)
-        for (title, selector) in [("Open Link", #selector(openLink)), ("Preview Link", #selector(previewLink)), ("Open in New Tab", #selector(openTab)), ("Open in Background", #selector(openBackground)), ("Open Link in Split View", #selector(openSplit)), ("Open in Private Tab", #selector(openPrivate)), ("Download Linked File", #selector(downloadLink)), ("Copy Link", #selector(copyLink)), ("Copy Original Link", #selector(copyOriginal)), ("Share Link", #selector(shareLink))] {
+        for (title, selector) in [("Open Link", #selector(openLink)), ("Preview Link", #selector(previewLink)), ("Open in New Tab", #selector(openTab)), ("Open in Background", #selector(openBackground)), ("Open Link in Split View", #selector(openSplit)), ("Open in Private Tab", #selector(openPrivate)), ("Download Linked File", #selector(downloadLink)), (OrivStrings.copyLink, #selector(copyLink)), ("Copy Original Link", #selector(copyOriginal)), ("Share Link", #selector(shareLink))] {
             if inPreview, selector == #selector(previewLink) || selector == #selector(openSplit) { continue }
             let item = NSMenuItem(title: title, action: selector, keyEquivalent: ""); item.target = self; menu.addItem(item)
         }
         let place = view.convert(view.window!.mouseLocationOutsideOfEventStream, from: nil)
         hidePoint = place
         menu.addItem(.separator())
-        let hide = NSMenuItem(title: "Hide This Part…", action: #selector(hidePart), keyEquivalent: ""); hide.target = self; menu.addItem(hide)
+        let hide = NSMenuItem(title: OrivStrings.hidePart, action: #selector(hidePart), keyEquivalent: ""); hide.target = self; menu.addItem(hide)
         menu.popUp(positioning: nil, at: place, in: view)
     }
     private var current: URL? { tab?.documentRevision == revision && session?.isRunning(tab) == true && session?.isInFront(tab) == true ? destination : nil }
@@ -83,8 +85,8 @@ import WebKit
     @objc private func downloadLink() {
         if let url = current, let tab { tab.webView.startDownload(using: URLRequest(url: url)) { [weak tab] download in tab?.onDownload?(download) } }
     }
-    @objc private func copyLink() { if let url = current { PrivacyPasteboard.copy(url) } }
-    @objc private func copyOriginal() { if let url = current { PrivacyPasteboard.copy(url, original: true) } }
+    @objc private func copyLink() { if let url = current { copy(url, false) } }
+    @objc private func copyOriginal() { if let url = current { copy(url, true) } }
     @objc private func shareLink() {
         if let url = current, let view = tab?.webView {
             NSSharingServicePicker(items: [URLCleaner.clean(url)]).show(relativeTo: .zero, of: view, preferredEdge: .minY)

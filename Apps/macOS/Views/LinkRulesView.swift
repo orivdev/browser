@@ -46,12 +46,11 @@ struct LinkRulesGroup: View {
     @State private var draft: LinkRuleDraft?
     @State private var testLink = ""
     @State private var testSource: LinkSource?
+    @State private var deleting: LinkRule?
 
     var body: some View {
-        SettingsGroup(OrivStrings.linkRules, scope: "All profiles on this Mac") {
-            Text("Choose where links from an app, or to a site, open. The first rule that matches is used. Every other link follows the settings above.")
-                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+        SettingsGroup(OrivStrings.linkRules, scope: "All profiles on this Mac",
+                      detail: "Choose where links from an app, or to a site, open. The first rule that matches is used. Every other link follows the settings above.") {
             ForEach(profiles.linkRules) { rule in row(rule) }
             Button("Add Rule…", systemImage: "plus") { draft = LinkRuleDraft(destination: .profile(profiles.active.id)) }
                 .orivButton(.secondary)
@@ -62,6 +61,11 @@ struct LinkRulesGroup: View {
             LinkRuleEditor(draft: draft, isNew: !profiles.linkRules.contains { $0.id == draft.id }, profiles: profiles.available,
                            save: save)
         }
+        .confirmationDialog("Delete this link rule?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },
+                            presenting: deleting) { rule in
+            Button("Delete Rule", role: .destructive) { profiles.linkRules.removeAll { $0.id == rule.id } }
+            Button("Cancel", role: .cancel) {}
+        } message: { rule in Text("“\(rule.summary)” is deleted. These links then follow your other rules and settings.") }
     }
 
     private func save(_ rule: LinkRule) {
@@ -87,16 +91,16 @@ struct LinkRulesGroup: View {
                     Button("Move Up") { move(rule, by: -1) }.disabled(profiles.linkRules.first?.id == rule.id)
                     Button("Move Down") { move(rule, by: 1) }.disabled(profiles.linkRules.last?.id == rule.id)
                     Divider()
-                    Button("Delete Rule", role: .destructive) { profiles.linkRules.removeAll { $0.id == rule.id } }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    .help("Edit, move or delete this rule")
+                    Button("Delete Rule…", role: .destructive) { deleting = rule }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
+                }
+                    .menuStyle(.button).orivButton(.quiet).menuIndicator(.hidden).fixedSize()
+                    .help("Rule Options")
                     .accessibilityLabel("Options for \(rule.summary)")
             }
             if missing {
-                Text("This rule is skipped because its profile isn’t available. Edit it to choose another.")
-                    .font(OrivType.caption).foregroundStyle(theme.danger)
-                    .fixedSize(horizontal: false, vertical: true)
+                OrivErrorLabel("This rule is skipped because its profile isn’t available. Edit it to choose another.")
             }
         }
         .accessibilityElement(children: .contain)

@@ -88,6 +88,8 @@ struct AppearanceSettings: View {
     }
     @State private var dataSheet: DataSheet?
     @State private var acknowledgments = false
+    @State private var confirmZoomReset = false
+    @State private var confirmShowHidden = false
     var initialPane: SettingsPane = .general
     @State var navigation = SettingsNavigation()
     private let runtime = BrowserRuntime.current
@@ -203,16 +205,24 @@ struct AppearanceSettings: View {
                 }
                 if !settings.siteZooms.isEmpty {
                     LabeledContent("Sites with their own zoom: \(settings.siteZooms.count)") {
-                        Button("Reset All") { settings.clearZooms() }
+                        Button("Reset All…") { confirmZoomReset = true }
                             .orivButton(.secondary)
+                            .confirmationDialog("Reset zoom for all sites?", isPresented: $confirmZoomReset) {
+                                Button("Reset All") { settings.clearZooms() }
+                                Button("Cancel", role: .cancel) {}
+                            } message: { Text("\(OrivStrings.count(settings.siteZooms.count, "site goes", "sites go")) back to the default page zoom. This can’t be undone.") }
                             .accessibilityLabel("Reset zoom for all sites")
                             .accessibilityIdentifier("resetSiteZoomsButton")
                     }
                 }
                 if settings.hiddenItemSiteCount > 0 {
                     LabeledContent("Sites with hidden parts: \(settings.hiddenItemSiteCount)") {
-                        Button("Show All") { settings.clearHiddenItems() }
+                        Button(OrivStrings.showHiddenPartsEverywhere) { confirmShowHidden = true }
                             .orivButton(.secondary)
+                            .confirmationDialog("Show hidden parts everywhere?", isPresented: $confirmShowHidden) {
+                                Button("Show Hidden Parts") { settings.clearHiddenItems() }
+                                Button("Cancel", role: .cancel) {}
+                            } message: { Text("Everything you hid on \(OrivStrings.count(settings.hiddenItemSiteCount, "site", "sites")) shows again. This can’t be undone.") }
                             .accessibilityLabel("Show hidden parts on all sites")
                             .accessibilityIdentifier("showAllHiddenItemsButton")
                     }
@@ -220,7 +230,7 @@ struct AppearanceSettings: View {
             }
             if let profiles {
                 SettingsGroup("Tabs", scope: "All profiles on this Mac") {
-                    SettingRow(detail: "Recently used: hold Control and press Tab to step through tabs, most recent first, then let go to switch. A quick Control-Tab goes back to the previous tab.") {
+                    SettingRow(detail: "Recently used: press ⌃Tab and keep ⌃ down to step through tabs, most recent first, then let go to switch. A quick ⌃Tab goes back to the previous tab.") {
                         BrowsingPreferencePicker(title: "Control-Tab order", selection: Binding(
                             get: { profiles.controlTabOrder }, set: { profiles.controlTabOrder = $0 }
                         ), options: ControlTabOrder.allCases, label: \.rawValue)
@@ -230,14 +240,14 @@ struct AppearanceSettings: View {
                             get: { profiles.previewsLinks }, set: { profiles.previewsLinks = $0 }
                         ))
                     }
-                    SettingRow(detail: "Closes tabs left unused for the chosen time. Pinned and private tabs, and tabs playing audio or holding unsent text, stay open. Reopen them from ⌘T or Library → Archived Tabs.") {
+                    SettingRow(detail: "Closes tabs left unused for the chosen time. Pinned and private tabs, and tabs playing audio or holding unsent text, stay open. Reopen them from ⌘T or \(OrivStrings.path("Library", OrivStrings.archivedTabs)).") {
                         BrowsingPreferencePicker(title: "Archive unused tabs", selection: Binding(
                             get: { profiles.autoArchive }, set: { profiles.autoArchive = $0 }
                         ), options: AutoArchivePolicy.allCases, label: \.rawValue)
                     }
                 }
             }
-            SettingsGroup("Default browser", scope: "This Mac") {
+            SettingsGroup("Default browser", scope: "All profiles on this Mac") {
                 SettingRow(detail: defaultBrowserStatus.isEmpty ? (isDefaultBrowser ? "\(AppIdentity.name) is your default browser." : "macOS will ask you to confirm this change.") : defaultBrowserStatus) {
                     LabeledContent("Open web links with Oriv") {
                         Button("Make Default…") {
@@ -252,6 +262,7 @@ struct AppearanceSettings: View {
                                 } catch { defaultBrowserStatus = "The default browser wasn’t changed for every scheme. \(error.localizedDescription)" }
                             }
                         }
+                        .orivButton(.secondary)
                         .accessibilityLabel("Make \(AppIdentity.name) the default browser")
                         .disabled(changingDefault || isDefaultBrowser)
                     }
@@ -302,7 +313,7 @@ struct AppearanceSettings: View {
             }
             if let profileColor = controller.sidebarProfileColor(in: profiles) {
                 SettingsGroup("Look", scope: profileScope,
-                              detail: "Style, color and see-through for this profile's windows on this Mac.",
+                              detail: "Style, color and see-through for this profile’s windows on this Mac.",
                               marker: "settingsLookHeader") {
                     ProfileLookEditor(look: Binding(get: { controller.sidebarLook }, set: { controller.sidebarLook = $0 }),
                                       appearance: $appearance, profileColor: profileColor)
@@ -333,17 +344,17 @@ struct AppearanceSettings: View {
                 PrivacySettingsControls(session: controller.session)
             }
             if let reports = profiles?.crashReports {
-                SettingsGroup("Crash reports", scope: "This Mac") {
+                SettingsGroup("Crash reports", scope: "All profiles on this Mac") {
                     SettingRow(detail: "Nothing is sent automatically. You can always report a crash from the Help menu.") {
                         Toggle(CrashReports.setting, isOn: Bindable(reports).asks)
                     }
                 }
             }
-            SettingsGroup("Ad and tracker blocking", scope: syncedScope,
+            SettingsGroup(OrivStrings.adAndTrackerBlocking, scope: syncedScope,
                           detail: "Applies to normal and private tabs. Reload open pages to apply changes fully. Private site exceptions are forgotten when the last private tab closes.") {
                 SettingRow(detail: adBlocker.mode.detail) {
-                    LabeledContent("Ad blocking") {
-                        Picker("Ad blocking", selection: Binding(get: { adBlocker.mode }, set: { adBlocker.setMode($0) })) {
+                    LabeledContent("Mode") {
+                        Picker(OrivStrings.adAndTrackerBlocking, selection: Binding(get: { adBlocker.mode }, set: { adBlocker.setMode($0) })) {
                             ForEach(AdBlockingMode.allCases) { Text($0.rawValue).tag($0) }
                         }.labelsHidden().pickerStyle(.segmented)
                     }
@@ -352,7 +363,7 @@ struct AppearanceSettings: View {
                 YouTubeAdControls(session: controller.session)
                 if adBlocker.mode == .strict {
                     if adBlocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection) }
-                    if let error = adBlocker.cnamePreparationError { Text(error).foregroundStyle(theme.danger) }
+                    if let error = adBlocker.cnamePreparationError { OrivErrorLabel(error) }
                 }
                 if !adBlocker.regularExceptions.isEmpty {
                     DisclosureGroup("Allowed sites (\(adBlocker.regularExceptions.count))") {
@@ -360,7 +371,7 @@ struct AppearanceSettings: View {
                             HStack {
                                 Text(host).lineLimit(1)
                                 Spacer()
-                                Button("Remove") { adBlocker.removeRegularException(host) }
+                                Button("Remove") { adBlocker.removeRegularException(host) }.orivButton(.secondary)
                                     .accessibilityLabel("Remove exception for \(host)")
                             }
                         }
@@ -368,7 +379,7 @@ struct AppearanceSettings: View {
                 }
             }
             SettingsGroup("Browsing data", scope: profileScope,
-                          detail: "History deletions reach other devices when Sync is on.") {
+                          detail: "Clearing history also clears Archived tabs and Earlier tabs, and reaches your other devices when Sync is on.") {
                 LabeledContent("Cookies and offline storage") {
                     Button("Manage Website Data…") {
                         dataSheet = DataSheet(id: .websiteData, session: controller.session)
@@ -387,7 +398,7 @@ struct AppearanceSettings: View {
                     DisclosureGroup("Saved permissions (\(controller.session.settings.rules.count))") {
                         ForEach(controller.session.settings.rules.keys.sorted(), id: \.self) { origin in
                             LabeledContent {
-                                Button("Reset") { controller.session.settings.removeRule(origin) }
+                                Button("Reset") { controller.session.settings.removeRule(origin) }.orivButton(.secondary)
                                     .accessibilityLabel("Reset site permissions for \(origin)")
                             } label: {
                                 Text(origin).lineLimit(1).truncationMode(.middle)
@@ -415,15 +426,15 @@ struct AppearanceSettings: View {
                     Toggle("Download and install updates automatically", isOn: $updater.automaticallyInstalls)
                         .disabled(!updater.automaticallyChecks)
                     if let version = updater.readyVersion {
-                        Button("Relaunch to Update to Oriv \(version)") { updater.relaunchToUpdate() }
+                        Button("Relaunch to Update to Oriv \(version)") { updater.relaunchToUpdate() }.orivButton(.primary)
                     } else {
-                        Button("Check for Updates…") { updater.checkForUpdates() }
+                        Button("Check for Updates…") { updater.checkForUpdates() }.orivButton(.secondary)
                             .disabled(!updater.canCheckForUpdates)
                     }
                 }
             }
             SettingsGroup("Open source") {
-                Button("Acknowledgments…") { acknowledgments = true }
+                Button("Acknowledgments…") { acknowledgments = true }.orivButton(.secondary)
             }
             if AppIdentity.isDevelopment {
                 SettingsGroup("Development build") {

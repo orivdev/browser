@@ -24,7 +24,7 @@ struct PasswordSavePromptView: View {
                     Text(account).font(OrivType.detail).foregroundStyle(theme.text)
                         .lineLimit(2).truncationMode(.middle)
                     if prompt.saveFailed {
-                        Text("Oriv couldn’t save this password. Try again.").font(OrivType.caption).foregroundStyle(theme.danger)
+                        OrivErrorLabel("Oriv couldn’t save this password. Try again.")
                     }
                     Text(prompt.isUpdate ? "The old password moves to this login’s history."
                          : passwords.hasCloud ? "Encrypted and kept in your iCloud." : "Encrypted and kept on this Mac.")
@@ -87,7 +87,7 @@ struct OrivPasswordsSettings: View {
                                 .orivButton(.secondary)
                                 .accessibilityLabel("Import passwords")
                                 .accessibilityIdentifier("orivPasswordsImportButton")
-                            Button("Open Passwords…") { PasswordsWindowPresenter.shared.show() }
+                            Button(OrivStrings.openPasswords) { PasswordsWindowPresenter.shared.show() }
                                 .orivButton(.secondary)
                                 .accessibilityIdentifier("orivPasswordsOpenButton")
                         }
@@ -126,7 +126,7 @@ struct OrivPasswordsSettings: View {
                 Text("Opening your passwords…").font(OrivType.detail).foregroundStyle(theme.textSecondary)
             }
         case .needsRecoveryKey:
-            SettingRow(detail: recoveryError ?? "Passwords from your other devices are in iCloud. Enter the recovery key you saved when you set up Oriv Passwords.") {
+            SettingRow(detail: "Passwords from your other devices are in iCloud. Enter the recovery key you saved when you set up Oriv Passwords.") {
                 HStack(spacing: OrivSpacing.small) {
                     TextField("Recovery key", text: $recoveryText, prompt: Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"))
                         .textFieldStyle(.roundedBorder)
@@ -137,15 +137,16 @@ struct OrivPasswordsSettings: View {
                         .disabled(recovering || recoveryText.isEmpty)
                 }
             }
+            if let recoveryError { OrivErrorLabel(recoveryError) }
         case .failed(let message):
             SettingRow(detail: message) {
                 LabeledContent("Oriv Passwords couldn’t open") {
-                    Button("Try Again") { passwords.retry() }.orivButton(.secondary)
+                    Button(OrivStrings.tryAgain) { passwords.retry() }.orivButton(.secondary)
                 }
             }
         case .ready:
             if passwords.vault.unreadableCount > 0 {
-                Text("\(passwords.vault.unreadableCount) saved items came from a newer Oriv or another key. They’re kept unchanged.")
+                Text("\(OrivStrings.count(passwords.vault.unreadableCount, "saved item", "saved items")) came from a newer Oriv or another key. Oriv keeps \(passwords.vault.unreadableCount == 1 ? "it" : "them") unchanged.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -297,7 +298,7 @@ struct RecoveryKeyView: View {
                 .frame(maxWidth: .infinity)
                 .padding(OrivSpacing.large)
                 .background(theme.fill, in: RoundedRectangle(cornerRadius: OrivRadius.panel))
-                .overlay { RoundedRectangle(cornerRadius: OrivRadius.panel).strokeBorder(theme.separator, lineWidth: OrivOutline.hairline) }
+                .orivOutline()
                 .accessibilityLabel("Recovery key")
                 .accessibilityValue(recoveryKey.map(String.init).joined(separator: " "))
                 .accessibilityIdentifier("recoveryKeyText")
@@ -312,9 +313,7 @@ struct RecoveryKeyView: View {
                 .accessibilityIdentifier("recoveryKeySaved")
             HStack {
                 Spacer()
-                Button("Done", action: done)
-                    .orivButton(.primary)
-                    .keyboardShortcut(.defaultAction)
+                OrivSheetDone(role: .primary, identifier: "recoveryKeyDone", action: done)
                     .disabled(!saved)
             }
         }

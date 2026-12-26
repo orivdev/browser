@@ -47,6 +47,6 @@ struct PendingPasswordView: View {
     }
 
     static func explanation(_ entry: VaultEntry, _ date: Date) -> String {
-        "Oriv put a new strong password into a form on \(entry.displayHost ?? "the website") \(date.recency), but doesn’t know if the website took it. Your saved password is unchanged. Whichever you don’t choose stays in Password History."
+        "Oriv put a new strong password into a form on \(entry.displayHost ?? "the website") \(date.recency), but doesn’t know if the website took it. Your saved password is unchanged. Whichever you don’t choose stays in the password history."
     }
 }

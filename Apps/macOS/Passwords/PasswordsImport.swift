@@ -53,7 +53,7 @@ struct PasswordsImportSheet: View {
     // MARK: Steps
 
     private var choose: some View {
-        OrivSheet(title: "Import Passwords", subtitle: "Choose a file exported from another password manager.", error: error) {
+        OrivSheet(title: "Import passwords", subtitle: "Choose a file exported from another password manager.", error: error) {
             VStack(alignment: .leading, spacing: OrivSpacing.small) {
                 Text("Supported exports").font(OrivType.headline).foregroundStyle(theme.text)
                 VStack(alignment: .leading, spacing: OrivSpacing.xs) {
@@ -87,7 +87,7 @@ struct PasswordsImportSheet: View {
     private func review(_ plan: VaultImportPlan, source: PasswordImportSource) -> some View {
         let changes = plan.changes(replacingConflicts: conflictChoice == .useImported)
         let saving = changes.total
-        return OrivSheet(title: "Review Import", subtitle: source.subtitle(plan.file), error: error) {
+        return OrivSheet(title: "Review import", subtitle: source.subtitle(plan.file), error: error) {
             VStack(alignment: .leading, spacing: OrivSpacing.medium) {
                 Text("Import summary").font(OrivType.headline).foregroundStyle(theme.text)
                 SettingsRowDivider()
@@ -149,12 +149,10 @@ struct PasswordsImportSheet: View {
     }
 
     private func done(_ result: VaultImportResult, source: PasswordImportSource) -> some View {
-        OrivSheet(title: "Import Complete", subtitle: PasswordImportText.summary(result)) {
+        OrivSheet(title: "Import complete", subtitle: PasswordImportText.summary(result)) {
             if let file = source.exportFile { exportFileCard(file) }
         } actions: {
-            Button("Done") { dismiss() }
-                .orivButton(.primary)
-                .keyboardShortcut(.defaultAction)
+            OrivSheetDone(role: .primary, identifier: "passwordsImportDone") { dismiss() }
         }
     }
 
@@ -176,8 +174,7 @@ struct PasswordsImportSheet: View {
                         .accessibilityIdentifier("passwordsImportTrashButton")
                 }
                 if trashFailed {
-                    Text("Oriv couldn’t move the file to the Trash. Delete it in Finder.")
-                        .font(OrivType.caption).foregroundStyle(theme.danger)
+                    OrivErrorLabel("Oriv couldn’t move the file to the Trash. Delete it in Finder.")
                 }
             }
         }

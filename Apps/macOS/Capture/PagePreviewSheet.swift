@@ -125,7 +125,7 @@ import UniformTypeIdentifiers
     private func report(_ error: any Error) {
         guard let sheet else { return }
         let alert = NSAlert()
-        alert.messageText = "Couldn’t save"
+        alert.messageText = OrivStrings.couldNot("save the file")
         alert.informativeText = error.localizedDescription
         alert.beginSheetModal(for: sheet)
     }
@@ -165,8 +165,8 @@ struct PagePreviewSheet: View {
             }
             if let failure = preview.failure {
                 VStack(spacing: OrivSpacing.medium) {
-                    Text(failure).font(OrivType.body).foregroundStyle(theme.textSecondary).multilineTextAlignment(.center)
-                    Button("Try Again") { preview.render() }.orivButton(.secondary)
+                    OrivErrorLabel(failure)
+                    Button(OrivStrings.tryAgain) { preview.render() }.orivButton(.secondary)
                 }.padding(OrivSpacing.large)
             } else if let progress = preview.progress {
                 let capturing = preview.look == .screen && preview.shot == nil
@@ -183,7 +183,7 @@ struct PagePreviewSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(.rect(cornerRadius: OrivRadius.panel))
-        .overlay { RoundedRectangle(cornerRadius: OrivRadius.panel).strokeBorder(theme.separator) }
+        .orivOutline()
     }
 
     private var options: some View {
@@ -236,7 +236,7 @@ struct PagePreviewSheet: View {
     }
     private var count: String? {
         guard preview.isReady, let count = preview.document?.pageCount, preview.paper != .long || count > 1 else { return nil }
-        return count == 1 ? "1 page" : "\(count) pages"
+        return OrivStrings.count(count, "page", "pages")
     }
     /// A site lays out for paper only on paper.
     private var papers: [PagePreview.Paper] { PagePreview.Paper.allCases.filter { $0 != .long || preview.look == .screen } }
@@ -258,6 +258,8 @@ struct PagePreviewSheet: View {
             }
         }
         .fixedSize().disabled(!isIdle).accessibilityIdentifier("previewMore")
+        // It takes the free room, so it stays at the leading edge, apart from the buttons that finish.
+        .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
         OrivSheetCancel { presenter.close() }
         switch purpose {
         case .print:
@@ -268,7 +270,7 @@ struct PagePreviewSheet: View {
             savePDF.orivButton(.primary).keyboardShortcut(.defaultAction)
         case .capture:
             Button("Copy") { presenter.copyPicture() }.orivButton(.secondary).disabled(!isIdle)
-                .help("Copy the picture").accessibilityIdentifier("previewCopy")
+                .help("Copy Picture").accessibilityIdentifier("previewCopy")
             Button("Save as Picture…") { presenter.savePicture() }.orivButton(.primary).keyboardShortcut(.defaultAction).disabled(!isIdle)
                 .accessibilityIdentifier("previewSavePicture")
         }

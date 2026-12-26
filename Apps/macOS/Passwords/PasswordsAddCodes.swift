@@ -88,7 +88,7 @@ struct PasswordsAddCodesSheet: View {
             }
             VStack(alignment: .leading, spacing: OrivSpacing.medium) {
                 Picker("Move from another app", selection: $guide) {
-                    Text("Choose an App").tag(Guide?.none)
+                    Text("Choose an app").tag(Guide?.none)
                     Text(PasswordsCodeSetupText.googleTitle).tag(Guide?.some(.google))
                     Text(PasswordsCodeSetupText.microsoftTitle).tag(Guide?.some(.microsoft))
                 }
@@ -168,7 +168,7 @@ struct PasswordsAddCodesSheet: View {
     private var review: some View {
         let arrivals = collector.arrivals ?? []
         let saving = collector.savingCount
-        return OrivSheet(title: "Review Codes",
+        return OrivSheet(title: "Review codes",
                          subtitle: arrivals.isEmpty ? nil : "Found \(PasswordsCodeText.count(arrivals.count)). Choose the login each one belongs to.",
                          error: failed ? PasswordsCodeSetupText.saveFailed : nil) {
             if arrivals.isEmpty {
@@ -261,7 +261,7 @@ struct PasswordsAddCodesSheet: View {
     // MARK: Done
 
     private func done(_ result: VaultCodeSaveResult) -> some View {
-        OrivSheet(title: "Codes Added", subtitle: PasswordsCodeSetupText.done(result)) {
+        OrivSheet(title: "Codes added", subtitle: PasswordsCodeSetupText.done(result)) {
             // One code usually means a website is waiting for it.
             if result.logins.count == 1, let entry = passwords.vault.entry(result.logins[0]) {
                 VStack(alignment: .leading, spacing: OrivSpacing.small) {
@@ -269,12 +269,11 @@ struct PasswordsAddCodesSheet: View {
                     HStack {
                         OneTimeCodeView(entry: entry, passwords: passwords)
                         Spacer(minLength: OrivSpacing.small)
-                        Button("Copy Code") {
-                            guard let code = passwords.oneTimeCode(entry) else { return }
-                            SecretPasteboard.copy(code.code, secret: true)
-                            AccessibilityNotification.Announcement("Verification code copied").post()
+                        OrivCopyButton(name: "Copy verification code", title: "Copy Code", role: .secondary,
+                                       announcement: "Verification code copied") {
+                            guard let code = passwords.oneTimeCode(entry) else { return false }
+                            return SecretPasteboard.copy(code.code, secret: true)
                         }
-                        .orivButton(.secondary)
                     }
                     paragraph(PasswordsCodeSetupText.enterOnWebsite)
                 }
@@ -288,10 +287,7 @@ struct PasswordsAddCodesSheet: View {
                     .font(OrivType.detail).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
             }
         } actions: {
-            Button("Done") { dismiss() }
-                .orivButton(.primary)
-                .keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier("passwordsCodesDone")
+            OrivSheetDone(role: .primary, identifier: "passwordsCodesDone") { dismiss() }
         }
     }
 }

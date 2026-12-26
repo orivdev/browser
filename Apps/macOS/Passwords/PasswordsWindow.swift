@@ -275,7 +275,7 @@ struct PasswordsWindowView: View {
         }
         .sheet(item: $sharing, onDismiss: takeRequests) { PasswordShareSheet(entry: $0, passwords: passwords) }
         .sheet(item: $codes, onDismiss: takeRequests) { PasswordsAddCodesSheet(passwords: passwords, collector: $0.collector, step: $0.step) }
-        .alert("Export Didn’t Finish", isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
+        .alert(OrivStrings.couldNot("finish the export"), isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }) {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
         .confirmDelete($pendingDelete, passwords: passwords, deleted: deleted)
@@ -404,10 +404,9 @@ struct PasswordsWindowView: View {
         HStack(spacing: .zero) {
             VStack(spacing: .zero) {
                 HStack(spacing: OrivSpacing.xs) {
-                    OrivSearchField(text: $search, shortcut: searchFocused ? nil : "⌘F", focused: searchFocused, onClear: { searchFocused = true }) {
-                        TextField("Search", text: $search)
+                    OrivSearchField(text: $search, shortcut: "⌘F", focused: searchFocused, focus: $searchFocused) {
+                        TextField(OrivStrings.search(scope == .codes ? "codes" : "passwords"), text: $search)
                             .focused($searchFocused)
-                            .accessibilityLabel("Search passwords")
                             .accessibilityIdentifier("passwordsSearchField")
                             .onKeyPress(.downArrow) {
                                 guard let first = shown.first else { return .ignored }
@@ -424,13 +423,8 @@ struct PasswordsWindowView: View {
                     PasswordsScopeHeader(scope: scope, back: { scope = .all }) {
                         if scope == .deleted, !deletedEntries.isEmpty {
                             Button("Delete All…", role: .destructive) { confirmsEmpty = true }
-                                .buttonStyle(.plain)
-                                .font(OrivType.detail)
-                                .foregroundStyle(theme.danger)
-                                .padding(.horizontal, OrivSpacing.xs)
-                                .frame(minHeight: OrivTarget.macCompact.height)
-                                .contentShape(Rectangle())
-                                .help("Delete everything in Recently Deleted now")
+                                .orivButton(.destructive).controlSize(.small)
+                                .help("Delete Everything Now")
                                 .accessibilityIdentifier("passwordsEmptyDeleted")
                         }
                         if scope == .security, selection != nil {
@@ -439,7 +433,7 @@ struct PasswordsWindowView: View {
                                     .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
-                            .help("Show the security overview and leak check")
+                            .help("Security Overview")
                             .accessibilityLabel("Security overview")
                             .accessibilityIdentifier("passwordsSecurityOverview")
                         }
@@ -458,10 +452,10 @@ struct PasswordsWindowView: View {
                 detail.frame(maxWidth: .infinity, maxHeight: .infinity).background(theme.surface)
                 if let undo {
                     Divider()
-                    OrivBanner(message: undo.kind == .note ? "Note moved to Recently Deleted" : "Password moved to Recently Deleted",
+                    OrivBanner(message: undo.kind == .note ? "Note moved to Recently Deleted." : "Password moved to Recently Deleted.",
                                timing: .undo(undo.id) { if self.undo?.id == undo.id { self.undo = nil } },
                                dismiss: { self.undo = nil }) {
-                        Button("Undo") {
+                        Button(OrivStrings.undo) {
                             if passwords.restore(undo) { selection = undo.id }
                             self.undo = nil
                         }.orivButton(.link)
@@ -514,7 +508,7 @@ struct PasswordsWindowView: View {
     }
 
     private var emptyListMessage: String {
-        if !search.isBlank { return "No results for “\(search.trimmingCharacters(in: .whitespaces))”." }
+        if !search.isBlank { return OrivStrings.noResults(for: search) }
         return switch scope {
         case .all: "No passwords. Recover items from Recently Deleted or add a new one."
         case .codes: PasswordsCodeText.empty
@@ -645,8 +639,11 @@ struct PasswordsWindowView: View {
                 .id(selected.id)
         } else if scope == .security {
             PasswordsSecurityOverview(passwords: passwords, issues: issues)
+        } else if shown.isEmpty {
+            // The list says why there is nothing to select.
+            Spacer().frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
         } else {
-            BrowserEmptyState(shown.isEmpty ? "" : scope == .codes ? "Select a login to see its details." : "Select a password to see its details.")
+            BrowserEmptyState(scope == .codes ? "Select a login to see its details." : "Select a password to see its details.")
                 .frame(maxHeight: .infinity)
         }
     }
@@ -704,10 +701,7 @@ struct PasswordShareSheet: View {
         OrivSheet(title: "Share “\(entry.displayTitle)”", subtitle: entry.username.isEmpty ? nil : entry.username, size: .small) {
             PasswordShareCode(entry: entry, passwords: passwords)
         } actions: {
-            Button("Done") { dismiss() }
-                .orivButton(.primary)
-                .keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier("passwordsShareDone")
+            OrivSheetDone(role: .primary, identifier: "passwordsShareDone") { dismiss() }
         }
     }
 }
@@ -802,8 +796,8 @@ struct PasswordsSyncFooter: View {
             Spacer(minLength: 0)
             if passwords.vault.unreadableCount > 0 {
                 Image(systemName: "info.circle")
-                    .help("\(passwords.vault.unreadableCount) items came from a newer Oriv or another key. They’re kept unchanged.")
-                    .accessibilityLabel("\(passwords.vault.unreadableCount) items can’t be read on this Mac")
+                    .help("\(OrivStrings.count(passwords.vault.unreadableCount, "item", "items")) came from a newer Oriv or another key. Oriv keeps \(passwords.vault.unreadableCount == 1 ? "it" : "them") unchanged.")
+                    .accessibilityLabel("\(OrivStrings.count(passwords.vault.unreadableCount, "item", "items")) can’t be read on this Mac")
             }
         }
         .font(OrivType.caption).foregroundStyle(theme.textSecondary)
