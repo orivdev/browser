@@ -563,7 +563,15 @@ private typealias PlatformColor = UIColor
                 if (!frame) frame = requestAnimationFrame(() => { frame = null; const force = forceFrame; forceFrame = false; sendEdge(force); });
             };
             const changed = () => {
-                if (unwatched()) { missed = true; pendingRoots.clear(); return; }
+                if (unwatched()) {
+                    missed = true;
+                    // Later the whole page is looked at, but only so far into a large one. Remember
+                    // what was added last, a few elements at most.
+                    for (const root of pendingRoots) { missedRoots.delete(root); missedRoots.add(root); }
+                    pendingRoots.clear();
+                    for (const root of missedRoots) { if (missedRoots.size <= 64) break; missedRoots.delete(root); }
+                    return;
+                }
                 if (initial) { nextPaint(); return; }
                 clearTimeout(timer); timer = setTimeout(send, 220);
                 if (!deadline) deadline = setTimeout(send, 1000);
@@ -585,6 +593,7 @@ private typealias PlatformColor = UIColor
             const candidates = new Set();
             const sticky = new Map();
             const pendingRoots = new Set();
+            const missedRoots = new Set();
             const hitLine = () => Math.min((visualViewport?.offsetTop || 0) + 1, innerHeight - 1);
             const coversLine = (el, y) => {
                 const rect = el.getBoundingClientRect();
@@ -642,6 +651,9 @@ private typealias PlatformColor = UIColor
             const ready = () => {
                 if (missed && !unwatched()) {
                     missed = false;
+                    pendingRoots.clear();
+                    for (const root of missedRoots) if (root !== document.body && root !== document.documentElement) pendingRoots.add(root);
+                    missedRoots.clear();
                     if (document.body) pendingRoots.add(document.body);
                     discover();
                 }
