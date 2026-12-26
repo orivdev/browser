@@ -779,8 +779,9 @@ import WebKit
                 }
                 try? await Task.sleep(for: .milliseconds(400))
             }) { AdBlockingPopover(session: session) }
-            session.closeTab(page.id)
+            // Back first: closing the selected tab would select, and load, a real site beside it.
             if let start { session.selectTab(start) }
+            session.closeTab(page.id)
             await shoot("notice", CGSize(width: 1120, height: 700), prepare: { _ in
                 controller.pageNotice = OrivNotice(message: "Downloading Tide tables.pdf…", tone: .info, symbol: "arrow.down.circle",
                                                    action: .init(title: "Open") {})
