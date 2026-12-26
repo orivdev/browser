@@ -198,6 +198,11 @@ public final class AdBlocker {
         }
     }
 
+    #if DEBUG
+    /// Lets a test hold a list back.
+    static var beforeCompiling: ((String) async -> Void)?
+    #endif
+
     /// The compiled list, from WebKit's store when it has one.
     private static func list(_ rule: RuleSource, identifier: String, lookup: RuleLookup, in store: WKContentRuleListStore,
                              priority: TaskPriority) async throws -> CompiledList {
@@ -208,6 +213,9 @@ public final class AdBlocker {
         let cached = await lookup.value()
         var list = cached
         if list == nil {
+            #if DEBUG
+            await beforeCompiling?(rule.key)
+            #endif
             let json = try await Task.detached(priority: priority, operation: rule.read).value
             list = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
         }
@@ -377,6 +385,7 @@ public final class AdBlocker {
     public func setMode(_ value: AdBlockingMode) {
         guard mode != value else { return }
         let wasStrict = mode == .strict
+        if hasLists(for: mode) { earlierMode = mode }
         mode = value
         if value == .off { preparationError = nil }
         defaults?.set(value.rawValue, forKey: "adBlockingMode")
@@ -497,7 +506,7 @@ public final class AdBlocker {
         do {
             // The mode can change during a wait, so each round looks again at what a page uses.
             while let next = try startMissingLists().first {
-                do { add(try await next.list.value) }
+                do { add(try await next.list.value); refreshInstalledRules() }
                 catch { if usesList(next.key) { throw error } }
             }
         } catch {
@@ -584,17 +593,30 @@ public final class AdBlocker {
         return core.identifiers.keys.allSatisfy { !usesList($0) || lists[$0] != nil }
     }
 
-    /// Whether any page can use this list with the present settings.
-    private func usesList(_ key: String) -> Bool { usesList(key, blockAds: mode != .off, hideCookies: usesCookieHideRules) }
+    /// The last mode that had all its lists. While a new mode waits for some of its own, this one's stay
+    /// attached too, so open pages and the windows they open never have less than before the change.
+    @ObservationIgnored private var earlierMode: AdBlockingMode?
+    private var modesInForce: [AdBlockingMode] {
+        guard mode != .off, !hasLists(for: mode), let earlierMode else { return [mode] }
+        return [earlierMode, mode]
+    }
 
-    /// Decides both what a page waits for and what is attached to it, so a page never starts without a
-    /// list that would be attached later.
-    private func usesList(_ key: String, blockAds: Bool, hideCookies: Bool) -> Bool {
-        if key.hasPrefix("cookies") { return hideCookies }
-        guard blockAds else { return false }
+    /// Whether every ad list of this mode is ready. Off needs none.
+    private func hasLists(for mode: AdBlockingMode) -> Bool {
+        guard mode != .off else { return true }
+        return core?.identifiers.keys.allSatisfy { !Self.blocksAds($0, in: mode) || lists[$0] != nil } ?? false
+    }
+
+    private static func blocksAds(_ key: String, in mode: AdBlockingMode) -> Bool {
+        guard mode != .off, !key.hasPrefix("cookies") else { return false }
         if key.hasPrefix(BundledPrivacyRules.cnameComponent) { return mode == .strict }
         return key == mode.rawValue || key.hasPrefix("network") || key.hasPrefix(mode == .strict ? "cosmetics-strict" : "cosmetics-light")
             || key == "original-strict" && mode == .strict
+    }
+
+    /// Whether any page can use this list with the present settings, so that pages wait for it.
+    private func usesList(_ key: String) -> Bool {
+        key.hasPrefix("cookies") ? usesCookieHideRules : Self.blocksAds(key, in: mode)
     }
 
     func applyIfPrepared(to controller:WKUserContentController,url:URL?,isPrivate:Bool) -> Bool {
@@ -603,7 +625,7 @@ public final class AdBlocker {
         return true
     }
 
-    #if os(macOS) && ORIV_BENCH
+    #if DEBUG || (os(macOS) && ORIV_BENCH)
     public func installedRuleComponents(in controller: WKUserContentController) -> [String] {
         let installed = installations.object(forKey: controller)?.lists ?? [:]
         return lists.keys.filter { key in
@@ -657,10 +679,13 @@ public final class AdBlocker {
         startCNAMEPreparation()
     }
 
+    /// Attaches what is ready now. Off and a site's exception therefore count at once.
     private func updateRules(on controller: WKUserContentController, installation: Installation, hideCookies: Bool) {
-        let blockAds = mode != .off && !isException(host: installation.host, isPrivate: installation.isPrivate)
+        let modes = isException(host: installation.host, isPrivate: installation.isPrivate) ? [] : modesInForce
         var desired: [String: WKContentRuleList] = [:]
-        for (key, list) in lists where usesList(key, blockAds: blockAds, hideCookies: hideCookies) { desired[list.identifier] = list }
+        for (key, list) in lists where key.hasPrefix("cookies") ? hideCookies : modes.contains(where: { Self.blocksAds(key, in: $0) }) {
+            desired[list.identifier] = list
+        }
         let installed = installation.lists
         for (id,list) in installed where desired[id] == nil { controller.remove(list) }
         for (id,list) in desired where installed[id] == nil { controller.add(list) }

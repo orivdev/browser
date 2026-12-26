@@ -82,6 +82,81 @@ final class RuleWarmUpTests: XCTestCase {
     }
 
     #if DEBUG
+    /// A page's own window opens at once, and can load something before any navigation is checked.
+    func testOpenPagesAndNewWindowsKeepTheEarlierListsUntilTheOthersAreReady() async throws {
+        let strictRules = rules.replacingOccurrences(of: "warm-up-test", with: "strict-test")
+        let (allowed, allow) = AsyncStream<Void>.makeStream()
+        AdBlocker.beforeCompiling = { key in if key == "Strict" { for await _ in allowed {} } }
+        defer { allow.finish(); AdBlocker.beforeCompiling = nil }
+        let blocker = AdBlocker(rules: [.balanced: rules, .strict: strictRules], cacheNamespace: namespace)
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: blocker, settings: BrowserSettings(defaults: nil))
+        defer { session.shutdown() }
+        let opener = try XCTUnwrap(session.selectedTab), page = opener.webView.configuration.userContentController
+        try await blocker.apply(to: page, url: URL(string: "https://example.test/"), isPrivate: false)
+        XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Balanced"])
+
+        blocker.setMode(.strict)
+        XCTAssertFalse(blocker.canApplyWithoutPreparing)
+        XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Balanced"], "The open page lost its protection")
+        let window = try XCTUnwrap(session.openPopup(from: opener, url: URL(string: "about:blank"), configuration: WKWebViewConfiguration()))
+        let opened = window.configuration.userContentController
+        XCTAssertEqual(blocker.installedRuleComponents(in: opened), ["Balanced"], "The new window has less than its opener")
+        XCTAssertFalse(blocker.applyIfPrepared(to: opened, url: URL(string: "https://example.test/"), isPrivate: false), "A navigation still waits")
+
+        allow.finish()
+        try await blocker.prepare()
+        XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Strict"])
+        XCTAssertEqual(blocker.installedRuleComponents(in: opened), ["Strict"])
+    }
+
+    /// Blocking is what the person just turned off, so no list still under way may keep it on.
+    func testOffCountsAtOnceWhileOtherListsAreMissing() async throws {
+        let strictRules = rules.replacingOccurrences(of: "warm-up-test", with: "strict-test")
+        let cookieRules = rules.replacingOccurrences(of: "warm-up-test", with: "cookie-test")
+        for steps in [[AdBlockingMode.off], [.strict, .off]] {
+            let (allowed, allow) = AsyncStream<Void>.makeStream()
+            AdBlocker.beforeCompiling = { key in if key != "Balanced" { for await _ in allowed {} } }
+            defer { allow.finish(); AdBlocker.beforeCompiling = nil }
+            let blocker = AdBlocker(rules: [.balanced: rules, .strict: strictRules], cookieRules: cookieRules, cacheNamespace: namespace + ".\(steps.count)")
+            let settings = BrowserSettings(defaults: nil)
+            settings.privacy.setCookieBannerMode(.off)
+            let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: blocker, settings: settings)
+            defer { session.shutdown() }
+            let page = try XCTUnwrap(session.selectedTab).webView.configuration.userContentController
+            try await blocker.apply(to: page, url: URL(string: "https://example.test/"), isPrivate: false)
+            settings.privacy.setCookieBannerMode(.hide)
+            XCTAssertFalse(blocker.canApplyWithoutPreparing, "The cookie list is still missing")
+            XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Balanced"])
+            for mode in steps { blocker.setMode(mode) }
+            XCTAssertEqual(blocker.installedRuleComponents(in: page), [], "Off waited for \(steps)")
+            allow.finish()
+            try await blocker.prepare()
+            XCTAssertEqual(blocker.installedRuleComponents(in: page), ["cookies-fixture"])
+        }
+    }
+
+    func testAnExceptionCountsAtOnceWhileListsAreMissing() async throws {
+        let strictRules = rules.replacingOccurrences(of: "warm-up-test", with: "strict-test")
+        let (allowed, allow) = AsyncStream<Void>.makeStream()
+        AdBlocker.beforeCompiling = { key in if key == "Strict" { for await _ in allowed {} } }
+        defer { allow.finish(); AdBlocker.beforeCompiling = nil }
+        let blocker = AdBlocker(rules: [.balanced: rules, .strict: strictRules], cacheNamespace: namespace)
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: blocker, settings: BrowserSettings(defaults: nil))
+        defer { session.shutdown() }
+        let page = try XCTUnwrap(session.selectedTab).webView.configuration.userContentController, site = URL(string: "https://example.test/")
+        try await blocker.apply(to: page, url: site, isPrivate: false)
+        blocker.setMode(.strict)
+        XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Balanced"])
+        blocker.setException(true, for: site, isPrivate: false)
+        XCTAssertEqual(blocker.installedRuleComponents(in: page), [], "The exception waited")
+        blocker.setException(false, for: site, isPrivate: false)
+        XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Balanced"], "Blocking stayed off")
+        XCTAssertFalse(blocker.canApplyWithoutPreparing)
+        allow.finish()
+        try await blocker.prepare()
+        XCTAssertEqual(blocker.installedRuleComponents(in: page), ["Strict"])
+    }
+
     func testWarmUpUsesTheListCompiledEarlier() async throws {
         let first = AdBlocker(rules: [.balanced: rules], cacheNamespace: namespace)
         try await first.prepare()
