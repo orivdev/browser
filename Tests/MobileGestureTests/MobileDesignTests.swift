@@ -1,5 +1,6 @@
 import BrowserCore
 import BrowserEngine
+import OrivVault
 import SwiftUI
 import WebKit
 import XCTest
@@ -92,6 +93,34 @@ import XCTest
         XCTAssertEqual(ask.title, "Delete Work?")
         XCTAssertTrue(ask.message?.contains("website data") == true && ask.message?.contains("can’t be undone") == true, ask.message ?? "no message")
         XCTAssertTrue(profiles.profiles.contains { $0.id == work.id }, "Nothing goes before the answer")
+        ask.dismiss(animated: false)
+        try await eventually("the first question is gone") { AccessibilityTree.presented(over: host).isEmpty }
+        try await press("archiveProfile", in: host)
+        let archive = try await question(over: host)
+        XCTAssertEqual(archive.title, "Archive Work?")
+    }
+
+    /// The list below is off screen then, so it can't show the question.
+    func testDeletingAPasswordFromItsOwnScreenAsksThere() async throws {
+        let passwords = OrivPasswords(.testing(presence: NoPresence()))
+        passwords.isEnabled = true
+        try await eventually("the vault opens") { passwords.isReady }
+        let tab = UUID()
+        passwords.submitted(PasswordFormSubmission(kind: .login, username: "me@example.com", password: "sample",
+                                                   origin: try XCTUnwrap(URL(string: "https://example.com"))), tabID: tab)
+        passwords.accept(try XCTUnwrap(passwords.prompt(for: tab)))
+        let entry = try XCTUnwrap(passwords.vault.entries.first)
+        let deleted = Counter()
+        let host = try show(NavigationStack(path: .constant([1])) {
+            Color.clear.navigationDestination(for: Int.self) { _ in
+                MobilePasswordDetail(id: entry.id, passwords: passwords, maskGeneration: 0, open: { _ in }, edit: { _ in },
+                                     delete: { _ in deleted.value += 1 })
+            }
+        })
+        try await press("passwordsDeleteButton", in: host)
+        let ask = try await question(over: host)
+        XCTAssertTrue(ask.title?.hasPrefix("Delete the password for") == true, ask.title ?? "no title")
+        XCTAssertEqual(deleted.value, 0, "Nothing goes before the answer")
     }
 
     func testTheProfileInUseCanNotBeRemoved() throws {
@@ -207,6 +236,10 @@ import XCTest
 }
 
 @MainActor private final class Counter { var value = 0 }
+
+@MainActor private final class NoPresence: PasswordPresence {
+    func verify(reason: String) async -> PresenceProof? { nil }
+}
 
 /// Walks what VoiceOver would, in this process only.
 @MainActor private enum AccessibilityTree {

@@ -49,7 +49,7 @@ struct MobileProfileChooser: View {
         .orivListStyle(theme).navigationTitle("Profiles").navigationBarTitleDisplayMode(.inline)
         .modifier(MobileSheetDone())
         .navigationDestination(item: $shown) { id in
-            MobileProfileDetails(id: id, profiles: profiles, archive: { archiving = $0 }, delete: { deleting = $0 })
+            MobileProfileDetails(id: id, profiles: profiles)
         }
         .alert("New profile", isPresented: $naming) {
             TextField("Name", text: $name)
@@ -58,8 +58,6 @@ struct MobileProfileChooser: View {
         } message: { Text(MobileProfileDetails.nameRule) }
         .modifier(MobileProfileRemoval(profiles: profiles, archiving: $archiving, deleting: $deleting) { reason in
             error = reason
-            // Its screen has nothing left to show, and an error is shown here.
-            shown = nil
         })
     }
 
@@ -156,8 +154,10 @@ struct MobileProfileDetails: View {
     @Environment(\.browserTheme) private var theme
     let id: UUID
     let profiles: MobileProfiles
-    let archive: (BrowserProfile) -> Void
-    let delete: (BrowserProfile) -> Void
+    @Environment(\.dismiss) private var dismiss
+    // Asked from this screen: the list under it is off screen and can't show a question.
+    @State private var archiving: BrowserProfile?
+    @State private var deleting: BrowserProfile?
     @State private var renaming = false
     @State private var name = ""
     @State private var error: String?
@@ -180,10 +180,10 @@ struct MobileProfileDetails: View {
                     if profile.archivedAt != nil {
                         Button(OrivStrings.restoreProfile) { profiles.restore(profile.id) }.accessibilityIdentifier("restoreProfile")
                     } else {
-                        Button(OrivStrings.archiveProfile) { archive(profile) }.disabled(!profiles.canRemove(profile))
+                        Button(OrivStrings.archiveProfile) { archiving = profile }.disabled(!profiles.canRemove(profile))
                             .accessibilityIdentifier("archiveProfile")
                     }
-                    DestructiveRow(title: OrivStrings.deleteProfilePrompt) { delete(profile) }.disabled(!profiles.canRemove(profile))
+                    DestructiveRow(title: OrivStrings.deleteProfilePrompt) { deleting = profile }.disabled(!profiles.canRemove(profile))
                         .accessibilityIdentifier("deleteProfile")
                 } footer: {
                     if !profiles.canRemove(profile) { Text("You’re using this profile. Switch to another one to archive or delete it.") }
@@ -201,6 +201,10 @@ struct MobileProfileDetails: View {
                 catch { self.error = error.localizedDescription }
             }
         } message: { Text(Self.nameRule) }
+        .modifier(MobileProfileRemoval(profiles: profiles, archiving: $archiving, deleting: $deleting) { reason in
+            error = reason
+            if reason == nil { dismiss() }
+        })
         .sensoryFeedback(.success, trigger: saved)
     }
 }

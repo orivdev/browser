@@ -191,7 +191,7 @@ import WebKit
             try await present("\(p)-50-profiles", controller) { profilesScreen() }
             if let work = sampleProfiles.profiles.first(where: { $0.name == "Work" }) {
                 try await present("\(p)-51-profile", controller) {
-                    MobileProfileDetails(id: work.id, profiles: sampleProfiles, archive: { _ in }, delete: { _ in })
+                    MobileProfileDetails(id: work.id, profiles: sampleProfiles)
                 }
             }
             try await present("\(p)-52-page-source", controller) { MobilePageSource(source: source) }

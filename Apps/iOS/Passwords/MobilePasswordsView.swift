@@ -99,14 +99,7 @@ struct MobilePasswordsView: View {
             NavigationStack { MobileShareLoginView(entry: entry, passwords: passwords) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
-        .confirmationDialog(pendingDelete.map(Self.deleteTitle) ?? "",
-                            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-                            titleVisibility: .visible, presenting: pendingDelete) { item in
-            Button("Delete", role: .destructive) { delete(item) }
-                .accessibilityIdentifier("passwordsConfirmDelete")
-        } message: { _ in
-            Text("It moves to Recently Deleted for 30 days before it’s removed for good.")
-        }
+        .passwordsDeleteQuestion(pendingDelete, isPresented: Binding { pendingDelete != nil } set: { if !$0 { pendingDelete = nil } }, delete: delete)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: veiled = false
@@ -120,10 +113,6 @@ struct MobilePasswordsView: View {
             if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; undo = nil }
         }
         .sensoryFeedback(.success, trigger: feedback.success)
-    }
-
-    static func deleteTitle(_ entry: VaultEntry) -> String {
-        entry.kind == .note ? "Delete “\(entry.displayTitle)”?" : "Delete the password for “\(entry.displayTitle)”?"
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -220,7 +209,7 @@ struct MobilePasswordsView: View {
             if picker == nil, trimmedSearch.isEmpty {
                 MobilePasswordsCategoryRows(passwords: passwords, maskGeneration: maskGeneration, open: open,
                                             edit: { draft in editor = EditorRequest(draft: draft) },
-                                            delete: { pendingDelete = $0 })
+                                            delete: delete)
             }
             if let picker, trimmedSearch.isEmpty, !forSite.isEmpty {
                 Section {
@@ -254,7 +243,7 @@ struct MobilePasswordsView: View {
         .navigationDestination(item: $shownDetail) { id in
             MobilePasswordDetail(id: id, passwords: passwords, maskGeneration: maskGeneration, open: open,
                                  edit: { draft in editor = EditorRequest(draft: draft) },
-                                 delete: { pendingDelete = $0 })
+                                 delete: delete)
         }
         .orivNotice($notice)
         .mobileUndo(undoOffer)
@@ -282,7 +271,7 @@ struct MobilePasswordsView: View {
         NavigationLink {
             MobilePasswordDetail(id: entry.id, passwords: passwords, maskGeneration: maskGeneration, open: open,
                                  edit: { draft in editor = EditorRequest(draft: draft) },
-                                 delete: { pendingDelete = $0 })
+                                 delete: delete)
         } label: { PasswordsRow(entry: entry) }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = entry }
@@ -467,5 +456,18 @@ extension View {
     /// Carries the browser's theme and site icons into a sheet.
     func passwordsSheetEnvironment(theme: Theme, scheme: ColorScheme, siteIcons: SiteIconStore?) -> some View {
         environment(\.browserTheme, theme).environment(\.colorScheme, scheme).environment(\.siteIcons, siteIcons)
+    }
+}
+
+extension View {
+    /// The question before a password or note is deleted, from the list or its own screen.
+    func passwordsDeleteQuestion(_ entry: VaultEntry?, isPresented: Binding<Bool>, delete: @escaping (VaultEntry) -> Void) -> some View {
+        let title = entry.map { $0.kind == .note ? "Delete “\($0.displayTitle)”?" : "Delete the password for “\($0.displayTitle)”?" } ?? ""
+        return confirmationDialog(title, isPresented: isPresented, titleVisibility: .visible, presenting: entry) { item in
+            Button("Delete", role: .destructive) { delete(item) }
+                .accessibilityIdentifier("passwordsConfirmDelete")
+        } message: { _ in
+            Text("It moves to Recently Deleted for 30 days before it’s removed for good.")
+        }
     }
 }

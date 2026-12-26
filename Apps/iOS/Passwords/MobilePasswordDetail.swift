@@ -16,7 +16,9 @@ struct MobilePasswordDetail: View {
     let maskGeneration: Int
     let open: (URL) -> Void
     let edit: (PasswordDraft) -> Void
+    /// Called once the person has confirmed it here: the list below is off screen and can’t ask.
     let delete: (VaultEntry) -> Void
+    @State private var confirmsDelete = false
     @State private var revealed: String?
     @State private var history: [Int: String] = [:]
     @State private var historyExpanded = false
@@ -113,7 +115,7 @@ struct MobilePasswordDetail: View {
                 .listRowBackground(theme.surfaceRaised)
             }
             Section {
-                DestructiveRow(title: PasswordsPasskeyText.deleteLabel(entry), symbol: "trash") { delete(entry) }
+                DestructiveRow(title: PasswordsPasskeyText.deleteLabel(entry), symbol: "trash") { confirmsDelete = true }
                     .accessibilityIdentifier("passwordsDeleteButton")
             } footer: {
                 if let details {
@@ -138,6 +140,7 @@ struct MobilePasswordDetail: View {
             NavigationStack { MobileShareLoginView(entry: entry, passwords: passwords) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
         }
+        .passwordsDeleteQuestion(entry, isPresented: $confirmsDelete, delete: delete)
         .confirmationDialog("Clear the password history for “\(entry.displayTitle)”?", isPresented: $clearsHistory, titleVisibility: .visible) {
             Button(PasswordsSharingText.clearHistory, role: .destructive) { if passwords.clearHistory(entry) { mask() } }
                 .accessibilityIdentifier("passwordsConfirmClearHistory")
