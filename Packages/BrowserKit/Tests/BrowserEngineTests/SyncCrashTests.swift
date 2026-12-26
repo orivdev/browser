@@ -182,6 +182,78 @@ import XCTest
         }
     }
 
+    func testASyncAfterAFailedSessionSaveSavesItAgain() async throws {
+        for receives in [true, false] {
+            let label = receives ? "while receiving" : "by itself", root = URL.temporaryDirectory.appendingPathComponent("SyncCrashTests-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let cloud = CrashCloud(), work = BrowserProfile(name: "Work"), pair = ProfilePair(root, work, cloud)
+            defer { pair.finish() }
+            try await pair.join()
+            try pair.lockWork(true)
+            var expected: UUID
+            if receives { expected = cloud.remoteBookmark(in: work.id) }
+            else {
+                let own = Bookmark(title: "Own", url: URL(string: "https://example.test/own")!)
+                expected = own.id
+                pair.work.importBookmarks([own]); pair.work.saveNow(); pair.work.flushPersistence()
+            }
+            await pair.sync.syncNow()
+            XCTAssertNotEqual(pair.sync.status, "Up to date", label)
+            try pair.lockWork(false)
+            let other = cloud.remoteBookmark()
+            await pair.sync.syncNow()
+            XCTAssertEqual(pair.sync.status, "Up to date", label)
+            XCTAssertTrue(pair.personal.bookmarks.contains { $0.id == other }, label)
+            XCTAssertTrue(pair.work.bookmarks.contains { $0.id == expected }, label)
+            XCTAssertTrue(cloud.isAlive(ContinuityRecord.bookmarkKey(work.id, expected)), label)
+            let saved = try SessionFileStore(fileURL: root.appendingPathComponent("work/session.json")).load().snapshot
+            XCTAssertEqual(saved?.bookmarks.contains { $0.id == expected }, true, label)
+        }
+    }
+
+    func testChangesSurviveWhenAnotherProfileCouldNotTakeTheReceivedOnes() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("SyncCrashTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cloud = CrashCloud(), work = BrowserProfile(name: "Work"), pair = ProfilePair(root, work, cloud)
+        let personal = BrowserProfile.personalID
+        defer { pair.finish() }
+        pair.preferences = [personal: ["searchEngine": "mine"], work.id: ["searchEngine": "mine"]]
+        try await pair.join()
+        let received = cloud.remoteBookmark(), visit = cloud.remoteVisit(), there = cloud.remoteBookmark(in: work.id)
+        for owner in [personal, work.id] { cloud.remotePreference(in: owner) }
+        try pair.lockWork(true)
+        await pair.sync.syncNow()
+        XCTAssertTrue(pair.personal.bookmarks.contains { $0.id == received })
+        XCTAssertFalse(pair.work.bookmarks.contains { $0.id == there })
+        pair.personal.removeBookmark(received); pair.personal.removeHistory(visit)
+        for owner in [personal, work.id] {
+            XCTAssertNotEqual(pair.preferences[owner], ["searchEngine": "mine"])
+            pair.preferences[owner] = ["searchEngine": "mine"]; pair.sync.refreshLocal(profileID: owner)
+        }
+        try pair.lockWork(false)
+        for _ in 0..<3 { await pair.sync.syncNow() }
+        XCTAssertEqual(pair.sync.status, "Up to date")
+        XCTAssertFalse(pair.personal.bookmarks.contains { $0.id == received })
+        XCTAssertFalse(pair.personal.history.contains { $0.id == visit })
+        XCTAssertTrue(pair.work.bookmarks.contains { $0.id == there })
+        XCTAssertFalse(cloud.isAlive(ContinuityRecord.bookmarkKey(personal, received)))
+        XCTAssertFalse(cloud.isAlive(ContinuityRecord.historyKey(personal, visit)))
+        for owner in [personal, work.id] {
+            XCTAssertEqual(pair.preferences[owner], ["searchEngine": "mine"])
+            XCTAssertEqual(cloud.records[ContinuityRecord.preferenceKey(owner, "searchEngine")]?.payload, .preference(owner, key: "searchEngine", value: "mine"))
+        }
+    }
+
+    /// The session's file is saved just before the history database is.
+    func testACorrectedTitleSurvivesAStopBetweenTheSessionAndItsHistory() async throws {
+        let world = await world()
+        let visit = world.visit(); await world.cycle()
+        world.cloud.remoteTitle(visit); world.cloud.remoteBookmark()
+        await world.cycle()
+        XCTAssertEqual(world.session.history.first { $0.id == visit }?.title, world.cloud.title(visit))
+        try await world.check()
+    }
+
     // MARK: Changes while uploading
 
     func testWhatIsDeletedWhileAnUploadWaitsIsNeverSent() async throws {
@@ -387,7 +459,7 @@ import XCTest
         let seeds = ProcessInfo.processInfo.environment["SYNC_CRASH_SEEDS"].flatMap(UInt64.init) ?? 10
         var stops = 0, checked = 0, failed = 0
         for seed in UInt64(20_261_226)..<20_261_226 + seeds {
-            let world = CrashWorld(), random = Dice(seed: seed)
+            let world = CrashWorld(hasWork: true), random = Dice(seed: seed)
             world.context = "seed \(seed)"
             await world.join(during: random)
             for _ in 0..<45 { await world.step(random) }
@@ -411,23 +483,28 @@ import XCTest
     /// Timers end with the process that set them.
     private(set) var clock = ManualClock()
     private(set) var folder: URL
-    private(set) var session: BrowserSession!, sync: BrowserContinuity!, replica: FailingReplicaStore!
-    private var launches = 0, number = 0, lastRemoved: UUID?
+    /// Everything happens in the first profile. A second one, if there is one, has bookmarks.
+    private(set) var session: BrowserSession!, work: BrowserSession?, sync: BrowserContinuity!, replica: FailingReplicaStore!
+    private var launches = 0, number = 0, lastRemoved: (session: BrowserSession, id: UUID)?, locked: URL?
+    private let hasWork: Bool, workProfile = BrowserProfile(name: "Work")
     private var transport: CrashTransport?
-    private var retired: [(BrowserContinuity, BrowserSession)] = []
+    private var retired: [(BrowserContinuity, [BrowserSession])] = []
+    private var sessions: [BrowserSession] { [session] + (work.map { [$0] } ?? []) }
+    private var bookmarks: Set<UUID> { Set(sessions.flatMap(\.bookmarks).map(\.id)) }
+    private func owner(_ session: BrowserSession) -> UUID { session === work ? workProfile.id : profile }
     var context = "", hasFailed = false
     private let hosts = ["example.test", "example.com", "example.org"]
     private let profile = BrowserProfile.personalID
 
-    init() {
-        folder = root
+    init(hasWork: Bool = false) {
+        folder = root; self.hasWork = hasWork
         recorder.cloud = cloud.box
         held.landed = { [recorder] in recorder.capture() }
         OrderedFileWriter.probe = held
         VisitHistoryStore.probe = { [recorder] in recorder.capture() }
         cloud.sending = { [unowned self] records in
             guard recorder.isRecording else { return }
-            let bookmarks = Set(session.bookmarks.map(\.id)), visits = Set(session.history.map(\.id))
+            let bookmarks = self.bookmarks, visits = Set(session.history.map(\.id))
             let deleted = records.filter {
                 switch $0.payload {
                 case .bookmark(_, let bookmark): !bookmarks.contains(bookmark.id)
@@ -445,7 +522,8 @@ import XCTest
         guard !isFinished else { return }
         isFinished = true
         held.releaseAll()
-        for (sync, session) in retired + [(sync!, session!)] { sync.shutdown(); session.shutdown() }
+        lock(nil)
+        for (sync, sessions) in retired + [(sync!, sessions)] { sync.shutdown(); sessions.forEach { $0.shutdown() } }
         retired = []
         OrderedFileWriter.probe = nil; VisitHistoryStore.probe = nil
         try? FileManager.default.removeItem(at: root)
@@ -462,27 +540,34 @@ import XCTest
         }
         try! FileManager.default.createDirectory(at: folder.appendingPathComponent("continuity"), withIntermediateDirectories: true)
         replica = FailingReplicaStore(folder.appendingPathComponent("continuity/replica.json"))
-        session = BrowserSession(store: SessionFileStore(fileURL: folder.appendingPathComponent("session.json")), dataStore: .nonPersistent(),
-                                 adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
-        session.setProfileActive(false)
-        session.saveDelay.timer = clock.timer; session.titleDelay.timer = clock.timer
+        func open(_ name: String) -> BrowserSession {
+            let session = BrowserSession(store: SessionFileStore(fileURL: folder.appendingPathComponent(name)), dataStore: .nonPersistent(),
+                                         adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
+            session.setProfileActive(false)
+            session.saveDelay.timer = clock.timer; session.titleDelay.timer = clock.timer
+            return session
+        }
+        session = open("session.json"); work = hasWork ? open("work/session.json") : nil
         transport?.isOver = true
-        let transport = cloud.transport(), session = session!, recorder = recorder
+        let transport = cloud.transport(), session = session!, work = work, recorder = recorder
         self.transport = transport
         sync = BrowserContinuity(root: nil, deviceName: "Test device", transportFactory: { transport }, replicaStore: replica)
         sync.syncDelay.timer = clock.timer; sync.persistenceDelay.timer = clock.timer; sync.retryTimer = clock.timer
-        sync.configure(profiles: { [.personal] }, source: { _ in
-            ContinuitySource(session: session, preferences: { recorder.preferences }, applyPreferences: { recorder.preferences.merge($0) { _, new in new } })
+        let profiles = hasWork ? [.personal, workProfile] : [BrowserProfile.personal]
+        sync.configure(profiles: { profiles }, source: {
+            if !$0.isPersonal, let work { return ContinuitySource(session: work, preferences: { [:] }, applyPreferences: { _ in }) }
+            return ContinuitySource(session: session, preferences: { recorder.preferences }, applyPreferences: { recorder.preferences.merge($0) { _, new in new } })
         }, importProfiles: { _ in })
         recorder.folder = isHeld ? folder : nil
-        if isHeld { held.hold(session: session.writer!.writer, replica: sync.writer) }
+        if isHeld { held.hold(sessions: sessions.map { $0.writer!.writer }, replica: sync.writer) }
     }
 
     /// The process ends now. What it had on disk stays; what it still had to write is lost.
     func relaunch() async {
         settle("relaunch")
         let point = recorder.points.last!
-        retired.append((sync, session))
+        lock(nil)
+        retired.append((sync, sessions))
         held.releaseAll()
         let failing = replica.failing
         launch(point.files)
@@ -502,12 +587,15 @@ import XCTest
 
     // MARK: This device
 
-    @discardableResult func addBookmark() -> UUID {
+    @discardableResult func addBookmark(in session: BrowserSession? = nil) -> UUID {
         number += 1
         let bookmark = Bookmark(title: "Bookmark \(number)", url: page("bookmark"))
-        session.importBookmarks([bookmark]); return bookmark.id
+        (session ?? self.session!).importBookmarks([bookmark]); return bookmark.id
     }
-    func removeBookmark(_ id: UUID) { recorder.removed.insert(id); session.removeBookmark(id); lastRemoved = id }
+    func removeBookmark(_ id: UUID) {
+        guard let session = sessions.first(where: { $0.bookmarks.contains { $0.id == id } }) else { return }
+        recorder.removed.insert(id); session.removeBookmark(id); lastRemoved = (session, id)
+    }
     @discardableResult func visit() -> UUID {
         number += 1
         let entry = HistoryEntry(title: "Visit \(number)", url: page("visit"), visitedAt: .now)
@@ -532,7 +620,13 @@ import XCTest
 
     func land(_ kind: HeldWrites.Kind) {
         // The main actor waits here, so the files don't change while they're looked at.
-        try? (kind == .replica ? sync.writer : session.writer!.writer).afterQueued {}
+        for writer in kind == .replica ? [sync.writer] : sessions.map({ $0.writer!.writer }) { try? writer.afterQueued {} }
+    }
+    /// Makes saving one session fail, or none.
+    private func lock(_ session: BrowserSession?) {
+        if let locked { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: locked.path) }
+        locked = session.map { folder.appendingPathComponent($0 === work ? "work/session.json" : "session.json") }
+        if let locked { try? FileManager.default.setAttributes([.immutable: true], ofItemAtPath: locked.path) }
     }
 
     /// Runs a sync to its end. While it waits for the disk or iCloud, the person goes on using Oriv.
@@ -565,7 +659,7 @@ import XCTest
     func settle(_ label: String) {
         recorder.visits.merge(cloud.visits) { known, _ in known }
         recorder.capture()
-        recorder.settle(bookmarks: Set(session.bookmarks.map(\.id)), visits: Set(session.history.map(\.id)), label: "\(context) \(label)")
+        recorder.settle(bookmarks: bookmarks, visits: Set(session.history.map(\.id)), label: "\(context) \(label)")
     }
 
     // MARK: Random use
@@ -575,9 +669,9 @@ import XCTest
         settle("before use")
         let label: String
         switch random.next(100) {
-        case 0..<24: label = "add bookmark"; addBookmark()
-        case 24..<36: label = "remove bookmark"; if let bookmark = random.pick(session.bookmarks) { removeBookmark(bookmark.id) }
-        case 36..<39: label = "undo"; if let lastRemoved, !recorder.gone.contains(lastRemoved) { session.undoBookmarkRemoval() }
+        case 0..<24: label = "add bookmark"; addBookmark(in: random.pick(sessions))
+        case 24..<36: label = "remove bookmark"; if let bookmark = random.pick(sessions.flatMap(\.bookmarks)) { removeBookmark(bookmark.id) }
+        case 36..<39: label = "undo"; if let lastRemoved, !recorder.gone.contains(lastRemoved.id) { lastRemoved.session.undoBookmarkRemoval() }
         case 39..<56: label = "visit"; visit()
         case 56..<63: label = "remove visit"; if let visit = random.pick(session.history) { removeVisit(visit.id) }
         case 63..<66: label = "clear history"; clearHistory(since: .distantPast)
@@ -586,7 +680,7 @@ import XCTest
         case 77..<82: label = "close tab"; if session.tabs.count > 1, let tab = random.pick(session.tabs) { session.closeTab(tab.id) }
         case 82..<90: label = "preference"; number += 1; setPreference("choice \(number)")
         case 90..<92: label = "pause"; sync.setEnabled(false)
-        default: label = "save"; session.saveNow(); land(.session)
+        default: label = "save"; sessions.forEach { $0.saveNow() }; land(.session)
         }
         settle(label)
     }
@@ -613,26 +707,28 @@ import XCTest
             try? await session.forgetSite(site)
             recorder.localClears[recorder.localClears.count - 1].through = .now
             settle("forget site")
-        default: break
+        default: lock(random.pick(sessions))
         }
+        if locked != nil, random.roll(20) { lock(nil) }
         if !sync.state.enabled, random.roll(40) { sync.setEnabled(true); await idle(); settle("resume") }
     }
 
     private func remote(_ random: Dice) {
         settle("before remote")
         switch random.next(100) {
-        case 0..<35: cloud.remoteBookmark()
+        case 0..<35: cloud.remoteBookmark(in: owner(random.pick(sessions)!))
         case 35..<50:
             // One both devices have, and that this device isn't also deleting.
-            let shared = session.bookmarks.filter { cloud.isAlive(ContinuityRecord.bookmarkKey(profile, $0.id)) }
-            if let bookmark = random.pick(shared) { recorder.gone.insert(bookmark.id); cloud.remoteDelete(ContinuityRecord.bookmarkKey(profile, bookmark.id)) }
+            let shared = sessions.flatMap { session in session.bookmarks.map { (id: $0.id, key: ContinuityRecord.bookmarkKey(owner(session), $0.id)) } }
+            if let bookmark = random.pick(shared.filter { cloud.isAlive($0.key) }) { recorder.gone.insert(bookmark.id); cloud.remoteDelete(bookmark.key) }
         case 50..<70: cloud.remoteVisit(aheadBy: random.roll(20) ? 3_600 : 0)
         case 70..<78:
             let shared = session.history.filter { cloud.isAlive(ContinuityRecord.historyKey(profile, $0.id)) }
             if let visit = random.pick(shared) { recorder.gone.insert(visit.id); cloud.remoteDelete(ContinuityRecord.historyKey(profile, visit.id)) }
         case 78..<81: cloud.remoteClear()
         case 81..<84: cloud.remoteForget(hosts[random.next(3)])
-        case 84..<92: cloud.remotePreference()
+        case 84..<90: cloud.remotePreference()
+        case 90..<95: if let visit = random.pick(session.history.filter { cloud.isAlive(ContinuityRecord.historyKey(profile, $0.id)) }) { cloud.remoteTitle(visit.id) }
         default: cloud.remoteHeartbeat()
         }
         settle("remote change")
@@ -643,7 +739,8 @@ import XCTest
     /// Relaunches from each recorded stop, or a sample of them, and lets sync finish.
     @discardableResult func check(sample: Int = .max, _ random: Dice? = nil, onAnotherAccount: Bool = false) async throws -> Int {
         recorder.isRecording = false
-        retired.append((sync, session)); held.releaseAll()
+        lock(nil)
+        retired.append((sync, sessions)); held.releaseAll()
         var points = recorder.points
         if let random, points.count > sample { points = (0..<sample).map { _ in random.pick(points)! } }
         let live = cloud.state
@@ -652,11 +749,11 @@ import XCTest
             cloud.state = point.cloud; cloud.state.account = "main"
             recorder.preferences = point.preferences
             launch(point.files, held: false)
-            let savedBookmarks = Set(session.bookmarks.map(\.id)), savedVisits = Set(session.history.map(\.id))
+            let savedBookmarks = bookmarks, savedVisits = Set(session.history.map(\.id))
             await converge()
             let problems = problems(at: point, savedBookmarks, savedVisits)
             if !problems.isEmpty { hasFailed = true; XCTFail("\(point.label), stop \(index): \(problems.joined(separator: "; "))") }
-            sync.shutdown(); session.shutdown()
+            sync.shutdown(); sessions.forEach { $0.shutdown() }
             // The first of a random run is enough to look into.
             if !problems.isEmpty, random != nil { break }
         }
@@ -692,8 +789,8 @@ import XCTest
             if !mustNot.isDisjoint(with: now) { problems.append("\(name) came back: \(mustNot.intersection(now).count)") }
             if now != cloud { problems.append("\(name) differ from iCloud by \(now.symmetricDifference(cloud).count)") }
         }
-        let bookmarks = alive(records, "bookmark"), history = alive(records, "history")
-        compare("Bookmarks", now: Set(session.bookmarks.map(\.id)), cloud: alive(cloud.records, "bookmark"),
+        let onScreen = self.bookmarks, bookmarks = alive(records, "bookmark"), history = alive(records, "history")
+        compare("Bookmarks", now: onScreen, cloud: alive(cloud.records, "bookmark"),
                 must: savedBookmarks.intersection(point.after.bookmarks)
                     // An undo is only as good as the session file: before that has it, the deletion stands.
                     .union(bookmarks.filter { point.after.bookmarks.contains($0) || !point.seenBookmarks.contains($0) }.subtracting(point.removed))
@@ -719,7 +816,13 @@ import XCTest
                     .union(history.filter { point.after.visits.contains($0) || (!point.seenVisits.contains($0) && !covered($0, by: point.localClears)) })
                     .subtracting(gone),
                 mustNot: point.seenVisits.subtracting(savedVisits).subtracting(point.after.visits).union(gone))
-        let tabs = Set(session.tabs.filter { $0.url != nil }.map(\.id))
+        for visit in session.history {
+            let key = ContinuityRecord.historyKey(profile, visit.id)
+            // Titles only change on the other device, so iCloud's is the right one.
+            guard case .history(_, let known) = records[key]?.payload else { continue }
+            if visit.title != known.title || cloud.title(visit.id) != known.title { problems.append("\(known.title) is \(visit.title), \(cloud.title(visit.id) ?? "missing") in iCloud") }
+        }
+        let tabs = Set(sessions.flatMap(\.tabs).filter { $0.url != nil }.map(\.id))
         if tabs != alive(cloud.records, "tab") { problems.append("Tabs differ from iCloud by \(tabs.symmetricDifference(alive(cloud.records, "tab")).count)") }
         for key in ["appearance", "searchEngine"] {
             guard let expected = key == "appearance" ? point.preferences[key] : (records[ContinuityRecord.preferenceKey(profile, key)]?.payload.flatMap(Self.value) ?? point.preferences[key]) else { continue }
@@ -744,7 +847,7 @@ import XCTest
         launch(point.files, held: false)
         await converge()
         if !cloud.records.isEmpty { hasFailed = true; XCTFail("\(point.label): sent \(cloud.records.count) records to a second account") }
-        sync.shutdown(); session.shutdown()
+        sync.shutdown(); sessions.forEach { $0.shutdown() }
     }
 }
 
@@ -777,7 +880,8 @@ private final class Recorder: @unchecked Sendable {
     func capture() {
         guard isRecording, let folder else { return }
         var files: [String: Data] = [:]
-        for name in ["session.json", "session.json.backup", "history.sqlite", "history.sqlite-journal", "continuity/replica.json"] {
+        for name in ["session.json", "session.json.backup", "history.sqlite", "history.sqlite-journal", "continuity/replica.json",
+                     "work/session.json", "work/session.json.backup", "work/history.sqlite", "work/history.sqlite-journal"] {
             files[name] = try? Data(contentsOf: folder.appendingPathComponent(name))
         }
         let point = Point(files: files, cloud: cloud.value, preferences: preferences, gone: gone, removed: removed, localClears: localClears)
@@ -804,8 +908,11 @@ private final class HeldWrites: OrderedFileWriter.Probe, @unchecked Sendable {
     private var waiters: [Kind: Int] = [:], holding: [Kind: Int] = [:], writers: [ObjectIdentifier: Kind] = [:]
     var landed: (() -> Void)?
 
-    func hold(session: OrderedFileWriter, replica: OrderedFileWriter) {
-        condition.withLock { writers = [ObjectIdentifier(session): .session, ObjectIdentifier(replica): .replica] }
+    func hold(sessions: [OrderedFileWriter], replica: OrderedFileWriter) {
+        condition.withLock {
+            writers = [ObjectIdentifier(replica): .replica]
+            for session in sessions { writers[ObjectIdentifier(session)] = .session }
+        }
     }
     /// The writers of a process that has ended. Their files are no longer looked at.
     func releaseAll() { condition.withLock { writers = [:]; condition.broadcast() } }
@@ -874,7 +981,8 @@ private final class FailingReplicaStore: ContinuityReplicaStore, @unchecked Send
 @MainActor private final class ProfilePair {
     let personal: BrowserSession, work: BrowserSession, sync: BrowserContinuity, replica: FailingReplicaStore
     let clock = ManualClock()
-    private let transport: CrashTransport
+    var preferences: [UUID: [String: String]] = [:]
+    private let transport: CrashTransport, workFile: URL
     init(_ root: URL, _ profile: BrowserProfile, _ cloud: CrashCloud) {
         func open(_ name: String) -> BrowserSession {
             let session = BrowserSession(store: SessionFileStore(fileURL: root.appendingPathComponent("\(name)/session.json")), dataStore: .nonPersistent(),
@@ -887,13 +995,23 @@ private final class FailingReplicaStore: ContinuityReplicaStore, @unchecked Send
         replica = FailingReplicaStore(root.appendingPathComponent("replica.json"))
         sync = BrowserContinuity(root: nil, deviceName: "Test device", transportFactory: { transport }, replicaStore: replica)
         self.personal = personal; self.work = work; self.transport = transport
+        workFile = root.appendingPathComponent("work/session.json")
         for session in [personal, work] { session.saveDelay.timer = clock.timer; session.titleDelay.timer = clock.timer }
         sync.syncDelay.timer = clock.timer; sync.persistenceDelay.timer = clock.timer; sync.retryTimer = clock.timer
         let sync = sync
-        sync.configure(profiles: { [weak sync] in sync?.state.isProfileDeleted(profile.id) == true ? [.personal] : [.personal, profile] }, source: {
-            ContinuitySource(session: $0.isPersonal ? personal : work, preferences: { [:] }, applyPreferences: { _ in })
+        sync.configure(profiles: { [weak sync] in sync?.state.isProfileDeleted(profile.id) == true ? [.personal] : [.personal, profile] }, source: { [weak self] profile in
+            ContinuitySource(session: profile.isPersonal ? personal : work, preferences: { self?.preferences[profile.id] ?? [:] },
+                             applyPreferences: { self?.preferences[profile.id, default: [:]].merge($0) { _, new in new } })
         }, importProfiles: { _ in })
     }
+    /// Turns sync on, and leaves both sessions saved.
+    func join() async throws {
+        sync.setEnabled(true)
+        for _ in 0..<2 { await sync.syncNow() }
+        for session in [personal, work] { session.saveNow(); session.flushPersistence() }
+    }
+    /// Makes saving the second profile's session fail.
+    func lockWork(_ locked: Bool) throws { try FileManager.default.setAttributes([.immutable: locked], ofItemAtPath: workFile.path) }
     func finish() { transport.isOver = true; sync.shutdown(); personal.shutdown(); work.shutdown() }
 }
 
@@ -944,7 +1062,16 @@ private final class FailingReplicaStore: ContinuityReplicaStore, @unchecked Send
         put(ContinuityRecord.historyKey(profile, visit.id), .history(profile, visit)); return visit.id
     }
     func remoteDelete(_ key: String) { put(key, nil) }
-    func remotePreference() { number += 1; put(ContinuityRecord.preferenceKey(profile, "searchEngine"), .preference(profile, key: "searchEngine", value: "engine \(number)")) }
+    /// The other device corrects a visit's title.
+    func remoteTitle(_ id: UUID) {
+        guard case .history(_, var visit) = records[ContinuityRecord.historyKey(profile, id)]?.payload else { return }
+        number += 1; visit.title = "Corrected \(number)"
+        put(ContinuityRecord.historyKey(profile, id), .history(profile, visit))
+    }
+    func title(_ id: UUID) -> String? {
+        if case .history(_, let visit) = records[ContinuityRecord.historyKey(profile, id)]?.payload { visit.title } else { nil }
+    }
+    func remotePreference(in owner: UUID = BrowserProfile.personalID) { number += 1; put(ContinuityRecord.preferenceKey(owner, "searchEngine"), .preference(owner, key: "searchEngine", value: "engine \(number)")) }
     func remoteHeartbeat() { put(ContinuityRecord.deviceKey(Self.otherDevice), .device(ContinuityDevice(id: Self.otherDevice, name: "Other device"))) }
     func remoteClear() {
         let now = Date.now
