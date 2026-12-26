@@ -240,8 +240,11 @@ import XCTest
         XCTAssertEqual(session.selectedTab?.id, secret.id)
         /// The pill hugs its text, so its button tells how long the text is.
         func openButton() -> CGFloat? {
-            window.contentView.flatMap { descendants($0).compactMap { $0 as? NSButton }
-                .first { $0.title == "Open" && !$0.bounds.isEmpty }.map { $0.convert($0.bounds, to: nil).midX } }
+            guard let root = window.contentView, let card = marker("browserPageCardGeometry", in: window) else { return nil }
+            var foot = card.convert(card.bounds, to: nil)
+            foot.size.height = 60
+            return descendants(root).compactMap { $0 as? NSButton }.map { $0.convert($0.bounds, to: nil) }
+                .first { !$0.isEmpty && foot.contains(NSPoint(x: $0.midX, y: $0.midY)) }?.midX
         }
         let item = DownloadItem()
         item.name = "a private report with a long name.pdf"
