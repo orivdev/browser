@@ -27,8 +27,10 @@ struct MobilePasswordsExchangeSheet: ViewModifier {
             .onChange(of: exchange.changes, initial: true) { _, _ in takeNext() }
             .onChange(of: canReview) { _, _ in takeNext() }
             .sheet(item: $request, onDismiss: takeNext) { request in
-                NavigationStack { MobilePasswordsExchangeImport(passwords: passwords, exchange: exchange, request: request) }
-                    .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
+                NavigationStack {
+                    MobilePasswordsExchangeImport(passwords: passwords, exchange: exchange, request: request) { close(request) }
+                }
+                .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)
             }
     }
 
@@ -36,16 +38,22 @@ struct MobilePasswordsExchangeSheet: ViewModifier {
         guard request == nil, canReview else { return }
         request = exchange.next()
     }
+
+    /// A review that ends late must not take down the next export's sheet.
+    private func close(_ ended: PasswordsExchange.Request) {
+        if request?.id == ended.id { request = nil }
+    }
 }
 
 /// Unlocks Oriv Passwords, asks the other app's export for its passwords, then hands them to the
 /// usual import review.
 struct MobilePasswordsExchangeImport: View {
     @Environment(\.browserTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
     let passwords: OrivPasswords
     let exchange: PasswordsExchange
     let request: PasswordsExchange.Request
+    /// Closes this review's own sheet, never a later one's.
+    let close: () -> Void
     @State private var plan: VaultImportPlan?
     @State private var sourceName: String?
     @State private var failure: String?
@@ -60,7 +68,7 @@ struct MobilePasswordsExchangeImport: View {
                 } description: {
                     Text(failure)
                 } actions: {
-                    Button("Done") { dismiss() }.orivButton(.primary)
+                    Button("Done") { close() }.orivButton(.primary)
                 }
                 .navigationTitle("Import Passwords")
                 .navigationBarTitleDisplayMode(.inline)
@@ -71,7 +79,7 @@ struct MobilePasswordsExchangeImport: View {
         .task { await prepare() }
         .onChange(of: passwords.isWindowUnlocked) { _, unlocked in
             guard !unlocked else { return }
-            if plan != nil { dismiss() } else if failure == nil { failure = PasswordsExchange.lockedMessage }
+            if plan != nil { close() } else if failure == nil { failure = PasswordsExchange.lockedMessage }
         }
     }
 
