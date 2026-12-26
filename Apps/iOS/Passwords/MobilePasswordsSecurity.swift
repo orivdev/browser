@@ -9,6 +9,8 @@ struct MobilePasswordsCategoryRows: View {
     let open: (URL) -> Void
     let edit: (PasswordDraft) -> Void
     let delete: (VaultEntry) -> Void
+    /// The list's offer to bring back what was just deleted, shown here too.
+    var undo: MobileUndoOffer?
 
     var body: some View {
         let issues = passwords.securityIssues
@@ -16,14 +18,14 @@ struct MobilePasswordsCategoryRows: View {
         let codes = passwords.vault.entries.count(where: \.hasOneTimeCode)
         Section {
             NavigationLink {
-                MobilePasswordsCodesView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete)
+                MobilePasswordsCodesView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete, undo: undo)
             } label: {
                 row(PasswordsCodeText.listTitle, symbol: "lock.rotation", ink: theme.accent, count: codes,
                     countLabel: PasswordsCodeText.count(codes))
             }
             .accessibilityIdentifier("passwordsScope-codes")
             NavigationLink {
-                MobilePasswordsSecurityView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete)
+                MobilePasswordsSecurityView(passwords: passwords, maskGeneration: maskGeneration, open: open, edit: edit, delete: delete, undo: undo)
             } label: {
                 row("Security", symbol: issues.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
                     ink: issues.isEmpty ? theme.success : issues.hasLeaks ? theme.danger : theme.warning, count: issues.count,
@@ -71,6 +73,8 @@ struct MobilePasswordsSecurityView: View {
     let open: (URL) -> Void
     let edit: (PasswordDraft) -> Void
     let delete: (VaultEntry) -> Void
+    /// The list's offer to bring back what was just deleted, shown here too.
+    var undo: MobileUndoOffer?
 
     var body: some View {
         let issues = passwords.securityIssues
@@ -136,6 +140,7 @@ struct MobilePasswordsSecurityView: View {
         .navigationTitle("Security")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(MobileSheetDone())
+        .mobileUndo(undo)
     }
 }
 

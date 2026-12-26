@@ -28,16 +28,21 @@ struct MobileUndoBanner: View {
 }
 
 extension View {
-    /// Offers Undo at the bottom of a list, above whatever else is docked there.
+    /// Offers Undo at the bottom of a list, above whatever else is docked there. Screens pushed over each
+    /// other can share one offer: only the one the person sees shows it.
     func mobileUndo(_ offer: MobileUndoOffer?) -> some View { modifier(MobileUndoHost(offer: offer)) }
 }
 
 private struct MobileUndoHost: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let offer: MobileUndoOffer?
+    @State private var isOnScreen = false
 
     func body(content: Content) -> some View {
+        let offer = isOnScreen ? offer : nil
         content
+            .onAppear { isOnScreen = true }
+            .onDisappear { isOnScreen = false }
             .safeAreaInset(edge: .bottom, spacing: .zero) {
                 if let offer {
                     MobileUndoBanner(offer: offer)

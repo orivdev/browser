@@ -13,6 +13,8 @@ struct MobilePasswordsCodesView: View {
     let open: (URL) -> Void
     let edit: (PasswordDraft) -> Void
     let delete: (VaultEntry) -> Void
+    /// The list's offer to bring back what was just deleted, shown here too.
+    var undo: MobileUndoOffer?
     @State private var search = ""
     @State private var copied: UUID?
     @State private var copies = 0
@@ -52,6 +54,7 @@ struct MobilePasswordsCodesView: View {
             }
         }
         .modifier(MobileSheetDone())
+        .mobileUndo(undo)
         .sheet(isPresented: $adding) {
             NavigationStack { MobilePasswordsAddCodes(passwords: passwords, open: open, close: { adding = false }) }
                 .passwordsSheetEnvironment(theme: theme, scheme: colorScheme, siteIcons: siteIcons)

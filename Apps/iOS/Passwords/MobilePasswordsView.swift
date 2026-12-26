@@ -29,7 +29,7 @@ struct MobilePasswordsView: View {
     @State private var exporting = false
     @State private var exportError: String?
     @State private var pendingDelete: VaultEntry?
-    @State private var undo: Removal?
+    @State private var removal: OrivPasswords.Removal?
     @State private var notice: OrivNotice?
     @State private var veiled = false
     @State private var maskGeneration = 0
@@ -44,12 +44,6 @@ struct MobilePasswordsView: View {
     /// Haptic triggers.
     struct Feedback: Equatable {
         var success = 0
-    }
-
-    /// New for each removal, so deleting the same item twice offers Undo twice.
-    private struct Removal {
-        let id = UUID()
-        let entry: VaultEntry
     }
 
     private var isOpen: Bool { passwords.isReady && passwords.isWindowUnlocked }
@@ -110,7 +104,7 @@ struct MobilePasswordsView: View {
             }
         }
         .onChange(of: isOpen) { _, open in
-            if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; undo = nil }
+            if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; removal = nil }
         }
         .sensoryFeedback(.success, trigger: feedback.success)
     }
@@ -209,7 +203,7 @@ struct MobilePasswordsView: View {
             if picker == nil, trimmedSearch.isEmpty {
                 MobilePasswordsCategoryRows(passwords: passwords, maskGeneration: maskGeneration, open: open,
                                             edit: { draft in editor = EditorRequest(draft: draft) },
-                                            delete: delete)
+                                            delete: delete, undo: undoOffer)
             }
             if let picker, trimmedSearch.isEmpty, !forSite.isEmpty {
                 Section {
@@ -333,14 +327,16 @@ struct MobilePasswordsView: View {
         Button("Delete…", systemImage: "trash", role: .destructive) { pendingDelete = entry }
     }
 
-    /// Undo recovers the item from Recently Deleted, so Sync agrees with it.
+    /// Undo recovers the item from Recently Deleted, so Sync agrees with it. The offer leaves when another
+    /// device has changed that item since.
     private var undoOffer: MobileUndoOffer? {
-        guard let undo else { return nil }
-        return MobileUndoOffer(id: undo.id, message: undo.entry.kind == .note ? "Note moved to Recently Deleted" : "Password moved to Recently Deleted",
+        guard let removal, passwords.canUndo(removal) else { return nil }
+        func end() { if self.removal?.id == removal.id { self.removal = nil } }
+        return MobileUndoOffer(id: removal.id, message: removal.kind == .note ? "Note moved to Recently Deleted" : "Password moved to Recently Deleted",
                                undo: {
-                                   if passwords.restore(undo.entry) { feedback.success += 1 }
-                                   self.undo = nil
-                               }, end: { self.undo = nil })
+                                   if passwords.undo(removal) { feedback.success += 1 }
+                                   end()
+                               }, end: end)
     }
 
     // MARK: Actions
@@ -379,7 +375,7 @@ struct MobilePasswordsView: View {
     private func delete(_ entry: VaultEntry) {
         guard isOpen, passwords.moveToRecentlyDeleted(entry) else { return }
         notice = nil
-        undo = Removal(entry: entry)
+        removal = passwords.removal(of: entry)
     }
 }
 
