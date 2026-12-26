@@ -28,7 +28,9 @@ If a service has already locked the account, allowing its ads doesn't lift the l
 
 ## Implementation
 
-`AdBlocker` is in the shared BrowserEngine package and compiles for macOS and iOS. `BrowserTab` waits for core rules before allowing a main-frame navigation. A core compilation failure stops that load and shows a recoverable error. The user can explicitly choose Off. Compiled rules are cached under a digest of their contents.
+`AdBlocker` is in the shared BrowserEngine package and compiles for macOS and iOS. `BrowserTab` waits for core rules before allowing a main-frame navigation. A core compilation failure stops that load and shows a recoverable error. The user can explicitly choose Off. Compiled rules are cached under a digest of their contents, so an update compiles only the lists it changes.
+
+A page waits for exactly the lists its profile's settings use, and those are prepared together. One function decides both what a page waits for and what is attached to it, so no page starts without a list that would be attached later. The lists of the other mode, and the cookie-banner hiding rules when banners are answered instead, follow one at a time in the background. If the mode changes before its lists are ready, the next page waits for them.
 
 When a profile or a private window uses Strict, Oriv prepares the CNAME rules in the background after the core rules. They attach to open Strict tabs when ready and apply to subsequent requests. Changing to Balanced or Off detaches them immediately. Oriv removes the compiled CNAME cache on the next launch when no saved profile uses Strict. Balanced and Off never look up or compile these lists. A CNAME compilation failure appears only in Strict, with core protection still active.
 

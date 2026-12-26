@@ -550,6 +550,8 @@ import UIKit
         XCTAssertFalse(blocker.compilationMeasurements.contains { $0.component.hasPrefix("network-cname") })
         let balancedIdentifiers = try await cnameIdentifiers()
         XCTAssertEqual(balancedIdentifiers, [])
+        // The other mode's lists follow in the background, after the first page.
+        try await waitForCNAME { blocker.compilationMeasurements.contains { $0.component.hasPrefix("cosmetics-strict") } }
         let coreIdentifiers = try await cacheIdentifiers()
         XCTAssertFalse(coreIdentifiers.isEmpty)
 
