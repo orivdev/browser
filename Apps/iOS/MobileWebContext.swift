@@ -157,7 +157,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
                 preview.navigationItem.rightBarButtonItem?.accessibilityIdentifier = "linkPreviewDone"
                 let shown = UINavigationController(rootViewController: preview)
                 presenter.present(shown, animated: true)
-                controller?.pageCover = MobilePageCover(tab: tab.id, controller: shown)
+                controller?.pageCover = MobilePageCover(tab: tab.id, controller: shown, isEdited: { [weak preview] in preview?.preview?.hasEditedFields == true })
                 preview.loadViewIfNeeded(); preview.loadPreview()
             },
             action("Open", "arrow.up.right") { tab.navigate(to: url) },

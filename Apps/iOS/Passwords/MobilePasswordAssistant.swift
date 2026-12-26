@@ -27,6 +27,8 @@ import UniformTypeIdentifiers
     private(set) var fills = 0
     /// Set when the person taps Passwords… in the strip.
     var picker: Picker?
+    /// Something is being added or edited in the Passwords list.
+    @ObservationIgnored var isEditing = false
 
     @ObservationIgnored private weak var tab: BrowserTab?
     @ObservationIgnored private var focus: PasswordFormFocus?

@@ -25,15 +25,18 @@ import os
         while let presented = controller?.presentedViewController { controller = presented }
         return controller
     }
-    /// Something opened from a share sheet is on screen, such as a message.
+    /// Something opened from a share sheet is open over it, such as a message. Also while Oriv isn't in front,
+    /// when a page or a profile can go too.
     static var isUsingSharedItem: Bool {
         func shares(_ controller: UIViewController) -> Bool { controller is UIActivityViewController || controller.children.contains(where: shares) }
-        var controller = presenter?.presentingViewController
-        while let current = controller {
-            if shares(current) { return true }
-            controller = current.presentingViewController
+        return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { window in
+            var controller = window.rootViewController
+            while let current = controller, let presented = current.presentedViewController {
+                if shares(current) { return true }
+                controller = presented
+            }
+            return false
         }
-        return false
     }
     private weak var pendingDialog: WebsiteDialog?
     isolated deinit { cancelDialog() }

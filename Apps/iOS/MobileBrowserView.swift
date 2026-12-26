@@ -31,7 +31,7 @@ struct MobileBrowserView: View {
     @State private var fallbackReady = false
     @State private var fallbackPaintRevision:Int?
     @State private var keyboardUp = false
-    private var passwordAssistant: MobilePasswordAssistant { .shared }
+    private var passwordAssistant: MobilePasswordAssistant { controller.passwordAssistant }
     /// Oriv Passwords' strip takes the address bar's place while a login field is focused.
     private var showsPasswordStrip: Bool {
         !editingAddress && !nativeFinding && controller.sheet == nil && passwordAssistant.isShowing(in: tab)
@@ -294,7 +294,12 @@ struct MobileBrowserView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
-            .onChange(of: passwordAssistant.picker?.id) { _, id in if id != nil { controller.sheet = .passwords; controller.sheetTab = passwordAssistant.picker?.tabID } }
+            .onChange(of: passwordAssistant.picker?.id) { _, _ in
+                guard let picker = passwordAssistant.picker else { return }
+                // Its page can have closed, or belong to another profile's screen.
+                guard controller.session.isProfileActive, controller.isOpen(picker.tabID) else { return }
+                controller.sheet = .passwords; controller.sheetTab = picker.tabID
+            }
     }
 
     private var browser: some View {
@@ -316,10 +321,10 @@ struct MobileBrowserView: View {
                     case .source: NavigationStack { MobilePageSource(source: controller.pageSource, isOpen: controller.isOpen) }
                     case .passwords:
                         NavigationStack {
-                            MobilePasswordsView(passwords: .shared, picker: passwordAssistant.picker, fill: { entry in
+                            MobilePasswordsView(passwords: passwordAssistant.passwords, picker: passwordAssistant.picker, fill: { entry in
                                 guard let picker = passwordAssistant.picker else { return false }
                                 return await passwordAssistant.fill(entry, from: picker, in: controller.session.tabs)
-                            }, open: { controller.route($0) })
+                            }, editing: { passwordAssistant.isEditing = $0 }, open: { controller.route($0) })
                         }
                     }
                 }.browserAppearance(controller.appearance)

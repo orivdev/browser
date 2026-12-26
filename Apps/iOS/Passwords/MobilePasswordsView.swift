@@ -18,6 +18,8 @@ struct MobilePasswordsView: View {
     /// Opened from a login field: that site's logins come first and fill the field when tapped.
     var picker: MobilePasswordAssistant.Picker? = nil
     var fill: ((VaultEntry) async -> Bool)? = nil
+    /// Whether something is being added or edited, which stays when its page closes.
+    var editing: (Bool) -> Void = { MobilePasswordAssistant.shared.isEditing = $0 }
     /// Opens a saved website in a new tab.
     let open: (URL) -> Void
     @State private var search = ""
@@ -47,6 +49,7 @@ struct MobilePasswordsView: View {
     }
 
     private var isOpen: Bool { passwords.isReady && passwords.isWindowUnlocked }
+    private var isEditing: Bool { editor != nil || importing || addingCodes || receiving }
     private var entries: [VaultEntry] { passwords.sortedEntries }
     private var trimmedSearch: String { search.trimmingCharacters(in: .whitespaces) }
 
@@ -106,6 +109,8 @@ struct MobilePasswordsView: View {
         .onChange(of: isOpen) { _, open in
             if !open { pendingDelete = nil; shownDetail = nil; editor = nil; importing = false; addingCodes = false; receiving = false; sharing = nil; removal = nil }
         }
+        .onChange(of: isEditing) { _, isEditing in editing(isEditing) }
+        .onDisappear { editing(false) }
         .sensoryFeedback(.success, trigger: feedback.success)
     }
 

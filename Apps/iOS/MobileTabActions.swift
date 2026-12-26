@@ -69,7 +69,7 @@ extension MobileController {
     }
     /// `tab` is the page the items come from. The share sheet closes with it.
     func share(_ items: [Any], of tab: UUID? = nil, sourceView: UIView? = nil, finished: (() -> Void)? = nil) {
-        guard session.isProfileActive, sheet == nil else { finished?(); return }
+        guard session.isProfileActive, sheet == nil, tab.map(isOpen) != false else { finished?(); return }
         if let presenter = MobileWebDelegate.idlePresenter { share(items, of: tab, from: presenter, sourceView: sourceView, finished: finished); return }
         // The menu that asked for this may still be closing.
         Task { @MainActor [weak self] in
@@ -83,19 +83,23 @@ extension MobileController {
     }
     private func share(_ items: [Any], of tab: UUID?, from presenter: UIViewController, sourceView: UIView?, finished: (() -> Void)?) {
         let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        var pending = finished
+        var pending = finished, closed = false
+        let isClosed = { closed }
         let finish = { let callback = pending; pending = nil; callback?() }
         // Cancelling a chosen action returns to the sheet, which hasn't finished yet.
         activity.completionWithItemsHandler = { action, completed, _, _ in if completed || action == nil { finish() } }
         activity.popoverPresentationController?.sourceView = sourceView ?? presenter.view
         activity.popoverPresentationController?.sourceRect = sourceView?.bounds ?? CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
         presenter.present(activity, animated: !UIAccessibility.isReduceMotionEnabled)
-        pageCover = tab.map { MobilePageCover(tab: $0, controller: activity, closed: finish) }
-        // UIKit opens this sheet a moment later, so only one that never opened is given up.
+        pageCover = tab.map { MobilePageCover(tab: $0, controller: activity, closed: { closed = true; finish() }) }
+        // UIKit opens this sheet a moment later, so only one that never opened is given up. Its page can go before that.
         Task { @MainActor [weak activity] in
             for _ in 0..<60 {
                 try? await Task.sleep(for: .milliseconds(50))
-                if activity?.presentingViewController != nil { return }
+                if let presenting = activity?.presentingViewController {
+                    if isClosed() { presenting.dismiss(animated: false) }
+                    return
+                }
             }
             finish()
         }
