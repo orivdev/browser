@@ -346,12 +346,24 @@ import BrowserEngine
     }
     func testPrivateMorphAndConfirmationKeepPrivateImageMemoryOnly() async throws {
         let f = try MorphFixture(count:10,privateTab:true); defer { f.dispose() }
-        try await f.ready(); try await open(f)
+        try await f.ready()
+        // Text typed on the page, so closing it asks. Set while the page is on screen, where its scripts run.
+        _ = try await f.source.webView.callAsyncJavaScript("window.webkit.messageHandlers.editedField.postMessage(true)",
+                                                           arguments:[:],in:nil,contentWorld:.world(name:"OrivTabState"))
+        try await f.wait(label:"unsent text") { f.source.hasEditedFields }
+        try await open(f)
         f.controller.sheet = nil
         try await f.wait { f.controller.gridMorph.isAnimating }
         f.controller.sheet = .tabs
         try await f.wait { !f.controller.gridMorph.isAnimating && f.controller.tabPresentation.activeID == nil }
         XCTAssertTrue(f.controller.session.selectedTab?.isPrivate == true)
+        // One private tab with nothing typed closes at once, and its picture goes with it.
+        XCTAssertNotNil(f.controller.tabPresentation.images[f.destination.id])
+        f.controller.close([f.destination.id])
+        XCTAssertNil(f.controller.closeConfirmation)
+        XCTAssertFalse(f.controller.session.tabs.contains { $0.id == f.destination.id })
+        XCTAssertNil(f.controller.tabPresentation.images[f.destination.id])
+        XCTAssertFalse(f.controller.session.recentlyClosedTabs.contains { $0.id == f.destination.id || $0.url == f.destination.url })
         for confirm in [false,true] {
             f.window.makeKeyAndVisible()
             try await f.wait { MobileWebDelegate.presenter === f.window.rootViewController && f.window.windowScene?.activationState == .foregroundActive }
