@@ -233,7 +233,7 @@ struct MobilePasswordsView: View {
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: OrivStrings.search("passwords"))
+        .modifier(MobileListSearch(query: $search, prompt: OrivStrings.search("passwords")))
         .navigationDestination(item: $shownDetail) { id in
             MobilePasswordDetail(id: id, passwords: passwords, maskGeneration: maskGeneration, open: open,
                                  edit: { draft in editor = EditorRequest(draft: draft) },

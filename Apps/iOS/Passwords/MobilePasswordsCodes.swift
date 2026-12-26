@@ -40,7 +40,7 @@ struct MobilePasswordsCodesView: View {
         }
         .orivListStyle(theme)
         .listStyle(.insetGrouped)
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: OrivStrings.search("codes"))
+        .modifier(MobileListSearch(query: $search, prompt: OrivStrings.search("codes")))
         .navigationTitle(PasswordsCodeText.listTitle)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $shownDetail) { id in

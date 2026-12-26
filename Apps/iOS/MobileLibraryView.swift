@@ -96,14 +96,18 @@ private struct MobileEarlierTabs: View {
 }
 
 /// Search in the same place above every list: hidden until the list is pulled down.
+///
+/// At accessibility text sizes it stays open. iOS then gives a field that can hide too little height, takes
+/// that for being half hidden and fades its symbol and hint away. A smaller text size doesn't change that.
 struct MobileListSearch: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var query: String
     let prompt: String
     var isShown = true
 
     @ViewBuilder func body(content: Content) -> some View {
         if isShown {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: typeSize.isAccessibilitySize ? .always : .automatic), prompt: prompt)
         } else {
             content
         }
