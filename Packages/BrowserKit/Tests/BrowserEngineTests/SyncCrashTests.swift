@@ -387,6 +387,51 @@ import XCTest
         try await world.check()
     }
 
+    /// A visit waits to be sent, it's erased, and Oriv stops before sync hears of that. At the next launch
+    /// that profile, or the one before it, can't be read.
+    func testAnErasedVisitIsNotSentWhileAProfileIsDamaged() async throws {
+        for damaged in ["personal", "work"] {
+            for clears in [false, true] {
+                let label = "\(damaged), \(clears ? "cleared" : "removed")"
+                let root = URL.temporaryDirectory.appendingPathComponent("SyncCrashTests-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: root) }
+                let cloud = CrashCloud(), work = BrowserProfile(name: "Work"), first = ProfilePair(root, work, cloud)
+                try await first.join()
+                let visit = HistoryEntry(title: "Erased", url: URL(string: "https://example.test/erased")!), key = ContinuityRecord.historyKey(work.id, visit.id)
+                first.work.selectedTab?.recordHistoryVisit?(visit, true)
+                let kept = Bookmark(title: "Kept", url: URL(string: "https://example.test/kept")!)
+                first.work.importBookmarks([kept])
+                for session in [first.personal, first.work] { session.saveNow(); session.flushPersistence() }
+                first.sync.flushPersistence()
+                first.replica.failing = .always
+                if clears { first.work.clearHistory() } else { first.work.removeHistory(visit.id) }
+                first.finish()
+                let journal = try XCTUnwrap(ContinuityStore(url: root.appendingPathComponent("replica.json")).load())
+                XCTAssertTrue(journal.dirtyRecords.contains { $0.id == key && $0.payload != nil }, label)
+
+                let file = root.appendingPathComponent("\(damaged)/session.json"), backup = file.appendingPathExtension("backup")
+                let whole = try Data(contentsOf: file)
+                for url in [file, backup] { try Data("damaged".utf8).write(to: url) }
+                let second = ProfilePair(root, work, cloud)
+                XCTAssertFalse((damaged == "work" ? second.work : second.personal).canPersist, label)
+                second.sync.refreshLocal()
+                for _ in 0..<3 { await second.sync.syncNow() }
+                func isSent() -> Bool { cloud.received.contains { $0.id == key && $0.payload != nil } }
+                XCTAssertFalse(isSent(), label)
+                XCTAssertTrue(cloud.isAlive(ContinuityRecord.bookmarkKey(work.id, kept.id)), "\(label): everything else is still sent")
+                second.finish()
+
+                try whole.write(to: file); try FileManager.default.removeItem(at: backup)
+                let third = ProfilePair(root, work, cloud)
+                for _ in 0..<3 { await third.sync.syncNow() }
+                XCTAssertFalse(isSent(), label)
+                XCTAssertTrue(third.sync.state.dirtyKeys.isEmpty, "\(label): nothing is left waiting")
+                XCTAssertFalse(third.work.history.contains { $0.id == visit.id }, label)
+                third.finish()
+            }
+        }
+    }
+
     func testClearingHistoryBeforeJoiningLeavesOtherDevicesAlone() async throws {
         let world = CrashWorld()
         addTeardownBlock { @MainActor in world.finish() }
