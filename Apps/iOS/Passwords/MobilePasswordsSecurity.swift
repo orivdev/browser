@@ -201,6 +201,7 @@ struct MobilePasswordsDeletedView: View {
     @State private var chosen: VaultEntry?
     @State private var pendingRemoval: VaultEntry?
     @State private var confirmsEmpty = false
+    @State private var emptying: Set<UUID> = []
     @State private var feedback = 0
 
     private var largeText: Bool { typeSize.isAccessibilitySize }
@@ -243,7 +244,7 @@ struct MobilePasswordsDeletedView: View {
         .toolbar {
             if !deleted.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Delete All…", role: .destructive) { confirmsEmpty = true }
+                    Button("Delete All…", role: .destructive) { emptying = Set(deleted.map(\.id)); confirmsEmpty = true }
                         .accessibilityIdentifier("passwordsEmptyDeleted")
                 }
             }
@@ -260,9 +261,13 @@ struct MobilePasswordsDeletedView: View {
                 .accessibilityIdentifier("passwordsConfirmDeleteNow")
         } message: { _ in Text("It’s removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.") }
         .confirmationDialog("Delete everything in Recently Deleted now?", isPresented: $confirmsEmpty, titleVisibility: .visible) {
-            Button("Delete All", role: .destructive) { if passwords.emptyRecentlyDeleted() { feedback += 1; dismiss() } }
+            Button("Delete All", role: .destructive) {
+                guard passwords.emptyRecentlyDeleted(emptying) else { return }
+                feedback += 1
+                if deleted.isEmpty { dismiss() }
+            }
         } message: {
-            Text("\(PasswordImportText.count(deleted.count, "item is", "items are")) removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.")
+            Text("\(PasswordImportText.count(emptying.count, "item is", "items are")) removed from \(PasswordsSecurityText.everywhere(passwords)). This can’t be undone.")
         }
         .sensoryFeedback(.success, trigger: feedback)
     }

@@ -1000,9 +1000,10 @@ enum PasswordDevice {
         return true
     }
 
+    /// `ids` are the items the person was asked about. One that synced in meanwhile stays.
     @discardableResult
-    func emptyRecentlyDeleted() -> Bool {
-        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted()) != nil else { return false }
+    func emptyRecentlyDeleted(_ ids: Set<UUID>? = nil) -> Bool {
+        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(ids)) != nil else { return false }
         syncSoon()
         return true
     }

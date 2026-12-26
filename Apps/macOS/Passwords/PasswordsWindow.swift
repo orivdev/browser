@@ -234,6 +234,7 @@ struct PasswordsWindowView: View {
     @State private var scope: PasswordsScope
     @State private var pendingRemoval: VaultEntry?
     @State private var confirmsEmpty = false
+    @State private var emptying: Set<UUID> = []
 
     /// The Add Verification Codes sheet, with what a setup link brought, if anything.
     struct CodesRequest: Identifiable {
@@ -300,8 +301,8 @@ struct PasswordsWindowView: View {
         .confirmDelete($pendingDelete, passwords: passwords, deleted: deleted)
         .modifier(PasswordsDeleteNowDialogs(pendingRemoval: $pendingRemoval, confirmsEmpty: $confirmsEmpty,
                                             everywhere: PasswordsSecurityText.everywhere(passwords),
-                                            deletedCount: deletedEntries.count, removeForGood: removeForGood,
-                                            emptyAll: { if passwords.emptyRecentlyDeleted() { selection = nil } }))
+                                            deletedCount: emptying.count, removeForGood: removeForGood,
+                                            emptyAll: { if passwords.emptyRecentlyDeleted(emptying) { selection = nil } }))
         .onChange(of: isOpen, initial: true) { _, open in
             if open { takeRequests() } else {
                 state.endEditing()
@@ -459,7 +460,7 @@ struct PasswordsWindowView: View {
                 if scope != .all {
                     PasswordsScopeHeader(scope: scope, back: { scope = .all }) {
                         if scope == .deleted, !deletedEntries.isEmpty {
-                            Button("Delete All…", role: .destructive) { confirmsEmpty = true }
+                            Button("Delete All…", role: .destructive) { emptying = Set(deletedEntries.map(\.id)); confirmsEmpty = true }
                                 .orivButton(.destructive).controlSize(.small)
                                 .help("Delete Everything Now")
                                 .accessibilityIdentifier("passwordsEmptyDeleted")

@@ -628,6 +628,10 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertTrue(again)
         XCTAssertTrue(passwords.deletePermanently(entry))
         XCTAssertNil(passwords.vault.entry(entry.id))
+        let later = try XCTUnwrap(passwords.add(VaultEdit(sites: ["c.example"], password: "pw"), kind: .login))
+        XCTAssertTrue(passwords.moveToRecentlyDeleted(later))
+        XCTAssertTrue(passwords.emptyRecentlyDeleted([other.id]))
+        XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [later.id], "one deleted after the question stays")
         XCTAssertTrue(passwords.emptyRecentlyDeleted())
         XCTAssertEqual(passwords.vault.recentlyDeleted, [])
     }
