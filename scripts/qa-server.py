@@ -20,6 +20,8 @@ DROPPED_DOWNLOADS = set()
 DROPPED_LOCK = threading.Lock()
 # Set once a test lets the held download with that id finish.
 HELD_DOWNLOADS = {}
+# The ids whose download has been asked for.
+HELD_REQUESTS = set()
 HELD_LOCK = threading.Lock()
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
@@ -354,6 +356,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/drop-download', '/drop-resumable-download'):
             self.dropping_download(path == '/drop-resumable-download')
             return
+        if path == '/held-download-requested':
+            token = parse_qs(urlsplit(self.path).query).get('id', [''])[0]
+            with HELD_LOCK:
+                requested = token in HELD_REQUESTS
+            self.send_bytes(b'yes' if requested else b'no', 'text/plain; charset=utf-8', no_store=True)
+            return
         if path in ('/held-download', '/finish-held-download'):
             self.held_download(finish=path == '/finish-held-download')
             return
@@ -553,13 +561,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def held_download(self, finish):
         """A download that sends its first part and then waits until /finish-held-download?id= lets it
-        end, so a test decides how long it runs, whatever the speed of the machine."""
-        token = parse_qs(urlsplit(self.path).query).get('id', [''])[0]
+        end, so a test decides how long it runs, whatever the speed of the machine. With hold=start it
+        doesn't answer at all before that."""
+        query = parse_qs(urlsplit(self.path).query)
+        token = query.get('id', [''])[0]
         with HELD_LOCK:
             released = HELD_DOWNLOADS.setdefault(token, threading.Event())
+            if not finish:
+                HELD_REQUESTS.add(token)
         if finish:
             released.set()
             self.send_bytes(b'Finishing', 'text/plain; charset=utf-8', no_store=True)
+            return
+        # Longer than any test may take. The thread ends with the server.
+        if query.get('hold') == ['start'] and not released.wait(300):
+            self.close_connection = True
             return
         part, parts = b'H' * 65536, 4
         self.send_response(200)
@@ -570,7 +586,6 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.wfile.write(part)
             self.wfile.flush()
-            # Longer than any test may take. The thread ends with the server.
             if not released.wait(300):
                 self.close_connection = True
                 return

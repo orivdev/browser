@@ -545,6 +545,65 @@ import XCTest
         XCTAssertNil(controller.notice, "It goes with its tab")
     }
 
+    /// WebKit can hand over a download without the web view it came from, as when that has gone already.
+    func testADownloadWithoutItsWebViewIsNeverNamedWhereItCouldBePrivate() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session
+        // As in the app, another page is on screen. Without one, the download stalls.
+        let screen = UIViewController(), page = WKWebView()
+        screen.view = page
+        unmount = try mountFixtureController(screen)
+        page.load(URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one"))))
+        try await waitForFixtureCondition("a page is on screen", timeout: 40) { !page.isLoading && page.title == "Browser foundation" }
+        func orphan(_ held: HeldDownload) async throws -> WKDownload {
+            var download: WKDownload?, view: WKWebView?
+            weak var gone: WKWebView?
+            autoreleasepool {
+                let configuration = WKWebViewConfiguration()
+                configuration.websiteDataStore = .nonPersistent()
+                view = WKWebView(frame: .zero, configuration: configuration)
+                gone = view
+                view?.startDownload(using: held.request) { download = $0 }
+            }
+            try await waitForFixtureCondition("the download is under way", timeout: 20) {
+                guard download != nil else { return false }
+                return try await held.isRequested()
+            }
+            view = nil
+            try await waitForFixtureCondition("the web view goes and leaves its download", timeout: 20) { gone == nil }
+            let orphan = try XCTUnwrap(download)
+            XCTAssertNil(orphan.webView)
+            return orphan
+        }
+        func notice(_ which: String) async throws -> OrivNotice {
+            do { try await waitForFixtureCondition("the \(which) notice", timeout: 20) { controller.notice != nil } }
+            catch { XCTFail("Downloads: \(controller.downloads.entries.map { "\($0.name), \($0.status)" })"); throw error }
+            return try XCTUnwrap(controller.notice)
+        }
+        let unknown = HeldDownload(holdsStart: true)
+        controller.begin(try await orphan(unknown))
+        try await unknown.finish()
+        let first = try await notice("first")
+        for page in [nil, session.selectedTabID] {
+            let words = first.message(over: page)
+            XCTAssertTrue(["Downloading a file…", "Downloaded a file"].contains(words), "Nobody can say whose it is: \(words)")
+        }
+
+        // The tab that hands it over is known, so its own page may name it.
+        controller.notice = nil
+        let tab = session.addTab(isPrivate: true, select: true, load: false), known = HeldDownload(holdsStart: true)
+        _ = tab.webView
+        try XCTUnwrap(tab.onDownload)(try await orphan(known))
+        try await known.finish()
+        let second = try await notice("second")
+        XCTAssertEqual(second.page, .init(id: tab.id, isPrivate: true))
+        XCTAssertTrue(second.message(over: tab.id).contains(HeldDownload.name))
+        XCTAssertFalse(second.message(over: nil).contains(HeldDownload.name))
+        session.closeTab(tab.id)
+        XCTAssertNil(controller.notice, "It goes with its tab")
+    }
+
     func testAFailureNamesWhatDidNotWork() {
         let controller = MobileController(forceEphemeral: true)
         defer { controller.shutdown() }
@@ -749,9 +808,15 @@ import XCTest
 /// A local download that stays under way until the test finishes it, however fast the machine is.
 private struct HeldDownload {
     static let name = "held-download.bin"
+    /// Doesn't answer at all before `finish`.
+    let holdsStart: Bool
     private let id = UUID().uuidString
-    private func address(_ path: String) -> URL { URL(string: "http://127.0.0.1:8768/\(path)?id=\(id)")! }
+    init(holdsStart: Bool = false) { self.holdsStart = holdsStart }
+    private func address(_ path: String) -> URL { URL(string: "http://127.0.0.1:8768/\(path)?id=\(id)\(holdsStart ? "&hold=start" : "")")! }
     var request: URLRequest { URLRequest(url: address("held-download")) }
+    func isRequested() async throws -> Bool {
+        try await URLSession.shared.data(from: address("held-download-requested")).0 == Data("yes".utf8)
+    }
     func finish() async throws { _ = try await URLSession.shared.data(from: address("finish-held-download")) }
 }
 

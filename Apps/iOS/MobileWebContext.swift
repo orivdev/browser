@@ -172,7 +172,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
             }))
         items += [
             action("Download Linked File", "arrow.down.circle") { [weak controller] in
-                tab.webView.startDownload(using: URLRequest(url: url)) { download in controller?.begin(download) }
+                tab.webView.startDownload(using: URLRequest(url: url)) { download in controller?.begin(download, from: tab) }
             },
             action(OrivStrings.copyLink, "doc.on.doc") { [weak controller] in controller?.copyLink(url) },
             action("Copy Original Link", "link") { [weak controller] in controller?.copyLink(url, original: true) },

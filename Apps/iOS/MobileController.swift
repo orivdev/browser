@@ -142,7 +142,7 @@ import WebKit
             // Before a destination is chosen, WebKit declines an unclaimed download.
             // Explicit cancellation here can remove its IPC receiver before DidFail arrives.
             guard let self, session.isProfileActive else { return }
-            begin(download)
+            begin(download, from: session.downloadOrigin)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         session.handleExternalURL = { [weak self] url in
@@ -164,15 +164,15 @@ import WebKit
         if !testing { warmProtection() }
     }
     /// A download from a page. It says so there once the file has a name.
-    func begin(_ download: WKDownload) {
+    func begin(_ download: WKDownload, from tab: BrowserTab? = nil) {
         downloads.begin(download)
-        if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page(of: download.webView), forKey: id) }
+        let page = tab.map { OrivNotice.Page(id: $0.id, isPrivate: $0.isPrivate) } ?? page(of: download.webView)
+        if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page, forKey: id) }
     }
-    /// A page that has gone already counts as private when it kept nothing.
+    /// A page that has gone already counts as private when it kept nothing, or when nobody can say which it was.
     private func page(of view: WKWebView?) -> OrivNotice.Page? {
-        guard let view else { return nil }
-        if let tab = session.tabs.first(where: { $0.webViewIfLoaded === view }) { return .init(id: tab.id, isPrivate: tab.isPrivate) }
-        return view.configuration.websiteDataStore.isPersistent ? nil : .init(id: UUID(), isPrivate: true)
+        if let view, let tab = session.tabs.first(where: { $0.webViewIfLoaded === view }) { return .init(id: tab.id, isPrivate: tab.isPrivate) }
+        return view?.configuration.websiteDataStore.isPersistent == true ? nil : .init(id: UUID(), isPrivate: true)
     }
     private func forgetNotices(of tab: UUID) {
         if notice?.page?.id == tab { notice = nil }
