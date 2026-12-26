@@ -322,6 +322,60 @@ import WebKit
         throw XCTSkip("Design inventory is a simulator fixture.")
         #endif
     }
+
+    /// Settings with a site that has exceptions, their own screen, and the question before a site is forgotten.
+    func testCaptureSitesWithExceptions() async throws {
+        #if targetEnvironment(simulator)
+        let profiles = MobileProfiles(forceEphemeral: true)
+        let closeWindow = try openWindow()
+        defer { closeWindow() }
+        window.rootViewController = UIHostingController(rootView: DesignCaptureRoot(profiles: profiles))
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(1200))
+        let controller = profiles.current, session = controller.session
+        for host in ["docs.example", "a-long-name-for-a-research-archive.example"] {
+            session.settings.privacy.setException(true, .linkCleaning, for: URL(string: "https://\(host)/"), isPrivate: false)
+        }
+        let page = try XCTUnwrap(URL(string: "https://docs.example/")), site = try XCTUnwrap(BrowserSite(url: page))
+        let tab = session.addTab(url: page, select: false, load: false)
+        func scenes(_ p: String) async throws {
+            controller.sheet = .settings
+            try await eventually("Settings") { self.window.rootViewController?.presentedViewController?.isBeingPresented == false }
+            try await Task.sleep(for: .milliseconds(900))
+            let list = try XCTUnwrap(collectionView(in: window.rootViewController?.presentedViewController?.view))
+            // Privacy is the third group. Its lists of sites come near its end.
+            list.scrollToItem(at: IndexPath(item: list.numberOfItems(inSection: 2) - 1, section: 2), at: .bottom, animated: false)
+            try await shot("\(p)-60-settings-privacy-exceptions", wait: 700)
+            controller.sheet = nil
+            try await eventually("Settings closed") { self.window.rootViewController?.presentedViewController == nil }
+            try await present("\(p)-61-privacy-exceptions", controller) { MobilePrivacyExceptions(session: session) }
+            let host = UIHostingController(rootView: NavigationStack {
+                MobileSiteSettings(session: session, tab: tab).forgetSiteAlert(.constant(site), session: session) { _ in }
+            }.browserAppearance(controller.appearance))
+            host.overrideUserInterfaceStyle = window.overrideUserInterfaceStyle
+            window.rootViewController?.present(host, animated: false)
+            try await eventually("the question") { host.presentedViewController is UIAlertController }
+            try await shot("\(p)-62-forget-site", wait: 900)
+            window.rootViewController?.dismiss(animated: false)
+            try await eventually("the question closed") { self.window.rootViewController?.presentedViewController == nil }
+        }
+        for dark in [false, true] {
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            controller.appearance = dark ? .dark : .light
+            try await Task.sleep(for: .milliseconds(600))
+            try await scenes(dark ? "dark" : "light")
+        }
+        window.overrideUserInterfaceStyle = .light
+        controller.appearance = .light
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        try await scenes("light-ax")
+        #else
+        throw XCTSkip("Design inventory is a simulator fixture.")
+        #endif
+    }
+    private func collectionView(in view: UIView?) -> UICollectionView? {
+        (view as? UICollectionView) ?? view?.subviews.lazy.compactMap { self.collectionView(in: $0) }.first
+    }
 }
 
 private struct DesignCaptureRoot: View {

@@ -49,13 +49,7 @@ struct MobileSettingsView: View {
                         .accessibilityIdentifier("allowedSites")
                 }
                 if !settings.privacy.regularExceptions.isEmpty {
-                    NavigationLink {
-                        MobileSiteList(title: "Privacy site exceptions", sites: settings.privacy.regularExceptions.keys.sorted(),
-                                       footer: "Some protections are off on these sites. \(OrivStrings.reloadToApply)", action: "Reset",
-                                       spoken: { "Reset privacy exceptions for \($0)" }) { host in
-                            PrivacySettingsControls.resetExceptions(for: host, in: controller.session)
-                        }
-                    } label: { settingsDestination("Privacy site exceptions", symbol: "shield.slash", detail: "\(settings.privacy.regularExceptions.count)") }
+                    NavigationLink { MobilePrivacyExceptions(session: controller.session) } label: { settingsDestination("Privacy site exceptions", symbol: "shield.slash", detail: "\(settings.privacy.regularExceptions.count)") }
                         .accessibilityIdentifier("privacyExceptions")
                 }
                 if !settings.rules.isEmpty {
@@ -145,6 +139,15 @@ struct MobileSiteList: View {
         .modifier(MobileSheetDone())
         // Its row in Settings goes with the last site.
         .onChange(of: sites.isEmpty) { _, empty in if empty { dismiss() } }
+    }
+}
+
+struct MobilePrivacyExceptions: View {
+    let session: BrowserSession
+    var body: some View {
+        MobileSiteList(title: "Privacy site exceptions", sites: session.settings.privacy.regularExceptions.keys.sorted(),
+                       footer: "Some protections are off on these sites. \(OrivStrings.reloadToApply)", action: "Reset",
+                       spoken: { "Reset privacy exceptions for \($0)" }) { PrivacySettingsControls.resetExceptions(for: $0, in: session) }
     }
 }
 
