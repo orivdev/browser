@@ -59,33 +59,6 @@ struct MobileWebView: UIViewRepresentable {
     }
 }
 
-/// With no page on screen, as on the start page, WebKit lets iOS suspend its networking, and a download with it.
-/// A blank page keeps it awake while files are arriving. Most are done before it's needed.
-struct MobileDownloadKeeper: ViewModifier {
-    let isDownloading: Bool
-    @State private var keepsAwake = false
-    func body(content: Content) -> some View {
-        content
-            .background { if keepsAwake { BlankPage().frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true) } }
-            .task(id: isDownloading) {
-                if isDownloading { do { try await Task.sleep(for: .seconds(1)) } catch { return } }
-                keepsAwake = isDownloading
-            }
-    }
-    private struct BlankPage: UIViewRepresentable {
-        func makeUIView(context: Context) -> WKWebView {
-            let configuration = WKWebViewConfiguration()
-            configuration.websiteDataStore = .nonPersistent()
-            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-            let view = WKWebView(frame: .zero, configuration: configuration)
-            view.isOpaque = false
-            view.loadHTMLString("", baseURL: nil)
-            return view
-        }
-        func updateUIView(_ view: WKWebView, context: Context) {}
-    }
-}
-
 /// UIKit reports floating-bar geometry directly to live hosts, without
 /// publishing a second SwiftUI layout pass for each animation frame.
 @MainActor final class MobileViewportLayout {

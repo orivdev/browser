@@ -169,7 +169,6 @@ struct MobileBrowserView: View {
             .onChange(of:geometry.size) { old, new in if old != new { cancelTransition() } }
         }.ignoresSafeArea()
             .background { MobileGridProgressView(morph:controller.gridMorph).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
-            .modifier(MobileDownloadKeeper(isDownloading: profiles.isDownloading))
             .onChange(of: homeColor, initial: true) { _, color in
                 controller.setHomeColor(color)
             }
