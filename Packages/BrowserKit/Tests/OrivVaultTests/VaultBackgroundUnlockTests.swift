@@ -135,11 +135,27 @@ private final class HeldStorage: VaultStorage {
         XCTAssertFalse(opened)
         XCTAssertFalse(gaveUp.withLock { $0 })
         XCTAssertEqual(reads.withLock { $0 }, [true], "The read went on after locking")
-        let stopped = Task { try disk.loadAll() }
+        let stopped = Task { try disk.loadAll(checking: Task.checkCancellation) }
         stopped.cancel()
         do { _ = try await stopped.value; XCTFail("A stopped read returned items") } catch { XCTAssertTrue(error is CancellationError) }
     }
     #endif
+
+    /// AutoFill reopens the vault from inside a check it has just called off, and must still get its logins.
+    func testAnOrdinaryUnlockFinishesInACancelledTask() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("VaultCancelled-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = DirectoryVaultStorage(directory: root)
+        try disk.save(SealedItem.seal(VaultItem(title: "First"), with: key))
+        let vault = Vault(storage: disk)
+        let opening = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            XCTAssertTrue(Task.isCancelled)
+            try vault.unlock(with: key)
+        }
+        try await opening.value
+        XCTAssertEqual(vault.entries.map(\.title), ["First"])
+    }
 
     /// The held read has the items from before the change, and must not put them back.
     func testAnItemSavedAfterAnotherOpeningSurvives() async throws {
