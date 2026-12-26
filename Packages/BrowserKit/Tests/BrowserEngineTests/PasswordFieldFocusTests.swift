@@ -80,6 +80,35 @@ import XCTest
         XCTAssertEqual(value as? String, "")
     }
 
+    /// Every frame of a page runs these scripts. Frames without a focused login field have nothing to say.
+    func testFramesWithoutALoginFieldSendNothingUntilTheyHaveSomethingToClear() async throws {
+        let scripts = [("passwordFormFocus", PasswordForms.source(capturing: true), PasswordForms.world, PasswordForms.messageNames),
+                       ("passwordFieldFocus", PasswordFieldFocus.script, PasswordFieldFocus.world,
+                        ["passwordFieldFocus", "passwordFieldGlyphFocus", "passwordFieldGlyphClick"])]
+        for (name, source, world, handlers) in scripts {
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            let recorder = MessageRecorder()
+            for handler in handlers { configuration.userContentController.add(recorder, contentWorld: world, name: handler) }
+            configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                                                           forMainFrameOnly: false, in: world))
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+            let frames = String(repeating: "<iframe srcdoc=\"<input name='q'>\"></iframe>", count: 20)
+            try await load(#"<body id="frames"><input id="q"><form><input id="pass" type="password"></form>\#(frames)</body>"#,
+                           marker: "frames", in: webView)
+            let clock = ContinuousClock(), deadline = clock.now + .seconds(10)
+            while webView.isLoading, clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            // Messages arrive in order, so a real one proves that the quiet ones before it never came.
+            _ = try await webView.evaluateJavaScript("document.querySelector('#pass').focus()")
+            while !recorder.kinds.contains("password"), clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            print("PASSWORDS_EMPTY_MESSAGES \(name) \(recorder.kinds.filter { $0 == nil }.count) from 21 frames")
+            XCTAssertEqual(recorder.kinds, ["password"], name)
+            _ = try await webView.evaluateJavaScript("document.querySelector('#pass').blur()")
+            while recorder.kinds.last != .some(nil), clock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(recorder.kinds.last, .some(nil), "Leaving the field still clears it: \(name)")
+        }
+    }
+
     func testClassificationAndNativeGlyphInBothStores() async throws {
         for isPrivate in [false, true] {
             let tab = BrowserTab(isPrivate: isPrivate, dataStore: .nonPersistent())
@@ -130,6 +159,13 @@ import XCTest
             XCTAssertEqual(oldGlyph as? Bool, false, "Blur removes the glyph")
             print("PASSWORDS_GLYPH supported=\(supported) privateTab=\(isPrivate)")
         }
+    }
+}
+
+@MainActor private final class MessageRecorder: NSObject, WKScriptMessageHandler {
+    private(set) var kinds: [String?] = []
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        kinds.append((message.body as? [String: Any])?["kind"] as? String)
     }
 }
 #endif

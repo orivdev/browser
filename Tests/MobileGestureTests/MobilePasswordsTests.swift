@@ -1,6 +1,8 @@
+import AuthenticationServices
 import BrowserCore
 import BrowserEngine
 import OrivVault
+import SwiftUI
 import UIKit
 import WebKit
 import XCTest
@@ -198,6 +200,38 @@ import XCTest
     }
 
     // MARK: Screens
+
+    /// Two apps, or one app twice, can send passwords before the first review is closed.
+    func testSecondIncomingExchangeOpensAfterTheFirstCloses() async throws {
+        // The app's own window shows what reaches the shared one, so this test uses its own.
+        let exchange = PasswordsExchange()
+        exchange.importer = { _ in
+            VaultImportFile(format: .credentialExchange, records: [VaultImportRecord(title: "Example")],
+                            withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow), window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: Color.clear.modifier(MobilePasswordsExchangeSheet(exchange: exchange)))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible()
+        }
+        for _ in 0..<2 {
+            let activity = NSUserActivity(activityType: ASCredentialExchangeActivity)
+            activity.userInfo = [ASCredentialImportToken: UUID()]
+            exchange.receive(activity)
+        }
+        try await eventually("both arrive and the first opens", timeout: 15) { !exchange.isReceiving && host.presentedViewController?.isBeingPresented == false }
+        XCTAssertTrue(exchange.hasPending, "the second waits behind the first")
+        let first = try XCTUnwrap(host.presentedViewController)
+        // What a swipe down does.
+        let presentation = first.presentationController
+        first.dismiss(animated: false) { if let presentation { presentation.delegate?.presentationControllerDidDismiss?(presentation) } }
+        try await eventually("the second opens", timeout: 15) {
+            !exchange.hasPending && host.presentedViewController != nil && host.presentedViewController !== first
+        }
+    }
 
     func testRecoveryKeyLinesNeverSplitAGroup() {
         let key = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345"

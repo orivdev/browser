@@ -1,6 +1,20 @@
 import Foundation
+import Observation
 @testable import OrivVault
 import XCTest
+
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+
+private final class Flag: @unchecked Sendable { var isSet = false }
 
 @MainActor final class VaultSecurityTests: XCTestCase {
     private let key = VaultKey.generate()
@@ -44,6 +58,67 @@ import XCTest
         XCTAssertEqual(Set(issues.keys), [a.id, weak.id])
         XCTAssertEqual(issues[a.id]?.reusedWith, 1, "a hidden login still counts as a reuse of this password")
         XCTAssertTrue(vault.entry(b.id)!.hidesSecurityWarnings)
+    }
+
+    /// The Passwords window reads the warnings several times for each redraw and for every row.
+    func testWarningsAreWorkedOutOncePerChange() throws {
+        let vault = try makeVault()
+        for index in 0..<500 { try vault.add(VaultEdit(sites: ["https://site\(index).example"], password: "password\(index)")) }
+        let id = try XCTUnwrap(vault.entries.first?.id)
+        let start = vault.securityChecks
+        for _ in 0..<4 { XCTAssertEqual(vault.securityIssues.count, 500) }
+        XCTAssertEqual(vault.securityChecks - start, 500)
+
+        // Everything the warnings depend on must show at once, and to views watching them.
+        func changes(_ name: String, _ change: () throws -> Void) throws {
+            let before = vault.securityIssues, notified = Flag()
+            withObservationTracking { _ = vault.securityIssues } onChange: { notified.isSet = true }
+            try change()
+            XCTAssertNotEqual(vault.securityIssues, before, name)
+            XCTAssertTrue(notified.isSet, name)
+        }
+        try changes("new password") { try vault.update(id, with: VaultEdit(password: "kodbyp-3exhuc-Fazhoq")) }
+        try changes("new login") { try vault.add(VaultEdit(sites: ["https://new.example"], password: "password1")) }
+        try changes("leaked") {
+            vault.recordLeakCheck([String(Vault.leakHash("kodbyp-3exhuc-Fazhoq").prefix(5)): [String(Vault.leakHash("kodbyp-3exhuc-Fazhoq").dropFirst(5))]])
+        }
+        try changes("warnings hidden") { try vault.update(id, with: VaultEdit(hidesSecurityWarnings: true)) }
+        try changes("warnings shown") { try vault.update(id, with: VaultEdit(hidesSecurityWarnings: false)) }
+        try changes("leak check off") { vault.clearLeakCheck() }
+        let other = try XCTUnwrap(vault.entries.first { $0.id != id }?.id)
+        try changes("deleted") { try vault.moveToRecentlyDeleted(other) }
+        try changes("restored") { try vault.restore(other) }
+        try changes("locked") { vault.lock() }
+        XCTAssertEqual(vault.securityIssues, [:])
+    }
+
+    /// A few hundred random changes: the kept warnings must always match a fresh look at every login.
+    func testKeptWarningsStayRightThroughRandomChanges() throws {
+        let seed = UInt64.random(in: 1...UInt64.max)
+        var random = SeededGenerator(state: seed)
+        let vault = try makeVault()
+        let passwords = ["password", "summer2024", "kodbyp-3exhuc-Fazhoq", "G7xk2pQw9rTz", "", "v8#Lq2!mZp"]
+        for step in 0..<400 {
+            let active = vault.entries.map(\.id).sorted { $0.uuidString < $1.uuidString }
+            let deleted = vault.recentlyDeleted.map(\.id).sorted { $0.uuidString < $1.uuidString }
+            let any = active.randomElement(using: &random), gone = deleted.randomElement(using: &random)
+            let action = Int.random(in: 0..<11, using: &random)
+            switch action {
+            case 0, 1, 2: try vault.add(VaultEdit(sites: ["https://\(step).example"], password: passwords.randomElement(using: &random)!))
+            case 3: if let any { try vault.update(any, with: VaultEdit(password: passwords.randomElement(using: &random)!)) }
+            case 4: if let any { try vault.update(any, with: VaultEdit(hidesSecurityWarnings: Bool.random(using: &random))) }
+            case 5: if let any { try vault.moveToRecentlyDeleted(any) }
+            case 6: if let gone { try vault.restore(gone) }
+            case 7: if let gone { try vault.deletePermanently(gone) }
+            case 8:
+                let leaks = Dictionary(grouping: passwords.filter { !$0.isEmpty && Bool.random(using: &random) }.map(Vault.leakHash)) { String($0.prefix(5)) }
+                    .mapValues { Set($0.map { String($0.dropFirst(5)) }) }
+                vault.recordLeakCheck(leaks)
+            case 9: vault.clearLeakCheck()
+            default: vault.lock(); XCTAssertEqual(vault.securityIssues, [:], "seed \(seed), step \(step)"); try vault.unlock(with: key)
+            }
+            XCTAssertEqual(vault.securityIssues, vault.findSecurityIssues(), "seed \(seed), step \(step), action \(action)")
+        }
     }
 
     func testLeakCheckSendsOnlyPrefixesAndMatchesInsideTheVault() throws {

@@ -18,23 +18,39 @@ import WebKit
         let window = UIWindow(windowScene: scene); window.rootViewController = controller; window.makeKeyAndVisible()
         defer { chrome.observe(nil); window.isHidden = true; previous?.makeKeyAndVisible() }
         web.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        // A page waits for the ad-blocking rules and its web process. On a Simulator that has just
+        // started, either can take longer than every wait below, and neither is what this test checks.
+        try await s.adBlocker.prepare()
+        _ = try await web.evaluateJavaScript("document.readyState")
         web.loadHTMLString("<meta name='viewport' content='width=device-width'><style>body{margin:0;height:5000px;background:#6600cc}</style><p>Boundary fixture</p>", baseURL: URL(string: "https://fixture.invalid"))
-        for _ in 0..<100 { if !web.isLoading && web.url != nil { break }; try await Task.sleep(for: .milliseconds(50)) }
+        try await waitForFixtureCondition("the page loads", timeout: 5) { !web.isLoading && web.url != nil }
         chrome.observe(web)
-        for _ in 0..<100 { if chrome.sampleCount > 0 { break }; try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertGreaterThan(chrome.sampleCount, 0)
+        try await waitForFixtureCondition("the page's colour is measured", timeout: 5) {
+            var blue: CGFloat = 0
+            UIColor(chrome.color).getRed(nil, green: nil, blue: &blue, alpha: nil)
+            return chrome.sampleCount > 0 && abs(blue - 0.8) < 0.002
+        }
         let band = chrome.color
+        var lastY = 0
         for y in [2,0,2,0,8,2,0] {
+            let messages = chrome.scrollMessageCount
             _ = try await web.evaluateJavaScript("window.scrollTo(0, \(y))")
+            // Crossing the 1-point line is reported, so the checks below follow the scroll, not precede it.
+            if (y > 1) != (lastY > 1) {
+                try await waitForFixtureCondition("Oriv hears about y=\(y)", timeout: 5) { chrome.scrollMessageCount > messages }
+            }
+            lastY = y
             try await Task.sleep(for: .milliseconds(100))
             XCTAssertFalse(chrome.hasScrolled); XCTAssertEqual(chrome.color, band)
         }
         _ = try await web.evaluateJavaScript("window.scrollTo(0,30)")
+        try await waitForFixtureCondition("a real scroll is followed", timeout: 5) { chrome.hasScrolled }
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(chrome.hasScrolled); XCTAssertTrue(chrome.showsContentUnderChrome)
         _ = try await web.evaluateJavaScript("window.scrollTo(0,2)")
         try await Task.sleep(for: .milliseconds(200)); XCTAssertTrue(chrome.hasScrolled)
         _ = try await web.evaluateJavaScript("window.scrollTo(0,0)")
+        try await waitForFixtureCondition("the top is followed", timeout: 5) { !chrome.hasScrolled }
         try await Task.sleep(for: .milliseconds(250)); XCTAssertFalse(chrome.hasScrolled)
         XCTAssertEqual(chrome.color, band)
     }
