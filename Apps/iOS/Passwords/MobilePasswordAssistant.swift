@@ -39,6 +39,8 @@ import WebKit
     @ObservationIgnored private var strongPassword: String?
     /// ✕ or typing closes the strip until the person focuses another field.
     @ObservationIgnored private var dismissed = false
+    /// A field was focused while the vault was still opening.
+    @ObservationIgnored private var waitsForVault = false
     @ObservationIgnored private var lastFill: PasswordFillMemory?
 
     init(passwords: OrivPasswords) { self.passwords = passwords }
@@ -66,6 +68,12 @@ import WebKit
         dismissed = false
         strongPassword = nil
         present()
+        guard passwords.isEnabled, !passwords.isReady, !waitsForVault else { return }
+        waitsForVault = true
+        passwords.whenReady { [weak self] in
+            self?.waitsForVault = false
+            self?.present()
+        }
     }
 
     func passwordForms(_ forms: PasswordForms, in tab: BrowserTab, didSubmit submission: PasswordFormSubmission) {
@@ -77,7 +85,7 @@ import WebKit
     func passwordForms(_ forms: PasswordForms, in tab: BrowserTab, didPress key: PasswordFormKey) {}
 
     func passwordFormsDidType(_ forms: PasswordForms, in tab: BrowserTab) {
-        guard self.tab === tab, !items.isEmpty else { return }
+        guard self.tab === tab, waitsForVault || !items.isEmpty else { return }
         dismiss()
     }
 

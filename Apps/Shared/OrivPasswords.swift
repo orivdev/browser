@@ -269,6 +269,15 @@ enum PasswordDevice {
         return true
     }
     var isReady: Bool { isEnabled && status == .ready }
+    /// Calls back once the vault that is opening now has opened, or Oriv Passwords was turned off.
+    func whenReady(_ then: @escaping @MainActor () -> Void) {
+        withObservationTracking { _ = status } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isEnabled, !self.isReady else { then(); return }
+                self.whenReady(then)
+            }
+        }
+    }
 
     // MARK: Turning on and off
 

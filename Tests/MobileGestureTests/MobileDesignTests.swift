@@ -1038,6 +1038,31 @@ import XCTest
         }
     }
 
+    /// A new recovery key can come up over anything. Nothing can show it again later.
+    func testARecoveryKeyOutlivesThePreviewUnderIt() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let controller = profiles.current, session = controller.session, passwords = try await unlockedAssistant().passwords
+        let host = try show(MobileBrowserView(controller: controller, profiles: profiles)
+            .browserAppearance(controller.appearance, followsPage: true).environment(\.scenePhase, .active))
+        let presenter = MobileRecoveryKeyPresenter(passwords: passwords)
+        presenter.start()
+        defer { passwords.newRecoveryKey = nil }
+        func isShown() -> Bool { AccessibilityTree.presented(over: host).last?.modalPresentationStyle == .fullScreen && AccessibilityTree.isStill(host) }
+        _ = try await page("next.example", in: session, isPrivate: false)
+        let tab = try await page("closing.example", in: session, isPrivate: false)
+        let preview = try await openLinkPreview(from: tab, over: host)
+        passwords.newRecoveryKey = RecoveryKey.generate()
+        try await eventually("the key is shown") { isShown() }
+        closeItself(tab)
+        try await eventually("the preview has gone") { preview.viewIfLoaded?.window == nil }
+        try await eventually("the key is shown again") { isShown() }
+        XCTAssertEqual(AccessibilityTree.presented(over: host).count, 1)
+        passwords.newRecoveryKey = nil
+        try await eventually("the key has gone") { AccessibilityTree.presented(over: host).isEmpty }
+        try await stays("The page without it") { AccessibilityTree.presented(over: host).isEmpty }
+    }
+
     /// Share stays under a message opened from it, so cancelling the message would show the closed page's address again.
     func testCancellingAMessageDoesNotReturnToTheShareOfAClosedPage() async throws {
         let profiles = MobileProfiles(forceEphemeral: true)
