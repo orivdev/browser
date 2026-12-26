@@ -78,17 +78,26 @@ import UniformTypeIdentifiers
         Task {
             guard let picture = await picture(shot) else { return }
             save(picture.png, as: .png, "png", "Save as Picture",
-                 message: picture.isCutShort ? "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page." : nil)
+                 message: picture.isCutShort ? Self.cutShort(shot) : nil)
         }
     }
-    func copyPicture() {
+    /// Only the picture is too short when the page itself was read to its end.
+    private static func cutShort(_ shot: PageShot) -> String {
+        shot.isCutShort ? "This page is very long, so the picture holds only its top part."
+            : "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page."
+    }
+    func copyPicture(to pasteboard: NSPasteboard = .general) {
         guard let shot = preview.shot else { return }
         Task {
             guard let picture = await picture(shot) else { return }
-            let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setData(picture.png, forType: .png)
-            close()
+            guard picture.isCutShort, let sheet else { return close() }
+            // The preview stays, so the whole page can still be saved.
+            let alert = NSAlert()
+            alert.messageText = "Only the top of this page was copied"
+            alert.informativeText = Self.cutShort(shot)
+            await alert.beginSheetModal(for: sheet)
         }
     }
     private func picture(_ shot: PageShot) async -> PageShot.Picture? {

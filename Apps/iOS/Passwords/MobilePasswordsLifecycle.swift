@@ -41,6 +41,7 @@ struct MobilePasswordsLifecycle: ViewModifier {
     static let shared = MobileRecoveryKeyPresenter(passwords: .shared)
     private let passwords: OrivPasswords
     private weak var controller: UIViewController?
+    private var retry: Task<Void, Never>?
     var appearance: () -> BrowserAppearance = { .system }
 
     init(passwords: OrivPasswords) { self.passwords = passwords }
@@ -49,12 +50,13 @@ struct MobilePasswordsLifecycle: ViewModifier {
 
     private func observe() {
         withObservationTracking { _ = passwords.newRecoveryKey } onChange: { [weak self] in
-            Task { @MainActor in self?.update(); self?.observe() }
+            Task { @MainActor in self?.observe() }
         }
         update()
     }
 
     private func update() {
+        retry?.cancel()
         guard let key = passwords.newRecoveryKey else {
             controller?.dismiss(animated: true)
             controller = nil
@@ -63,9 +65,9 @@ struct MobilePasswordsLifecycle: ViewModifier {
         guard controller == nil else { return }
         // A sheet that's opening can't present yet; try again shortly.
         guard let presenter = MobileWebDelegate.presenter, !presenter.isBeingPresented, !presenter.isBeingDismissed else {
-            Task { @MainActor in
+            retry = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(400))
-                self.update()
+                if !Task.isCancelled { self?.update() }
             }
             return
         }
