@@ -4,11 +4,11 @@ For Oriv's own password manager, see [Oriv Passwords](oriv-passwords.md). When i
 
 ## Fill on Mac
 
-Focus a username or existing-password field. On macOS 27 with WebKit’s AutoFill scripting support, click the key inside the field. On macOS 26, or when WebKit lacks that glyph, click the highlighted toolbar key. The toolbar tooltip and page-menu command say **AutoFill from Passwords**. You can also choose **Edit → AutoFill Password…** or press **⌥⇧⌘P**.
+Focus a username or existing-password field. On macOS 27 with WebKit’s AutoFill scripting support, click the key inside the field. On macOS 26, or when WebKit lacks that glyph, click the highlighted toolbar key. The toolbar tooltip and page-menu command say **AutoFill from Passwords**. You can also choose **Edit → AutoFill from Passwords** or press **⌥⇧⌘P**.
 
 Oriv checks the focused field, then requests WebKit’s native context menu at the selection. If the password action is available in that menu, Oriv invokes it. If macOS adds AutoFill during display, choose **AutoFill → Passwords…** in the menu. Authenticate with Touch ID or your Mac login password and choose the matching website and account. The picker can show the full list of passwords, so check the website and account before filling.
 
-If Oriv cannot open the focused field’s context menu, it opens the guide with the manual steps. Control-click or right-click the field and choose **AutoFill → Passwords…**. WebKit and macOS handle selection and insertion. **Library → Password AutoFill Help…** also opens the guide, with a short hint while the key is available. **Manage Passwords…** opens Apple’s app for vault management.
+If Oriv cannot open the focused field’s context menu, it opens the guide with the manual steps. Control-click or right-click the field and choose **AutoFill → Passwords…**. WebKit and macOS handle selection and insertion. **Library → Password AutoFill Help…** also opens the guide, with a short hint while the key is available. **Open Apple Passwords…** opens Apple’s app for vault management.
 
 In **System Settings → General → AutoFill & Passwords**, enable AutoFill and select Passwords. Turn on iCloud Passwords & Keychain if you want credentials on your other Apple devices.
 

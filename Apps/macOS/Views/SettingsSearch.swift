@@ -11,10 +11,10 @@ struct SettingsEntry: Identifiable, Equatable {
     var keywords = ""
 
     var id: String { "\(pane.rawValue)/\(group)/\(title)" }
-    /// Where it is, as people read it: "Privacy › Browsing data".
+    /// Where it is, as people read it: "Privacy → Browsing data".
     var location: String {
         let place = group == SettingsEntry.profileEditor ? nil : group
-        return ([pane.title, place].compactMap { $0 }).joined(separator: " › ")
+        return ([pane.title, place].compactMap { $0 }).joined(separator: " → ")
     }
 
     /// The profile editor's heading is the profile's name, so it has its own anchor.
@@ -47,11 +47,11 @@ enum SettingsSearch {
         add(.general, "Browsing", [
             ("Search engine", "google duckduckgo bing address bar default suggestions"),
             ("Restore tabs when Oriv starts", "launch reopen startup session previous"),
-            ("Default page zoom", "text size bigger smaller font percent sites own zoom reset hidden parts show"),
+            ("Default page zoom", "text size bigger smaller font percent sites own zoom reset all hidden parts show everywhere"),
         ])
         if available.profiles {
             add(.general, "Tabs", [
-                ("Control-Tab order", "switch recently used sidebar order keyboard shortcut"),
+                ("Control-Tab order", "control tab switch recently used sidebar order keyboard shortcut"),
                 (OrivStrings.previewLinks, "peek glance popup quick look open link over page"),
                 ("Archive unused tabs", "auto close old inactive automatically"),
             ])
@@ -102,15 +102,15 @@ enum SettingsSearch {
         if available.profiles {
             add(.privacy, "Crash reports", [(CrashReports.setting, "unexpected quit notice diagnostic github")])
         }
-        add(.privacy, "Ad and tracker blocking", [
-            ("Ad blocking", "ads adblock trackers strict standard allowed sites exceptions"),
+        add(.privacy, OrivStrings.adAndTrackerBlocking, [
+            (OrivStrings.adAndTrackerBlocking, "ad blocking mode ads adblock trackers off balanced strict standard allowed sites exceptions"),
             ("Allow ads on streaming services", "video music sites compatibility"),
             (PrivacyLayer.youtubeAds.title, "video adblock"),
             ("Skip ads that still start", "youtube button automatically"),
         ])
         add(.privacy, "Browsing data", [
             ("Manage Website Data…", "cookies storage offline site remove logins"),
-            ("Clear Browsing Data…", "delete history cache cookies erase"),
+            ("Clear Browsing Data…", "delete history cache cookies erase permissions zoom hidden parts"),
         ])
         add(.privacy, "Site permissions", [
             ("Saved permissions", "camera microphone location popups allow deny website"),
@@ -120,7 +120,7 @@ enum SettingsSearch {
             ("Import passwords", "csv bitwarden 1password chrome apple export move"),
             ("Use passwords in Safari and other apps", "autofill system"),
         ])
-        add(.passwords, "Apple Passwords", [("Manage Apple Passwords", "icloud keychain vault")])
+        add(.passwords, "Apple Passwords", [(OrivStrings.openApplePasswords, "manage apple passwords icloud keychain vault")])
         add(.passwords, "Set up on your Mac", [("Set up AutoFill on your Mac", "icloud keychain system settings touch id")])
         add(.extensions, "Extensions", ListedExtension.all.map { ($0.name, "add-on addon plugin extension \($0.summary)") })
         add(.assistant, "Assistant", [("Ask about this page", "enable ai questions conversation"),
@@ -204,10 +204,11 @@ enum SettingsSearch {
         highlighted = results[min(max(index + step, 0), results.count - 1)].id
     }
 
-    func show(_ pane: SettingsPane) {
+    /// Opens a pane, at one of its groups if there's one to point out.
+    func show(_ pane: SettingsPane, group: String? = nil) {
         self.pane = pane
         query = ""
-        target = nil
+        target = group.map(Target.init(group:))
     }
 
     func open(_ entry: SettingsEntry) {
@@ -231,8 +232,8 @@ struct SettingsSearchField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        OrivSearchField(text: $navigation.query, shortcut: focused ? nil : "⌘F", focused: focused, onClear: { focused = true }) {
-            TextField("Search Settings", text: $navigation.query)
+        OrivSearchField(text: $navigation.query, shortcut: "⌘F", focused: focused, focus: $focused) {
+            TextField(OrivStrings.search("settings"), text: $navigation.query)
                 .focused($focused)
                 .accessibilityIdentifier("settingsSearchField")
                 .onExitCommand { navigation.query = "" }
@@ -240,11 +241,7 @@ struct SettingsSearchField: View {
                 .onKeyPress(.downArrow) { move(1) }
                 .onKeyPress(.upArrow) { move(-1) }
         }
-        .background {
-            Button("Search Settings") { focused = true }
-                .keyboardShortcut("f")
-                .buttonStyle(.plain).opacity(0).accessibilityHidden(true)
-        }
+        .modifier(FindShortcut { focused = true })
         .padding(.horizontal, MacSettingsLayout.formHorizontalInset)
         .padding(.top, OrivSpacing.small)
     }
@@ -263,7 +260,7 @@ struct SettingsSearchResults: View {
 
     var body: some View {
         if results.isEmpty {
-            BrowserEmptyState("No settings match “\(navigation.query.trimmingCharacters(in: .whitespacesAndNewlines))”.")
+            BrowserEmptyState(noResultsFor: navigation.query)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(MacSettingsLayout.formHorizontalInset)
         } else {
@@ -286,7 +283,7 @@ struct SettingsSearchResults: View {
             HStack(spacing: OrivSpacing.medium) {
                 Image(systemName: entry.pane.symbol).font(OrivIcon.toolbarFont)
                     .foregroundStyle(theme.textSecondary)
-                    .frame(width: OrivTarget.macMinimum.width)
+                    .frame(width: OrivTarget.macCompact.width)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                     Text(entry.title).font(OrivType.body).foregroundStyle(theme.text)
@@ -299,7 +296,7 @@ struct SettingsSearchResults: View {
             .contentShape(Rectangle())
             .modifier(ListSelection(selected: selected))
         }
-        .buttonStyle(.plain)
+        .orivButton(.quiet)
         .accessibilityLabel("\(entry.title), \(entry.location)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }

@@ -29,6 +29,7 @@ private struct ServiceKey: View {
     let preferences: AssistantPreferences
     @State private var input = ""
     @State private var problem: String?
+    @State private var confirmsRemoval = false
 
     var body: some View {
         SettingsGroup(service.title) {
@@ -37,12 +38,9 @@ private struct ServiceKey: View {
                     if preferences.saved.contains(service) {
                         Label("Key saved", systemImage: "checkmark").foregroundStyle(theme.text)
                         Spacer()
-                        Button("Remove") {
-                            do { try preferences.remove(service); problem = nil }
-                            catch { problem = "Oriv couldn’t remove the key. Check that your keychain is unlocked." }
-                        }
-                        .orivButton(.secondary)
-                        .accessibilityLabel("Remove \(service.title) key")
+                        Button("Remove…") { confirmsRemoval = true }
+                            .orivButton(.secondary)
+                            .accessibilityLabel("Remove \(service.title) key…")
                     } else {
                         SecureField("\(service.title) API key", text: $input)
                             .autocorrectionDisabled()
@@ -53,10 +51,21 @@ private struct ServiceKey: View {
                     }
                 }
             }
-            if let problem { Text(problem).foregroundStyle(theme.danger).font(OrivType.detail) }
-            if let url = URL(string: address) { Link("Get a key from \(service.title)", destination: url).font(OrivType.detail) }
+            if let problem { OrivErrorLabel(problem) }
+            if let url = URL(string: address) { Link("Get a key from \(service.title)", destination: url).font(OrivType.detail).foregroundStyle(theme.accent) }
         }
         .onDisappear { input = "" }
+        .confirmationDialog("Remove the \(service.title) key?", isPresented: $confirmsRemoval) {
+            Button("Remove Key", role: .destructive, action: remove)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Oriv deletes it from this Mac’s keychain. To use \(service.title) again, you’ll need to enter a key.")
+        }
+    }
+
+    private func remove() {
+        do { try preferences.remove(service); problem = nil }
+        catch { problem = "Oriv couldn’t remove the key. Check that your keychain is unlocked." }
     }
 
     private func save() {

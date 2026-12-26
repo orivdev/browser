@@ -51,3 +51,25 @@ struct ListSelection: ViewModifier {
             }
     }
 }
+
+extension View {
+    /// The thin edge around a card, a code or a block of text; thicker with Increase Contrast.
+    func orivOutline(_ radius: CGFloat = OrivRadius.panel) -> some View { modifier(ContentOutline(radius: radius)) }
+}
+
+private struct ContentOutline: ViewModifier {
+    @Environment(\.browserTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.chromeContrastOverride) private var captureContrast
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let increased = (captureContrast ?? contrast) == .increased
+        content.overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(increased ? theme.separatorStrong : theme.separator,
+                              lineWidth: increased ? OrivOutline.enhanced : OrivOutline.hairline)
+                .allowsHitTesting(false)
+        }
+    }
+}

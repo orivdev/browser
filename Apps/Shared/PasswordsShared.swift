@@ -24,7 +24,8 @@ struct PasswordsItemIcon: View {
     }
 }
 
-/// An icon, a heading, a line of text and actions, centered in the window.
+/// An icon, a heading, a line of text and actions, centered in the window. On iPhone it scrolls when large
+/// text makes it taller than the screen, so its actions can always be reached.
 struct PasswordsCenteredState<Actions: View>: View {
     @Environment(\.browserTheme) private var theme
     let symbol: String?
@@ -34,6 +35,16 @@ struct PasswordsCenteredState<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
+        #if os(iOS)
+        ScrollView { column.frame(maxWidth: .infinity) }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .scrollBounceBehavior(.basedOnSize)
+        #else
+        column.frame(maxWidth: .infinity, maxHeight: .infinity)
+        #endif
+    }
+
+    private var column: some View {
         VStack(spacing: OrivSpacing.large) {
             if let symbol {
                 Image(systemName: symbol).font(OrivType.windowTitle).foregroundStyle(ink ?? theme.textSecondary)
@@ -56,7 +67,6 @@ struct PasswordsCenteredState<Actions: View>: View {
         // oriv:raw-metric Centered column width for gate and empty states.
         .frame(maxWidth: 380)
         .padding(OrivSpacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -111,8 +121,7 @@ struct PasswordsGate: View {
                             .onSubmit(recover)
                             .accessibilityIdentifier("passwordsRecoveryField")
                         if let recoveryError {
-                            Text(recoveryError).font(OrivType.caption).foregroundStyle(theme.danger)
-                                .fixedSize(horizontal: false, vertical: true)
+                            OrivErrorLabel(recoveryError)
                         }
                         Button("Unlock", action: recover)
                             .orivButton(.primary, busy: recovering)
@@ -123,7 +132,7 @@ struct PasswordsGate: View {
             case .failed(let message):
                 PasswordsCenteredState(symbol: "exclamationmark.triangle.fill", ink: theme.warning,
                                        title: "Oriv Passwords couldn’t open", message: message) {
-                    Button("Try Again") { passwords.retry() }.orivButton(.primary).controlSize(Self.buttonSize)
+                    Button(OrivStrings.tryAgain) { passwords.retry() }.orivButton(.primary).controlSize(Self.buttonSize)
                 }
             case .ready:
                 PasswordsCenteredState(symbol: "lock.fill", ink: theme.accent, title: "Oriv Passwords is locked",

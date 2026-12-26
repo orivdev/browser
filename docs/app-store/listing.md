@@ -86,7 +86,7 @@ internet,adblock,tracker,privacy,secure,bookmarks,profiles,sync,passkey,authenti
 | Support URL | `https://oriv.dev/support/` |
 | Marketing URL | `https://oriv.dev/` |
 | Copyright | **You:** `2026` and the name on your developer account |
-| Version | `1.7.4` |
+| Version | `1.7.5` |
 
 ## Screenshots
 
@@ -139,7 +139,7 @@ WEB ENGINE
 All pages use WKWebView. The app has the default web browser entitlement (com.apple.developer.web-browser).
 
 AD AND TRACKER BLOCKING
-On by default. It uses WebKit content rules and scripts bundled with the app; no rules or code are downloaded. To see it: open any site, then the page menu (•••) and Site Privacy & Settings. It can be turned off for one site there, or everywhere in Settings.
+On by default. It uses WebKit content rules and scripts bundled with the app; no rules or code are downloaded. To see it: open any site, then the page menu (•••) and Site Privacy. It can be turned off for one site there, or everywhere in Settings.
 
 ORIV PASSWORDS (optional, off by default)
 1. Set a passcode on the device.
@@ -164,7 +164,7 @@ The source code is public: https://github.com/orivdev/browser
 
 ## Before submitting
 
-- [ ] Use 1.7.4 (113) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
+- [ ] Use 1.7.5 (114) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
 - [ ] oriv.dev/support/ no longer says the iPhone app is coming soon.
 - [ ] Under **Version Release**, choose **Manually release this version** to pick the day.
 

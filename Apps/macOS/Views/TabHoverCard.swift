@@ -63,7 +63,7 @@ struct TabHoverCard: View {
     let tab: BrowserTab
     let selected: Bool
     let perform: (SidebarTabCommand) -> Void
-    @State private var copied = false
+    @State private var copying = OrivCopyState(clock: ContinuousClock())
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.small) {
@@ -97,7 +97,8 @@ struct TabHoverCard: View {
         .modifier(OrivMaterial.overlay(radius: OrivRadius.control))
         .background(SidebarHitTarget(kind: .tabCard))
         .accessibilityHidden(true)
-        .onChange(of: tab.id) { _, _ in copied = false }
+        .onChange(of: tab.id) { _, _ in copying.reset() }
+        .onDisappear { copying.reset() }
     }
 
     private var address: URLDisplay.LinkText? { tab.url.flatMap(URLDisplay.linkText) }
@@ -130,10 +131,11 @@ struct TabHoverCard: View {
     private func button(_ action: SidebarTabCommand) -> some View {
         let (label, symbol) = face(action)
         return ToolbarButton(label: label, symbol: symbol, identifier: "tabCard-\(action)") {
-            perform(action)
-            guard action == .copyLink else { return }
-            copied = true
-            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+            // The card says so itself, so it needs no notice over the page.
+            guard action == .copyLink, let url = tab.url else { return perform(action) }
+            Task {
+                if await copying.run({ PrivacyPasteboard.copy(url) }) { AccessibilityNotification.Announcement(OrivStrings.linkCopied).post() }
+            }
         }
         .browserGeometryMarker("tabCardAction-\(action)")
     }
@@ -141,10 +143,10 @@ struct TabHoverCard: View {
     private func face(_ action: SidebarTabCommand) -> (label: String, symbol: String) {
         switch action {
         case .mute: (SidebarTabs.muteLabel(tab), tab.isAudioMuted ? "speaker.wave.2" : "speaker.slash")
-        case .reload: ("Reload", "arrow.clockwise")
-        case .copyLink: (copied ? "Link Copied" : "Copy Link", copied ? "checkmark" : "link")
+        case .reload: (OrivStrings.reload, "arrow.clockwise")
+        case .copyLink: (copying.isCopied ? OrivStrings.linkCopied : OrivStrings.copyLink, copying.isCopied ? "checkmark" : "link")
         case .pin: (tab.isPinned ? "Unpin Tab" : "Pin Tab", tab.isPinned ? "pin.slash" : "pin")
-        case .close: ("Close Tab", "xmark")
+        case .close: (OrivStrings.closeTab, "xmark")
         default: ("", "")
         }
     }

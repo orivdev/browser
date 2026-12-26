@@ -181,9 +181,36 @@ import XCTest
         let modifiers = reloads.map { $0.keyEquivalentModifierMask.intersection([.command, .shift, .control, .option]).rawValue }
         XCTAssertEqual(Set(modifiers).count, modifiers.count)
         XCTAssertTrue(modifiers.contains(NSEvent.ModifierFlags([.command, .shift]).rawValue))
-        XCTAssertTrue(modifiers.contains(NSEvent.ModifierFlags([.command, .option]).rawValue))
+        // ⌥⌘R is a second way that the windows answer to: see testOptionCommandRStillReloadsWithoutCache.
+        XCTAssertFalse(modifiers.contains(NSEvent.ModifierFlags([.command, .option]).rawValue))
         let reader = try XCTUnwrap(all.first { $0.title == "Read Page Text" })
         XCTAssertTrue(reader.keyEquivalent.isEmpty)
+    }
+    func testReloadWithoutCacheIsInTheMenuOnce() throws {
+        func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+        let reloads = items(try XCTUnwrap(NSApp.mainMenu)).filter { $0.keyEquivalent.lowercased() == "r" }
+        XCTAssertEqual(Set(reloads.map(\.title)), ["Reload Page", "Reload Without Cache"])
+        XCTAssertEqual(reloads.count, 2)
+    }
+    func testOptionCommandRStillReloadsWithoutCache() async throws {
+        let session = BrowserSession(dataStore: .nonPersistent()); defer { session.shutdown() }
+        let tab = session.addTab(load: false)
+        let window = BackgroundUIMode.Window(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: BrowserKeyRouter(session: session))
+        BackgroundUIMode.show(window)
+        tab.webView.loadHTMLString("<p>One", baseURL: URL(string: "https://example.test/"))
+        try await waitForFixtureCondition("the page loads", timeout: 15) { !tab.isLoading && tab.url?.host == "example.test" }
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        let router = try XCTUnwrap(window.contentView.flatMap { views($0).compactMap { $0 as? BrowserKeyRouter.RoutingView }.first })
+        func press(_ flags: NSEvent.ModifierFlags) throws -> Bool {
+            router.route(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "r", charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)))
+        }
+        XCTAssertTrue(try press([.command, .option]))
+        XCTAssertTrue(try press([.command, .shift]))
+        XCTAssertFalse(try press([.command]), "The menu has the ordinary reload")
     }
     func testDevelopMenuFollowsAllowWebInspectorAndItsShortcutsAreUnique() async throws {
         func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }

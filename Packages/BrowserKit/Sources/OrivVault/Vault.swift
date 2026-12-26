@@ -267,17 +267,19 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         try cancelRemovals([id])
     }
 
-    /// Removes an item for good. Only items already in Recently Deleted can go.
-    public func deletePermanently(_ id: UUID) throws {
+    /// Removes an item for good. Only items already in Recently Deleted can go, and with `deletedAt`
+    /// only while that is still the deletion meant: another device can recover, change and delete it again.
+    public func deletePermanently(_ id: UUID, deletedAt: Date? = nil) throws {
         let item = try existing(id)
-        guard item.isDeleted else { return }
+        guard item.isDeleted, deletedAt == nil || item.deletedAt == deletedAt else { return }
         try removePermanently([id])
     }
 
-    /// Removes everything in Recently Deleted for good. Returns how many went.
+    /// Removes everything in Recently Deleted for good, or only the given items whose deletion is
+    /// still the one given. Returns how many went.
     @discardableResult
-    public func emptyRecentlyDeleted() throws -> Int {
-        let deleted = recentlyDeleted.map(\.id)
+    public func emptyRecentlyDeleted(_ deletions: [UUID: Date]? = nil) throws -> Int {
+        let deleted = recentlyDeleted.filter { deletions == nil || deletions?[$0.id] == $0.deletedAt }.map(\.id)
         try removePermanently(deleted)
         return deleted.count
     }

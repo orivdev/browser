@@ -13,6 +13,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public let id: UUID
     public let isPrivate: Bool
     public private(set) var documentRevision = 0
+    /// What the document on screen was loaded with, and from where. Kept here rather than by the
+    /// screen that shows it, which comes and goes.
+    private(set) var loadedProtections: (url: URL?, protections: SiteProtections)?
+    @ObservationIgnored private var pendingProtections: (url: URL?, protections: SiteProtections)?
     public private(set) var isResettingSiteData = false
     @ObservationIgnored private var skipHistoryOnActivation = false
     @ObservationIgnored private var isReloadingForgottenSite = false
@@ -220,7 +224,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// Web configurations made so far, for tests.
     static var configurationCount = 0
     #endif
-    @ObservationIgnored private let adBlocker: AdBlocker?
+    @ObservationIgnored let adBlocker: AdBlocker?
     @ObservationIgnored let settings: BrowserSettings?
     public internal(set) var cookieBannerResult: String?
 
@@ -1674,6 +1678,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
 
     private func releaseWebView(_ view: WKWebView) {
+        loadedProtections = nil; pendingProtections = nil
         stopHidingItems()
         leaveTranslation()
         closeSummary()
@@ -1903,6 +1908,10 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard !isClosed, backingWebView === webView else { return }
         committedDocumentRevision = documentRevision
+        // A change made while the page was arriving came too late for it.
+        loadedProtections = pendingProtections.flatMap { $0.url?.host == webView.url?.host ? $0 : nil }
+            ?? protections(for: webView.url).map { (url: webView.url, protections: $0) }
+        pendingProtections = nil
         #if os(macOS)
         if agentLead == .loading { agentLead = .shown }
         if let agent, !agent.opened, webView.url.map({ agentAllows?($0) == true }) != true { agentLeft?() }
@@ -2064,6 +2073,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     func recordAllowedMainFrameNavigation(_ request: URLRequest) {
         pendingNavigationMethod = request.httpMethod?.uppercased() ?? "GET"
         pendingNavigationHasBody = request.httpBody != nil || request.httpBodyStream != nil
+        pendingProtections = protections(for: request.url).map { (url: request.url, protections: $0) }
     }
     private func handle(_ error: Error, navigation: WKNavigation?, provisional: Bool) {
         let request = requestedNavigation

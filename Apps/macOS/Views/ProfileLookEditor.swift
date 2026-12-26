@@ -202,7 +202,7 @@ struct ProfileLookEditor: View {
                     Button("Remove Second Color", systemImage: "xmark") { look.secondColor = nil }
                         .labelStyle(.iconOnly)
                         .orivButton(.quiet)
-                        .help("Remove second color")
+                        .help("Remove Second Color")
                 }
             } else {
                 Button("Add", systemImage: "plus") {

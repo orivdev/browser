@@ -64,6 +64,41 @@ import XCTest
         window.contentView.flatMap { views($0).compactMap { $0 as? SidebarTabCollection }.first }
     }
 
+    /// These are drawn 24 pt high or less. A press 13 pt from the middle still counts.
+    func testSmallAddressControlsAnswerNearEachEdge() async throws {
+        let c = BrowserController(testing: true); defer { c.shutdown() }
+        let w = host(c); defer { w.close() }
+        func frame(_ name: String) throws -> NSRect {
+            let view = try XCTUnwrap(marker(name, in: w), name)
+            return view.convert(view.bounds, to: nil)
+        }
+        let tab = try XCTUnwrap(c.session.selectedTab)
+        tab.webView.loadHTMLString("<title>Example</title><p>Text", baseURL: URL(string: "https://example.test/"))
+        try await wait("Page did not load") { tab.title == "Example" && !tab.isLoading }
+        w.makeFirstResponder(nil)
+        for dy in [CGFloat(-13), 13] {
+            tab.zoomIn()
+            XCTAssertFalse(tab.usesDefaultZoom)
+            try await wait("Zoom control did not appear") { self.marker("browserZoomGeometry", in: w) != nil }
+            try await Task.sleep(for: .milliseconds(300))
+            let zoom = try frame("browserZoomGeometry")
+            XCTAssertEqual(zoom.height, OrivTarget.macCompact.height, accuracy: 0.5, "Drawn as before")
+            try click(NSPoint(x: zoom.midX, y: zoom.midY + dy), in: w)
+            try await wait("A press \(dy) pt from the middle did not reset the zoom") { tab.usesDefaultZoom }
+        }
+
+        c.focusAddress()
+        for offset in [CGSize(width: -13, height: 0), CGSize(width: 13, height: 0), CGSize(width: 0, height: -13), CGSize(width: 0, height: 13)] {
+            c.profileUI.address = "atlas"
+            try await wait("Clear button did not appear") { self.marker("browserAddressClearGeometry", in: w) != nil }
+            try await Task.sleep(for: .milliseconds(300))
+            let clear = try frame("browserAddressClearGeometry")
+            XCTAssertEqual(clear.size.width, OrivTarget.macCompact.width, accuracy: 0.5, "Drawn as before")
+            try click(NSPoint(x: clear.midX + offset.width, y: clear.midY + offset.height), in: w)
+            try await wait("A press at \(offset) did not clear the address") { c.profileUI.address.isEmpty }
+        }
+    }
+
     func testSearchHandsFocusToNativeCollectionAndTabLeavesIt() async throws {
         let c = BrowserController(testing: true); defer { c.shutdown() }
         let w = host(c); defer { w.close() }
@@ -1801,12 +1836,12 @@ import XCTest
     func testAddressMorphUsesReducedMotionAndPreservesAddressFieldIdentityAcrossStartPageTransitions() async throws {
         // Motion tokens must drop springs/spins/shimmers under Reduce Motion to nil or <= 0.15 s fades.
         XCTAssertEqual(OrivMacV3.Motion.addressMorph(reduceMotion: false), OrivMacV3.Motion.addressMorph)
-        XCTAssertEqual(OrivMacV3.Motion.addressMorph(reduceMotion: true), OrivMacV3.Motion.addressMorphReduced)
+        XCTAssertEqual(OrivMacV3.Motion.addressMorph(reduceMotion: true), OrivMotion.fade)
         XCTAssertEqual(OrivMacV3.Motion.addressMorphGeometry(reduceMotion: false), OrivMacV3.Motion.addressMorph)
         XCTAssertNil(OrivMacV3.Motion.addressMorphGeometry(reduceMotion: true),
                      "Reduce Motion must snap address morph geometry without travel")
-        XCTAssertLessThanOrEqual(OrivMacV3.Motion.reducedDuration, 0.15)
-        XCTAssertLessThanOrEqual(OrivMacV3.Motion.popoverReducedDuration, 0.15)
+        XCTAssertLessThanOrEqual(OrivMotion.fadeDuration, 0.15)
+        XCTAssertEqual(OrivMacV3.Motion.popover(reduceMotion: true), OrivMotion.fade)
         XCTAssertLessThanOrEqual(OrivMacV3.Motion.caFadeDuration(reduceMotion: true), 0.15)
         XCTAssertNil(OrivMacV3.Motion.addressFocus(reduceMotion: true))
         XCTAssertNil(OrivMacV3.Motion.quick(reduceMotion: true))

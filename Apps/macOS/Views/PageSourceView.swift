@@ -8,16 +8,16 @@ struct PageSourceView: View {
     let source: PageSource
 
     var body: some View {
-        OrivSheet(title: "Page Source", subtitle: source.url.absoluteString, size: .large, height: 650) {
+        OrivSheet(title: "Page source", subtitle: source.url.absoluteString, size: .large, height: 650) {
             PageSourceText(text: source.markup)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Text(PageSourceView.note(source)).font(OrivType.caption).foregroundStyle(theme.secondaryText)
+            Text(PageSourceView.note(source)).font(OrivType.caption).foregroundStyle(theme.textSecondary)
         } actions: {
-            Button("Copy") {
+            OrivCopyButton(name: "Copy page source", role: .secondary, announcement: "Page source copied") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(source.markup, forType: .string)
-            }.orivButton(.secondary)
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                return NSPasteboard.general.setString(source.markup, forType: .string)
+            }
+            OrivSheetDone { dismiss() }
         }
     }
 

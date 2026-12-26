@@ -2,6 +2,8 @@
 
 Phase 0 specification lock for the Oriv macOS Liquid Glass redesign (target: macOS 26, built with Xcode 27.2 SDK).
 
+> **Tokens today:** this is the plan as it was locked. `Apps/Shared/Theme.swift` holds the values in use. A few names below were never used and are gone from it: `Sidebar.toggleFill`, `Radius.bigField` and `Frame.fullscreenInset`.
+
 > **Mock canvas scale:** Every reference HTML mock in `docs/design/mocks/` renders at `1470 × 919` CSS px (MacBook Air 13" logical resolution). **1 CSS px = 1 macOS point (pt).** The committed JPEG previews are `2000 × 1250` rasterized renders; read authoritative numbers from the HTML CSS, not the JPEG pixel grid. Where a mock and an earlier review report disagree, the mock wins.
 
 ---

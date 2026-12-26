@@ -109,18 +109,18 @@ struct OrivCommand: Identifiable {
             controller.toggleAssistant(openSettings: context.openSettings)
         }, when: controller.canAsk && !controller.commandBarIsPrivate)
         if let tab, hasPage {
-            add(OrivCommand(id: "reload", title: "Reload Page", keywords: ["refresh"],
+            add(OrivCommand(id: "reload", title: OrivStrings.reloadPage, keywords: ["refresh"],
                             icon: .symbol("arrow.clockwise"), shortcut: "⌘R") { tab.reload() })
             add(OrivCommand(id: "back", title: "Back", icon: .symbol("chevron.backward"), shortcut: "⌘[") { tab.goBack() },
                 when: tab.canGoBack)
             add(OrivCommand(id: "forward", title: "Forward", icon: .symbol("chevron.forward"), shortcut: "⌘]") { tab.goForward() },
                 when: tab.canGoForward)
-            add(OrivCommand(id: "find", title: "Find in Page", keywords: ["search page"],
+            add(OrivCommand(id: "find", title: OrivStrings.findInPage, keywords: ["search page"],
                             icon: .symbol("text.magnifyingglass"), shortcut: "⌘F") { controller.findRequest += 1 })
             add(OrivCommand(id: "reader", title: "Read Page Text", keywords: ["reader", "article"],
                             icon: .symbol("doc.plaintext"), suggested: true) { controller.openReader() },
                 when: !tab.isLoading && !controller.isPreparingReader)
-            add(OrivCommand(id: "translate", title: tab.translator == nil ? "Translate Page" : "Show Original Page",
+            add(OrivCommand(id: "translate", title: tab.translator == nil ? "Translate Page" : OrivStrings.showOriginal,
                             subtitle: tab.translator == nil ? "Into \(PageTranslator.name(of: session.settings.translationTarget))" : nil,
                             keywords: ["translation", "language", "foreign"],
                             icon: .symbol("translate"), suggested: tab.foreignLanguage != nil) { controller.translatePage(tab) }, when: tab.canTranslate)
@@ -128,7 +128,7 @@ struct OrivCommand: Identifiable {
                             subtitle: tab.summary == nil ? "On this Mac, with Apple Intelligence" : nil,
                             keywords: ["summary", "summarise", "tldr", "key points", "short"],
                             icon: .symbol("text.line.3.summary")) { controller.summarizePage(tab) }, when: tab.canSummarize && PageSummary.isOffered)
-            add(OrivCommand(id: "hide-part", title: "Hide Part of Page…", subtitle: "Such as a banner, a panel or a sidebar",
+            add(OrivCommand(id: "hide-part", title: OrivStrings.hidePart, subtitle: "Such as a banner, a panel or a sidebar",
                             keywords: ["remove", "block", "element", "banner", "distraction"],
                             icon: .symbol("eye.slash"), shortcut: "⌃⌘H") { controller.hidePartOfPage(tab) }, when: tab.canHideItems)
             let hiddenItems = session.settings.hiddenItems(for: tab.url, isPrivate: tab.isPrivate).count
@@ -144,14 +144,14 @@ struct OrivCommand: Identifiable {
                             icon: .symbol("macwindow")) { controller.captureVisible(tab) }, when: !controller.isExportingPage)
             add(OrivCommand(id: "save-pdf", title: "Save as PDF…", keywords: ["export", "document", "download"],
                             icon: .symbol("doc.richtext")) { controller.preview(tab, for: .savePDF) }, when: !tab.isLoading && !controller.isExportingPage)
-            add(OrivCommand(id: "bookmark", title: session.isBookmarked(tab.url) ? "Remove Bookmark" : "Bookmark This Page",
-                            keywords: ["save", "favorite"],
+            add(OrivCommand(id: "bookmark", title: session.isBookmarked(tab.url) ? OrivStrings.removeBookmark : OrivStrings.addBookmark,
+                            keywords: ["save", "favorite", "bookmark this page"],
                             icon: .symbol(session.isBookmarked(tab.url) ? "bookmark.slash" : "bookmark"), shortcut: "⌘D") {
                 controller.saveCurrentPage()
             }, when: !tab.isPrivate)
             if let url = tab.url, AddressResolver.isWebURL(url) {
-                add(OrivCommand(id: "copy-link", title: "Copy Link", subtitle: "Without tracking parameters",
-                                keywords: ["url", "address", "share"], icon: .symbol("link")) { PrivacyPasteboard.copy(url) })
+                add(OrivCommand(id: "copy-link", title: OrivStrings.copyLink, subtitle: "Without tracking parameters",
+                                keywords: ["url", "address", "share"], icon: .symbol("link")) { controller.copyLink(url) })
             }
             add(OrivCommand(id: "print", title: "Print…", icon: .symbol("printer"), shortcut: "⌘P") { controller.printPage() },
                 when: !tab.isLoading)
@@ -162,7 +162,7 @@ struct OrivCommand: Identifiable {
             add(OrivCommand(id: "actual-size", title: "Actual Size", keywords: ["reset zoom", "100%"],
                             icon: .symbol("1.magnifyingglass"), shortcut: "⌘0") { tab.resetZoom() })
             if session.settings.developerTools.allowsWebInspector {
-                add(OrivCommand(id: "page-source", title: "Show Page Source", keywords: ["html", "developer", "view source"],
+                add(OrivCommand(id: "page-source", title: OrivStrings.showPageSource, keywords: ["html", "developer", "view source"],
                                 icon: .symbol("chevron.left.forwardslash.chevron.right"), shortcut: "⌥⌘U") {
                     controller.showPageSource()
                 })
@@ -181,10 +181,10 @@ struct OrivCommand: Identifiable {
         add(OrivCommand(id: "downloads", title: "Downloads", icon: .symbol("arrow.down.circle"), shortcut: "⌥⌘J") {
             controller.library = .downloads
         }, when: !external)
-        add(OrivCommand(id: "archived-tabs", title: "Archived Tabs", keywords: ["archive", "idle", "unused", "closed"],
+        add(OrivCommand(id: "archived-tabs", title: OrivStrings.archivedTabs, keywords: ["archive", "idle", "unused", "closed"],
                         icon: .symbol("archivebox")) { controller.library = .archived },
             when: !external)
-        add(OrivCommand(id: "earlier-tabs", title: "Earlier Tabs", subtitle: "Tabs open at the end of recent days",
+        add(OrivCommand(id: "earlier-tabs", title: OrivStrings.earlierTabs, subtitle: "Tabs open at the end of recent days",
                         keywords: ["yesterday", "backup", "restore", "session", "lost"],
                         icon: .symbol("calendar")) { controller.library = .earlier },
             when: !external)
@@ -196,7 +196,7 @@ struct OrivCommand: Identifiable {
                         icon: .symbol("trash"), shortcut: "⇧⌘⌫") { controller.showClearBrowsingData = true })
         add(OrivCommand(id: "website-data", title: "Manage Website Data…", keywords: ["cookies", "storage"],
                         icon: .symbol("externaldrive")) { controller.showWebsiteData = true })
-        add(OrivCommand(id: "passwords", title: "Open Apple Passwords", keywords: ["keychain", "logins"],
+        add(OrivCommand(id: "passwords", title: OrivStrings.openApplePasswords, keywords: ["keychain", "logins", "manage passwords"],
                         icon: .symbol("key")) { ApplePasswords.open() })
 
         // Appearance: one command per choice, so "dark" finds it.

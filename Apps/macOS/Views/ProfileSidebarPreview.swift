@@ -88,7 +88,7 @@ struct ProfileSidebarPreviewArtwork: View {
                     Text("⇧⌘A").font(OrivMacV3.Typography.shortcutHint)
                         .tracking(OrivMacV3.Typography.labelTracking)
                         .foregroundStyle(tertiary)
-                } else { Image(systemName: "xmark.circle.fill").frame(width: OrivTarget.macMinimum.width) }
+                } else { Image(systemName: "xmark.circle.fill").frame(width: OrivTarget.macCompact.width) }
             }
             .font(OrivMacV3.Typography.detail).foregroundStyle(secondary)
             .padding(.horizontal, OrivMacV3.SidebarLayout.searchPaddingHorizontal)

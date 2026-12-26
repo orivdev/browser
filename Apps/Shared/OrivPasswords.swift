@@ -958,6 +958,35 @@ enum PasswordDevice {
         return true
     }
 
+    /// An item just moved to Recently Deleted, for offering Undo. Each removal is a new offer, even
+    /// of the same item, so an old offer can't act on a later removal.
+    struct Removal: Identifiable, Equatable {
+        let id = UUID()
+        let itemID: UUID
+        let kind: VaultItem.Kind
+        let deletedAt: Date
+    }
+
+    /// The Undo to offer once `entry` is in Recently Deleted. Nil if it isn't.
+    func removal(of entry: VaultEntry) -> Removal? {
+        guard isReady, isWindowUnlocked, let current = vault.entry(entry.id), let deletedAt = current.deletedAt else { return nil }
+        return Removal(itemID: current.id, kind: current.kind, deletedAt: deletedAt)
+    }
+
+    /// Whether Undo still means this removal. Another device can recover the item, delete it again or
+    /// remove it for good meanwhile. A view that reads this takes its offer away when that happens.
+    func canUndo(_ removal: Removal) -> Bool {
+        isReady && isWindowUnlocked && vault.entry(removal.itemID)?.deletedAt == removal.deletedAt
+    }
+
+    /// Takes back exactly this removal, or does nothing.
+    @discardableResult
+    func undo(_ removal: Removal) -> Bool {
+        guard canUndo(removal), (try? vault.restore(removal.itemID)) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
     /// Brings an item back from Recently Deleted.
     @discardableResult
     func restore(_ entry: VaultEntry) -> Bool {
@@ -966,17 +995,21 @@ enum PasswordDevice {
         return true
     }
 
-    /// Removes an item in Recently Deleted for good, here and on every device.
+    /// Removes an item in Recently Deleted for good, here and on every device. It stays if it was
+    /// recovered or deleted again since `entry` was shown.
     @discardableResult
     func deletePermanently(_ entry: VaultEntry) -> Bool {
-        guard windowRequester != nil, (try? vault.deletePermanently(entry.id)) != nil else { return false }
+        guard windowRequester != nil, (try? vault.deletePermanently(entry.id, deletedAt: entry.deletedAt)) != nil else { return false }
         syncSoon()
         return true
     }
 
+    /// `entries` are the ones the person was asked about. One that synced in meanwhile stays, and so
+    /// does one deleted again since.
     @discardableResult
-    func emptyRecentlyDeleted() -> Bool {
-        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted()) != nil else { return false }
+    func emptyRecentlyDeleted(_ entries: [VaultEntry]? = nil) -> Bool {
+        let asked = entries.map { Dictionary($0.compactMap { entry in entry.deletedAt.map { (entry.id, $0) } }) { first, _ in first } }
+        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(asked)) != nil else { return false }
         syncSoon()
         return true
     }
@@ -1012,15 +1045,19 @@ enum PasswordDevice {
         leakTask = Task { [weak self] in
             var ranges: [String: Set<String>] = [:]
             var failed: Set<String> = []
-            let lookup: @Sendable (String) async -> (String, Set<String>?) = { prefix in
-                (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
+            // Nil when Passwords locked before the request began. The next check asks for those.
+            let lookup: @Sendable (String) async -> (String, Set<String>?)? = { [weak self] prefix in
+                guard await self?.leakCheckStopped == false else { return nil }
+                return (prefix, try? LeakRangeResponse.suffixes(from: await fetch(prefix)))
             }
-            await withTaskGroup(of: (String, Set<String>?).self) { group in
+            await withTaskGroup(of: (String, Set<String>?)?.self) { group in
                 var pending = prefixes.sorted().makeIterator()
                 // A few requests at a time.
-                for _ in 0..<6 { if let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
-                for await (prefix, suffixes) in group {
-                    if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
+                for _ in 0..<6 { if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } } }
+                for await answer in group {
+                    if let (prefix, suffixes) = answer {
+                        if let suffixes { ranges[prefix] = suffixes } else { failed.insert(prefix) }
+                    }
                     if self?.leakCheckStopped == false, let prefix = pending.next() { group.addTask { await lookup(prefix) } }
                 }
             }

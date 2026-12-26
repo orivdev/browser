@@ -260,6 +260,7 @@ struct MobileTabGrid: UIViewControllerRepresentable {
             if tab.isPrivate { cell?.restore() }
             controller.close([tab.id], animation: { [weak cell] finish in
                 guard let cell, cell.representedTabID == tab.id else { finish(); return }
+                UIImpactFeedbackGenerator(style: .light, view: cell).impactOccurred()
                 cell.flyAway(velocity:velocity, completion:finish)
             }, cancelled: { [weak cell] in if cell?.representedTabID == tab.id { cell?.restore() } })
         }
@@ -268,12 +269,12 @@ struct MobileTabGrid: UIViewControllerRepresentable {
         cell.isAccessibilityElement = true
         cell.accessibilityLabel = "\(tab.isPinned ? "Pinned. " : "")\(tab.isPrivate ? "Private. " : "")\(tab.displayTitle)"
         cell.accessibilityTraits = controller.session.selectedTabID == tab.id ? [.button, .selected] : [.button]
-        cell.accessibilityHint = "Double tap to open. Actions include Close Tab and Move Earlier or Later."
+        cell.accessibilityHint = "Actions include Close Tab and Move Earlier or Later."
         cell.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "Duplicate Tab") { _ in controller.session.duplicateTab(tab.id); return true },
-            UIAccessibilityCustomAction(name: "Copy Link") { _ in if let url = tab.url { PrivacyPasteboard.copy(url) }; return true },
+            UIAccessibilityCustomAction(name: OrivStrings.duplicateTab) { _ in controller.session.duplicateTab(tab.id); return true },
+            UIAccessibilityCustomAction(name: OrivStrings.copyLink) { _ in if let url = tab.url { controller.copyLink(url) }; return true },
             UIAccessibilityCustomAction(name: "Close Other Tabs") { _ in controller.closeOtherTabs(tab); return true },
-            UIAccessibilityCustomAction(name: "Close Tab") { _ in controller.close([tab.id]); return true },
+            UIAccessibilityCustomAction(name: OrivStrings.closeTab) { _ in controller.close([tab.id]); return true },
             UIAccessibilityCustomAction(name: "Move Earlier") { _ in controller.session.moveTab(tab.id, offset: -1); return true },
             UIAccessibilityCustomAction(name: "Move Later") { _ in controller.session.moveTab(tab.id, offset: 1); return true },
             UIAccessibilityCustomAction(name: tab.isPinned ? "Unpin Tab" : "Pin Tab") { _ in controller.session.togglePinned(tab.id); return true }
@@ -319,26 +320,23 @@ struct MobileTabGrid: UIViewControllerRepresentable {
         }
         let configuration = UIContextMenuConfiguration(actionProvider: { _ in
             var items: [UIMenuElement] = [
-                UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc"), attributes: tab.url == nil ? .disabled : []) { _ in if let url = tab.url { PrivacyPasteboard.copy(url) } },
-                UIAction(title: "Copy Original Link", image: UIImage(systemName: "link"), attributes: tab.url == nil ? .disabled : []) { _ in if let url = tab.url { PrivacyPasteboard.copy(url, original: true) } },
+                UIAction(title: OrivStrings.copyLink, image: UIImage(systemName: "doc.on.doc"), attributes: tab.url == nil ? .disabled : []) { _ in if let url = tab.url { controller.copyLink(url) } },
+                UIAction(title: "Copy Original Link", image: UIImage(systemName: "link"), attributes: tab.url == nil ? .disabled : []) { _ in if let url = tab.url { controller.copyLink(url, original: true) } },
                 action(tab.isPinned ? "Unpin Tab" : "Pin Tab", "pin") { controller.session.togglePinned(tab.id) },
-                action("Duplicate", "plus.square.on.square") { controller.session.duplicateTab(tab.id) },
+                action(OrivStrings.duplicateTab, "plus.square.on.square") { controller.session.duplicateTab(tab.id) },
                 action("Move Earlier", "arrow.up") { controller.session.moveTab(tab.id, offset: -1) },
                 action("Move Later", "arrow.down") { controller.session.moveTab(tab.id, offset: 1) }
             ]
             items = [UIMenu(options: .displayInline, children: [items.removeFirst()]), UIMenu(options: .displayInline, children: items)]
             var destinationsGroup: [UIMenuElement] = []
             destinationsGroup.append(UIMenu(title: "Move to Profile", image: UIImage(systemName: "person.crop.circle"), children: profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }.map { profile in
-                UIAction(title: profile.name, attributes: tab.url == nil ? .disabled : []) { _ in controller.move(tab, to: profile) }
+                UIAction(title: profile.name, image: profile.displayIcon.uiImage(), attributes: tab.url == nil ? .disabled : []) { _ in controller.move(tab, to: profile) }
             }))
-            let page = profiles.profiles.first { $0.id == controller.profileID }.flatMap { ContinuityPage(url: tab.url, title: tab.title, profile: $0, isPrivate: tab.isPrivate) }
-            let destinations: [UIMenuElement] = profiles.continuity.otherDevices.map { device in
-                UIAction(title: device.name, attributes: page == nil || !profiles.continuity.canSendPage ? .disabled : []) { _ in if let page { profiles.continuity.sendPage(page, to: device.id) } }
-            }
-            destinationsGroup.append(UIMenu(title: "Open on Mac", image: UIImage(systemName: "paperplane"), children: destinations.isEmpty ? [UIAction(title: OrivStrings.setupSyncInSettings, attributes: .disabled) { _ in }] : destinations))
+            destinationsGroup.append(MobileSendDestinations(url: tab.url, title: tab.title, isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
+                .menu(controller: controller, profiles: profiles))
             items.append(UIMenu(options: .displayInline, children: destinationsGroup))
             items.append(UIMenu(options: .displayInline, children: [
-                action("Close", "xmark", destructive: true) { controller.close([tab.id]) },
+                action(OrivStrings.closeTab, "xmark", destructive: true) { controller.close([tab.id]) },
                 action("Close Other Tabs", "xmark.square", destructive: true) { controller.closeOtherTabs(tab) }
             ]))
             return UIMenu(children: items)
@@ -664,6 +662,10 @@ struct GridCloseGlyph: View {
         deinit { timeout?.cancel() }
     }
     @ObservationIgnored private var captures: [UUID: SnapshotCapture] = [:]
+    #if DEBUG
+    /// For tests that time frames: a picture of a page is still being taken.
+    var isCapturing: Bool { !captures.isEmpty }
+    #endif
     var cardFrames: [UUID: CGRect] = [:]
     var activeID: UUID?
     private(set) var livePreparation:UUID?

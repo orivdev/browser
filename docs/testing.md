@@ -70,7 +70,7 @@ The native Mac test scheme and `scripts/capture-mac-visuals.sh` default to `ORIV
 
 Captures continuously audit `NSWorkspace.shared.frontmostApplication`, activation notifications, and every test-app window frame against every screen. Move/resize/update notifications and a 50 ms timer check placement. SwiftUI's own hidden measurement windows are moved before ordering and counted separately as `hiddenAuxiliaryRelocations`; any visible overlap fails the run and is immediately ordered out. Native Mac test teardown checks the cumulative audit too. Manifests must report accessory policy, positive frame/frontmost sample counts, and zero display/frontmost/activation violations after placement. Geometry checks use coordinates relative to the window. No window is moved onto a display or an active Space to repair rendering.
 
-Background runs skip compositor and Liquid Glass captures before requesting WindowServer pixels. The PNG bridge is reserved for separately approved foreground runs and attempts only the isolated process's validated window IDs. Separately labelled `WKWebView.takeSnapshot` page images and opaque `cacheDisplay` candidates permit off-screen fallback review. A page snapshot does not verify Liquid Glass, and a cache candidate must be visually inspected before accepting non-glass chrome. Never silently replace glass evidence with a 2D render.
+Background runs skip compositor and Liquid Glass captures before requesting WindowServer pixels. The PNG bridge is reserved for separately approved foreground runs and attempts only the isolated process's validated window IDs. Separately labelled `WKWebView.takeSnapshot` page images and opaque `cacheDisplay` candidates permit off-screen fallback review. A page snapshot does not verify Liquid Glass, and a cache candidate must be visually inspected before accepting non-glass chrome. `cacheDisplay` paints the glass that AppKit puts behind standard toolbar buttons and the selected Settings tab as plain white, so in dark pictures their light symbols disappear. A plain macOS toolbar does the same; it is not an Oriv defect. Never silently replace glass evidence with a 2D render.
 
 System full screen, menu reveal and rendered video playback are foreground-only checks and are explicitly skipped in background mode. Sidebar full-screen layout can still be exercised by a clearly labelled geometry fixture in a normal background window; that is not a system transition test. `ORIV_FOREGROUND_UI=1` overrides the background default only after explicit orchestrator approval. Do not enable it during ordinary work. Use device tools for Simulator tests and never open the Simulator.app GUI.
 
@@ -333,7 +333,11 @@ iPhone gates and CI. The audited app launches with disposable browser state.
 
 For the 30-private-tab grid timing workload, run
 `ORIV_GRID_TIMING_ONLY=1 ./scripts/check-iphone.sh` headlessly. The original
-workload measures callback gaps over three open, close and select cycles. The
+workload measures callback gaps over three open, close and select cycles. Its
+150 ms limit holds while macOS lets the Mac use all its cores. It waits for that
+first, and measures again when cores were held back during a pass over the limit;
+every pass prints an `ORIV_GRID_CALLBACK` row with its cores, and the last pass
+always counts. The
 opening matrix tests 30 private tabs with isolated and shared stores, with and
 without thumbnail capture. Each configuration uses a fresh grid with two
 mounted-in-turn WebKit fixtures and 28 lazy tabs. It records the first open

@@ -12,6 +12,7 @@ struct EarlierTabsView: View {
     let openAll: ([TabRecord]) -> Void
     /// Nil until the files have been read.
     @State private var days: [TabBackup]?
+    @State private var notice: OrivNotice?
 
     private func matching(_ day: TabBackup) -> [TabRecord] {
         day.tabs.filter { tab in
@@ -26,24 +27,28 @@ struct EarlierTabsView: View {
                 if days.isEmpty {
                     BrowserEmptyState("No earlier tabs yet. The tabs you have open at the end of a day appear here the next time you use Oriv.")
                 } else if days.allSatisfy({ matching($0).isEmpty }) {
-                    BrowserEmptyState("No results for “\(search)”.")
+                    BrowserEmptyState(noResultsFor: search)
                 } else {
                     list(days)
                 }
             } else {
-                Spacer()
+                BrowserEmptyState(loading: "Loading earlier tabs…")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: session.tabBackupRevision) { days = await session.earlierTabs() }
+        .orivNotice($notice)
         #if os(iOS)
-        .background(theme.surface).navigationTitle("Earlier Tabs").navigationBarTitleDisplayMode(.inline)
+        .background(theme.surface).navigationTitle(OrivStrings.earlierTabs).navigationBarTitleDisplayMode(.inline)
         #endif
     }
 
     private func list(_ days: [TabBackup]) -> some View {
         let openPages = Set(session.tabs.filter { !$0.isPrivate }.compactMap(\.url?.pageAddress))
         return List {
+            #if os(macOS)
+            LibraryListTop()
+            #endif
             ForEach(days) { day in
                 let tabs = matching(day)
                 if !tabs.isEmpty {
@@ -55,13 +60,21 @@ struct EarlierTabsView: View {
                             Button { open(tab) } label: { row(tab, isOpen: isOpen, context: context) }
                                 .orivButton(.quiet)
                                 .accessibilityHint(isOpen ? "Shows this tab" : "Opens this page in a new tab")
+                                #if os(iOS)
+                                .listRowBackground(theme.surfaceRaised)
+                                #endif
+                                .contextMenu {
+                                    if let url = tab.url {
+                                        PageRowMenu(url: url, notice: $notice, openInNewTab: isOpen ? nil : { open(tab) })
+                                    }
+                                }
                         }
                     } header: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(HistoryDay.title(for: day.savedAt))
                             Spacer()
                             if closed.isEmpty {
-                                Text("All open").font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                                Text("All open").font(OrivType.caption).foregroundStyle(theme.textSecondary)
                             } else if closed.count > 1 {
                                 Button("Open \(closed.count) Tabs") { openAll(tabs) }.orivButton(.link)
                                     .accessibilityLabel("Open \(closed.count) tabs from \(HistoryDay.title(for: day.savedAt))")

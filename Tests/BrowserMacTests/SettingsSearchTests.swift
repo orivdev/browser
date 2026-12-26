@@ -21,7 +21,16 @@ import XCTest
         XCTAssertEqual(titles("zoom banana"), [])
         XCTAssertEqual(titles("oom"), [])
         XCTAssertEqual(titles("   "), [])
-        XCTAssertEqual(titles("›…"), [])
+        XCTAssertEqual(titles("→…"), [])
+    }
+
+    /// Settings that got a new name are still found by the old one.
+    func testOldNamesStillFindTheirSettings() {
+        XCTAssertEqual(titles("control-tab order"), ["Control-Tab order"])
+        XCTAssertTrue(titles("ad blocking").contains { $0 == "Mode" || $0 == OrivStrings.adAndTrackerBlocking })
+        XCTAssertTrue(titles("blocking mode").contains { $0 == "Mode" || $0 == OrivStrings.adAndTrackerBlocking })
+        XCTAssertFalse(titles("manage passwords").isEmpty)
+        XCTAssertFalse(titles("reset all").isEmpty)
     }
 
     func testTitleMatchesComeFirst() {

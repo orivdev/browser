@@ -11,16 +11,16 @@ struct ReaderTextView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: OrivSpacing.larger) {
                     Text(capture.title).font(.system(size: size * 1.5, weight: .bold)).textSelection(.enabled)
-                    Text(capture.url.host ?? "").font(OrivType.detail).foregroundStyle(theme.secondaryText)
+                    Text(capture.url.host ?? "").font(OrivType.detail).foregroundStyle(theme.textSecondary)
                     Text(capture.text).font(.system(size: size)).lineSpacing(OrivSpacing.small).textSelection(.enabled)
                     Divider()
-                    Text(capture.explanation + " This reading view is temporary and stays on your Mac.").font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                    Text(capture.explanation + " This reading view is temporary and stays on your Mac.").font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         } actions: {
             Button("Smaller Text", systemImage: "textformat.size.smaller") { size = max(14, size - 2) }.labelStyle(.iconOnly).orivButton(.secondary)
             Button("Larger Text", systemImage: "textformat.size.larger") { size = min(30, size + 2) }.labelStyle(.iconOnly).orivButton(.secondary)
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            OrivSheetDone { dismiss() }
         }
     }
 }

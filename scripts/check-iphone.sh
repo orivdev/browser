@@ -60,6 +60,7 @@ suites=(
   WebPlatformTests
   DeveloperToolsIntegrationTests
   MobileAppearanceTests
+  MobileDesignTests
   MobileEarlierTabsTests
   MobilePageToolsTests
   MobileSuggestionTests

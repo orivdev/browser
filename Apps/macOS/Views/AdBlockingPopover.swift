@@ -2,7 +2,6 @@ import BrowserEngine
 import SwiftUI
 
 struct AdBlockingPopover: View {
-    @Environment(\.browserTheme) private var theme
     @FocusState private var blockingModeFocused: Bool
     let session: BrowserSession
     private var blocker: AdBlocker { session.adBlocker }
@@ -10,26 +9,25 @@ struct AdBlockingPopover: View {
 
     var body: some View {
         OrivPopover(title: OrivStrings.sitePrivacy, symbol: "shield.lefthalf.filled", maximumHeight: 620) {
-            SettingRow(detail: blocker.mode.detail) {
-                Picker("Blocking mode", selection: Binding(get: { blocker.mode }, set: { blocker.setMode($0) })) {
-                    ForEach(AdBlockingMode.allCases) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
-                    .focusable().focused($blockingModeFocused)
+            SettingRow(detail: "\(blocker.mode.detail) \(OrivStrings.appliesToProfile)") {
+                VStack(alignment: .leading, spacing: OrivSpacing.small) {
+                    Text(OrivStrings.adAndTrackerBlocking).font(OrivType.headline).accessibilityHidden(true)
+                    Picker(OrivStrings.adAndTrackerBlocking, selection: Binding(get: { blocker.mode }, set: { blocker.setMode($0) })) {
+                        ForEach(AdBlockingMode.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                        .focusable().focused($blockingModeFocused)
+                }
             }
             if let tab, AdBlocker.host(for: tab.url) != nil {
                 Divider()
                 PrivacyShieldControls(session: session, tab: tab)
             }
             if blocker.isPreparing { ProgressView("Preparing protection…").controlSize(.small) }
-            if let error = blocker.preparationError {
-                Text(error).font(OrivType.caption).foregroundStyle(theme.danger)
-            }
+            if let error = blocker.preparationError { OrivErrorLabel(error) }
             if blocker.mode == .strict {
                 if blocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection).controlSize(.small) }
-                if let error = blocker.cnamePreparationError { Text(error).font(OrivType.caption).foregroundStyle(theme.danger) }
+                if let error = blocker.cnamePreparationError { OrivErrorLabel(error) }
             }
-            Text("Protection applies to regular and private tabs in this profile. Reload to apply changes.")
-                .font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
         }
             .defaultFocus($blockingModeFocused, true)
             .browserGeometryMarker("sitePrivacyPanelGeometry")

@@ -16,9 +16,10 @@ import XCTest
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("autofill-capture-\(UUID().uuidString)")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "autofill-capture-\(UUID().uuidString)"))
-        let keychain = DeviceVaultKeychain(service: "dev.oriv.vault.autofill-capture.\(UUID().uuidString)")
+        // The test build is unsigned, so it has no keychain of its own.
+        let keychain = MemoryVaultKeychain()
         let location = PasswordsLocation(directory: root, keychain: keychain, isShared: true, sharedDefaults: defaults)
-        addTeardownBlock { try? keychain.delete(); try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let key = VaultKey.generate()
         try keychain.save(key)
         let vault = Vault(storage: DirectoryVaultStorage(directory: location.items))

@@ -71,6 +71,27 @@ import XCTest
         XCTAssertFalse(session.tabs.isEmpty, "The profile carries on")
     }
 
+    func testANoticeShowsInTheWindowItIsAboutAndLeavesWithIt() async throws {
+        let profiles = makeProfiles(); defer { profiles.shutdown() }
+        let controller = profiles.controller, item = try await open(profiles)
+        controller.confirm(OrivNotice(message: "Link copied"), on: item.tab)
+        XCTAssertNil(controller.pageNotice)
+        XCTAssertEqual(controller.smallWindowNotices[item.tab.id]?.message, "Link copied")
+        try await eventually("it leaves by itself") { controller.smallWindowNotices[item.tab.id] == nil }
+        controller.confirm(OrivNotice(message: "Link copied"), on: controller.session.selectedTab)
+        XCTAssertEqual(controller.pageNotice?.message, "Link copied")
+    }
+
+    func testOptionCommandRReloadsASmallWindowWithoutTheCache() async throws {
+        let profiles = makeProfiles(); defer { profiles.shutdown() }
+        let item = try await open(profiles), window = try XCTUnwrap(item.window)
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "®", charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15))
+        XCTAssertTrue(window.performKeyEquivalent(with: key))
+        XCTAssertTrue(profiles.smallWindows.open.first === item)
+    }
+
     func testOpeningAsATabKeepsTheLivePage() async throws {
         let profiles = makeProfiles(); defer { profiles.shutdown() }
         var shown = 0; profiles.showRegularWindow = { shown += 1 }

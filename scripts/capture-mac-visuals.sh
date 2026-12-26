@@ -17,6 +17,7 @@
 #   ORIV_GLASS_SCENE=sidebar-chromatic captures the selected row, pins and accessibility fallbacks.
 #   ORIV_GLASS_SCENE=sidebar-width captures the expanded sidebar and inventories the File menu.
 #   ORIV_GLASS_SCENE=landing captures the oriv.dev product shots: each profile colour and Site Privacy.
+#   ORIV_GLASS_SCENE=panel-states captures Undo, downloads, a changed protection, a notice and Increase Contrast.
 #   The default PID-validated PNG bridge captures only the app's own window IDs.
 #   ORIV_CAPTURE_RENDERER=inprocess opts into ScreenCaptureKit instead.
 #   The output directory must not exist or must be empty. Default: build/visual-runs/<timestamp>-mac
@@ -259,7 +260,7 @@ if os.environ.get("ORIV_GLASS_SCENE") == "sidebar-opacity":
 if os.environ.get("ORIV_GLASS_SCENE") == "design-system":
     expected = {f"mac-glass-design-system-{theme}-{state}{suffix}" for theme in ("light", "dark", "black")
                 for state in ("standard", "reduced", "increased")
-                for suffix in ("", "-controls", "-rows", "-notices", "-presentations", "-design-v3")}
+                for suffix in ("", "-controls", "-rows", "-notices", "-states", "-passwords", "-page-bars", "-presentations", "-design-v3")}
     if m.get("backgroundUI", {}).get("enabled", False):
         evidence = {scene["name"] for scene in m.get("evidence", [])}
         missing = {name + "-opaque-fallback" for name in expected} - evidence
@@ -310,6 +311,12 @@ if os.environ.get("ORIV_GLASS_SCENE") == "settings-search":
         evidence = {scene["name"] for scene in m.get("evidence", [])}
         missing = {name + "-opaque-fallback" for name in expected} - evidence
         if missing: problems.append(f"missing Settings search evidence: {sorted(missing)}")
+if os.environ.get("ORIV_GLASS_SCENE") == "panel-states":
+    expected = {f"mac-glass-panel-states-{name}-{surface}" for name in ("light", "dark", "increased", "increased-dark")
+                for surface in ("library-undo", "library-history", "library-downloads", "site-privacy-changed", "notice")}
+    expected |= {f"mac-glass-panel-states-{name}-{surface}" for name in ("increased", "increased-dark")
+                 for surface in ("website-data", "profiles", *["settings-" + pane for pane in
+                                 ("general", "profiles", "continuity", "appearance", "privacy", "passwords", "extensions", "assistant", "agents", "about")])}
 if os.environ.get("ORIV_GLASS_SCENE") == "settings-audit":
     surfaces = (
         "general", "profiles", "continuity", "appearance", "privacy", "passwords", "extensions", "assistant", "agents", "about",

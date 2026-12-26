@@ -15,7 +15,9 @@ struct DesignSystemGallery: View {
     private var theme: Theme { baseTheme.respecting(contrast) }
 
     enum Page: String, CaseIterable {
-        case foundations, controls, rows, notices, presentations
+        case foundations, controls, rows, notices, states, passwords
+        case pageBars = "page-bars"
+        case presentations
         #if os(macOS)
         case designV3 = "design-v3"
         #endif
@@ -76,6 +78,9 @@ struct DesignSystemGallery: View {
             case .controls: controls
             case .rows: rows
             case .notices: notices
+            case .states: states
+            case .passwords: passwordsRows
+            case .pageBars: pageBars
             case .presentations: presentations
             #if os(macOS)
             case .designV3: designV3
@@ -99,6 +104,13 @@ struct DesignSystemGallery: View {
                 Button("Dismiss") {}.orivButton(.quiet)
                 Button("Delete", role: .destructive) {}.orivButton(.destructive)
                 Button("Show All") {}.orivButton(.link)
+            }
+            buttonLayout {
+                OrivCopyButton(name: "Copy user name") { true }
+                Label { Text(OrivStrings.copied) } icon: { Image(systemName: "checkmark").foregroundStyle(theme.success) }
+                    .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                OrivCopyButton(name: "Copy recovery key", role: .secondary) { true }
+                OrivCopyButton(name: "Copy verification code", title: nil) { true }
             }
             Button("Unavailable") {}.orivButton(.secondary).disabled(true)
             HStack(spacing: OrivSpacing.small) {
@@ -126,9 +138,20 @@ struct DesignSystemGallery: View {
             OrivSearchField(text: $query, shortcut: "⇧⌘A", sidebar: true) {
                 TextField("Search tabs", text: $query)
             }
-            OrivSearchField(text: $contentQuery, focused: true, onClear: { searchFocused = true }) {
-                TextField("Search bookmarks", text: $contentQuery).focused($searchFocused)
+            OrivSearchField(text: $query, shortcut: "⌘F") {
+                TextField(OrivStrings.search("bookmarks"), text: $query)
             }
+            OrivSearchField(text: $contentQuery, focused: true, focus: $searchFocused) {
+                TextField(OrivStrings.search("bookmarks"), text: $contentQuery).focused($searchFocused)
+            }
+            #else
+            VStack(spacing: .zero) {
+                DestructiveRow(title: OrivStrings.deleteProfilePrompt) {}.padding(OrivSpacing.medium)
+                Divider()
+                DestructiveRow(title: OrivStrings.clearHistoryPrompt) {}.disabled(true).padding(OrivSpacing.medium)
+            }
+            .buttonStyle(.plain)
+            .background(theme.surfaceRaised, in: .rect(cornerRadius: OrivRadius.card))
             #endif
         }
     }
@@ -174,15 +197,139 @@ struct DesignSystemGallery: View {
 
     private var notices: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.small) {
+            OrivBanner("Getting the whole page…", symbol: "camera.viewfinder")
             OrivBanner("Sync is on", tone: .success)
             OrivBanner("Private browsing", tone: .privateBrowsing)
             OrivBanner("Storage is unavailable", tone: .warning, dismiss: {})
-            OrivBanner(message: "Bookmark removed", dismiss: {}) {
-                Button("Undo") {}.orivButton(.link)
+            OrivBanner(message: "Couldn’t load the tracker list.", tone: .danger, dismiss: {}) {
+                Button(OrivStrings.tryAgain) {}.orivButton(.link)
             }
-            BrowserEmptyState("No bookmarks match your search.")
-            PageErrorState(message: "The server couldn’t be reached.", host: "atlas.example", retry: {})
+            OrivBanner(message: "Bookmark removed", dismiss: {}) {
+                Button(OrivStrings.undo) {}.orivButton(.link)
+            }
+            // The gallery's own copies stay. In the app, `orivNotice` shows them and takes them away.
+            VStack(spacing: OrivSpacing.medium) {
+                OrivBanner(OrivStrings.linkCopied, tone: .success, style: .floating)
+                OrivBanner(message: "Downloading example.pdf…", symbol: "arrow.down.circle", style: .floating) {
+                    Button("Open") {}.orivButton(.link)
+                }
+            }
+            .frame(maxWidth: .infinity).padding(.top, OrivSpacing.small)
+            OrivErrorLabel("Couldn’t save the report. Choose another location.").padding(.top, OrivSpacing.small)
         }
+    }
+
+    private var states: some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.small) {
+            BrowserEmptyState("No bookmarks yet. Save a page with ⌘D.") {
+                Button("Import Bookmarks…") {}.orivButton(.link)
+            }
+            Divider()
+            BrowserEmptyState(noResultsFor: "atlas")
+            Divider()
+            BrowserEmptyState(loading: "Loading website data…")
+            Divider()
+            BrowserOnboardingState(symbol: "key.fill", title: "No passwords yet",
+                                   message: "Save logins as you browse, add one here, or import them from another password manager.",
+                                   primary: .init(title: "New Password", symbol: "plus") {},
+                                   secondary: .init(title: "Import…", symbol: "square.and.arrow.down") {})
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            PageErrorState(message: "The server couldn’t be reached.", host: "atlas.example", retry: {})
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var passwordsRows: some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.xs) {
+            passwordsRow("atlas.example", "sam@example.com")
+            passwordsRow("Coastal Research Archive", "a.very.long.user.name.for.the.archive@example.com", hovered: true)
+            passwordsRow("library.example", "reader@example.com", selected: true)
+            passwordsRow("radio.example", "Found in a known leak", symbol: ("exclamationmark.octagon.fill", theme.danger))
+            passwordsRow("paper.example", "Used for 3 logins", symbol: ("exclamationmark.triangle.fill", theme.warning))
+            passwordsRow("docs.example", "sam@example.com", code: true)
+        }
+    }
+
+    private func passwordsRow(_ title: String, _ detail: String, symbol: (name: String, ink: Color)? = nil,
+                              selected: Bool = false, hovered: Bool = false, code: Bool = false) -> some View {
+        PasswordsRowLayout(title: title, detail: detail, symbol: symbol, emphasized: selected, alignment: code ? .top : .center,
+                           titleInk: AnyShapeStyle(theme.text), detailInk: AnyShapeStyle(theme.textSecondary)) {
+            #if os(macOS)
+            let size: CGFloat = 28
+            #else
+            let size = OrivSpacing.xxl
+            #endif
+            SiteIdentity(url: URL(string: "https://\(title.contains(" ") ? "coastal.example" : title)"), size: size,
+                         isSelected: selected, cachedOnly: true)
+        } below: {
+            if code { Text("123 456").font(OrivType.title.monospacedDigit()).foregroundStyle(theme.text) }
+        } accessory: {
+            if code { OrivCopyButton(name: "Copy verification code", title: nil) { true } }
+        }
+        #if os(macOS)
+        .modifier(PasswordsRowSurface(selected: selected, hovered: hovered, hasBelow: code))
+        #endif
+    }
+
+    private var pageBars: some View {
+        VStack(spacing: OrivSpacing.large) {
+            #if os(macOS)
+            let close = PageBarClose(label: "Close", identifier: "") {}
+            PageToolBar(mode: v3Mode, kind: .row(startsWithField: true), close: close) {
+                OrivSearchField(text: $contentQuery, focused: true) { TextField("Find in page", text: $contentQuery) }
+                Text("3 of 12").font(OrivType.caption).monospacedDigit().foregroundStyle(theme.textSecondary).fixedSize()
+                ToolbarButton(label: "Find previous", symbol: "chevron.up") {}
+                ToolbarButton(label: "Find next", symbol: "chevron.down") {}
+            }
+            PageToolBar(mode: v3Mode, close: close) {
+                Image(systemName: "translate").foregroundStyle(theme.textSecondary).frame(width: OrivSpacing.large)
+                Text("Translated from Spanish").font(OrivType.body)
+                Spacer(minLength: OrivSpacing.small)
+                Button(OrivStrings.showOriginal) {}.orivButton(.secondary)
+            }
+            PageToolBar(mode: v3Mode) {
+                Image(systemName: "eye.slash").foregroundStyle(theme.textSecondary)
+                Text("Click something to hide").font(OrivType.body)
+                Spacer(minLength: OrivSpacing.small)
+                Button("Hide") {}.orivButton(.primary).disabled(true)
+                Button("Done") {}.orivButton(.secondary)
+            }
+            PageToolBar(mode: v3Mode, kind: .card) {
+                PageCardHeader(title: "Summary", symbol: "text.line.3.summary", close: close) {
+                    OrivCopyButton(name: "Copy summary") { true }
+                }
+                Text("The archive moves to a new building in May.").font(OrivType.body)
+                Text("Click a point to see where it came from.").font(OrivType.caption).foregroundStyle(theme.textSecondary)
+            }
+            PageToolBar(mode: v3Mode, kind: .card) {
+                PageCardHeader(title: "Reading the page…", symbol: "text.line.3.summary", busy: true, close: close)
+            }
+            #else
+            let close = PageBarClose(label: "Close", identifier: "") {}
+            PageOverlayCard(title: "Translated from Spanish", symbol: "translate", close: close) {
+                HStack {
+                    Button("English") {}.orivButton(.secondary)
+                    Spacer()
+                    Button(OrivStrings.showOriginal) {}.orivButton(.secondary)
+                }
+                .controlSize(.large)
+            }
+            PageOverlayCard(title: "Reading the page…", busy: true, close: close) { EmptyView() }
+            PageOverlayCard(title: "Tap something to hide", subtitle: "It stays hidden until you bring it back.") {
+                Button("Done") {}.orivButton(.secondary)
+            } content: {
+                HStack { Spacer(); Button("Hide") {}.orivButton(.primary) }
+            }
+            .controlSize(.large)
+            #endif
+        }
+        #if os(macOS)
+        .frame(maxWidth: .infinity)
+        #else
+        // The cards bring their own room from the edge.
+        .padding(.horizontal, -OrivSpacing.medium)
+        #endif
     }
 
     private var presentations: some View {
@@ -239,7 +386,7 @@ struct DesignSystemGallery: View {
         #if os(macOS)
         if page == .designV3 { return "Design v3" }
         #endif
-        return page == .foundations ? "Oriv design system" : page.rawValue.capitalized
+        return page == .foundations ? "Oriv design system" : page == .pageBars ? "Page bars" : page.rawValue.capitalized
     }
 
     private func swatch(_ name: String, _ color: Color) -> some View {

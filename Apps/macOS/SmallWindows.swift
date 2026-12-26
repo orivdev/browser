@@ -89,6 +89,7 @@ import SwiftUI
     func dismiss(_ item: SmallWindow) {
         guard let index = open.firstIndex(where: { $0 === item }) else { return }
         open.remove(at: index)
+        item.controller.smallWindowNotices[item.tab.id] = nil
         if key === item { key = nil }
         item.close()
         guard item.isPrivateSession, !open.contains(where: { $0.controller === item.controller }),
@@ -140,6 +141,15 @@ import SwiftUI
     /// Escape and ⌘. close it like any other small panel, when the page has no use for them.
     private final class Window: BackgroundUIMode.Window {
         override func cancelOperation(_ sender: Any?) { performClose(sender) }
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            let flags = event.modifierFlags.intersection([.control, .shift, .command, .option])
+            if event.type == .keyDown, flags == [.command, .option], event.charactersIgnoringModifiers?.lowercased() == "r",
+               let page = (delegate as? SmallWindow)?.tab, page.url != nil {
+                page.reloadFromOrigin()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
     }
 
     func show(cascade: Int) {
@@ -191,10 +201,10 @@ import SwiftUI
     /// Downloads are listed in the full window, so the page moves there.
     func showDownloads() { let controller = controller; keep(); if controller.session.isWindowPage(tab) == false { controller.library = .downloads } }
     func requestClose() { window?.performClose(nil) }
-    func confirmClosing() -> Bool { controller.confirmClosing(tab, title: "Keep window", close: "Close window", closing: "Closing the window") }
-    /// Closes the find bar first, then the window.
+    func confirmClosing() -> Bool { controller.confirmClosing(tab, title: "Keep Window", close: "Close Window", closing: "Closing the window") }
+    /// Closes what floats over the page first, then the window.
     func escape() -> Bool {
-        if showsFind { closeFind() } else { requestClose() }
+        if tab.itemPicker == nil, showsFind { closeFind() } else if !tab.closePageBar() { requestClose() }
         return true
     }
     func find() { showsFind = true; findFocusRequest += 1; if !findText.isEmpty { search() } }

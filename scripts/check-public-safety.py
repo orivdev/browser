@@ -7,12 +7,14 @@ matched values so a failed CI run does not repeat private content in its logs.
 """
 
 import argparse
+from itertools import zip_longest
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 import zlib
 
 
@@ -42,6 +44,25 @@ PRIVATE_NAMES = {".publication-denylist", "credentials", "credentials.json", "se
 
 def git(*args):
     return subprocess.check_output(["git", *args], stderr=subprocess.PIPE)
+
+
+def blobs(oids):
+    """Contents of each blob in order, from one git process instead of one for every file."""
+    with tempfile.TemporaryFile() as wanted:
+        wanted.write(b"".join(oid + b"\n" for oid in oids))
+        wanted.seek(0)
+        with subprocess.Popen(["git", "cat-file", "--batch"], stdin=wanted, stdout=subprocess.PIPE) as process:
+            for oid in oids:
+                header = process.stdout.readline().split()
+                if len(header) != 3 or header[:2] != [oid, b"blob"]:
+                    raise ValueError("Unreadable blob")
+                size = int(header[2])
+                raw = process.stdout.read(size + 1)
+                if len(raw) != size + 1:
+                    raise ValueError("Incomplete blob")
+                yield raw[:-1]
+        if process.returncode != 0:
+            raise ValueError("Unreadable blob")
 
 
 def allowed_email(value):
@@ -167,6 +188,7 @@ def scan_range(revision_range, denylist, findings):
     commits = git("rev-list", "--reverse", "--topo-order", "--end-of-options", revision_range).decode().splitlines()
     # A file that a later commit leaves unchanged gives the same findings, so scan each version once.
     scanned = set()
+    files = []
     for commit in commits:
         # Include author/committer identities as well as the full message.
         metadata = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit).decode(errors="replace")
@@ -183,11 +205,16 @@ def scan_range(revision_range, denylist, findings):
             if (oid, filename) in scanned:
                 continue
             scanned.add((oid, filename))
-            check_file(f"{commit[:12]}:{name}", name, git("cat-file", "blob", oid.decode()), denylist, findings)
+            files.append((f"{commit[:12]}:{name}", name, oid))
         patch = git("diff-tree", "--root", "-m", "-p", "--no-ext-diff", "--no-textconv", "--no-renames", "--format=", commit).decode(errors="replace")
         # Scan additions, deletions and context, including multi-line plist keys.
         content = "\n".join(line[1:] if line.startswith(("+", "-", " ")) else line for line in patch.splitlines())
         check_text(f"{commit[:12]} patch", content, denylist, findings)
+    # Runs on Python 3.9, which has no zip(strict=True). Reading to the end also checks git's exit code.
+    for file, raw in zip_longest(files, blobs([oid for _, _, oid in files])):
+        if file is None or raw is None:
+            raise ValueError("Unreadable blob")
+        check_file(file[0], file[1], raw, denylist, findings)
     return f"{len(commits)} outgoing commits (full trees, patches, messages and identities)"
 
 

@@ -21,6 +21,8 @@ struct StartPageSites: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let session: BrowserSession
     let emptyMessage: String
+    /// Where “Link copied” is said.
+    @Binding var notice: OrivNotice?
     let open: (URL) -> Void
     let showBookmarks: () -> Void
     let showHistory: () -> Void
@@ -55,10 +57,10 @@ struct StartPageSites: View {
                 BrowserEmptyState(emptyMessage).padding(.top, 56)
             } else {
                 if !bookmarks.isEmpty {
-                    section("Bookmarks", id: "homeBookmarks", items: bookmarks.map { ($0.title, $0.url) }, showAll: showBookmarks)
+                    section(OrivStrings.bookmarks, id: "homeBookmarks", items: bookmarks.map { ($0.title, $0.url) }, showAll: showBookmarks)
                 }
                 if !suggestions.isEmpty {
-                    section("Frequently Visited", id: "homeFrequent", items: suggestions.map { ($0.title, $0.url) }, showAll: showHistory)
+                    section("Frequently visited", id: "homeFrequent", items: suggestions.map { ($0.title, $0.url) }, showAll: showHistory)
                 }
             }
         }
@@ -103,7 +105,11 @@ struct StartPageSites: View {
                     .accessibilityLabel(name)
                     .accessibilityHint(url.host ?? "")
                     .accessibilityIdentifier("\(id)-tile")
-                    .contextMenu { Button("Open in New Tab") { session.openSavedPage(url, inNewTab: true) } }
+                    .contextMenu {
+                        let bookmark = id == "homeBookmarks" ? session.bookmarks.first { $0.url == url } : nil
+                        PageRowMenu(url: url, notice: $notice, openInNewTab: { session.openSavedPage(url, inNewTab: true) },
+                                    removeTitle: OrivStrings.removeBookmark, remove: bookmark.map { bookmark in { session.removeBookmark(bookmark.id) } })
+                    }
                     #if os(macOS)
                     .help(url.absoluteString)
                     #endif

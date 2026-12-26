@@ -138,7 +138,7 @@ import XCTest
         let menu = NSMenu()
         menu.addItem(withTitle: "Reload", action: nil, keyEquivalent: "")
         try XCTUnwrap(tab.webView as? PasswordContextWebView).willOpenMenu(menu, with: event(.rightMouseDown, 200, 60, in: tab, window))
-        XCTAssertEqual(menu.items.map(\.title), ["Reload", "", "Hide This Part…"])
+        XCTAssertEqual(menu.items.map(\.title), ["Reload", "", "Hide Part of Page…"])
         menu.performActionForItem(at: 2)
         try await eventually("chosen from the menu") { tab.itemPicker?.isChosen == true }
         XCTAssertEqual(tab.itemPicker?.item?.rule?.selector, "div.offer-banner")

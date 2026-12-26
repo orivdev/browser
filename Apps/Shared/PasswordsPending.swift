@@ -8,7 +8,6 @@ struct PendingPasswordView: View {
     let entry: VaultEntry
     let date: Date
     let passwords: OrivPasswords
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.small) {
@@ -22,18 +21,13 @@ struct PendingPasswordView: View {
                 .font(OrivType.detail).foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: OrivSpacing.small) { buttons }
+                HStack(spacing: OrivSpacing.small) { buttons }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: OrivSpacing.small) { buttons }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("passwordsPendingCard")
-        .task(id: copied) {
-            guard copied else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = false }
-        }
     }
 
     @ViewBuilder private var buttons: some View {
@@ -45,19 +39,14 @@ struct PendingPasswordView: View {
             .orivButton(.secondary)
             .accessibilityLabel("Keep old password")
             .accessibilityIdentifier("passwordsPendingDiscard")
-        Button(copied ? "Copied" : "Copy New") {
-            Task {
-                guard let password = await passwords.revealPending(entry) else { return }
-                SecretPasteboard.copy(password, secret: true)
-                copied = true
-            }
+        OrivCopyButton(name: "Copy new password", title: "Copy New", role: .secondary, announcement: "New password copied") {
+            guard let password = await passwords.revealPending(entry) else { return false }
+            return SecretPasteboard.copy(password, secret: true)
         }
-        .orivButton(.secondary)
-        .accessibilityLabel(copied ? "Copied" : "Copy new password")
         .accessibilityIdentifier("passwordsPendingCopy")
     }
 
     static func explanation(_ entry: VaultEntry, _ date: Date) -> String {
-        "Oriv put a new strong password into a form on \(entry.displayHost ?? "the website") \(date.recency), but doesn’t know if the website took it. Your saved password is unchanged. Whichever you don’t choose stays in Password History."
+        "Oriv put a new strong password into a form on \(entry.displayHost ?? "the website") \(date.recency), but doesn’t know if the website took it. Your saved password is unchanged. Whichever you don’t choose stays in the password history."
     }
 }

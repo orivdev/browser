@@ -52,6 +52,11 @@ struct BrowserWindow: View {
     }
     /// In split view the address stays in the toolbar, so neither pane takes the start-page look.
     private var isStartPage: Bool { tab?.url == nil && tab?.hasLoaded != true && displayedSplit == nil }
+    /// The page a notice is over: the other pane's when it is about that one, else the selected tab's.
+    private var noticePage: UUID? {
+        if let partner = displayedSplit?.partner.id, controller.pageNotice?.page?.id == partner { return partner }
+        return tab?.id
+    }
     /// The split on screen and the tab beside the selected one, while both panes fit the window.
     private var displayedSplit: (split: TabSplit, partner: BrowserTab)? {
         guard let split = session.visibleSplit, let partner = session.splitPartner else { return nil }
@@ -93,10 +98,12 @@ struct BrowserWindow: View {
     private var showsCrashNotice: Bool {
         !webpageFullscreen && profiles?.crashReports.showsNotice(in: controller) == true
     }
+    /// The Library has a banner of its own, and Undo gets its full time where the person is looking.
+    private var showsBookmarkUndo: Bool { session.bookmarkUndoOffer != nil && controller.library == nil }
     private var hasPageTopBars: Bool {
         showsExternalPrivateBar
             || showsCrashNotice
-            || session.canUndoBookmarkRemoval
+            || showsBookmarkUndo
             || profiles?.continuity.notice != nil
             || controller.browserNotice != nil
             || session.persistenceNotice != nil
@@ -987,14 +994,14 @@ struct BrowserWindow: View {
                 if !isPrivateTab {
                     Image(systemName: "magnifyingglass").font(OrivMacV3.Typography.startBigFieldSearchIcon)
                         .foregroundStyle(OrivMacV3.Ink.secondary(mode, increasedContrast: increasedContrast))
-                        .frame(width: OrivMacV3.StartLayout.privateCardIconSize, height: OrivTarget.macMinimum.height)
+                        .frame(width: OrivMacV3.StartLayout.privateCardIconSize, height: OrivTarget.macCompact.height)
                         .accessibilityHidden(true).allowsHitTesting(false)
                         .browserGeometryMarker("browserAddressSearchIconGeometry")
                 }
             } else if addressFocused {
                 Image(systemName: "magnifyingglass").font(OrivMacV3.Typography.addressFocusSearchIcon)
                     .foregroundStyle(OrivMacV3.Address.focusSearchIconInk(mode, increasedContrast: increasedContrast))
-                    .frame(width: OrivMacV3.ToolbarLayout.addressFocusIconWidth, height: OrivTarget.macMinimum.height)
+                    .frame(width: OrivMacV3.ToolbarLayout.addressFocusIconWidth, height: OrivTarget.macCompact.height)
                     .accessibilityHidden(true).allowsHitTesting(false)
                     .browserGeometryMarker("browserAddressSearchIconGeometry")
             } else if let tab, tab.url != nil {
@@ -1003,13 +1010,13 @@ struct BrowserWindow: View {
                 Button { ui.showSiteInfo.toggle() } label: {
                     HStack(spacing: OrivSpacing.xs) {
                         Image(systemName: cue.symbol).font(OrivIcon.toolbarFont)
-                            .frame(width: OrivTarget.macMinimum.width)
+                            .frame(width: OrivTarget.macCompact.width)
                         if cue == .notSecure { Text(cue.label).font(OrivType.detail.weight(.medium)).fixedSize() }
                     }
-                    .frame(height: OrivTarget.macMinimum.height)
+                    .frame(height: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(ToolbarButtonStyle(active: ui.showSiteInfo))
+                .toolbarTarget(active: ui.showSiteInfo)
                 .modifier(OptionalForegroundStyle(color: cueColor))
                 .accessibilityLabel("\(cue.label). Site information and permissions")
                 .help("Site information and permissions")
@@ -1021,7 +1028,7 @@ struct BrowserWindow: View {
                 }
             } else {
                 Image(systemName: "magnifyingglass").font(OrivIcon.toolbarFont)
-                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                     .accessibilityHidden(true).allowsHitTesting(false)
                     .browserGeometryMarker("browserAddressSearchIconGeometry")
@@ -1065,9 +1072,9 @@ struct BrowserWindow: View {
                     Button { tab.resetToDefaultZoom() } label: {
                         Text("\(tab.zoomPercent)%").font(OrivType.caption.monospacedDigit())
                             .padding(.horizontal, OrivSpacing.xs)
-                            .frame(minWidth: OrivTarget.macMinimum.width, minHeight: OrivTarget.macMinimum.height)
+                            .frame(minWidth: OrivTarget.macCompact.width, minHeight: OrivTarget.macCompact.height)
                     }
-                    .buttonStyle(ToolbarButtonStyle())
+                    .toolbarTarget()
                     .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
                     .accessibilityLabel("Reset Page Zoom")
                     .accessibilityValue("\(tab.zoomPercent) percent")
@@ -1078,16 +1085,16 @@ struct BrowserWindow: View {
                 if tab.translator != nil || tab.foreignLanguage != nil { translateButton(tab) }
                 Button { tab.isLoading ? tab.stop() : tab.reload() } label: {
                     Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise").font(OrivIcon.toolbarFont)
-                        .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                        .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .toolbarTarget()
                 .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
-                .accessibilityLabel(tab.isLoading ? "Stop loading" : "Reload page")
+                .accessibilityLabel(tab.isLoading ? OrivStrings.stop : OrivStrings.reload)
                 .accessibilityIdentifier("reloadButton")
-                .help(tab.isLoading ? "Stop loading" : "Reload (⌘R)")
+                .help(tab.isLoading ? "\(OrivStrings.stop) (⌘.)" : "\(OrivStrings.reload) (⌘R)")
                 .browserGeometryMarker("browserReloadGeometry")
             } else {
-                Spacer(minLength: .zero).frame(width: OrivTarget.macMinimum.width).accessibilityHidden(true)
+                Spacer(minLength: .zero).frame(width: OrivTarget.macCompact.width).accessibilityHidden(true)
             }
         }
     }
@@ -1100,13 +1107,13 @@ struct BrowserWindow: View {
             if let translator = tab.translator { translator.showsBar.toggle() } else { tab.translatePage() }
         } label: {
             Image(systemName: "translate").font(OrivIcon.toolbarFont)
-                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
         }
-        .buttonStyle(ToolbarButtonStyle(active: tab.translator != nil))
+        .toolbarTarget(active: tab.translator != nil)
         .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
         .accessibilityLabel(label)
         .accessibilityIdentifier("translateButton")
-        .help(label)
+        .help(tab.translator != nil ? "Translation Controls" : label)
         .browserGeometryMarker("browserTranslateGeometry")
     }
 
@@ -1269,7 +1276,7 @@ struct BrowserWindow: View {
         .sheet(isPresented: Binding(get: { profiles?.showManager == true }, set: { profiles?.showManager = $0 }), onDismiss: { profiles?.finishProfileSheet() }) {
             if let profiles { ProfilesSheet(profiles: profiles) }
         }
-        .alert("Couldn’t complete profile action", isPresented: Binding(get: { profiles?.error != nil }, set: { if !$0 { profiles?.error = nil } })) {
+        .alert(OrivStrings.couldNot("change the profile"), isPresented: Binding(get: { profiles?.error != nil }, set: { if !$0 { profiles?.error = nil } })) {
             Button("OK") { profiles?.error = nil }
         } message: { Text(profiles?.error ?? "") }
         .sheet(item: $controller.readerCapture) { capture in ReaderTextView(capture: capture) }
@@ -1282,7 +1289,7 @@ struct BrowserWindow: View {
             Button("OK") { controller.browserError = nil }
         } message: { Text($0.message) }
         .forgetSiteAlert($ui.siteToForget, session: session) {
-            controller.browserError = BrowserActionError(title: "Couldn’t forget site", message: $0)
+            controller.browserError = BrowserActionError(title: OrivStrings.couldNot("forget site"), message: $0)
         }
     }
 
@@ -1303,11 +1310,7 @@ struct BrowserWindow: View {
                             .transition(.opacity)
                     }
                     if showsCrashNotice, let profiles { CrashNotice(reports: profiles.crashReports) }
-                    if session.canUndoBookmarkRemoval {
-                        OrivBanner(message: "Bookmark removed", dismiss: { session.dismissBookmarkUndo() }) {
-                            Button("Undo") { session.undoBookmarkRemoval() }.orivButton(.link)
-                        }
-                    }
+                    if showsBookmarkUndo { BookmarkUndoBanner(session: session) }
                     if let notice = profiles?.continuity.notice { ContinuityNotice(text: notice) }
                     if let notice = controller.browserNotice {
                         OrivBanner(notice, tone: .success, dismiss: { controller.browserNotice = nil })
@@ -1329,6 +1332,7 @@ struct BrowserWindow: View {
                     }
                     linkPreview(topInset: hasPageTopBars ? 0 : topInset)
                 }
+                .orivNotice($controller.pageNotice, over: noticePage)
                 .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: session.visiblePreview?.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1356,9 +1360,11 @@ struct BrowserWindow: View {
         window.makeFirstResponder(page)
     }
 
-    /// Escape the page didn't use closes the find bar, so it works after clicking into the page.
+    /// Escape the page didn't use closes what floats over it, the top one first, so it works after
+    /// clicking into the page.
     private func pageEscape() -> Bool {
-        guard ui.showFind else { return false }
+        guard let page = session.frontTab else { return false }
+        guard page.itemPicker == nil, ui.showFind else { return page.closePageBar() }
         closeFindBar()
         return true
     }
@@ -1632,7 +1638,7 @@ struct BrowserWindow: View {
         else if inSplit {
             // Opening a site from a pane's start page opens it in that pane, however it was chosen.
             StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars,
-                      reservesAddressSlot: false, willOpen: { session.selectTab(tab.id) }, openLibrary: { controller.library = $0 })
+                      reservesAddressSlot: false, willOpen: { session.selectTab(tab.id) }, notice: $controller.pageNotice, openLibrary: { controller.library = $0 })
                 .background {
                     // A private start page draws light text on its own backdrop, even in a light window.
                     if tab.isPrivate && !isPrivateWindow {
@@ -1641,7 +1647,7 @@ struct BrowserWindow: View {
                 }
         }
         else {
-            StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in
+            StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, notice: $controller.pageNotice, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in
                 guard startAddressSlot != rect else { return }
                 var instant = Transaction()
                 instant.animation = nil
@@ -1762,12 +1768,11 @@ private struct AddressClearButton<Empty: View>: View {
             Button(action: clear) {
                 Image(systemName: "xmark.circle.fill").font(OrivIcon.toolbarFont)
                     .foregroundStyle(ink)
-                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
-                    .contentShape(Circle())
+                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
             }
-            .buttonStyle(ToolbarButtonStyle())
+            .toolbarTarget()
             .accessibilityLabel("Clear address")
-            .help("Clear address")
+            .help("Clear Address")
             .browserGeometryMarker("browserAddressClearGeometry")
         }
     }

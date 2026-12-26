@@ -654,6 +654,43 @@ import XCTest
         try await eventually("sidebar fixture state") { self.marker("homeBookmarks", in: window) != nil && self.marker("homeFrequent", in: window) == nil }
     }
 
+    func testStartTilesOfferTheSameMenuAsPageRows() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionFileStore(fileURL: BrowserProfile.personal.directory(in: root).appendingPathComponent("session.json"))
+        let bookmark = Bookmark(title: "Saved fixture", url: URL(string: "https://saved.example")!)
+        let history = HistoryEntry(title: "Frequent fixture", url: URL(string: "https://frequent.example")!, visitCount: 5)
+        try store.save(BrowserSnapshot(bookmarks: [bookmark], history: [history], legacyBookmarksImported: true))
+        let controller = BrowserController(rootDirectory: root, testing: true)
+        let window = makeWindow(controller, largestText: false)
+        defer { window.close(); controller.shutdown() }
+        try await eventually("the tiles are drawn") {
+            self.marker("homeBookmarks-tile", in: window) != nil && self.marker("homeFrequent-tile", in: window) != nil
+        }
+        func menu(_ name: String) throws -> NSMenu {
+            let tile = try frame(name, in: window), content = try XCTUnwrap(window.contentView)
+            let point = NSPoint(x: tile.midX, y: tile.midY)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+            let hit = try XCTUnwrap(content.hitTest(content.superview?.convert(point, from: nil) ?? point), name)
+            let menu = try XCTUnwrap(sequence(first: hit, next: \.superview).lazy.compactMap { $0.menu(for: event) }.first, name)
+            menu.update()
+            return menu
+        }
+        let titles = { (menu: NSMenu) in menu.items.filter { !$0.isSeparatorItem }.map(\.title) }
+        XCTAssertEqual(titles(try menu("homeFrequent-tile")), ["Open in New Tab", OrivStrings.copyLink])
+        let saved = try menu("homeBookmarks-tile")
+        XCTAssertEqual(titles(saved), ["Open in New Tab", OrivStrings.copyLink, OrivStrings.removeBookmark])
+
+        saved.performActionForItem(at: try XCTUnwrap(saved.items.firstIndex { $0.title == OrivStrings.removeBookmark }))
+        try await eventually("the bookmark goes, with an Undo") {
+            controller.session.bookmarks.isEmpty && self.marker("bookmarkUndoBanner", in: window) != nil
+        }
+        controller.session.undoBookmarkRemoval()
+        XCTAssertEqual(controller.session.bookmarks.map(\.id), [bookmark.id])
+    }
+
     func testFrequentSitesStayThroughNewHistoryAndGoAtOnceWhenItIsDeleted() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

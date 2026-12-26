@@ -17,14 +17,14 @@
 | Stop every AI agent | ⌥⌘. |
 | Print or save as PDF | ⌘P |
 | Capture an area of the page | ⇧⌘S |
-| Reload from origin, bypassing cache | ⌘⇧R or ⌥⌘R |
+| Reload Without Cache | ⌘⇧R or ⌥⌘R |
 | Open Location | ⌘L |
-| AutoFill Password… (focused login field) | ⌥⇧⌘P |
+| AutoFill from Passwords (focused login field) | ⌥⇧⌘P |
 | Find in Page | ⌘F |
-| Search Settings (in the Settings window) | ⌘F |
+| Search Settings, Library, Website data or Passwords (in that window) | ⌘F |
 | Find Next / Find Previous | ⌘G / ⇧⌘G, or Return / Shift-Return in the find field |
 | Use Selection for Find | ⌘E |
-| Close the find bar and its highlights | Escape |
+| Close the find bar, then the translation controls or the summary, or finish hiding parts | Escape |
 | Select profile 1–9 in Profiles menu order | ⌃1…9 |
 | Previous / next profile, wrapping | ⌥⌘← / ⌥⌘→ |
 | Show Web Inspector (Develop menu) | ⌥⌘I |

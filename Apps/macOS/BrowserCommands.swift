@@ -37,10 +37,10 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(!controller.session.canReopenTab)
         }
         CommandGroup(after: .textEditing) {
-            Button("AutoFill Password…") { if let small { small.fillPassword() } else { controller.passwordFillRequest += 1 } }
+            Button("AutoFill from Passwords") { if let small { small.fillPassword() } else { controller.passwordFillRequest += 1 } }
                 .keyboardShortcut("p", modifiers: [.command, .option, .shift])
             Divider()
-            Button("Find in Page…") { if let small { small.find(); return }; if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.findRequest += 1 }.keyboardShortcut("f")
+            Button(OrivStrings.findInPage) { if let small { small.find(); return }; if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.findRequest += 1 }.keyboardShortcut("f")
                 .disabled(front?.url == nil)
             Button("Find Next") { if let small { small.findNext(backwards: false); return }; controller.findBackwards = false; controller.findNextRequest += 1 }.keyboardShortcut("g")
             Button("Find Previous") { if let small { small.findNext(backwards: true); return }; controller.findBackwards = true; controller.findNextRequest += 1 }.keyboardShortcut("g", modifiers: [.command, .shift])
@@ -75,11 +75,12 @@ struct BrowserCommands: Commands {
                 .disabled(front?.canGoBack != true)
             Button("Forward") { front?.goForward() }.keyboardShortcut("]")
                 .disabled(front?.canGoForward != true)
-            Button("Reload Page") { front?.reload() }.keyboardShortcut("r")
+            Button(OrivStrings.reloadPage) { front?.reload() }.keyboardShortcut("r")
                 .disabled(front?.url == nil)
-            Button("Reload Page From Origin") { front?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .shift])
+            // ⌥⌘R does the same: BrowserKeyRouter and small windows answer to it.
+            Button(OrivStrings.reloadWithoutCache) { front?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(front?.url == nil)
-            Button("Stop Loading") { front?.stop() }.keyboardShortcut(".")
+            Button(OrivStrings.stopLoading) { front?.stop() }.keyboardShortcut(".")
             Button("Stop AI Agents") { AgentServer.shared.stopAllAgents() }.keyboardShortcut(".", modifiers: [.command, .option])
                 .disabled(!AgentServer.shared.hasWorkingAgents)
             Button(front?.isAudioMuted == true ? "Unmute Tab" : "Mute Tab") {
@@ -87,8 +88,6 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("m", modifiers: [.command, .control])
             .disabled(front?.url == nil)
-            Button("Reload Without Cache") { front?.reloadFromOrigin() }.keyboardShortcut("r", modifiers: [.command, .option])
-                .disabled(front?.url == nil)
             Divider()
             Button("Next Tab") { controller.session.selectRelativeTab(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { controller.session.selectRelativeTab(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
@@ -141,13 +140,13 @@ struct BrowserCommands: Commands {
             .disabled(!controller.canAsk || small != nil)
             Button("Read Page Text") { controller.openReader() }
                 .disabled(front?.url == nil || front?.isLoading == true || controller.isPreparingReader || small != nil)
-            Button(front?.translator == nil ? "Translate Page" : "Show Original Page") { controller.translatePage(front) }
+            Button(front?.translator == nil ? "Translate Page" : OrivStrings.showOriginal) { controller.translatePage(front) }
                 .disabled(front?.canTranslate != true)
             if PageSummary.isOffered {
                 Button(front?.summary == nil ? "Summarize Page" : "Close Summary") { controller.summarizePage(front) }
                     .disabled(front?.canSummarize != true)
             }
-            Button("Hide Part of Page…") { controller.hidePartOfPage(front) }.keyboardShortcut("h", modifiers: [.command, .control])
+            Button(OrivStrings.hidePart) { controller.hidePartOfPage(front) }.keyboardShortcut("h", modifiers: [.command, .control])
                 .disabled(front?.canHideItems != true)
             Divider()
             SplitViewMenuItems(controller: controller)
@@ -160,21 +159,22 @@ struct BrowserCommands: Commands {
             CommandMenu("Develop") { DevelopMenu(controller: controller, small: small) }
         }
         CommandMenu("Library") {
-            Button("Toggle Bookmark") { (small?.controller ?? controller).session.toggleBookmark(front) }.keyboardShortcut("d")
+            let session = (small?.controller ?? controller).session
+            Button(session.isBookmarked(front?.url) ? OrivStrings.removeBookmark : OrivStrings.addBookmark) { session.toggleBookmark(front) }.keyboardShortcut("d")
                 .disabled(front?.url == nil || front?.isPrivate == true)
-            Button("Bookmarks") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .bookmarks }.keyboardShortcut("b", modifiers: [.command, .shift])
-            Button("History") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .history }.keyboardShortcut("y")
-            Button("Downloads") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .downloads }.keyboardShortcut("j", modifiers: [.command, .option])
-            Button("Earlier Tabs") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .earlier }
+            Button(OrivStrings.bookmarks) { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .bookmarks }.keyboardShortcut("b", modifiers: [.command, .shift])
+            Button(OrivStrings.history) { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .history }.keyboardShortcut("y")
+            Button(OrivStrings.downloads) { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .downloads }.keyboardShortcut("j", modifiers: [.command, .option])
+            Button(OrivStrings.earlierTabs) { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.library = .earlier }
                 .disabled(controller.session.isExternalPrivate)
             Button(OrivStrings.otherDevices) { controller.library = .devices }
             Divider()
             Button("Import Bookmarks…") { controller.importBookmarks() }
             Button("Export Bookmarks…") { controller.exportBookmarks() }.disabled(controller.savedBookmarks.isEmpty)
             Divider()
-            Button("Passwords…") { PasswordsWindowPresenter.shared.show() }
+            Button(OrivStrings.openPasswords) { PasswordsWindowPresenter.shared.show() }
             Button("Password AutoFill Help…") { if !controller.session.isExternalPrivate { openWindow(id: "browser") }; controller.passwordsGuideRequest += 1 }
-            Button("Open Apple Passwords…") { ApplePasswords.open() }
+            Button(OrivStrings.openApplePasswords) { ApplePasswords.open() }
             Divider()
             Button("Manage Website Data…") { controller.showWebsiteData = true }
             Button("Clear Browsing Data…") { controller.showClearBrowsingData = true }.keyboardShortcut(.delete, modifiers: [.command, .shift])
@@ -203,7 +203,7 @@ private struct DevelopMenu: View {
                 .disabled(tab?.canUseWebInspector != true)
             Divider()
         }
-        Button("Show Page Source") { controller.showPageSource() }
+        Button(OrivStrings.showPageSource) { controller.showPageSource() }
             .keyboardShortcut("u", modifiers: [.command, .option])
             .disabled(tab?.url == nil || tab?.isLoading == true || controller.isPreparingSource || small != nil)
         Divider()

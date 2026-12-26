@@ -108,7 +108,7 @@ struct NativeSidebarTabs: NSViewRepresentable {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
-            fade.duration = OrivMacV3.Motion.reducedDuration
+            fade.duration = OrivMotion.fadeDuration
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             scroll.layer?.add(fade, forKey: "profileRailFade")
         }
@@ -2096,7 +2096,9 @@ private final class SidebarCollectionItem: NSCollectionViewItem {
         guard includesClose || hasAudio else { return nil }
         let slot = OrivMacV3.SidebarLayout.accessoryHitTarget
         let insetTrailing = trailing - OrivMacV3.SidebarLayout.tabRowPaddingHorizontal
-        guard insetTrailing >= 0, abs(point.y - view.bounds.midY) <= slot / 2 else { return nil }
+        // 28 pt to press around the 24 pt drawn, on the side that has room.
+        let room = OrivTarget.macMinimum
+        guard insetTrailing >= slot - room.width, abs(point.y - view.bounds.midY) <= room.height / 2 else { return nil }
         if includesClose {
             if insetTrailing < slot { return .close }
             if hasAudio && insetTrailing < 2 * slot { return .audio }

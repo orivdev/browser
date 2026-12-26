@@ -19,7 +19,6 @@ struct OrivSheetHeader: View {
 struct OrivSheet<Content: View, Actions: View>: View {
     enum Size: CGFloat { case small = 420, medium = 560, large = 760 }
 
-    @Environment(\.browserTheme) private var theme
     let title: String
     var subtitle: String? = nil
     var size: Size = .medium
@@ -34,14 +33,13 @@ struct OrivSheet<Content: View, Actions: View>: View {
             OrivSheetHeader(title: title, subtitle: subtitle)
             content()
             if let error {
-                Text(error).font(OrivType.caption).foregroundStyle(theme.danger)
+                OrivErrorLabel(error)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: OrivSpacing.small) {
-                    Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small).accessibilityLabel("In progress") }
                     actions()
-                }
+                }.frame(maxWidth: .infinity, alignment: .trailing)
                 VStack(alignment: .trailing, spacing: OrivSpacing.small) {
                     if busy { ProgressView().accessibilityLabel("In progress") }
                     actions()
@@ -69,3 +67,48 @@ struct OrivSheetCancel: View {
         if isDefault { button.keyboardShortcut(.defaultAction) } else { button }
     }
 }
+
+#if os(macOS)
+/// Closes a sheet whose changes are already saved. Esc and Return both work, but Return only while
+/// no field, list or selected text has the keyboard, because it means something there.
+struct OrivSheetDone: View {
+    /// Primary when the sheet ends a task, such as an import.
+    var role = OrivButtonRole.secondary
+    var identifier = ""
+    let action: () -> Void
+    @State private var host = HostView()
+
+    var body: some View {
+        let isPrimary = role == .primary
+        Button("Done", action: action)
+            .orivButton(role)
+            .keyboardShortcut(isPrimary ? .defaultAction : .cancelAction)
+            .accessibilityIdentifier(identifier)
+            .background {
+                // A button answers to one shortcut, so the other key has a button of its own.
+                Button("Done") { if isPrimary || !Self.usesReturn(host.view?.window?.firstResponder) { action() } }
+                    .keyboardShortcut(isPrimary ? .cancelAction : KeyboardShortcut(.return, modifiers: []))
+                    .buttonStyle(.plain).focusable(false).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+                    .background { host.allowsHitTesting(false) }
+            }
+    }
+
+    static func usesReturn(_ responder: NSResponder?) -> Bool {
+        responder is NSText || responder is NSTableView || responder is NSTextField
+    }
+
+    /// Finds the sheet this button is in, to ask what has its keyboard.
+    private struct HostView: NSViewRepresentable {
+        final class Box { weak var view: NSView? }
+        let box = Box()
+        @MainActor var view: NSView? { box.view }
+
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            box.view = view
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+}
+#endif

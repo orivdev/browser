@@ -4,7 +4,7 @@ import SwiftUI
 extension ProfileColor {
     func tint(in theme: Theme) -> Color {
         switch self {
-        case .mulberry: theme.secondaryText
+        case .mulberry: theme.textSecondary
         case .ocean: .blue
         case .fern: .green
         case .amber: .orange
@@ -30,7 +30,7 @@ extension ProfileIcon {
         "sparkles": "Sparkles", "bolt": "Bolt", "flame": "Flame", "leaf": "Leaf", "pawprint": "Pets", "sun.max": "Sun",
         "moon": "Moon", "cloud": "Cloud", "airplane": "Airplane", "car": "Car", "map": "Map", "bag": "Shopping bag",
         "cart": "Shopping cart", "gamecontroller": "Games", "music.note": "Music", "film": "Film", "camera": "Camera",
-        "theatermasks": "Theatre", "dumbbell": "Fitness", "figure.run": "Running", "fork.knife": "Food",
+        "theatermasks": "Theater", "dumbbell": "Fitness", "figure.run": "Running", "fork.knife": "Food",
         "cup.and.saucer": "Coffee", "gift": "Gift", "banknote": "Money", "chart.line.uptrend.xyaxis": "Finance",
         "stethoscope": "Health", "lock": "Private", "flag": "Flag",
     ]
@@ -50,8 +50,8 @@ struct ProfileIconPicker: View {
     var body: some View {
         Button { showing.toggle() } label: {
             HStack(spacing: OrivSpacing.small) {
-                ProfileIconView(icon: selection).font(.system(size: OrivIcon.footer)).foregroundStyle(tint)
-                    .frame(width: OrivIcon.footer + OrivSpacing.xs, height: OrivIcon.footer + OrivSpacing.xs)
+                ProfileIconView(icon: selection).font(.system(size: OrivIcon.rail)).foregroundStyle(tint)
+                    .frame(width: OrivIcon.rail + OrivSpacing.xs, height: OrivIcon.rail + OrivSpacing.xs)
                 Image(systemName: "chevron.up.chevron.down").font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }
         }
@@ -91,7 +91,7 @@ struct ProfileIconPicker: View {
                 Button("Emoji & Symbols…") {
                     emojiFocused = true
                     DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
-                }
+                }.orivButton(.secondary)
             }
             if case .emoji(let value) = selection.kind {
                 Text("Using \(value)").font(OrivType.caption).foregroundStyle(theme.textSecondary)
@@ -106,10 +106,14 @@ struct ProfileIconPicker: View {
         return Button { selection = icon; showing = false } label: {
             label()
                 .frame(width: Self.cell, height: Self.cell)
-                .background(selected ? tint.opacity(0.16) : .clear, in: .rect(cornerRadius: OrivRadius.badge))
+                .modifier(ListSelection(selected: selected, fill: tint.opacity(0.16), drawsMarker: false))
+                .overlay {
+                    // An outline too, so the choice doesn't rest on a tint alone.
+                    if selected { RoundedRectangle(cornerRadius: OrivRadius.control).strokeBorder(tint, lineWidth: OrivOutline.enhanced) }
+                }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .orivButton(.quiet)
         .help(icon.title)
         .accessibilityLabel(icon.title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -218,7 +222,8 @@ struct ProfilesView: View {
         let name: String
         let color: ProfileColor
         let icon: ProfileIcon
-        let chrome: ProfileChrome
+        /// Only a new profile's look waits for its button. An existing one's applies at once.
+        let chrome: ProfileChrome?
     }
     /// What leaves the editor, and waits for an answer when that would lose edits.
     private enum Step { case add, choose(BrowserProfile), open(UUID) }
@@ -235,7 +240,6 @@ struct ProfilesView: View {
     @State private var color: ProfileColor = .mulberry
     @State private var icon = ProfileIcon(.person)
     @State private var chrome = ProfileChrome(appearance: .system, look: SidebarLook())
-    @State private var savedChrome: ProfileChrome?
     /// The editor as it opened or was last saved.
     @State private var original: Draft?
     @State private var pendingStep: Step?
@@ -247,10 +251,17 @@ struct ProfilesView: View {
     private var editorChanged: Bool {
         guard !creating, let selected else { return true }
         return name.trimmingCharacters(in: .whitespacesAndNewlines) != selected.name || color != selected.color
-            || icon != selected.displayIcon || chrome != savedChrome
+            || icon != selected.displayIcon
     }
     private var draft: Draft {
-        Draft(name: name.trimmingCharacters(in: .whitespacesAndNewlines), color: color, icon: icon, chrome: chrome)
+        Draft(name: name.trimmingCharacters(in: .whitespacesAndNewlines), color: color, icon: icon, chrome: creating ? chrome : nil)
+    }
+    /// The look applies as it's chosen, as it does in Settings → Appearance.
+    private var liveChrome: Binding<ProfileChrome> {
+        Binding(get: { chrome }, set: { value in
+            chrome = value
+            if !creating, let selected { profiles.setChrome(value, for: selected) }
+        })
     }
     /// Compared with what the editor opened with, so an untouched new profile, or one renamed on another
     /// device meanwhile, has nothing to lose.
@@ -273,10 +284,10 @@ struct ProfilesView: View {
         }
         .onAppear { if selectedID == nil && !creating { choose(profiles.active) } }
         .onChange(of: hasEdits, initial: true) { _, edited in hasUnsavedEdits.wrappedValue = edited }
-        .confirmationDialog("Discard your changes?", isPresented: Binding(get: { pendingStep != nil }, set: { if !$0 { pendingStep = nil } }),
+        .confirmationDialog(OrivStrings.discardChanges, isPresented: Binding(get: { pendingStep != nil }, set: { if !$0 { pendingStep = nil } }),
                             presenting: pendingStep) { step in
-            Button("Discard Changes", role: .destructive) { take(step) }
-            Button("Keep Editing", role: .cancel) {}
+            Button(OrivStrings.discard, role: .destructive) { take(step) }
+            Button(OrivStrings.keepEditing, role: .cancel) {}
         }
         .sheet(item: $deleting) { profile in
             DeleteProfileConfirmation(profile: profile) {
@@ -303,7 +314,7 @@ struct ProfilesView: View {
                     }
                 }
             }
-            Button("Add Profile", systemImage: "plus") { leaveEditor(for: .add) }.orivButton(.secondary).disabled(!profiles.canModify)
+            Button(OrivStrings.newProfile, systemImage: "plus") { leaveEditor(for: .add) }.orivButton(.secondary).disabled(!profiles.canModify)
                 .browserGeometryMarker("addProfileButton")
         }
         .frame(width: 175)
@@ -324,7 +335,7 @@ struct ProfilesView: View {
             Picker(OrivStrings.profileColor, selection: $color) {
                 ForEach(ProfileColor.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            ProfileLookEditor(look: $chrome.look, appearance: $chrome.appearance, profileColor: color,
+            ProfileLookEditor(look: liveChrome.look, appearance: liveChrome.appearance, profileColor: color,
                               showsAppearancePicker: true)
                 .padding(.vertical, OrivSpacing.xs)
             SettingRow(detail: profiles.notice) {
@@ -333,14 +344,14 @@ struct ProfilesView: View {
                     .disabled(!profiles.canModify || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !editorChanged)
             }
             if let message {
-                Text(message).font(OrivType.caption).foregroundStyle(theme.danger)
+                OrivErrorLabel(message)
                     .accessibilityIdentifier("profileEditorMessage")
             }
         }
         if let selected, selected.id != profiles.active.id, canSwitch || !selected.isPersonal {
             editorGroup("Profile actions", detail: "Archiving hides a profile. Its tabs, bookmarks, history and website data return when you restore it.") {
                 if selected.archivedAt != nil {
-                    Button("Restore Profile") { perform { try profiles.restore(selected.id) } }
+                    Button(OrivStrings.restoreProfile) { perform { try profiles.restore(selected.id) } }
                         .orivButton(.secondary).disabled(!profiles.canModify)
                 } else {
                     if canSwitch {
@@ -349,7 +360,7 @@ struct ProfilesView: View {
                         }.orivButton(.secondary)
                     }
                     if !selected.isPersonal {
-                        Button("Archive Profile…", role: .destructive) { archiveID = selected.id }
+                        Button(OrivStrings.archiveProfile, role: .destructive) { archiveID = selected.id }
                             .orivButton(.destructive).disabled(!profiles.canModify)
                     }
                 }
@@ -382,8 +393,7 @@ struct ProfilesView: View {
                 choose(created)
             } else if let selected {
                 try profiles.update(selected.id, name: name, color: color, icon: icon)
-                profiles.setChrome(chrome, for: selected)
-                savedChrome = chrome; original = draft
+                original = draft
             }
         }
     }
@@ -402,14 +412,15 @@ struct ProfilesView: View {
         }
     }
     private func startNewProfile() {
-        selectedID = nil; creating = true; savedChrome = nil
-        edit(Draft(name: "", color: .ocean,
-                   icon: ProfileIcon.unusedSuggestion(avoiding: (profiles.available + profiles.archived).map(\.displayIcon)),
-                   chrome: ProfileChrome(appearance: profiles.controller.appearance, look: SidebarLook(color: .profile))))
+        selectedID = nil; creating = true
+        edit(name: "", color: .ocean,
+             icon: ProfileIcon.unusedSuggestion(avoiding: (profiles.available + profiles.archived).map(\.displayIcon)),
+             chrome: ProfileChrome(appearance: profiles.controller.appearance, look: SidebarLook(color: .profile)))
     }
-    private func edit(_ draft: Draft) {
-        name = draft.name; color = draft.color; icon = draft.icon; chrome = draft.chrome
-        original = draft; message = nil
+    private func edit(name: String, color: ProfileColor, icon: ProfileIcon, chrome: ProfileChrome) {
+        self.name = name; self.color = color; self.icon = icon; self.chrome = chrome
+        original = Draft(name: name, color: color, icon: icon, chrome: creating ? chrome : nil)
+        message = nil
     }
 
     private func profileRow(_ profile: BrowserProfile) -> some View {
@@ -423,7 +434,7 @@ struct ProfilesView: View {
                     Text(profile.name).font(OrivType.body).lineLimit(1)
                     if profile.id == profiles.active.id { Badge(text: "Current profile", padsLabel: false) }
                     else if let count = profiles.loadedController(profile.id)?.downloads.items.filter({ !$0.isFinished }).count, count > 0 {
-                        Badge(text: "\(count) active downloads", kind: .count, padsLabel: false)
+                        Badge(text: OrivStrings.count(count, "active download", "active downloads"), kind: .count, padsLabel: false)
                     }
                 }
                 Spacer(minLength: 0)
@@ -435,10 +446,9 @@ struct ProfilesView: View {
             .accessibilityAddTraits(selectedID == profile.id ? [.isSelected] : [])
     }
     private func choose(_ profile: BrowserProfile) {
-        let saved = profiles.savedChrome(for: profile)
-        selectedID = profile.id; creating = false; savedChrome = saved
-        edit(Draft(name: profile.name.trimmingCharacters(in: .whitespacesAndNewlines), color: profile.color,
-                   icon: profile.displayIcon, chrome: saved))
+        selectedID = profile.id; creating = false
+        edit(name: profile.name.trimmingCharacters(in: .whitespacesAndNewlines), color: profile.color,
+             icon: profile.displayIcon, chrome: profiles.savedChrome(for: profile))
     }
     private func perform(_ body: () throws -> Void) { do { try body(); message = nil } catch { message = error.localizedDescription } }
 }
@@ -450,15 +460,22 @@ struct ProfilesSheet: View {
     @State private var hasUnsavedEdits = false
     @State private var confirmDiscard = false
     var body: some View {
-        OrivSheet(title: "Your browsing profiles", size: .large, height: OrivMacV3.LookEditor.profilesSheetHeight) {
+        // Two panes, so Done is at the top as in the Library.
+        VStack(alignment: .leading, spacing: OrivSpacing.large) {
+            HStack(alignment: .top) {
+                OrivSheetHeader(title: "Profiles")
+                Spacer(minLength: OrivSpacing.small)
+                OrivSheetDone { if hasUnsavedEdits { confirmDiscard = true } else { dismiss() } }
+                    .browserGeometryMarker("profilesDoneButton")
+            }
             ProfilesView(profiles: profiles, hasUnsavedEdits: $hasUnsavedEdits)
-        } actions: {
-            Button("Done") { if hasUnsavedEdits { confirmDiscard = true } else { dismiss() } }.keyboardShortcut(.cancelAction)
-                .browserGeometryMarker("profilesDoneButton")
         }
-        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard) {
-            Button("Discard Changes", role: .destructive) { dismiss() }
-            Button("Keep Editing", role: .cancel) {}
+        .modifier(OrivMaterial.sheet)
+        .padding(OrivLayout.sheetPadding)
+        .frame(width: OrivSheet<EmptyView, EmptyView>.Size.large.rawValue, height: OrivMacV3.LookEditor.profilesSheetHeight)
+        .confirmationDialog(OrivStrings.discardChanges, isPresented: $confirmDiscard) {
+            Button(OrivStrings.discard, role: .destructive) { dismiss() }
+            Button(OrivStrings.keepEditing, role: .cancel) {}
         }
     }
 }

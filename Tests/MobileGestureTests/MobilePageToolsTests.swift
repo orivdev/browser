@@ -155,7 +155,7 @@ import BrowserCore
         controller.session.closeTab(id)
         try await waitForFixtureCondition("export controls released", timeout: 2) { !controller.isMakingPicture }
         XCTAssertFalse(controller.isMakingPicture)
-        XCTAssertNil(controller.message)
+        XCTAssertNil(controller.failure)
     }
 
     func testBusySheetDeclinesSharingAndReleasesTheExport() throws {

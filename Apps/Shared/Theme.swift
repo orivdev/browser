@@ -10,41 +10,19 @@ enum OrivLayout {
     #if os(macOS)
     static let sheetPadding = OrivSpacing.xl
     static let popoverPadding = OrivSpacing.large
-    static let macAddressFontSize: CGFloat = 13
     static let sidebarWidth: CGFloat = 256
-    static let railWidth: CGFloat = 72
-    static let toolbarHeight: CGFloat = 50
     static let controlHeight: CGFloat = 32
-    static let tabRowHeight: CGFloat = 32
-    static let sidebarProfileHeight: CGFloat = 32
-    static let sidebarProfileIconSize: CGFloat = 22
-    static let sidebarSearchHeight: CGFloat = 28
-    static let sidebarSectionHeight: CGFloat = 24
-    static let sidebarPinWidth: CGFloat = 44
-    static let sidebarPinHeight: CGFloat = 36
     static let sidebarPinGap = OrivSpacing.small - OrivSpacing.xxs
-    static let sidebarPinIconSize: CGFloat = 20
-    static let sidebarPinCloseWidth: CGFloat = 20
-    static let sidebarPinCloseHeight = sidebarPinHeight / 2
-    static let sidebarPinRadius: CGFloat = 10
-    static let sidebarSelectionRadius: CGFloat = 13
     static let sidebarFooterHeight: CGFloat = 36
-    static let sidebarDownloadBadgeSize: CGFloat = 6
-    static let sidebarAccessoryWidth = OrivTarget.macMinimum.width
     static let sidebarBadgeSize: CGFloat = 12
-    static let sidebarFaviconSize: CGFloat = 19
-    static let sidebarRailFaviconSize: CGFloat = 22
     static let sidebarAccessibilityRowHeight: CGFloat = 60
     static let listRowHeight: CGFloat = 28
     /// Wide enough for the widest symbol in a list of sections.
     static let sectionSymbolWidth: CGFloat = 20
-    static let suggestionRowHeight: CGFloat = 38
     static let rowInset = OrivSpacing.small
     static let contentMaxWidth: CGFloat = 640
     #else
-    static let toolbarHeight: CGFloat = 48
     static let controlHeight: CGFloat = 44
-    static let tabRowHeight: CGFloat = 44
     static let listRowHeight: CGFloat = 44
     static let suggestionRowHeight: CGFloat = 52
     static let rowInset = OrivSpacing.large
@@ -52,12 +30,16 @@ enum OrivLayout {
     #endif
 }
 
+extension OrivMotion {
+    /// The one cross-fade that replaces movement when Reduce Motion is on.
+    static let fadeDuration: TimeInterval = 0.12
+    static let fade = Animation.easeInOut(duration: fadeDuration)
+}
+
 enum OrivIcon {
     static let toolbar: CGFloat = 14
     static let toolbarFont = Font.system(size: toolbar)
     static let rail: CGFloat = 16
-    static let footer = rail
-    static let inline: CGFloat = 12
     static let close = Font.system(size: 11, weight: .semibold)
     static let bar: CGFloat = 21
     static let secondaryBar: CGFloat = 20
@@ -69,7 +51,10 @@ enum OrivIcon {
 }
 
 enum OrivTarget {
-    static let macMinimum = CGSize(width: 24, height: 24)
+    /// The least a Mac control answers to. `MinimumTarget` gives it to controls drawn smaller.
+    static let macMinimum = CGSize(width: 28, height: 28)
+    /// The room a small Mac control takes in a row or bar, so a row doesn't grow with its target.
+    static let macCompact = CGSize(width: 24, height: 24)
     static let macToolbar = CGSize(width: 28, height: 28)
     static let macRail = CGSize(width: 42, height: 36)
     static let touch = CGSize(width: 44, height: 44)
@@ -101,7 +86,8 @@ enum OrivMaterial: ViewModifier {
     case navigation(look: SidebarLook = SidebarLook(), profileColor: ProfileColor? = nil, isPrivateWindow: Bool = false)
     #endif
     case control(radius: CGFloat? = nil)
-    case overlay(radius: CGFloat = OrivRadius.panel)
+    /// `fill` replaces the surface color, for a private notice.
+    case overlay(radius: CGFloat = OrivRadius.panel, fill: Color? = nil)
     case sheet
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -112,8 +98,8 @@ enum OrivMaterial: ViewModifier {
         #endif
         case let .control(radius):
             content.modifier(BrowserGlass(radius: radius))
-        case let .overlay(radius):
-            content.modifier(OverlaySurface(radius: radius))
+        case let .overlay(radius, fill):
+            content.modifier(OverlaySurface(radius: radius, fill: fill))
         case .sheet:
             content
         }
@@ -124,11 +110,16 @@ enum OrivMaterial: ViewModifier {
         @Environment(\.colorSchemeContrast) private var systemContrast
         @Environment(\.chromeContrastOverride) private var captureContrast
         let radius: CGFloat
+        let fill: Color?
 
         func body(content: Content) -> some View {
             let shape = RoundedRectangle(cornerRadius: radius)
-            content.background(theme.surface, in: shape)
-                .overlay { shape.strokeBorder((captureContrast ?? systemContrast) == .increased ? theme.separatorStrong : theme.separator) }
+            let increased = (captureContrast ?? systemContrast) == .increased
+            content.background(fill ?? theme.surface, in: shape)
+                .overlay {
+                    shape.strokeBorder(increased ? theme.separatorStrong : theme.separator,
+                                       lineWidth: increased ? OrivOutline.enhanced : 1)
+                }
                 .modifier(OrivElevation.overlay)
         }
     }
@@ -453,21 +444,6 @@ struct Theme {
     let privateWash = adaptive("PrivateWash", light: 0xF3E9F9, dark: 0x33263D)
     let iconPlate = Color.white.opacity(0.88)
 
-    @available(*, deprecated, renamed: "surfaceRaised")
-    var row: Color { surfaceRaised }
-    @available(*, deprecated, renamed: "fill")
-    var field: Color { fill }
-    @available(*, deprecated, renamed: "fillSelected")
-    var selection: Color { fillSelected }
-    @available(*, deprecated, renamed: "textSecondary")
-    var secondaryText: Color { textSecondary }
-    @available(*, deprecated, renamed: "textSecondary")
-    var fieldText: Color { textSecondary }
-    @available(*, deprecated, renamed: "canvas")
-    var page: Color { canvas }
-    @available(*, deprecated, message: "Use the private color role.")
-    var privateAccent: Color { self.private }
-
     func onAccent(for resolvedAccent: Color.Resolved) -> Color {
         Self.luminance(resolvedAccent) < sqrt(1.05 * 0.05) - 0.05 ? .white : .black
     }
@@ -493,8 +469,6 @@ struct Theme {
         0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
     }
 
-    static let privateLight = hex(0x713692)
-    static let privateDark = hex(0xD5AAF8)
     let `private` = adaptive("Private", light: 0x713692, dark: 0xD5AAF8)
 
     static let t3Code = Theme(isT3Code: true, canvas: hex(0x000000),
@@ -584,9 +558,6 @@ struct SidebarChromaticStyle: Equatable {
     static let darkFrost: UInt32 = 0x10141D
     static let primaryInk = Theme.adaptive("SidebarPrimaryInk", light: 0x141822, dark: 0xFFFFFF)
     static let secondaryInk = Theme.adaptive("SidebarSecondaryInk", light: 0x2A3446, dark: 0xE8EFFA)
-    static let bloomStart: CGFloat = 8
-    static let bloomEnd: CGFloat = 230
-    static let sheenEnd = UnitPoint(x: 0.5, y: 0.22)
     static let selectionRim: CGFloat = 1
     static let iconHairline: CGFloat = 0.5
     static let cushionInset: CGFloat = 2.5
@@ -597,7 +568,6 @@ struct SidebarChromaticStyle: Equatable {
     let sheenOpacity: Double
     let selectionOpacity: Double
 
-    var sheen: Color { .white.opacity(sheenOpacity) }
     var ink: Color { Theme.hex(tokens.ink) }
     var fill: Color { Theme.hex(opaque ? tokens.opaqueActive : tokens.active).opacity(selectionOpacity) }
     var rimTop: Color { dark ? Theme.hex(tokens.rim).opacity(0.38) : .white.opacity(0.60) }
@@ -803,17 +773,17 @@ struct AppearancePreview: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     Circle().fill(theme.accent).frame(width: 8, height: 8)
-                    RoundedRectangle(cornerRadius: 2).fill(theme.secondaryText.opacity(0.5)).frame(height: 4)
-                    RoundedRectangle(cornerRadius: 2).fill(theme.secondaryText.opacity(0.3)).frame(height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(theme.textSecondary.opacity(0.5)).frame(height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(theme.textSecondary.opacity(0.3)).frame(height: 4)
                     Spacer()
                 }.padding(OrivSpacing.small).frame(width: 36).background(theme.canvas)
                 VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                    Capsule().fill(theme.field).frame(height: 8)
+                    Capsule().fill(theme.fill).frame(height: 8)
                     RoundedRectangle(cornerRadius: 2).fill(theme.accent).frame(width: 32, height: 5)
-                    RoundedRectangle(cornerRadius: 2).fill(theme.secondaryText.opacity(0.4)).frame(height: 3)
+                    RoundedRectangle(cornerRadius: 2).fill(theme.textSecondary.opacity(0.4)).frame(height: 3)
                     Spacer()
                 }.padding(OrivSpacing.small).frame(maxWidth: .infinity)
-            }.frame(height: 78).background(theme.page).clipShape(.rect(cornerRadius: OrivRadius.control))
+            }.frame(height: 78).background(theme.canvas).clipShape(.rect(cornerRadius: OrivRadius.control))
                 .overlay { RoundedRectangle(cornerRadius: OrivRadius.control).strokeBorder(theme.separator, lineWidth: 1) }
         }
     }
@@ -889,7 +859,7 @@ struct SiteIdentity: View {
 
     private func platedArtwork(_ icon: SiteIcon) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.27).fill(theme.field)
+            RoundedRectangle(cornerRadius: size * 0.27).fill(theme.fill)
             RoundedRectangle(cornerRadius: size * 0.2).fill(theme.iconPlate).padding(1)
             Image(decorative: icon.image, scale: 2).resizable().scaledToFit().padding(size * 0.12)
         }
@@ -922,10 +892,10 @@ struct SiteIdentity: View {
             RoundedRectangle(cornerRadius: min(OrivMacV3.Radius.sidebarFavicon, size * 0.28), style: .continuous)
                 .fill(OrivMacV3.Sidebar.faviconFallbackBg(mode, selected: isSelected, solid: opaque))
         } else {
-            RoundedRectangle(cornerRadius: size * 0.27).fill(theme.field)
+            RoundedRectangle(cornerRadius: size * 0.27).fill(theme.fill)
         }
         #else
-        RoundedRectangle(cornerRadius: size * 0.27).fill(theme.field)
+        RoundedRectangle(cornerRadius: size * 0.27).fill(theme.fill)
         #endif
     }
 
@@ -940,7 +910,7 @@ struct SiteIdentity: View {
             return sidebarSelectedInk ?? OrivMacV3.Sidebar.faviconFallbackInk(mode, selected: isSelected)
         }
         #endif
-        return isPrivate ? theme.privateAccent : (sidebarSelectedInk ?? (isSelected ? theme.text : theme.secondaryText))
+        return isPrivate ? theme.private : (sidebarSelectedInk ?? (isSelected ? theme.text : theme.textSecondary))
     }
 
     var body: some View {
@@ -1285,6 +1255,7 @@ enum OrivMacV3 {
 
     // MARK: - 2.1 Window Backdrop
     enum Backdrop {
+        // Read by scripts/check-contrast.py, which composites text over them.
         static let lightStops: [UInt32] = [0xDDE6F5, 0xE7EBF3, 0xE1E7F0]
         static let darkStops: [UInt32] = [0x111521, 0x151822, 0x0F121B]
         static let privateStops: [UInt32] = [0x160F24, 0x120D1D, 0x0E0A16]
@@ -1495,10 +1466,6 @@ enum OrivMacV3 {
         static let fillDark = Theme.hex(fillDarkHex)
         static let fillBlack = Theme.hex(fillBlackHex)
         static let fillPrivate = Theme.hex(fillPrivateHex)
-        static let fillPrivateGradient = LinearGradient(
-            colors: [Theme.hex(fillPrivateTopHex), Theme.hex(fillPrivateHex)],
-            startPoint: .top, endPoint: .bottom
-        )
         static let fillStartPage: Color = .clear
 
         static let startSolidLightHex: UInt32 = 0xF4F5FA
@@ -1602,33 +1569,12 @@ enum OrivMacV3 {
             "private": 0.14, "black": 0.00,
         ]
 
-        static let graphiteLightTint = GlassRecipe(
-            tintHex: 0xF7F9FE, tintOpacity: v3TintOpacity.balanced,
-            guardHex: 0xFFFFFF, guardOpacity: 0.00,
-            solidTopHex: 0xF2F4FA, solidBottomHex: 0xE6EAF3,
-            borderColor: border(.light), specularTop: specularTop(.light),
-            increasedBorderColor: Card.rimIncreasedContrast(.light)
-        )
-        static let graphiteDarkTint = GlassRecipe(
-            tintHex: 0x242A3A, tintOpacity: v3TintOpacity.balanced,
-            guardHex: 0x0E1118, guardOpacity: 0.00,
-            solidTopHex: 0x242A3A, solidBottomHex: 0x191E2A,
-            borderColor: border(.dark), specularTop: specularTop(.dark),
-            increasedBorderColor: Card.rimIncreasedContrast(.dark)
-        )
         static let blackTint = GlassRecipe(
             tintHex: 0x0A0A0A, tintOpacity: 0.35,
             guardHex: 0x000000, guardOpacity: 0.00,
             solidTopHex: 0x0A0A0A, solidBottomHex: 0x0A0A0A,
             borderColor: border(.black), specularTop: nil,
             increasedBorderColor: Card.rimIncreasedContrast(.black)
-        )
-        static let privateTint = GlassRecipe(
-            tintHex: 0x301C4E, tintOpacity: v3TintOpacity.balanced,
-            guardHex: 0x120C1C, guardOpacity: 0.14,
-            solidTopHex: 0x301C4E, solidBottomHex: 0x1E1232,
-            borderColor: border(.private), specularTop: specularTop(.private),
-            increasedBorderColor: Card.rimIncreasedContrast(.private)
         )
 
         static func chromaticSwatches(color: SidebarColor, profile: ProfileColor?, mode: AppearanceMode,
@@ -1713,15 +1659,6 @@ enum OrivMacV3 {
         }
 
         static func elevation(_ mode: AppearanceMode) -> DualShadow { shadow(mode) }
-
-        static func toggleFill(_ mode: AppearanceMode) -> Color {
-            switch mode {
-            case .light: rgba(0xFFFFFF, 0.36)
-            case .dark: rgba(0xFFFFFF, 0.06)
-            case .black: rgba(0xFFFFFF, 0.08)
-            case .private: rgba(0xD8B4FE, 0.08)
-            }
-        }
 
         static func toggleRecipe(_ mode: AppearanceMode) -> GlassRecipe {
             switch mode {
@@ -2089,7 +2026,6 @@ enum OrivMacV3 {
         static let trafficLightClose = Theme.hex(0xFF5F57)
         static let trafficLightMinimize = Theme.hex(0xFEBC2E)
         static let trafficLightZoom = Theme.hex(0x28C840)
-        static let trafficLightRim = rgba(0x000000, 0.14)
 
         static func profileDotColor(_ profile: ProfileColor) -> Color {
             switch profile {
@@ -3303,20 +3239,12 @@ enum OrivMacV3 {
             mode == .private ? Theme.hex(privateAccentDarkHex) : Color(nsColor: .controlAccentColor)
         }
 
-        static func danger(_ mode: AppearanceMode) -> Color {
-            mode == .light ? Theme.hex(0xB3261E) : Theme.hex(0xFF9A8F)
-        }
-
         static func warning(_ mode: AppearanceMode) -> Color {
             switch mode {
             case .light: Theme.hex(0x794900)
             case .dark, .private: Theme.hex(0xE0AA55)
             case .black: Theme.hex(0xD9A04A)
             }
-        }
-
-        static func success(_ mode: AppearanceMode) -> Color {
-            mode == .light ? Theme.hex(0x1D6B3A) : Theme.hex(0x7FD99A)
         }
 
         static func privateAccent(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
@@ -3330,20 +3258,11 @@ enum OrivMacV3 {
     }
 
     enum Focus {
+        // Read by scripts/check-contrast.py. The ring itself is `Theme.sidebarKeyboardFocus`.
         static let sidebarRingLightHex: UInt32 = 0x0F172A
         static let sidebarRingDarkHex: UInt32 = 0xFFFFFF
         static let sidebarRingPrivateHex: UInt32 = 0xF7F2FD
-        static let sidebarRingWidth: CGFloat = OrivOutline.focus
-        static let sidebarRingInset: CGFloat = OrivOutline.focusInset
         static let addressHaloWidth: CGFloat = 3.5
-
-        static func sidebarRing(_ mode: AppearanceMode) -> Color {
-            switch mode {
-            case .light: Theme.hex(sidebarRingLightHex)
-            case .dark, .black: Theme.hex(sidebarRingDarkHex)
-            case .private: Theme.hex(sidebarRingPrivateHex)
-            }
-        }
 
         static func addressRing(_ mode: AppearanceMode, increasedContrast: Bool = false) -> Color {
             Address.focusBorder(mode, increasedContrast: increasedContrast)
@@ -3639,21 +3558,21 @@ enum OrivMacV3 {
     }
 
     // MARK: - 3.1 Radius Ladder
+    /// The names that share a value with `OrivRadius` point at it. Only 5, 7, 9, 12.5, 16 and 20 are this ladder’s own.
     enum Radius {
         static let sidebarFavicon: CGFloat = 5
-        static let tabHint: CGFloat = 5
-        static let accessory: CGFloat = 6
+        static let tabHint = sidebarFavicon
+        static let accessory = OrivRadius.badge
         static let profileAvatar: CGFloat = 7
-        static let profileTile: CGFloat = 7
-        static let control: CGFloat = 8
+        static let profileTile = profileAvatar
+        static let control = OrivRadius.control
         static let sidebarSearch: CGFloat = 9
-        static let row: CGFloat = 10
-        static let pageCard: CGFloat = 12
+        static let row = OrivRadius.tile
+        static let pageCard = OrivRadius.panel
         static let startAppIcon: CGFloat = 12.5
-        static let sidebar: CGFloat = 14
+        static let sidebar = OrivRadius.card
         static let startCard: CGFloat = 16
         static let privateCard: CGFloat = 20
-        static let bigField: CGFloat = 26
         static let capsule = Capsule()
     }
 
@@ -3663,7 +3582,6 @@ enum OrivMacV3 {
         static let sidebarCardGap: CGFloat = 8
         static let expandedReservation: CGFloat = SidebarLayout.width + windowInset + sidebarCardGap // 272
         static let railReservation: CGFloat = SidebarLayout.railWidth + windowInset + sidebarCardGap // 88
-        static let fullscreenInset: CGFloat = 8
         static let webpageFullscreenInset: CGFloat = 0
 
         static func expandedReservation(sidebarWidth: CGFloat) -> CGFloat {
@@ -3678,7 +3596,6 @@ enum OrivMacV3 {
         static let railWidth: CGFloat = 72 // Q2
         static let innerPaddingHorizontal: CGFloat = 8
         static let innerPaddingBottom: CGFloat = 8
-        static let innerPaddingTop: CGFloat = 0
         // Q1: Sidebar titlebar (52 pt) and toolbar band (52 pt) share one horizontal centre line at y = 34 pt.
         static let titlebarHeight: CGFloat = 52
         static let lightsLeading: CGFloat = 22
@@ -3691,7 +3608,6 @@ enum OrivMacV3 {
         static let profileHeight: CGFloat = 34
         static let profileBottomMargin: CGFloat = 6
         static let profileAvatarSize: CGFloat = 22
-        static let profileAvatarSymbolSize: CGFloat = 12
         static let searchHeight: CGFloat = 30
         static let searchBottomMargin: CGFloat = 14
         static let searchPaddingHorizontal: CGFloat = 9
@@ -3708,7 +3624,6 @@ enum OrivMacV3 {
         static let pinGap: CGFloat = 6
         static let pinBottomMargin: CGFloat = 16
         static let pinIconSize: CGFloat = 18
-        static let pinIconMaxSize: CGFloat = 20
         static let tabRowHeight: CGFloat = 34
         static let tabRowGap: CGFloat = 2
         static let tabRowPaddingHorizontal: CGFloat = 8
@@ -3740,7 +3655,6 @@ enum OrivMacV3 {
         static let profileTileOverflowInset: CGFloat = 4
         /// An edge of the row fades over this width while more profiles are scrolled past it.
         static let profileTileOverflowFadeWidth: CGFloat = 20
-        static let profileDotsPaddingTop: CGFloat = 6
         static let profileDotsPaddingBottom: CGFloat = 6
         static let profileDotHitTarget: CGFloat = 28
         static let footerHeight: CGFloat = 40
@@ -3757,7 +3671,6 @@ enum OrivMacV3 {
     enum ToolbarLayout {
         // Q1: Toolbar band inside page card is 52 pt (centres at y = 34 pt from window top with 8 pt inset).
         static let overlayHeight: CGFloat = 52
-        static let innerHeight: CGFloat = 36
         static let paddingHorizontal: CGFloat = 14
         static let groupHeight: CGFloat = 34
         static let groupPadding: CGFloat = 3
@@ -3772,7 +3685,6 @@ enum OrivMacV3 {
         static let addressRestHeight: CGFloat = 34
         static let addressRestPaddingHorizontal: CGFloat = 5
         static let addressInlineIconSize: CGFloat = 24
-        static let addressSideSlotWidth: CGFloat = 48
         static let addressFocusWidth: CGFloat = 576
         static let addressFocusHeight: CGFloat = 36
         static let addressFocusLeadingPadding: CGFloat = 10
@@ -3849,7 +3761,6 @@ enum OrivMacV3 {
         static let engineChipHeight: CGFloat = 32
         static let engineChipPaddingHorizontal: CGFloat = 12
         static let engineChipGap: CGFloat = 6
-        static let engineChipIconSize: CGFloat = 12
         static let sectionTopGap: CGFloat = 44
         static let sectionContentTopGap: CGFloat = 10
         static let bookmarkColumns: Int = 8
@@ -3937,16 +3848,16 @@ enum OrivMacV3 {
         static let addressRest: Font = .system(size: 13, weight: .medium)
         static let sidebarProfile: Font = .system(size: 13, weight: .semibold)
         static let sidebarRowActive: Font = .system(size: 13, weight: .semibold)
-        static let sidebarRow: Font = .system(size: 13, weight: .regular)
-        static let sidebarNewTab: Font = .system(size: 13, weight: .medium)
-        static let startSectionHeader: Font = .system(size: 13, weight: .semibold)
-        static let startBody: Font = .system(size: 13, weight: .regular)
+        static let sidebarRow = OrivType.body
+        static let sidebarNewTab = OrivType.bodyEmphasized
+        static let startSectionHeader = OrivType.headline
+        static let startBody = OrivType.body
         static let handoffMessage: Font = .system(size: 12.5, weight: .regular)
         static let handoffAppName: Font = .system(size: 12.5, weight: .semibold)
-        static let detail: Font = .system(size: 12, weight: .regular)
+        static let detail = OrivType.detail
         static let detailSemibold: Font = .system(size: 12, weight: .semibold)
         static let suggestionURL: Font = .system(size: 11.5, weight: .regular)
-        static let sectionLabel: Font = .system(size: 11, weight: .semibold)
+        static let sectionLabel = OrivType.sectionLabel
         static let sectionCount: Font = .system(size: 11, weight: .medium).monospacedDigit()
         static let shortcutHint: Font = .system(size: 10.5, weight: .medium).monospacedDigit()
         static let shortcutHintBold: Font = .system(size: 10.5, weight: .semibold).monospacedDigit()
@@ -3958,7 +3869,7 @@ enum OrivMacV3 {
         static let startProfileChipSymbol: Font = .system(size: 10, weight: .semibold)
         static let startPrivateChipIcon: Font = .system(size: 15, weight: .medium)
         static let startPrivateCardIcon: Font = .system(size: 15, weight: .regular)
-        static let startFooter: Font = .system(size: 11, weight: .regular)
+        static let startFooter = OrivType.caption
         static let startKeycap: Font = .system(size: 11, weight: .medium).monospacedDigit()
         static let frequentFaviconMonogram: Font = .system(size: 11, weight: .bold)
         static let appIconMonogram: Font = .system(size: 28, weight: .bold)
@@ -3968,46 +3879,39 @@ enum OrivMacV3 {
 
     // MARK: - 4.2 Motion
     enum Motion {
-        static let quickDuration: TimeInterval = 0.10
         static let standardDuration: TimeInterval = 0.20
-        static let reducedDuration: TimeInterval = 0.15
-        static let popoverReducedDuration: TimeInterval = 0.12
         static let profileSettleDuration: TimeInterval = 0.30
         static let profileSettleMass: CGFloat = 1
         static let profileSettleStiffness: CGFloat = 320
         static let profileSettleDamping: CGFloat = 34
         static let reflowDuration: TimeInterval = 0.15
 
-        static let quick = Animation.easeOut(duration: quickDuration)
-        static let standard = Animation.easeInOut(duration: standardDuration)
-        static let standardReduced = Animation.easeInOut(duration: reducedDuration)
+        static let quick = OrivMotion.quick
+        static let standard = OrivMotion.standard
         static let addressFocus = Animation.spring(response: 0.24, dampingFraction: 0.88)
         /// Start page <-> toolbar: the capsule moves home in one frame, then fades in from
         /// this opacity, with the start page fading in on the same curve.
         static let addressSwitchStartOpacity: Double = 0.35
         static let addressSwitchFade = Animation.easeOut(duration: 0.14)
-        static let addressSwitchFadeReduced = Animation.easeOut(duration: 0.1)
-        static func addressSwitchFade(reduceMotion: Bool) -> Animation { reduceMotion ? addressSwitchFadeReduced : addressSwitchFade }
+        static func addressSwitchFade(reduceMotion: Bool) -> Animation { reduceMotion ? OrivMotion.fade : addressSwitchFade }
         static let addressMorph = Animation.timingCurve(0.2, 0.85, 0.25, 1.0, duration: 0.22)
-        static let addressMorphReduced = Animation.easeInOut(duration: reducedDuration)
         static let popover = Animation.spring(response: 0.22, dampingFraction: 0.92)
-        static let popoverReduced = Animation.easeInOut(duration: popoverReducedDuration)
         static let progressStepDuration: TimeInterval = 0.18
         static let splitDropAppear = Animation.easeOut(duration: 0.14)
         static let splitDropSwitch = Animation.spring(response: 0.22, dampingFraction: 0.88)
-        static func splitDropAppear(reduceMotion: Bool) -> Animation { reduceMotion ? addressSwitchFadeReduced : splitDropAppear }
+        static func splitDropAppear(reduceMotion: Bool) -> Animation { reduceMotion ? OrivMotion.fade : splitDropAppear }
         static func splitDropSwitch(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : splitDropSwitch }
         /// One turn of a loading ring.
         static let tabLoadingDuration: TimeInterval = 0.90
 
         static func quick(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : quick }
-        static func standard(reduceMotion: Bool) -> Animation { reduceMotion ? standardReduced : standard }
+        static func standard(reduceMotion: Bool) -> Animation { reduceMotion ? OrivMotion.fade : standard }
         static func standardGeometry(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : standard }
         static func addressFocus(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : addressFocus }
-        static func addressMorph(reduceMotion: Bool) -> Animation { reduceMotion ? addressMorphReduced : addressMorph }
+        static func addressMorph(reduceMotion: Bool) -> Animation { reduceMotion ? OrivMotion.fade : addressMorph }
         static func addressMorphGeometry(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : addressMorph }
-        static func popover(reduceMotion: Bool) -> Animation { reduceMotion ? popoverReduced : popover }
-        static func caFadeDuration(reduceMotion: Bool) -> TimeInterval { reduceMotion ? reducedDuration : standardDuration }
+        static func popover(reduceMotion: Bool) -> Animation { reduceMotion ? OrivMotion.fade : popover }
+        static func caFadeDuration(reduceMotion: Bool) -> TimeInterval { reduceMotion ? OrivMotion.fadeDuration : standardDuration }
     }
 }
 

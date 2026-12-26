@@ -65,11 +65,11 @@ struct LinkPreviewPanel<Find: View>: View {
 
     private func header(labelled: Bool) -> some View {
         HStack(spacing: OrivSpacing.xs) {
-            ToolbarButton(label: "Close preview", symbol: "xmark", help: "Close preview (Esc)", identifier: "closePreviewButton") {
+            ToolbarButton(label: "Close preview", symbol: "xmark", help: "Close Preview (Esc)", identifier: "closePreviewButton") {
                 controller.requestClosePreview()
             }
             if tab.canGoBack {
-                ToolbarButton(label: "Go back in preview", symbol: "chevron.backward", help: "Go back (⌘[)", identifier: "previewBackButton") {
+                ToolbarButton(label: "Go back in preview", symbol: "chevron.backward", help: "Back (⌘[)", identifier: "previewBackButton") {
                     tab.goBack()
                 }
             }

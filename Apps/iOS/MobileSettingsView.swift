@@ -5,12 +5,11 @@ import WebKit
 
 struct MobileSettingsView: View {
     @Environment(\.browserTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
     @Bindable var controller: MobileController
     @Environment(\.dynamicTypeSize) private var typeSize
     let profiles: MobileProfiles
     @State private var showsCredits = false
-    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? "None (Private)" }
+    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? OrivStrings.privateBrowsing }
     var body: some View {
         @Bindable var settings = controller.session.settings
         Form {
@@ -18,7 +17,7 @@ struct MobileSettingsView: View {
                 NavigationLink { MobileProfileChooser(controller: controller, profiles: profiles) } label: {
                     settingsDestination("Profile", symbol: "person.crop.circle", detail: profileName)
                 }
-                NavigationLink { ContinuitySettingsView(continuity: profiles.continuity) } label: { rowLabel(OrivStrings.sync, "laptopcomputer.and.iphone", theme) }
+                NavigationLink { ContinuitySettingsView(continuity: profiles.continuity).modifier(MobileSheetDone()) } label: { rowLabel(OrivStrings.sync, "laptopcomputer.and.iphone", theme) }
                 NavigationLink { MobileAppearanceSettings(appearance: $controller.appearance, profileName: controller.profileID == nil ? nil : profileName) } label: {
                     settingsDestination("Appearance", symbol: "circle.lefthalf.filled", detail: controller.appearance.displayName)
                 }.accessibilityIdentifier("appearanceSettings")
@@ -26,39 +25,45 @@ struct MobileSettingsView: View {
             Section {
                 Picker("Search engine", selection: $settings.searchEngine) { ForEach(SearchEngine.allCases) { Text($0.rawValue).tag($0) } }.id(controller.appearance)
                 Toggle(OrivStrings.openLinksPrivately, isOn: Binding(get: { profiles.openExternalLinksPrivately }, set: { profiles.openExternalLinksPrivately = $0 })).tint(theme.accent)
-                Toggle("Restore tabs", isOn: $settings.restoreTabs).tint(theme.accent)
+                Toggle("Restore tabs when Oriv starts", isOn: $settings.restoreTabs).tint(theme.accent)
             } header: { Text("Browsing") } footer: {
                 Text("Suggestions stay on this device; searches are sent only when you submit them. Private tabs are never restored.")
             }.listRowBackground(theme.surfaceRaised)
             Section {
+                if let error = controller.session.adBlocker.preparationError { OrivErrorLabel(error) }
+                if controller.session.adBlocker.mode == .strict, let error = controller.session.adBlocker.cnamePreparationError { OrivErrorLabel(error) }
                 SettingRow(detail: controller.session.adBlocker.mode.detail) {
-                    Picker("Ad blocking", selection: Binding(get: { controller.session.adBlocker.mode }, set: { controller.session.adBlocker.setMode($0) })) {
+                    Picker(OrivStrings.adAndTrackerBlocking, selection: Binding(get: { controller.session.adBlocker.mode }, set: { controller.session.adBlocker.setMode($0) })) {
                         ForEach(AdBlockingMode.allCases) { Text($0.rawValue).tag($0) }
                     }.id(controller.appearance)
                 }
                 ListedSitesToggle(adBlocker: controller.session.adBlocker)
-                if let error = controller.session.adBlocker.preparationError { Text(error).foregroundStyle(theme.danger) }
-                if controller.session.adBlocker.mode == .strict {
-                    if controller.session.adBlocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection) }
-                    if let error = controller.session.adBlocker.cnamePreparationError { Text(error).foregroundStyle(theme.danger) }
-                }
+                if controller.session.adBlocker.mode == .strict, controller.session.adBlocker.isPreparingCNAME { ProgressView(OrivStrings.preparingTrackerProtection) }
                 PrivacySettingsControls(session: controller.session)
-                NavigationLink(OrivStrings.websiteData) { MobileWebsiteData(manager: controller.session.websiteData) }
-                NavigationLink("Clear browsing data") { MobileClearBrowsingData(session: controller.session) }
                 if !controller.session.adBlocker.regularExceptions.isEmpty {
-                    DisclosureGroup("Allowed sites (\(controller.session.adBlocker.regularExceptions.count))") {
-                        ForEach(controller.session.adBlocker.regularExceptions.sorted(), id: \.self) { host in
-                            HStack { Text(host); Spacer(); Button("Remove") { controller.session.adBlocker.removeRegularException(host) }.accessibilityLabel("Remove exception for \(host)") }
-                        }
-                    }
+                    NavigationLink {
+                        MobileSiteList(title: "Allowed sites", sites: controller.session.adBlocker.regularExceptions.sorted(),
+                                       footer: "Ads and trackers aren’t blocked on these sites. \(OrivStrings.reloadToApply)", action: "Remove",
+                                       spoken: { "Remove exception for \($0)" }, perform: controller.session.adBlocker.removeRegularException)
+                    } label: { settingsDestination("Allowed sites", symbol: "checkmark.shield", detail: "\(controller.session.adBlocker.regularExceptions.count)") }
+                        .accessibilityIdentifier("allowedSites")
+                }
+                if !settings.privacy.regularExceptions.isEmpty {
+                    NavigationLink { MobilePrivacyExceptions(session: controller.session) } label: { settingsDestination("Privacy site exceptions", symbol: "shield.slash", detail: "\(settings.privacy.regularExceptions.count)") }
+                        .accessibilityIdentifier("privacyExceptions")
                 }
                 if !settings.rules.isEmpty {
-                    DisclosureGroup("Site permissions (\(settings.rules.count))") {
-                        ForEach(settings.rules.keys.sorted(), id: \.self) { origin in
-                            HStack { Text(origin).rowTitleLines(); Spacer(); Button("Reset") { settings.removeRule(origin); controller.session.tabs.forEach { $0.stopCapture() } } }
+                    NavigationLink {
+                        MobileSiteList(title: "Site permissions", sites: settings.rules.keys.sorted(),
+                                       footer: "Camera, microphone and pop-up choices you made for these sites. \(OrivStrings.reloadToApply)", action: "Reset",
+                                       spoken: { "Reset permissions for \($0)" }) { origin in
+                            settings.removeRule(origin); controller.session.tabs.forEach { $0.stopCapture() }
                         }
-                    }
+                    } label: { settingsDestination("Site permissions", symbol: "hand.raised", detail: "\(settings.rules.count)") }
+                        .accessibilityIdentifier("sitePermissions")
                 }
+                NavigationLink { MobileWebsiteData(manager: controller.session.websiteData) } label: { rowLabel(OrivStrings.websiteData, "internaldrive", theme) }
+                NavigationLink { MobileClearBrowsingData(session: controller.session) } label: { rowLabel("Clear browsing data", "eraser", theme) }
             } header: { Text("Privacy") } footer: {
                 Text("Reload open pages to apply a change.")
             }.listRowBackground(theme.surfaceRaised)
@@ -81,7 +86,7 @@ struct MobileSettingsView: View {
                     .sheet(isPresented: $showsCredits) { PrivacyAcknowledgements() }
             } header: { Text("About") } footer: { Text("WebKit is supplied by iOS. Install system updates for engine and media fixes.") }.listRowBackground(theme.surfaceRaised)
         }.orivListStyle(theme).navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .modifier(MobileSheetDone())
     }
 
     @ViewBuilder private func settingsDestination(_ title: String, symbol: String, detail: String) -> some View {
@@ -94,6 +99,57 @@ struct MobileSettingsView: View {
                 rowLabel(title, symbol, theme)
             }
         }
+    }
+}
+
+/// Sites that have a setting of their own. Each list has its own screen, like Never saved in Passwords.
+struct MobileSiteList: View {
+    @Environment(\.browserTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let sites: [String]
+    let footer: String
+    let action: String
+    let spoken: (String) -> String
+    /// How a site is written, where the list holds more than its name.
+    var name: (String) -> String = { $0 }
+    /// Also offers the action by swiping the row.
+    var swipes = false
+    let perform: (String) -> Void
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(sites, id: \.self) { site in
+                    HStack(spacing: OrivSpacing.medium) {
+                        Text(name(site)).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
+                            // The end of a long address says whose site it is.
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // Borderless, so only the button itself removes the site.
+                        Button(action) { perform(site) }
+                            .buttonStyle(.borderless).foregroundStyle(theme.accent)
+                            .frame(minHeight: OrivTarget.touch.height).contentShape(Rectangle())
+                            .accessibilityLabel(spoken(site))
+                    }
+                    .swipeActions { if swipes { Button(action) { perform(site) }.tint(theme.accent) } }
+                }
+            } footer: { Text(footer) }
+            .listRowBackground(theme.surfaceRaised)
+        }
+        .orivListStyle(theme).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .modifier(MobileSheetDone())
+        // Its row in Settings goes with the last site.
+        .onChange(of: sites.isEmpty) { _, empty in if empty { dismiss() } }
+    }
+}
+
+struct MobilePrivacyExceptions: View {
+    let session: BrowserSession
+    var body: some View {
+        MobileSiteList(title: "Privacy site exceptions", sites: session.settings.privacy.regularExceptions.keys.sorted(),
+                       footer: "Some protections are off on these sites. \(OrivStrings.reloadToApply)", action: "Reset",
+                       spoken: { "Reset privacy exceptions for \($0)" }) { PrivacySettingsControls.resetExceptions(for: $0, in: session) }
     }
 }
 
@@ -129,9 +185,11 @@ struct MobileAppearanceSettings: View {
                 Text(OrivStrings.appearanceSummary).font(OrivType.body).foregroundStyle(theme.textSecondary)
             }.padding(OrivSpacing.larger)
         }.background(theme.surface).navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
+            .modifier(MobileSheetDone())
     }
 }
 
+/// Site Privacy: what protects this site, what it may use, and starting over with it.
 struct MobileSiteSettings: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -140,19 +198,26 @@ struct MobileSiteSettings: View {
     @State private var resetSite = false
     @State private var siteToForget: BrowserSite?
     @State private var forgetError: String?
+    @State private var changes = 0
     private var rule: SiteRule { session.settings.rule(for: tab.url, isPrivate: tab.isPrivate) }
 
     var body: some View {
         Form {
+            if let forgetError { OrivErrorLabel(forgetError).listRowBackground(theme.surfaceRaised) }
             Section {
-                if tab.isPrivate { Label("Private browsing", systemImage: "eyeglasses").foregroundStyle(theme.private) }
+                Text(tab.url.flatMap(SiteOrigin.init)?.displayName ?? "No website open")
+                    .font(OrivType.headline).foregroundStyle(theme.text).textSelection(.enabled).accessibilityAddTraits(.isHeader)
                 let connection = ConnectionCue(tab, includeRecording: false)
                 SettingRow(detail: tab.isSecure
                     ? nil
                     : "Check the address before sharing sensitive information.") {
-                    Label(connection.label, systemImage: connection.symbol).foregroundStyle(connection.color(theme))
+                    cue(connection)
                 }
-                Text(tab.url.flatMap(SiteOrigin.init)?.displayName ?? "No website open").textSelection(.enabled)
+                if tab.isCapturingCamera || tab.isCapturingMicrophone {
+                    cue(.recording)
+                    DestructiveRow(title: "Stop Camera and Microphone") { tab.stopCapture() }
+                }
+                if tab.isPrivate { Label(OrivStrings.privateBrowsing, systemImage: "eyeglasses").foregroundStyle(theme.private) }
             }.listRowBackground(theme.surfaceRaised)
             if let url = tab.url {
                 Section("Protection") {
@@ -166,12 +231,6 @@ struct MobileSiteSettings: View {
                         updated.allowsAutomaticPopups = $0
                         session.settings.setRule(updated, for: url, isPrivate: tab.isPrivate)
                     })).tint(theme.accent)
-                    if tab.isCapturingCamera || tab.isCapturingMicrophone {
-                        SettingRow(detail: "Camera or microphone in use") {
-                            Button("Stop Camera and Microphone") { tab.stopCapture() }
-                                .foregroundStyle(theme.danger)
-                        }
-                    }
                 } header: {
                     Text("Permissions")
                 } footer: {
@@ -180,25 +239,34 @@ struct MobileSiteSettings: View {
                          : "Ask uses WebKit and iOS permission prompts.")
                 }.listRowBackground(theme.surfaceRaised)
                 Section {
-                    Button("Reload Page") { tab.reload(); dismiss() }
-                    Button("Reset This Site…", role: .destructive) { resetSite = true }.orivButton(.destructive)
+                    DestructiveRow(title: OrivStrings.resetSite) { resetSite = true }.accessibilityIdentifier("resetSite")
                     if let site = session.forgettableSite(for: tab) {
-                        Button("Forget This Site…", role: .destructive) { siteToForget = site }.orivButton(.destructive)
+                        DestructiveRow(title: "Forget This Site…") { siteToForget = site }
                     }
-                } footer: {
-                    Text("Reload to apply changes to pop-ups and protections. Unsaved form contents may be lost.")
                 }.listRowBackground(theme.surfaceRaised)
             }
-            if let forgetError { Text(forgetError).foregroundStyle(theme.danger) }
-        }.orivListStyle(theme).navigationTitle("Site settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("siteSettingsDone") } }
-            .alert("Reset this site?", isPresented: $resetSite, presenting: tab.url) { url in
-                Button("Cancel", role: .cancel) {}
-                Button("Reset Site", role: .destructive) { reset(url) }
-            } message: { _ in
-                Text("Restore default protections and permissions for this site. Browsing data is kept. Reload to apply the changes.")
+        }.orivListStyle(theme).navigationTitle(OrivStrings.sitePrivacy).navigationBarTitleDisplayMode(.inline)
+            .modifier(MobileSheetDone(identifier: "siteSettingsDone"))
+            // Docked, because the protections are longer than the screen and the row would appear out of sight.
+            .safeAreaInset(edge: .bottom, spacing: .zero) {
+                if tab.needsReloadToApply {
+                    ReloadToApplyRow(tab: tab) { tab.reload(); dismiss() }
+                        .padding(.horizontal, OrivSpacing.large).padding(.vertical, OrivSpacing.small)
+                        .background(theme.surface)
+                        .overlay(alignment: .top) { Divider() }
+                }
             }
-            .forgetSiteAlert($siteToForget, session: session) { forgetError = $0 }
+            .confirmationDialog("Reset this site?", isPresented: $resetSite, titleVisibility: .visible, presenting: tab.url) { url in
+                Button("Reset Site", role: .destructive) { reset(url); changes += 1 }.accessibilityIdentifier("confirmResetSite")
+            } message: { _ in
+                Text("Restores default protections and permissions for this site. Browsing data is kept. Reload to apply the changes.")
+            }
+            .forgetSiteAlert($siteToForget, session: session) { forgetError = "\(OrivStrings.couldNot("forget this site")). \($0)" }
+            .sensoryFeedback(.success, trigger: changes)
+    }
+
+    private func cue(_ cue: ConnectionCue) -> some View {
+        Label { Text(cue.label).foregroundStyle(theme.text) } icon: { Image(systemName: cue.symbol).foregroundStyle(cue.color(theme)) }
     }
 
     private func reset(_ url: URL) {
@@ -228,6 +296,8 @@ struct MobileClearBrowsingData: View {
     @State private var confirm = false
     @State private var working = false
     @State private var completed = false
+    /// History goes from these places whatever the time range, so it's said before the person chooses.
+    static let historyNote = "Clearing history also clears Recently Closed and Earlier tabs. If Sync is on, the history is removed from your other devices too."
     var body: some View {
         Form {
             Section {
@@ -237,15 +307,20 @@ struct MobileClearBrowsingData: View {
                 Toggle("Browsing history", isOn: $history).tint(theme.accent)
                 Toggle("Cached website files", isOn: $cache).tint(theme.accent)
                 Toggle("Cookies and website data", isOn: $sites).tint(theme.accent)
-                Toggle("Site permissions and page zoom", isOn: $permissions).tint(theme.accent)
-            }.listRowBackground(theme.surfaceRaised)
+                Toggle(OrivStrings.sitePermissionsZoomAndHiddenParts, isOn: $permissions).tint(theme.accent)
+                    .accessibilityIdentifier("clearSiteSettings")
+            } footer: {
+                Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Bookmarks, open tabs and files you saved stay.\(history ? " \(Self.historyNote)" : "")")
+            }.listRowBackground(theme.surfaceRaised).disabled(working)
             Section {
-                Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Bookmarks, open tabs and files you saved are retained.").font(OrivType.body).foregroundStyle(theme.textSecondary)
-                Button(OrivStrings.clearSelectedData, role: .destructive) { confirm = true }.orivButton(.destructive).disabled(!history && !cache && !sites && !permissions)
+                DestructiveRow(title: OrivStrings.clearSelectedData) { confirm = true }
+                    .disabled(working || !history && !cache && !sites && !permissions).accessibilityIdentifier("clearSelectedData")
                 if working { ProgressView("Clearing data…") }
                 if completed { Label("Selected browsing data cleared", systemImage: "checkmark.circle").foregroundStyle(theme.success).accessibilityAddTraits(.updatesFrequently) }
             }.listRowBackground(theme.surfaceRaised)
-        }.orivListStyle(theme).navigationTitle("Clear browsing data").navigationBarTitleDisplayMode(.inline).disabled(working)
+        }.orivListStyle(theme).navigationTitle("Clear browsing data").navigationBarTitleDisplayMode(.inline)
+            .modifier(MobileSheetDone())
+            .sensoryFeedback(trigger: completed) { _, done in done ? .success : nil }
             .confirmationDialog("Clear selected browsing data?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Clear Data", role: .destructive) {
                     working = true; completed = false
@@ -258,98 +333,92 @@ struct MobileClearBrowsingData: View {
                         working = false; completed = true
                     }
                 }
-            } message: { Text("This cannot be undone. Close website tabs first to prevent them from recreating data. Clearing cookies may sign you out.") }
+            } message: { Text(confirmation) }
+    }
+}
+
+private extension MobileClearBrowsingData {
+    /// Names what was chosen, and only what matters for it.
+    var confirmation: String {
+        let chosen = (history ? ["browsing history"] : []) + (cache ? ["cached website files"] : [])
+            + (sites ? ["cookies and website data"] : []) + (permissions ? ["site permissions", "page zoom", "hidden parts"] : [])
+        var text = "This clears \(chosen.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))."
+        if history { text += " \(Self.historyNote)" }
+        if permissions { text += " \(OrivStrings.clearsSiteSettingsEverywhere)" }
+        if sites { text += " You may be signed out of websites. Close website tabs first, or they may create new data." }
+        return text + " This can’t be undone."
     }
 }
 
 struct MobileWebsiteData: View {
     @Environment(\.browserTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let manager: WebsiteDataManager
     @State private var query = ""
     @State private var pending: [WKWebsiteDataRecord] = []
     @State private var confirm = false
-    var body: some View {
-        List {
-            Text("Cookies, caches and offline storage. Removing data can sign you out. Bookmarks are kept separately.").font(OrivType.body).foregroundStyle(theme.textSecondary)
-            let records = manager.records.filter { query.isEmpty || $0.displayName.localizedCaseInsensitiveContains(query) }
-            if manager.isWorking { ProgressView() }
-            else if manager.records.isEmpty { BrowserEmptyState("No website data").listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden) }
-            else if records.isEmpty { BrowserEmptyState("No results for “\(query)”.").listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden) }
-            ForEach(records, id: \.displayName) { record in
-                VStack(alignment: .leading) { Text(record.displayName); Button("Remove…", role: .destructive) { pending = [record]; confirm = true }.orivButton(.destructive) }
-            }
-            if !manager.records.isEmpty { Button(OrivStrings.removeAll, role: .destructive) { pending = manager.records; confirm = true }.orivButton(.destructive) }
-        }.orivListStyle(theme).navigationTitle(OrivStrings.websiteData).navigationBarTitleDisplayMode(.inline).searchable(text: $query)
-            .disabled(manager.isWorking).task { await manager.refresh() }
-            .confirmationDialog("Remove website data?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Remove Data", role: .destructive) { let records = pending; pending = []; Task { await manager.remove(records) } }
-            } message: { Text("Remove stored data for \(pending.count) websites? This cannot be undone. Close their tabs first to prevent them from recreating data.") }
-    }
-}
+    @State private var removals = 0
+    private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-private struct MobileProfileChooser: View {
-    @Environment(\.browserTheme) private var theme
-    let controller: MobileController
-    let profiles: MobileProfiles
-    @State private var error: String?
-    @State private var editing = false
-    @State private var editingID: UUID?
-    @State private var name = ""
-    @State private var archiving: BrowserProfile?
-    @State private var deleting: BrowserProfile?
     var body: some View {
+        let records = manager.records.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
         List {
-            Section("On this device") {
-                Button("New Profile…") { editingID = nil; name = ""; editing = true }
-                ForEach(profiles.profiles.filter { $0.archivedAt == nil }) { profile in
-                    Button { profiles.select(profile) } label: {
-                        HStack { Text(profile.name).foregroundStyle(theme.text); Spacer(); if profile.id == controller.profileID { Image(systemName: "checkmark") } }
-                    }.accessibilityAddTraits(profile.id == controller.profileID ? [.isSelected] : [])
-                        .contextMenu {
-                            if !profile.isPersonal { Button("Rename") { editingID = profile.id; name = profile.name; editing = true } }
-                            if !profile.isPersonal && profile.id != profiles.lastRegularProfileID {
-                                Button("Archive…") { archiving = profile }
-                                Button(OrivStrings.deleteProfilePrompt, role: .destructive) { deleting = profile }.orivButton(.destructive)
-                            }
-                        }
-                }
-            }
-            if profiles.profiles.contains(where: { $0.archivedAt != nil }) {
-                Section("Archived") {
-                    ForEach(profiles.profiles.filter { $0.archivedAt != nil }) { profile in
-                        Button("Restore \(profile.name)") { profiles.restore(profile.id) }
-                            .contextMenu { Button(OrivStrings.deleteProfilePrompt, role: .destructive) { deleting = profile } }
-                    }
-                }
-            }
             Section {
-                Text("Each profile keeps tabs, history, bookmarks, settings and website logins separate on this device. Profiles are not locked accounts. Touch and hold a profile to manage it.").font(OrivType.body).foregroundStyle(theme.textSecondary)
+                if manager.records.isEmpty {
+                    placeholder(manager.isWorking ? BrowserEmptyState(loading: "Loading website data…") : BrowserEmptyState("No website data yet."))
+                } else if records.isEmpty {
+                    placeholder(BrowserEmptyState(noResultsFor: search))
+                }
+                ForEach(records, id: \.displayName) { record in row(record) }
+            } header: {
+                if !manager.records.isEmpty { Text(OrivStrings.count(manager.records.count, "website", "websites")) }
+            } footer: {
+                Text("Cookies, caches and offline storage. Removing data can sign you out. Bookmarks are kept separately.")
+            }.listRowBackground(theme.surfaceRaised)
+            if !manager.records.isEmpty {
+                Section {
+                    DestructiveRow(title: OrivStrings.removeAll) { pending = manager.records; confirm = true }.disabled(manager.isWorking)
+                        .accessibilityIdentifier("removeAllWebsiteData")
+                    if manager.isWorking { ProgressView("Removing data…") }
+                }.listRowBackground(theme.surfaceRaised)
             }
-            if let error { Text(error).foregroundStyle(theme.danger) }
-        }.orivListStyle(theme).navigationTitle("Profiles").navigationBarTitleDisplayMode(.inline)
-            .alert(editingID == nil ? "New profile" : "Rename profile", isPresented: $editing) {
-                TextField("Name", text: $name)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") {
-                    do { try profiles.saveName(name, for: editingID); error = nil }
-                    catch { self.error = error.localizedDescription }
-                }
-            } message: { Text("Names must be unique and contain 1–40 characters.") }
-            .sheet(item: $deleting) { profile in
-                DeleteProfileConfirmation(profile: profile) {
-                    Task { @MainActor in
-                        do { try await profiles.delete(profile); error = nil }
-                        catch { self.error = error.localizedDescription }
-                    }
-                }
-            }
-            .confirmationDialog("Archive profile?", isPresented: Binding(get: { archiving != nil }, set: { if !$0 { archiving = nil } }), titleVisibility: .visible) {
-                Button("Archive") {
-                    guard let profile = archiving else { return }
-                    archiving = nil
-                    do { try profiles.archive(profile.id); error = nil }
-                    catch { self.error = error.localizedDescription }
-                }
-            } message: { Text("Private tabs close and any unsaved edits in them are lost. Regular tabs and saved data remain available when you restore this profile.") }
+        }
+        .orivListStyle(theme).navigationTitle(OrivStrings.websiteData).navigationBarTitleDisplayMode(.inline)
+        .modifier(MobileListSearch(query: $query, prompt: OrivStrings.search("websites")))
+        .modifier(MobileSheetDone())
+        .task { await manager.refresh() }
+        .sensoryFeedback(.success, trigger: removals)
+        .confirmationDialog(Self.question(pending.map(\.displayName)), isPresented: $confirm, titleVisibility: .visible) {
+            Button("Remove Data", role: .destructive) {
+                let records = pending
+                pending = []
+                Task { await manager.remove(records); removals += 1 }
+            }.accessibilityIdentifier("confirmRemoveWebsiteData")
+        } message: { Text("You may be signed out. Close their tabs first, or they may create new data. This can’t be undone.") }
     }
+
+    static func question(_ sites: [String]) -> String {
+        sites.count == 1 ? "Remove data for \(sites[0])?" : "Remove data for \(OrivStrings.count(sites.count, "website", "websites"))?"
+    }
+
+    private func placeholder(_ state: some View) -> some View { state.listRowSeparator(.hidden) }
+
+    private func row(_ record: WKWebsiteDataRecord) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: OrivSpacing.xs))
+            : AnyLayout(HStackLayout(spacing: OrivSpacing.medium))
+        return layout {
+            Text(record.displayName).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Remove…", role: .destructive) { ask(record) }
+                .buttonStyle(.borderless).foregroundStyle(theme.danger)
+                .frame(minHeight: OrivTarget.touch.height).contentShape(Rectangle())
+                .accessibilityLabel("Remove data for \(record.displayName)")
+        }
+        .disabled(manager.isWorking)
+        .swipeActions(allowsFullSwipe: false) {
+            Button("Delete", systemImage: "trash", role: .destructive) { ask(record) }.accessibilityLabel("Remove data for \(record.displayName)")
+        }
+    }
+
+    private func ask(_ record: WKWebsiteDataRecord) { pending = [record]; confirm = true }
 }

@@ -143,14 +143,14 @@ import OrivVault
 
     private func openVault() -> Vault? {
         guard let location, isOnInOriv else {
-            state = .unavailable(title: "Oriv Passwords Is Off",
+            state = .unavailable(title: "Oriv Passwords is off",
                                  message: "Open Oriv and turn on Passwords in Settings, then try again.",
                                  symbol: "key.slash")
             return nil
         }
         do {
             guard let key = try location.keychain.load() else {
-                state = .unavailable(title: "Open Oriv First",
+                state = .unavailable(title: "Open Oriv first",
                                      message: "Open Oriv once on this device to finish setting up Oriv Passwords.",
                                      symbol: "key")
                 return nil
@@ -162,7 +162,7 @@ import OrivVault
             self.inbox = inbox
             return vault
         } catch {
-            state = .unavailable(title: "Passwords Couldn’t Be Opened",
+            state = .unavailable(title: "Couldn’t open your passwords",
                                  message: "Open Oriv, then try again.",
                                  symbol: "exclamationmark.triangle")
             return nil

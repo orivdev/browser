@@ -634,6 +634,26 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(Set(requests), all)
     }
 
+    func testLockingBeforeALeakCheckBeginsSendsNothing() async throws {
+        restoreFormsAfterTest()
+        let service = HeldLeaks()
+        await service.release()
+        let passwords = try await unlocked(.testing(presence: ApprovingPresence(), leakRange: { try await service.lookup($0) }))
+        passwords.add(VaultEdit(sites: ["a.example"], password: "sample-long-1"), kind: .login)
+        let all = passwords.vault.leakCheckPrefixes()
+        XCTAssertEqual(all.count, 1)
+        passwords.leakCheckEnabled = true
+        passwords.lockWindow()
+        try await eventually("it ends") { passwords.leakCheck != .checking }
+        var requests = await service.requests
+        XCTAssertEqual(requests.count, 0)
+        XCTAssertEqual(passwords.leakCheck, .idle)
+        _ = await passwords.unlockWindow()
+        try await eventually("unlocking checks it") { if case .checked = passwords.leakCheck { true } else { false } }
+        requests = await service.requests
+        XCTAssertEqual(Set(requests), all)
+    }
+
     func testDeleteNowNeedsTheUnlockedWindowAndOnlyTakesDeletedItems() async throws {
         let passwords = try await makePasswords()
         let unlocked = await passwords.unlockWindow()
@@ -651,6 +671,18 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertTrue(again)
         XCTAssertTrue(passwords.deletePermanently(entry))
         XCTAssertNil(passwords.vault.entry(entry.id))
+        let later = try XCTUnwrap(passwords.add(VaultEdit(sites: ["c.example"], password: "pw"), kind: .login))
+        XCTAssertTrue(passwords.moveToRecentlyDeleted(later))
+        XCTAssertTrue(passwords.emptyRecentlyDeleted([try XCTUnwrap(passwords.vault.entry(other.id))]))
+        XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [later.id], "one deleted after the question stays")
+        // While a question is open, another device can recover the item and delete it again.
+        let asked = try XCTUnwrap(passwords.vault.entry(later.id))
+        XCTAssertTrue(passwords.restore(asked))
+        XCTAssertTrue(passwords.moveToRecentlyDeleted(asked))
+        XCTAssertNotEqual(passwords.vault.entry(later.id)?.deletedAt, asked.deletedAt)
+        XCTAssertTrue(passwords.emptyRecentlyDeleted([asked]))
+        XCTAssertTrue(passwords.deletePermanently(asked))
+        XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [later.id], "a newer deletion stays")
         XCTAssertTrue(passwords.emptyRecentlyDeleted())
         XCTAssertEqual(passwords.vault.recentlyDeleted, [])
     }

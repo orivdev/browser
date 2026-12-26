@@ -85,6 +85,9 @@ public final class OrderedSessionWriter: @unchecked Sendable {
     private let lock = NSLock()
     private var completed: [SessionWriteCompletion] = []
     private var latestFailure: (any Error)?
+    /// Whether a save meant to erase the backup failed. The next one that succeeds must erase it,
+    /// whatever it was asked. Accessed only by `save`, on the writer's queue.
+    private var owesDiscard = false
     public init(store: any BrowserSessionStore) { self.store = store }
     public func enqueue(_ snapshot: BrowserSnapshot, discardPrevious: Bool = false, didFinish: @escaping @Sendable () -> Void = {}) {
         writer.enqueue { [self] in
@@ -103,8 +106,10 @@ public final class OrderedSessionWriter: @unchecked Sendable {
         try writer.writeAndWait(replacingPrevious: true) { [self] in _ = try save(snapshot, discardPrevious: discardPrevious) }
     }
     private func save(_ snapshot: BrowserSnapshot, discardPrevious: Bool) throws -> Bool {
+        owesDiscard = owesDiscard || discardPrevious
         do {
-            let wrote = try store.save(snapshot, discardPrevious: discardPrevious)
+            let wrote = try store.save(snapshot, discardPrevious: owesDiscard)
+            owesDiscard = false
             lock.withLock { latestFailure = nil }
             return wrote
         } catch { lock.withLock { latestFailure = error }; throw error }

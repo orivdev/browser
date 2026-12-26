@@ -19,14 +19,14 @@ struct MacPageActions: View {
     var body: some View {
         Group {
             Section {
-                Button(session.isBookmarked(tab?.url) ? "Remove Bookmark" : "Add Bookmark",
+                Button(session.isBookmarked(tab?.url) ? OrivStrings.removeBookmark : OrivStrings.addBookmark,
                        systemImage: session.isBookmarked(tab?.url) ? "bookmark.fill" : "bookmark") { controller.saveCurrentPage() }
                     .disabled(tab?.url == nil || tab?.isPrivate == true)
                 if let url = tab?.url {
-                    Button("Copy Link", systemImage: "doc.on.doc") { PrivacyPasteboard.copy(url) }
-                    Button("Copy Original Link", systemImage: "link") { PrivacyPasteboard.copy(url, original: true) }
+                    Button(OrivStrings.copyLink, systemImage: "doc.on.doc") { controller.copyLink(url) }
+                    Button("Copy Original Link", systemImage: "link") { controller.copyLink(url, original: true) }
                 }
-                Button("Find on Page", systemImage: "magnifyingglass") { findOnPage() }
+                Button(OrivStrings.findInPage, systemImage: "magnifyingglass") { findOnPage() }
                     .disabled(tab?.url == nil)
                 Menu("Capture", systemImage: "camera.viewfinder") {
                     Button("Area…") { controller.captureArea(tab) }
@@ -54,7 +54,7 @@ struct MacPageActions: View {
             Section {
                 if let profiles { SendPageMenu(continuity: profiles.continuity, session: session, profile: controller.profile) }
                 Button("Read Page Text", systemImage: "doc.text") { controller.openReader() }.disabled(tab?.url == nil)
-                Button(tab?.translator == nil ? "Translate Page" : "Show Original Page", systemImage: "translate") { controller.translatePage(tab) }
+                Button(tab?.translator == nil ? "Translate Page" : OrivStrings.showOriginal, systemImage: "translate") { controller.translatePage(tab) }
                     .disabled(tab?.canTranslate != true)
                 if PageSummary.isOffered {
                     Button(tab?.summary == nil ? "Summarize Page" : "Close Summary", systemImage: "text.line.3.summary") { controller.summarizePage(tab) }
@@ -65,7 +65,7 @@ struct MacPageActions: View {
                         controller.toggleAssistant { openSettings() }
                     }
                 }
-                Button("Hide Part of Page…", systemImage: "eye.slash") { controller.hidePartOfPage(tab) }.disabled(tab?.canHideItems != true)
+                Button(OrivStrings.hidePart, systemImage: "eye.slash") { controller.hidePartOfPage(tab) }.disabled(tab?.canHideItems != true)
                 Button(OrivStrings.sitePrivacy, systemImage: "shield.lefthalf.filled") { showSitePrivacy() }
                 if let site = session.forgettableSite(for: tab) {
                     Button("Forget This Site…", systemImage: "trash", role: .destructive) { requestSiteForget(site) }
