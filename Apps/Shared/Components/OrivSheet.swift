@@ -37,10 +37,9 @@ struct OrivSheet<Content: View, Actions: View>: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: OrivSpacing.small) {
-                    Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small).accessibilityLabel("In progress") }
                     actions()
-                }
+                }.frame(maxWidth: .infinity, alignment: .trailing)
                 VStack(alignment: .trailing, spacing: OrivSpacing.small) {
                     if busy { ProgressView().accessibilityLabel("In progress") }
                     actions()

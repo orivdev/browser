@@ -508,6 +508,7 @@ import WebKit
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }
         for (name, appearance) in [("light", BrowserAppearance.light), ("dark", BrowserAppearance.dark)] {
+            // The save question sits in the window in use, where its main button is colored.
             func stage(_ view: some View) -> some View {
                 view.padding(OrivSpacing.xl).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(appearance.theme.canvas)
@@ -519,10 +520,10 @@ import WebKit
                 stage(PasswordSuggestionList(model: strong))
             }
             await capture("mac-passwords-\(name)-save", directory, CGSize(width: 420, height: 220), key: false, settle: 300, appearance: appearance) {
-                stage(PasswordSavePromptView(prompt: save, passwords: passwords))
+                stage(PasswordSavePromptView(prompt: save, passwords: passwords)).environment(\.controlActiveState, .key)
             }
             await capture("mac-passwords-\(name)-update", directory, CGSize(width: 420, height: 220), key: false, settle: 300, appearance: appearance) {
-                stage(PasswordSavePromptView(prompt: update, passwords: passwords))
+                stage(PasswordSavePromptView(prompt: update, passwords: passwords)).environment(\.controlActiveState, .key)
             }
             await capture("mac-passwords-\(name)-recovery", directory, CGSize(width: 520, height: 420), key: false, settle: 300, appearance: appearance) {
                 RecoveryKeyView(recoveryKey: RecoveryKey.generate().displayString) {}
@@ -767,16 +768,24 @@ import WebKit
             controller.downloads.items = sampleDownloads()
             await shoot("library-downloads", library) { LibraryView(controller: controller, profiles: profiles, section: .downloads) }
             controller.downloads.items = []
-            await shoot("site-privacy-changed", CGSize(width: 360, height: 620), fitHeight: true, prepare: { _ in
-                try? await Task.sleep(for: .milliseconds(200))
+            let start = session.selectedTabID
+            let page = session.addTab(select: true, load: false)
+            page.webView.loadHTMLString(fixturePage(scheme: "https"), baseURL: URL(string: "https://fixture.example/notices"))
+            for _ in 0..<150 where page.isLoading || !page.hasRenderedContent { try? await Task.sleep(for: .milliseconds(100)) }
+            await shoot("site-privacy-changed", CGSize(width: 360, height: 620), prepare: { _ in
                 let privacy = session.settings.privacy, tab = session.selectedTab
                 if let layer = PrivacyLayer.allCases.first(where: { privacy.isEnabled($0, for: tab?.url, isPrivate: false) }) {
                     privacy.setException(true, layer, for: tab?.url, isPrivate: false)
                 }
+                try? await Task.sleep(for: .milliseconds(400))
             }) { AdBlockingPopover(session: session) }
+            session.closeTab(page.id)
+            if let start { session.selectTab(start) }
             await shoot("notice", CGSize(width: 1120, height: 700), prepare: { _ in
                 controller.pageNotice = OrivNotice(message: "Downloading Tide tables.pdf…", tone: .info, symbol: "arrow.down.circle",
                                                    action: .init(title: "Open") {})
+                // It fades in.
+                try? await Task.sleep(for: .milliseconds(500))
             }) { BrowserWindow(controller: controller, profiles: profiles).environment(\.chromeReduceTransparencyOverride, true) }
             if contrast == .increased {
                 await shoot("website-data", CGSize(width: 600, height: 520)) { WebsiteDataView(manager: session.websiteData) }
