@@ -101,6 +101,9 @@ selected choice, with one column at accessibility text sizes.
 - A row on iPhone that opens or switches something keeps its other buttons `.borderless`. List runs a plain button from a tap anywhere in its row.
 - Every iPhone sheet has **Done** at the top right of every screen in it (`MobileSheetDone`), which closes the whole sheet. An editor has Cancel and **Save** instead.
 - A Mac Library row is removed with a quiet `xmark` and a tooltip that names the action. Keep the trash symbol for menus, swipes and anything that deletes a file, password or profile.
+- On iPhone, `MobileListSearch` puts search above a list. At accessibility text sizes the field stays open, because iOS empties a field that can hide.
+- An Undo offer acts only on the removal it was made for, and shows on the screen where the person is.
+- A question about a list, such as Clear Finished, acts only on what was in the list when it opened.
 - An Undo banner stays for 6 seconds. A short confirmation stays for 2, or for 4 with an action. The time stops while the pointer or VoiceOver is on it, a new one replaces the old one, and closing it or leaving the screen ends it.
 - On Mac, Esc from the page closes what floats over it one at a time: Hide Part, Find, Translate, then Summary. A small window closes only when nothing is left. ⌘F goes to the search field of any window or sheet that has one.
 - **Done** on a Mac sheet (`OrivSheetDone`) answers to Esc and Return. Return is left alone while a field, a list or selected text has the keyboard. It is primary only when the sheet ends a task, such as an import.
