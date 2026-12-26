@@ -293,6 +293,18 @@ import XCTest
         try await eventually("changing it back needs no reload") { self.marker("reloadToApplyRow", in: panel) == nil }
     }
 
+    func testClearingAndResettingSiteSettingsSaysWhatElseGoes() {
+        let everywhere = OrivStrings.clearsSiteSettingsEverywhere
+        XCTAssertTrue(ClearBrowsingDataView.question(history: false, siteSettings: true).contains(everywhere))
+        XCTAssertFalse(ClearBrowsingDataView.question(history: true, siteSettings: false).contains(everywhere))
+        XCTAssertEqual(ClearBrowsingDataView.question(history: true, siteSettings: false),
+                       "This can’t be undone. \(ClearBrowsingDataView.historyNote) Close website tabs first to prevent them from recreating data.")
+        for question in [AppearanceSettings.zoomResetQuestion(sites: 2), AppearanceSettings.showHiddenQuestion(sites: 2)] {
+            XCTAssertTrue(question.contains("2 sites"), question)
+            XCTAssertTrue(question.contains("private tabs"), question)
+        }
+    }
+
     func testANoticeShowsOverThePageAndLeaves() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let window = makeWindow(controller); defer { window.close() }

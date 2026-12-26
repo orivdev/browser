@@ -138,7 +138,7 @@ struct ClearBrowsingDataView: View {
                 Toggle("Browsing history", isOn: $clearHistory).tint(theme.accent)
                 Toggle("Cached website files", isOn: $clearCache).tint(theme.accent)
                 Toggle("Cookies and website data", isOn: $clearSites).tint(theme.accent)
-                Toggle("Site permissions and page zoom", isOn: $clearPermissions).tint(theme.accent)
+                Toggle(OrivStrings.sitePermissionsZoomAndHiddenParts, isOn: $clearPermissions).tint(theme.accent)
             }.disabled(working)
             if clearHistory {
                 Text(Self.historyNote).font(OrivType.body).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
@@ -163,6 +163,11 @@ struct ClearBrowsingDataView: View {
                         working = false; dismiss()
                     }
                 }
-            } message: { Text("This can’t be undone. \(clearHistory ? Self.historyNote + " " : "")Close website tabs first to prevent them from recreating data.") }
+            } message: { Text(Self.question(history: clearHistory, siteSettings: clearPermissions)) }
+    }
+
+    static func question(history: Bool, siteSettings: Bool) -> String {
+        (["This can’t be undone."] + (history ? [historyNote] : []) + (siteSettings ? [OrivStrings.clearsSiteSettingsEverywhere] : [])
+            + ["Close website tabs first to prevent them from recreating data."]).joined(separator: " ")
     }
 }

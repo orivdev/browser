@@ -112,6 +112,14 @@ struct AppearanceSettings: View {
         profiles?.continuity.state.enabled == true ? "\(profileScope) · Synced" : profileScope
     }
 
+    /// The reset clears private tabs' choices too, which the count leaves out.
+    static func zoomResetQuestion(sites: Int) -> String {
+        "\(OrivStrings.count(sites, "site goes", "sites go")) back to the default page zoom. Zoom set in private tabs is reset too. This can’t be undone."
+    }
+    static func showHiddenQuestion(sites: Int) -> String {
+        "Everything you hid on \(OrivStrings.count(sites, "site", "sites")) shows again, and so does what you hid in private tabs. This can’t be undone."
+    }
+
     var body: some View {
         let searching = navigation.isSearching
         let results = searching ? SettingsSearch.matches(navigation.query, in: entries) : []
@@ -210,7 +218,7 @@ struct AppearanceSettings: View {
                             .confirmationDialog("Reset zoom for all sites?", isPresented: $confirmZoomReset) {
                                 Button("Reset All") { settings.clearZooms() }
                                 Button("Cancel", role: .cancel) {}
-                            } message: { Text("\(OrivStrings.count(settings.siteZooms.count, "site goes", "sites go")) back to the default page zoom. This can’t be undone.") }
+                            } message: { Text(Self.zoomResetQuestion(sites: settings.siteZooms.count)) }
                             .accessibilityLabel("Reset zoom for all sites")
                             .accessibilityIdentifier("resetSiteZoomsButton")
                     }
@@ -222,7 +230,7 @@ struct AppearanceSettings: View {
                             .confirmationDialog("Show hidden parts everywhere?", isPresented: $confirmShowHidden) {
                                 Button("Show Hidden Parts") { settings.clearHiddenItems() }
                                 Button("Cancel", role: .cancel) {}
-                            } message: { Text("Everything you hid on \(OrivStrings.count(settings.hiddenItemSiteCount, "site", "sites")) shows again. This can’t be undone.") }
+                            } message: { Text(Self.showHiddenQuestion(sites: settings.hiddenItemSiteCount)) }
                             .accessibilityLabel("Show hidden parts on all sites")
                             .accessibilityIdentifier("showAllHiddenItemsButton")
                     }
