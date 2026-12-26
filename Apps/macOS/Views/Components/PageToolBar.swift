@@ -1,4 +1,3 @@
-import BrowserEngine
 import SwiftUI
 
 /// The one container for controls that float over a page: Find, Translate, Hide Part and Summary.
@@ -19,8 +18,6 @@ struct PageToolBar<Content: View>: View {
 
     var body: some View {
         inside.modifier(PageToolBarSurface(mode: mode))
-            // From a button inside the bar. From the page, Esc arrives through `closePageBar()`.
-            .onExitCommand(perform: close?.action)
     }
 
     @ViewBuilder private var inside: some View {
@@ -68,17 +65,5 @@ private struct PageToolBarSurface: ViewModifier {
             }
         }
         .orivV3Shadow(OrivMacV3.Popover.elevation(mode))
-    }
-}
-
-extension BrowserTab {
-    /// Esc closes one of the bars over the page: finishes hiding parts, then Translate, then Summary.
-    /// Find belongs to its window, which closes it itself. Returns whether there was anything to close.
-    func closePageBar() -> Bool {
-        if let itemPicker { itemPicker.finish() }
-        else if let translator, translator.showsBar { PageTranslationBar.close(translator, on: self) }
-        else if summary != nil { closeSummary() }
-        else { return false }
-        return true
     }
 }
