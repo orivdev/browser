@@ -606,7 +606,7 @@ import UIKit
     /// policy, which waits for the new mode's.
     func testADiscardedPageNeverComesBackWithLessThanBefore() async throws {
         let (allowed, allow) = AsyncStream<Void>.makeStream()
-        AdBlocker.beforeCompiling = { key in if key == "Strict" { for await _ in allowed {} } }
+        AdBlocker.beforeCompiling = { key in if key == "Strict" { for await _ in allowed {} }; return nil }
         defer { allow.finish(); AdBlocker.beforeCompiling = nil }
         func blocking(_ filter: String) -> String {
             "[{\"trigger\":{\"url-filter\":\"\(filter)\"},\"action\":{\"type\":\"block\"}}]"

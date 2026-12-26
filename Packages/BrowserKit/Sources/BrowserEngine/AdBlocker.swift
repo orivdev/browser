@@ -99,7 +99,9 @@ public final class AdBlocker {
         private let sources: [String: RuleSource]
         private let removesStale: Bool
         private var pending: [String: Task<CompiledList, Error>] = [:]
-        private var remaining: Task<[String: CompiledList], Never>?
+        private var remaining: Task<Bool, Never>?
+        private var ready: [String: CompiledList] = [:]
+        private let blockers = NSHashTable<AdBlocker>.weakObjects()
 
         /// Reads only the small index, not the lists.
         init(namespace: String, fixture: [String: String]?) throws {
@@ -118,6 +120,12 @@ public final class AdBlocker {
             sources = Dictionary(rules.map { ("\(namespace).\($0.digest)", $0) }, uniquingKeysWith: { first, _ in first })
         }
 
+        /// Hands this blocker every list as soon as it's ready, whoever asked for it.
+        func tell(_ blocker: AdBlocker) {
+            blockers.add(blocker)
+            for compiled in ready.values { blocker.add(compiled) }
+        }
+
         /// Starts at once. At launch the main thread builds the window without a pause, and a task only
         /// begins afterwards, so WebKit is asked for the compiled list before that.
         @discardableResult func start(_ key: String, priority: TaskPriority = .userInitiated) -> Task<CompiledList, Error> {
@@ -127,8 +135,12 @@ public final class AdBlocker {
             if let started = pending[identifier] { return started }
             let lookup = RuleLookup(identifier, in: store)
             let task = Task(priority: priority) { @MainActor in
-                do { return try await AdBlocker.list(source, identifier: identifier, lookup: lookup, in: store, priority: priority) }
-                catch {
+                do {
+                    let compiled = try await AdBlocker.list(source, identifier: identifier, lookup: lookup, in: store, priority: priority)
+                    self.ready[identifier] = compiled
+                    for blocker in self.blockers.allObjects { blocker.add(compiled) }
+                    return compiled
+                } catch {
                     self.pending[identifier] = nil  // so the next page tries again
                     throw error
                 }
@@ -138,19 +150,19 @@ public final class AdBlocker {
         }
 
         /// Prepares the lists no page has asked for yet, one at a time after the others, so that another
-        /// mode has them at hand. Returns all that could be prepared.
-        func startRemaining() -> Task<[String: CompiledList], Never> {
+        /// mode has them at hand. False if one failed.
+        func startRemaining() -> Task<Bool, Never> {
             if let remaining { return remaining }
             let task = Task(priority: .background) { @MainActor in
                 for asked in Array(self.pending.values) { _ = try? await asked.value }
-                var compiled: [String: CompiledList] = [:]
                 for key in self.identifiers.keys.sorted() {
-                    do { compiled[key] = try await self.start(key, priority: .background).value }
+                    do { _ = try await self.start(key, priority: .background).value }
                     catch { logger.error("Privacy rules failed to prepare (code \((error as NSError).code, privacy: .public))") }
                 }
                 if self.removesStale { AdBlocker.removeStaleCoreLists(namespace: self.namespace, keeping: Set(self.identifiers.values)) }
-                if compiled.count < self.identifiers.count { self.remaining = nil }
-                return compiled
+                let isComplete = Set(self.identifiers.values).isSubset(of: self.ready.keys)
+                if !isComplete { self.remaining = nil }
+                return isComplete
             }
             remaining = task
             return task
@@ -199,8 +211,8 @@ public final class AdBlocker {
     }
 
     #if DEBUG
-    /// Lets a test hold a list back.
-    static var beforeCompiling: ((String) async -> Void)?
+    /// Lets a test hold a list back, fail it or give it other rules.
+    static var beforeCompiling: ((String) async throws -> String?)?
     #endif
 
     /// The compiled list, from WebKit's store when it has one.
@@ -214,9 +226,12 @@ public final class AdBlocker {
         var list = cached
         if list == nil {
             #if DEBUG
-            await beforeCompiling?(rule.key)
+            let given = try await beforeCompiling?(rule.key)
+            let read = given.map { given in { @Sendable in given } } ?? rule.read
+            #else
+            let read = rule.read
             #endif
-            let json = try await Task.detached(priority: priority, operation: rule.read).value
+            let json = try await Task.detached(priority: priority, operation: read).value
             list = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
         }
         guard let list else { throw CocoaError(.coderReadCorrupt) }
@@ -231,7 +246,7 @@ public final class AdBlocker {
     }
 
     /// The CNAME trackers, one list at a time in the background, after `core`.
-    private static func compileCNAME(namespace: String, after core: Task<[String: CompiledList], Never>?,
+    private static func compileCNAME(namespace: String, after core: Task<Bool, Never>?,
                                      fixture: (@Sendable () async throws -> String)? = nil) -> Task<CompiledRules, Error> {
         let priority = TaskPriority.background
         let cleanup = cnameCleanup[namespace]
@@ -286,7 +301,7 @@ public final class AdBlocker {
         guard let core = try? sharedCoreLists() else { return }
         // The task begins once the main thread is free. By then the open profile has asked for its lists.
         Task(priority: .background) {
-            guard await core.startRemaining().value.count == core.identifiers.count, hasStrictProfile() else { return }
+            guard await core.startRemaining().value, hasStrictProfile() else { return }
             _ = prepareSharedCNAME()
         }
     }
@@ -387,7 +402,7 @@ public final class AdBlocker {
         let wasStrict = mode == .strict
         if hasLists(for: mode) { earlierMode = mode }
         mode = value
-        if value == .off { preparationError = nil }
+        if value == .off { preparationError = nil } else { dropSettledError() }
         defaults?.set(value.rawValue, forKey: "adBlockingMode")
         if wasStrict || value == .strict { refreshInstalledRules() }
         if value == .strict { warmUp() }
@@ -473,6 +488,7 @@ public final class AdBlocker {
         let sharesBundledRules = fixtureSource == nil && cacheNamespace == Self.bundledNamespace
         let lists = try sharesBundledRules ? Self.sharedCoreLists() : CoreLists(namespace: cacheNamespace, fixture: fixtureSource)
         core = lists
+        lists.tell(self)
         return lists
     }
 
@@ -489,13 +505,20 @@ public final class AdBlocker {
         return missing.map { ($0, core.start($0)) }
     }
 
+    /// Open pages get the list at once, even while others are still missing or have failed.
     private func add(_ compiled: CompiledList) {
-        guard let core else { return }
         // Two lists with the same rules are one compiled list.
-        for (key, identifier) in core.identifiers where identifier == compiled.list.identifier { lists[key] = compiled.list }
-        if let measurement = compiled.measurement, !compilationMeasurements.contains(where: { $0.identifier == measurement.identifier }) {
-            compilationMeasurements.append(measurement)
-        }
+        let keys = (core?.identifiers ?? [:]).filter { $0.value == compiled.list.identifier && lists[$0.key] == nil }.keys
+        guard !keys.isEmpty else { return }
+        for key in keys { lists[key] = compiled.list }
+        if let measurement = compiled.measurement { compilationMeasurements.append(measurement) }
+        dropSettledError()
+        refreshInstalledRules()
+    }
+
+    /// An earlier failure no longer matters once everything the present settings need is ready.
+    private func dropSettledError() {
+        if preparationError != nil, canApplyWithoutPreparing { preparationError = nil }
     }
 
     /// Returns once every list a page uses now is ready.
@@ -506,7 +529,7 @@ public final class AdBlocker {
         do {
             // The mode can change during a wait, so each round looks again at what a page uses.
             while let next = try startMissingLists().first {
-                do { add(try await next.list.value); refreshInstalledRules() }
+                do { _ = try await next.list.value }
                 catch { if usesList(next.key) { throw error } }
             }
         } catch {
@@ -523,12 +546,7 @@ public final class AdBlocker {
     private func startRemainingLists() {
         guard !didStartRemaining, requiresRulePreparation, let core else { return }
         didStartRemaining = true
-        let pending = core.startRemaining()
-        Task(priority: .background) { [weak self] in
-            let compiled = await pending.value
-            guard let self else { return }
-            for list in compiled.values { self.add(list) }
-        }
+        _ = core.startRemaining()
     }
 
     private func startCNAMEPreparation() {
@@ -614,9 +632,10 @@ public final class AdBlocker {
             || key == "original-strict" && mode == .strict
     }
 
-    /// Whether any page can use this list with the present settings, so that pages wait for it.
+    /// Whether pages wait for this list with the present settings. With Off, a page that waits for the
+    /// cookie rules waits for all, so that turning blocking on finds them ready.
     private func usesList(_ key: String) -> Bool {
-        key.hasPrefix("cookies") ? usesCookieHideRules : Self.blocksAds(key, in: mode)
+        key.hasPrefix("cookies") || mode == .off ? usesCookieHideRules : Self.blocksAds(key, in: mode)
     }
 
     func applyIfPrepared(to controller:WKUserContentController,url:URL?,isPrivate:Bool) -> Bool {
@@ -653,6 +672,7 @@ public final class AdBlocker {
     }
 
     func refreshPrepared(on controller: WKUserContentController) {
+        dropSettledError()
         guard let installation = installations.object(forKey: controller) else { return }
         applyPolicy(to: controller, installation: installation)
     }

@@ -1727,13 +1727,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // What is ready counts at once, above all Off and a site's exception.
         adBlocker.refreshPrepared(on: view.configuration.userContentController)
         guard !adBlocker.canApplyWithoutPreparing else { return }
-        Task { @MainActor [weak self, weak view] in
-            do {
-                try await adBlocker.prepare()
-                guard let self, let view, self.backingWebView === view else { return }
-                adBlocker.refreshPrepared(on: view.configuration.userContentController)
-            } catch { /* Navigation reports preparation failure before loading. */ }
-        }
+        // The rest reaches the page by itself. Navigation reports a preparation failure before loading.
+        Task { try? await adBlocker.prepare() }
     }
 
     private func refresh() {
