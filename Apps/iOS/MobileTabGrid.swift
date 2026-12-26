@@ -662,6 +662,10 @@ struct GridCloseGlyph: View {
         deinit { timeout?.cancel() }
     }
     @ObservationIgnored private var captures: [UUID: SnapshotCapture] = [:]
+    #if DEBUG
+    /// For tests that time frames: a picture of a page is still being taken.
+    var isCapturing: Bool { !captures.isEmpty }
+    #endif
     var cardFrames: [UUID: CGRect] = [:]
     var activeID: UUID?
     private(set) var livePreparation:UUID?
