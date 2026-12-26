@@ -352,6 +352,7 @@ final class BrowserController {
         }
         session.didCloseTab = { [weak self] id in
             self?.smallWindowNotices[id] = nil
+            if self?.pageNotice?.page?.id == id { self?.pageNotice = nil }
             OrivPasswords.shared.tabClosed(id)
             if let self, !self.conversations.isEmpty {
                 self.conversations.removeValue(forKey: id)?.clear()
@@ -365,8 +366,9 @@ final class BrowserController {
         downloads.started = { [weak self] item in
             guard let self else { return }
             let page = session.livePages.first { $0.isInstantiated && $0.webView === item.sourceView }
-            confirm(OrivNotice(message: "Downloading \(item.name)…", tone: .info, symbol: "arrow.down.circle",
-                               action: .init(title: "Open") { [weak self] in self?.showDownloads(from: page) }), on: page)
+            // A page that has gone already is still private when its download is.
+            let source = page.map { OrivNotice.Page(id: $0.id, isPrivate: $0.isPrivate) } ?? (item.isPrivate ? .init(id: UUID(), isPrivate: true) : nil)
+            confirm(.downloading(item.name, from: source, action: .init(title: "Open") { [weak self] in self?.showDownloads(from: page) }), on: page)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.restore(dataStore: session.regularWebsiteDataStore)

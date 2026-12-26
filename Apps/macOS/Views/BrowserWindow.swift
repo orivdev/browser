@@ -53,6 +53,11 @@ struct BrowserWindow: View {
     /// In split view the address stays in the toolbar, so neither pane takes the start-page look.
     private var isStartPage: Bool { tab?.url == nil && tab?.hasLoaded != true && displayedSplit == nil }
     /// The split on screen and the tab beside the selected one, while both panes fit the window.
+    /// The page a notice is over: the other pane's when it is about that one, else the selected tab's.
+    private var noticePage: UUID? {
+        if let partner = displayedSplit?.partner.id, controller.pageNotice?.page?.id == partner { return partner }
+        return tab?.id
+    }
     private var displayedSplit: (split: TabSplit, partner: BrowserTab)? {
         guard let split = session.visibleSplit, let partner = session.splitPartner else { return nil }
         let pageWidth = pageCardWidth
@@ -1327,7 +1332,7 @@ struct BrowserWindow: View {
                     }
                     linkPreview(topInset: hasPageTopBars ? 0 : topInset)
                 }
-                .orivNotice($controller.pageNotice)
+                .orivNotice($controller.pageNotice, over: noticePage)
                 .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: session.visiblePreview?.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

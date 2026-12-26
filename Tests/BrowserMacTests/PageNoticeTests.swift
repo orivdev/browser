@@ -230,6 +230,49 @@ import XCTest
         XCTAssertNil(session.bookmarkUndoOffer)
     }
 
+    func testAPrivateDownloadIsNamedOnlyOverItsOwnPageAndGoesWithItsTab() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let session = controller.session
+        let window = makeWindow(controller); defer { window.close() }
+        let regular = try XCTUnwrap(session.selectedTab)
+        let secret = session.addTab(isPrivate: true, load: false)
+        _ = try await openPage("<p>Private", in: controller)
+        XCTAssertEqual(session.selectedTab?.id, secret.id)
+        /// The pill hugs its text, so its button tells how long the text is.
+        func openButton() -> CGFloat? {
+            window.contentView.flatMap { descendants($0).compactMap { $0 as? NSButton }
+                .first { $0.title == "Open" && !$0.bounds.isEmpty }.map { $0.convert($0.bounds, to: nil).midX } }
+        }
+        let item = DownloadItem()
+        item.name = "a private report with a long name.pdf"
+        item.isPrivate = true
+        item.sourceView = secret.webView
+        controller.downloads.started?(item)
+        let notice = try XCTUnwrap(controller.pageNotice)
+        XCTAssertEqual(notice.page, .init(id: secret.id, isPrivate: true))
+        XCTAssertTrue(notice.message(over: secret.id).contains(item.name))
+        XCTAssertEqual(notice.message(over: regular.id), OrivStrings.downloadingAFile)
+        try await eventually("the notice is drawn") { openButton() != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        let named = try XCTUnwrap(openButton())
+        session.selectTab(regular.id)
+        try await eventually("over another tab the pill has only the short text", timeout: 2) { (openButton() ?? named) < named - 10 }
+        session.closeTab(secret.id)
+        XCTAssertNil(controller.pageNotice, "The notice goes with its tab")
+
+        // Its page has gone before the file had a name.
+        let late = DownloadItem()
+        late.name = item.name; late.isPrivate = true
+        controller.downloads.started?(late)
+        XCTAssertEqual(controller.pageNotice?.message(over: regular.id), OrivStrings.downloadingAFile)
+        XCTAssertEqual(controller.pageNotice?.message(over: nil), OrivStrings.downloadingAFile)
+
+        let ordinary = DownloadItem()
+        ordinary.name = "example.pdf"
+        controller.downloads.started?(ordinary)
+        XCTAssertEqual(controller.pageNotice?.message(over: nil), "Downloading example.pdf…")
+    }
+
     func testANoticeShowsOverThePageAndLeaves() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let window = makeWindow(controller); defer { window.close() }
