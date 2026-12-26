@@ -68,7 +68,7 @@ struct SidebarSearchPanel: View {
         let ink = active ? style.v3ActiveInk(mode: mode) : nil
         return Button { activate(tab.id, request: request) } label: {
             HStack(spacing: OrivSpacing.small) {
-                SiteIdentity(url: tab.url, size: OrivIcon.footer, isPrivate: tab.isPrivate,
+                SiteIdentity(url: tab.url, size: OrivIcon.rail, isPrivate: tab.isPrivate,
                              isSelected: active, sidebarIcon: true, showsSidebarPrivateBadge: true, sidebarSelectedInk: ink)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: OrivSpacing.xxs) {

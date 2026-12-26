@@ -794,7 +794,7 @@ private final class ProfileSidebarOverlay: NSView {
 
     func fadeOut(completion: @escaping @MainActor () -> Void) {
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = OrivMacV3.Motion.reducedDuration
+            context.duration = OrivMotion.fadeDuration
             animator().alphaValue = 0
         } completionHandler: {
             DispatchQueue.main.async { completion() }
@@ -867,7 +867,7 @@ private final class ProfileSidebarOverlay: NSView {
             if step == 0 { fadeStep = outgoingFadeStep }
             for (index, piece) in images {
                 let fade = CABasicAnimation(keyPath: "opacity")
-                fade.duration = OrivMacV3.Motion.reducedDuration
+                fade.duration = OrivMotion.fadeDuration
                 fade.fromValue = old[index]
                 fade.toValue = piece.opacity
                 piece.add(fade, forKey: "settle")

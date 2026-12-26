@@ -50,10 +50,6 @@ struct PageTranslationBar: View {
             }
     }
 
-    @ViewBuilder private var symbol: some View {
-        if isBusy { ProgressView().controlSize(.small).accessibilityHidden(true) }
-        else { Image(systemName: "translate").foregroundStyle(theme.textSecondary).accessibilityHidden(true) }
-    }
     private var language: some View {
         Menu {
             Picker("Translate into", selection: Binding(get: { PageTranslator.name(of: translator.target) }, set: { name in
@@ -99,49 +95,35 @@ struct PageTranslationBar: View {
         }
     }
 
+    private var closing: PageBarClose {
+        PageBarClose(label: "Hide translation controls", help: "Hide Translation Controls", identifier: "translationClose", action: close)
+    }
+
     #if os(macOS)
     private var content: some View {
-        HStack(spacing: OrivSpacing.small) {
+        PageToolBar(mode: mode, close: closing) {
             symbol.frame(width: OrivSpacing.large)
             Text(title).font(OrivType.body).foregroundStyle(theme.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: OrivSpacing.small)
             language.fixedSize()
             action.fixedSize()
-            ToolbarButton(label: "Hide translation controls", symbol: "xmark", identifier: "translationClose", action: close)
         }
-        .padding(.leading, OrivSpacing.medium)
-        .padding(.trailing, OrivSpacing.small)
-        .padding(.vertical, OrivSpacing.xs)
-        .frame(maxWidth: 520)
-        .modifier(BrowserGlass(radius: OrivRadius.control + OrivSpacing.xs))
-        .orivV3Shadow(OrivMacV3.Popover.elevation(mode))
         .browserGeometryMarker("pageTranslationBar")
+    }
+    @ViewBuilder private var symbol: some View {
+        if isBusy { ProgressView().controlSize(.small).accessibilityHidden(true) }
+        else { Image(systemName: "translate").foregroundStyle(theme.textSecondary).accessibilityHidden(true) }
     }
     #else
     private var content: some View {
-        VStack(alignment: .leading, spacing: OrivSpacing.small) {
-            HStack(spacing: OrivSpacing.small) {
-                symbol
-                Text(title).font(OrivType.body.weight(.semibold)).foregroundStyle(theme.text)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                Button(action: close) {
-                    Image(systemName: "xmark").foregroundStyle(theme.textSecondary)
-                        .frame(width: OrivTarget.touch.width, height: OrivTarget.touch.height).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("Hide translation controls").accessibilityIdentifier("translationClose")
-            }
+        PageOverlayCard(title: title, symbol: "translate", busy: isBusy, close: closing) {
             HStack(spacing: OrivSpacing.small) {
                 language.orivButton(.secondary)
                 Spacer(minLength: .zero)
                 action
             }
             .controlSize(.large)
-            .padding(.trailing, OrivSpacing.small)
         }
-        .padding(.leading, OrivSpacing.large).padding(.trailing, OrivSpacing.small)
-        .padding(.top, OrivSpacing.xs).padding(.bottom, OrivSpacing.medium)
-        .modifier(OrivMaterial.overlay())
-        .padding(.horizontal, OrivSpacing.medium)
     }
     #endif
 }

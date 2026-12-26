@@ -105,7 +105,7 @@ import WebKit
                 }
             }
             if appearance == .light {
-                for page in [DesignSystemGallery.Page.controls, .rows, .notices] {
+                for page in [DesignSystemGallery.Page.controls, .rows, .notices, .states, .passwords, .pageBars] {
                     try await present("light-gallery-accessibility-\(page.rawValue)", controller, bottom: true) {
                         DesignSystemGallery(page: page).dynamicTypeSize(.accessibility3)
                     }

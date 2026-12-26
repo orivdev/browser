@@ -108,7 +108,7 @@ struct NativeSidebarTabs: NSViewRepresentable {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
-            fade.duration = OrivMacV3.Motion.reducedDuration
+            fade.duration = OrivMotion.fadeDuration
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             scroll.layer?.add(fade, forKey: "profileRailFade")
         }

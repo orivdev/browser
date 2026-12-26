@@ -219,7 +219,7 @@ struct AssistantPanel: View {
             }
             .font(OrivType.caption)
             .padding(.horizontal, OrivSpacing.xs)
-            .frame(minHeight: OrivTarget.macMinimum.height)
+            .frame(minHeight: OrivTarget.macCompact.height)
             if !conversation.modelAvailable {
                 note(model.service == .onDevice ? preferences.deviceDetail : "Add your \(model.service.title) key or choose another model.")
             }
@@ -242,7 +242,7 @@ struct AssistantPanel: View {
                         Text(verbatim: title).lineLimit(1).truncationMode(.middle)
                         if let tab, conversation.changed(tab) { Text("Updated").font(OrivType.sectionLabel) }
                         Button { conversation.remove(id) } label: {
-                            Image(systemName: "xmark").frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                            Image(systemName: "xmark").frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                         }
                         .orivButton(.quiet).accessibilityLabel("Remove \(title)")
                     }

@@ -29,7 +29,7 @@ struct AdBlockingPopover: View {
                 if let error = blocker.cnamePreparationError { Text(error).font(OrivType.caption).foregroundStyle(theme.danger) }
             }
             Text("Protection applies to regular and private tabs in this profile. Reload to apply changes.")
-                .font(OrivType.caption).foregroundStyle(theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                .font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
             .defaultFocus($blockingModeFocused, true)
             .browserGeometryMarker("sitePrivacyPanelGeometry")

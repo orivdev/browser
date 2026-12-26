@@ -26,7 +26,7 @@ struct EarlierTabsView: View {
                 if days.isEmpty {
                     BrowserEmptyState("No earlier tabs yet. The tabs you have open at the end of a day appear here the next time you use Oriv.")
                 } else if days.allSatisfy({ matching($0).isEmpty }) {
-                    BrowserEmptyState("No results for “\(search)”.")
+                    BrowserEmptyState(noResultsFor: search)
                 } else {
                     list(days)
                 }
@@ -61,7 +61,7 @@ struct EarlierTabsView: View {
                             Text(HistoryDay.title(for: day.savedAt))
                             Spacer()
                             if closed.isEmpty {
-                                Text("All open").font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                                Text("All open").font(OrivType.caption).foregroundStyle(theme.textSecondary)
                             } else if closed.count > 1 {
                                 Button("Open \(closed.count) Tabs") { openAll(tabs) }.orivButton(.link)
                                     .accessibilityLabel("Open \(closed.count) tabs from \(HistoryDay.title(for: day.savedAt))")

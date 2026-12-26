@@ -286,7 +286,7 @@ struct SettingsSearchResults: View {
             HStack(spacing: OrivSpacing.medium) {
                 Image(systemName: entry.pane.symbol).font(OrivIcon.toolbarFont)
                     .foregroundStyle(theme.textSecondary)
-                    .frame(width: OrivTarget.macMinimum.width)
+                    .frame(width: OrivTarget.macCompact.width)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                     Text(entry.title).font(OrivType.body).foregroundStyle(theme.text)

@@ -9,7 +9,6 @@ struct AutoFillListView: View {
     @Bindable var model: AutoFillModel
     let fill: (AutoFillModel.Credential) -> Void
     let cancel: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
     private let presence = AutoFillModel.presence()
     #if os(macOS)
     @State private var selection: UUID?
@@ -200,23 +199,13 @@ struct AutoFillListView: View {
     }
 
     private func rowContent(_ entry: VaultEntry) -> some View {
-        HStack(spacing: OrivSpacing.medium) {
+        // A passkey row leads with the account: a site's passkeys differ only by it.
+        let leadsWithAccount = model.mode == .passkeys && !entry.username.isEmpty
+        return PasswordsRowLayout(title: leadsWithAccount ? entry.username : entry.autoFillTitle,
+                                  detail: leadsWithAccount ? entry.autoFillHost ?? entry.autoFillTitle : entry.autoFillSubtitle,
+                                  titleInk: AnyShapeStyle(.primary), detailInk: AnyShapeStyle(.secondary)) {
             AutoFillMonogram(entry: entry)
-            // A passkey row leads with the account: a site's passkeys differ only by it.
-            let leadsWithAccount = model.mode == .passkeys && !entry.username.isEmpty
-            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                Text(leadsWithAccount ? entry.username : entry.autoFillTitle)
-                    .font(OrivType.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                Text(leadsWithAccount ? entry.autoFillHost ?? entry.autoFillTitle : entry.autoFillSubtitle)
-                    .font(OrivType.detail)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            Spacer(minLength: .zero)
+        } below: { EmptyView() } accessory: {
             if model.mode != .passwords {
                 Image(systemName: text.symbol).foregroundStyle(.tertiary).accessibilityHidden(true)
             }

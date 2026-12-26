@@ -202,7 +202,7 @@ struct MobilePasswordSavePrompt: View {
                     declined += 1
                     passwords.dismiss(prompt)
                 } else {
-                    withAnimation(reduceMotion ? OrivMotion.reduced : OrivMotion.standard) { drag = 0 }
+                    withAnimation(reduceMotion ? OrivMotion.fade : OrivMotion.standard) { drag = 0 }
                 }
             })
         .sensoryFeedback(.success, trigger: saved)

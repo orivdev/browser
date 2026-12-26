@@ -1,0 +1,115 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import PersonalBrowser
+
+@MainActor @Observable private final class PartsModel {
+    var text = ""
+    var notice: OrivNotice?
+}
+
+private struct SearchPage: View {
+    @Bindable var model: PartsModel
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        OrivSearchField(text: $model.text, focused: focused, focus: $focused) {
+            TextField("Search bookmarks", text: $model.text).focused($focused)
+        }
+        .frame(width: 300, height: 100)
+    }
+}
+
+private struct NoticePage: View {
+    @Bindable var model: PartsModel
+
+    var body: some View { Color.clear.frame(width: 400, height: 200).orivNotice($model.notice) }
+}
+
+/// The shared parts in a real window, off screen.
+@MainActor final class SharedDesignPartsWindowTests: BackgroundUITestCase {
+    private func show(_ size: NSSize, _ view: some View) -> NSWindow {
+        let window = BackgroundUIMode.Window(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
+                                             backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: view.browserAppearance(.light))
+        window.setContentSize(size)
+        BackgroundUIMode.show(window, key: true)
+        window.contentView?.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    /// `point` is measured from the top left of the content.
+    private func click(_ point: CGPoint, in window: NSWindow) throws {
+        let height = try XCTUnwrap(window.contentView).bounds.height
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: point.x, y: height - point.y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+        }
+    }
+
+    func testASmallQuietButtonAnswersToTwentyEightPointsWithoutGrowing() async throws {
+        XCTAssertEqual(OrivTarget.macMinimum, CGSize(width: 28, height: 28))
+
+        final class Presses { var count = 0; var size = CGSize.zero }
+        let presses = Presses()
+        let window = show(NSSize(width: 200, height: 100), Button { presses.count += 1 } label: {
+            Color.clear.frame(width: 16, height: 16)
+        }
+        .orivButton(.quiet)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { presses.size = $0 }
+        .frame(width: 200, height: 100))
+        defer { window.close() }
+        try await eventually("the button is laid out") { presses.size != .zero }
+        XCTAssertEqual(presses.size, CGSize(width: 16, height: 16))
+        // 12 pt from the middle: outside what's drawn, inside the target.
+        try click(CGPoint(x: 112, y: 50), in: window)
+        try await eventually("the press outside the drawing counts") { presses.count == 1 }
+        try click(CGPoint(x: 100, y: 38), in: window)
+        try await eventually("the press above the drawing counts") { presses.count == 2 }
+        try click(CGPoint(x: 118, y: 50), in: window)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(presses.count, 2)
+    }
+
+    func testClearingASearchPutsTheCursorBackInTheField() async throws {
+        let model = PartsModel()
+        model.text = "atlas"
+        let window = show(NSSize(width: 300, height: 100), SearchPage(model: model))
+        defer { window.close() }
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(window.firstResponder is NSText)
+        // The × is 8 pt from the edge and 24 pt wide.
+        try click(CGPoint(x: 280, y: 50), in: window)
+        try await eventually("the text is cleared and the field has the keyboard") {
+            model.text.isEmpty && window.firstResponder is NSText
+        }
+    }
+
+    func testAConfirmationLeavesByItselfAndANewOneReplacesIt() async throws {
+        let model = PartsModel()
+        let window = show(NSSize(width: 400, height: 200), NoticePage(model: model))
+        defer { window.close() }
+        model.notice = OrivNotice(message: "Downloading example.pdf…", tone: .info, action: .init(title: "Open") {})
+        try await Task.sleep(for: .milliseconds(300))
+        let second = OrivNotice(message: "Link copied")
+        model.notice = second
+        try await Task.sleep(for: .milliseconds(1000))
+        XCTAssertEqual(model.notice?.id, second.id)
+        try await eventually("the confirmation leaves") { model.notice == nil }
+    }
+
+    func testCopyingToAnOrdinaryClipboardSaysWhetherItWorked() {
+        let board = NSPasteboard(name: .init("oriv-shared-parts-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        XCTAssertTrue(PrivacyPasteboard.copy("Two points", to: board))
+        XCTAssertEqual(board.string(forType: .string), "Two points")
+        XCTAssertTrue(PrivacyPasteboard.copy(URL(string: "https://example.com/page?utm_source=x")!, to: board))
+        XCTAssertEqual(board.string(forType: .string), "https://example.com/page")
+        XCTAssertTrue(SecretPasteboard.copy("sample", secret: true, pasteboard: board))
+        XCTAssertNotNil(board.data(forType: .init("org.nspasteboard.ConcealedType")))
+        SecretPasteboard.clearOnQuit()
+        XCTAssertNil(board.string(forType: .string))
+    }
+}

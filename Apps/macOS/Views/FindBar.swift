@@ -15,9 +15,10 @@ struct FindBar: View {
     let close: () -> Void
 
     var body: some View {
-        HStack(spacing: OrivSpacing.small) {
-            OrivSearchField(text: $text, focused: focused.wrappedValue, clearLabel: "Clear find query",
-                            onClear: { page?.clearFind(); focused.wrappedValue = true }) {
+        PageToolBar(mode: mode, kind: .row(startsWithField: true),
+                    close: PageBarClose(label: "Close find bar", help: "Close Find Bar (Esc)", identifier: "closeFindButton", action: close)) {
+            OrivSearchField(text: $text, focused: focused.wrappedValue, focus: focused,
+                            clearLabel: "Clear find query", onClear: { page?.clearFind() }) {
                 TextField("Find in page", text: $text)
                     .accessibilityIdentifier("findField")
                     .foregroundStyle(theme.text)
@@ -41,17 +42,10 @@ struct FindBar: View {
                 .disabled(text.isEmpty)
             ToolbarButton(label: "Find next", symbol: "chevron.down", identifier: "findNextButton") { search(false) }
                 .disabled(text.isEmpty)
-            ToolbarButton(label: "Close find bar", symbol: "xmark", identifier: "closeFindButton", action: close)
         }
         // Matches update as you type, as in Safari, Chrome and Firefox.
         .onChange(of: text) { _, _ in if isShown { search(false) } }
         .onChange(of: caseSensitive) { _, _ in if isShown { search(false) } }
-        .padding(.leading, OrivSpacing.small)
-        .padding(.trailing, OrivSpacing.xs)
-        .padding(.vertical, OrivSpacing.xs)
-        .frame(maxWidth: 460)
-        .modifier(BrowserGlass(radius: OrivRadius.control + OrivSpacing.xs))
-        .orivV3Shadow(OrivMacV3.Popover.elevation(mode))
         .browserGeometryMarker("browserFindBarGeometry")
     }
 

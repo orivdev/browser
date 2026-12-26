@@ -180,7 +180,7 @@ struct OtherDeviceTabsView: View {
             } else if devices.isEmpty {
                 BrowserEmptyState("No other devices yet. Turn on sync with the same Apple Account on your other device.")
             } else if !search.isEmpty && devices.allSatisfy({ device in continuity.state.profiles.allSatisfy { tabs($0, device).isEmpty } }) {
-                BrowserEmptyState("No results for “\(search)”.")
+                BrowserEmptyState(noResultsFor: search)
             } else {
                 List {
                     ForEach(devices) { device in
@@ -189,7 +189,7 @@ struct OtherDeviceTabsView: View {
                                 let matches = tabs(profile, device)
                                 if !matches.isEmpty {
                                     if continuity.state.profiles.count > 1 {
-                                        Text(profile.name).font(.caption.weight(.medium)).foregroundStyle(theme.secondaryText).listRowBackground(theme.row)
+                                        Text(profile.name).font(.caption.weight(.medium)).foregroundStyle(theme.textSecondary).listRowBackground(theme.surfaceRaised)
                                     }
                                     let context = URLDisplay.Context(matches.compactMap { tab in tab.url.map { (tab.title, $0) } })
                                     ForEach(matches) { tab in
@@ -198,19 +198,19 @@ struct OtherDeviceTabsView: View {
                                         } label: {
                                             PageRowContent(title: tab.title, url: tab.url, context: context)
                                                 .frame(minHeight: 44).contentShape(Rectangle())
-                                        }.buttonStyle(.plain).listRowBackground(theme.row)
+                                        }.buttonStyle(.plain).listRowBackground(theme.surfaceRaised)
                                             .accessibilityHint("Opens a new regular tab in \(profile.name)")
                                     }
                                 }
                             }
                             if continuity.state.profiles.allSatisfy({ continuity.state.tabs(for: $0.id, device: device.id).isEmpty }) {
-                                BrowserEmptyState("No open tabs at last sync").listRowBackground(theme.row).listRowSeparator(.hidden)
+                                BrowserEmptyState("No open tabs at last sync").listRowBackground(theme.surfaceRaised).listRowSeparator(.hidden)
                             }
                         } header: {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(device.name)
                                 Spacer()
-                                Text(device.updatedAt.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(theme.secondaryText)
+                                Text(device.updatedAt.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(theme.textSecondary)
                             }.accessibilityElement(children: .combine)
                         }
                     }

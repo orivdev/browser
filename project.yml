@@ -330,6 +330,7 @@ targets:
     - path: Apps/AutoFill/AutoFillModel.swift
     - path: Apps/AutoFill/AutoFillViews.swift
     - path: Apps/Shared/PasswordsLocation.swift
+    - path: Apps/Shared/Components/PasswordsRowLayout.swift
     - path: Tests/MobileGestureTests/AutoFillModelTests.swift
     dependencies:
     - target: PersonalBrowser
@@ -356,6 +357,7 @@ targets:
     - path: Apps/AutoFill/AutoFillModel.swift
     - path: Apps/AutoFill/AutoFillViews.swift
     - path: Apps/Shared/PasswordsLocation.swift
+    - path: Apps/Shared/Components/PasswordsRowLayout.swift
     - Packages/BrowserKit/Tests/BrowserEngineTests/TabGestureTests.swift
     dependencies:
     - target: OrivMobile
@@ -413,6 +415,7 @@ targets:
       - "*.entitlements"
       - "Info-*.plist"
     - path: Apps/Shared/PasswordsLocation.swift
+    - path: Apps/Shared/Components/PasswordsRowLayout.swift
     dependencies:
     - package: BrowserKit
       product: OrivVault
@@ -469,6 +472,7 @@ targets:
       - "*.entitlements"
       - "Info-*.plist"
     - path: Apps/Shared/PasswordsLocation.swift
+    - path: Apps/Shared/Components/PasswordsRowLayout.swift
     dependencies:
     - package: BrowserKit
       product: OrivVault

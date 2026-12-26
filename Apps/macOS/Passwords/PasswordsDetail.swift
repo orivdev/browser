@@ -12,11 +12,9 @@ struct PasswordDetailView: View {
     @State private var revealed: String?
     @State private var history: [Int: String] = [:]
     @State private var historyExpanded = false
-    @State private var copied: Copied?
     @State private var revealCount = 0
     @State private var clearsHistory = false
 
-    private enum Copied: Equatable { case username, password, code, history(Int) }
 
     var body: some View {
         let details = passwords.details(entry.id)
@@ -55,11 +53,6 @@ struct PasswordDetailView: View {
             try? await Task.sleep(for: .seconds(Vault.presenceLifetime - 5))
             if !Task.isCancelled { mask() }
         }
-        .task(id: copied) {
-            guard copied != nil else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = nil }
-        }
     }
 
     private func mask() {
@@ -89,7 +82,7 @@ struct PasswordDetailView: View {
                     .textSelection(.enabled)
             } actions: {
                 if !entry.username.isEmpty {
-                    copyButton(.username, label: "Copy user name") { SecretPasteboard.copy(entry.username, secret: false) }
+                    OrivCopyButton(name: "Copy user name", announcement: "User name copied") { SecretPasteboard.copy(entry.username, secret: false) }
                         .accessibilityIdentifier("passwordsCopyUsername")
                 }
             }
@@ -118,19 +111,15 @@ struct PasswordDetailView: View {
                     if entry.hasPassword {
                         Button { if revealed == nil { Task { await reveal() } } else { revealed = nil } } label: {
                             Image(systemName: revealed == nil ? "eye" : "eye.slash")
-                                .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                         }
                         .orivButton(.quiet)
                         .help(revealed == nil ? "Show password" : "Hide password")
                         .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
                         .accessibilityIdentifier("passwordsRevealButton")
-                        copyButton(.password, label: "Copy password") {
-                            Task {
-                                guard let password = await passwords.reveal(entry) else { return }
-                                SecretPasteboard.copy(password, secret: true)
-                                copied = .password
-                                announce("Password copied")
-                            }
+                        OrivCopyButton(name: "Copy password", announcement: "Password copied") {
+                            guard let password = await passwords.reveal(entry) else { return false }
+                            return SecretPasteboard.copy(password, secret: true)
                         }
                         .accessibilityIdentifier("passwordsCopyPassword")
                     }
@@ -141,11 +130,9 @@ struct PasswordDetailView: View {
                 field("Verification Code") {
                     OneTimeCodeView(entry: entry, passwords: passwords)
                 } actions: {
-                    copyButton(.code, label: "Copy verification code") {
-                        guard let code = passwords.oneTimeCode(entry) else { return }
-                        SecretPasteboard.copy(code.code, secret: true)
-                        copied = .code
-                        announce("Verification code copied")
+                    OrivCopyButton(name: "Copy verification code", announcement: "Verification code copied") {
+                        guard let code = passwords.oneTimeCode(entry) else { return false }
+                        return SecretPasteboard.copy(code.code, secret: true)
                     }
                     .accessibilityIdentifier("passwordsCopyCode")
                 }
@@ -165,7 +152,7 @@ struct PasswordDetailView: View {
                                 Spacer(minLength: 0)
                                 Button { open(site) } label: {
                                     Image(systemName: "arrow.up.forward.square")
-                                        .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                        .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                                 }
                                 .orivButton(.quiet)
                                 .help("Open in Oriv")
@@ -208,11 +195,8 @@ struct PasswordDetailView: View {
                         }
                         Spacer(minLength: 0)
                         if let password = history[index] {
-                            copyButton(.history(index), label: "Copy the password replaced \(date.formatted(date: .abbreviated, time: .omitted))") {
-                                SecretPasteboard.copy(password, secret: true)
-                                copied = .history(index)
-                                announce("Password copied")
-                            }
+                            OrivCopyButton(name: "Copy the password replaced \(date.formatted(date: .abbreviated, time: .omitted))",
+                                           announcement: "Password copied") { SecretPasteboard.copy(password, secret: true) }
                         }
                     }
                 }
@@ -220,7 +204,7 @@ struct PasswordDetailView: View {
                 Button("Clear History…", role: .destructive) { clearsHistory = true }
                     .buttonStyle(.plain)
                     .font(OrivType.body).foregroundStyle(theme.danger)
-                    .frame(minHeight: OrivTarget.macMinimum.height)
+                    .frame(minHeight: OrivTarget.macCompact.height)
                     .contentShape(Rectangle())
                     .accessibilityIdentifier("passwordsClearHistory")
             }
@@ -250,26 +234,6 @@ struct PasswordDetailView: View {
         }
     }
 
-    private func copyButton(_ kind: Copied, label: String, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            if kind == .username { copied = .username; announce("User name copied") }
-        } label: {
-            // Sized for “Copied” so the buttons beside it stay put when it changes.
-            ZStack(alignment: .leading) {
-                Label("Copied", systemImage: "checkmark").hidden()
-                Label(copied == kind ? "Copied" : "Copy", systemImage: copied == kind ? "checkmark" : "doc.on.doc")
-            }
-                .font(OrivType.detail)
-                .foregroundStyle(theme.textSecondary)
-                .padding(.horizontal, OrivSpacing.small)
-                .frame(minHeight: OrivTarget.macMinimum.height)
-                .contentShape(Rectangle())
-        }
-        .orivButton(.quiet)
-        .accessibilityLabel(label)
-    }
-
     private func reveal() async {
         guard let password = await passwords.reveal(entry) else { return }
         revealed = password
@@ -290,11 +254,6 @@ struct PasswordDetailView: View {
     private func open(_ site: String) {
         guard let url = URL(string: site) else { return }
         NSWorkspace.shared.open([url], withApplicationAt: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
-    }
-
-    private func announce(_ text: String) {
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 }
 
@@ -409,7 +368,7 @@ struct PasswordEditor: View {
                             .font(OrivType.body.monospaced())
                             Button { showsPassword.toggle() } label: {
                                 Image(systemName: showsPassword ? "eye.slash" : "eye")
-                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
                             .help(showsPassword ? "Hide password" : "Show password")
@@ -442,14 +401,14 @@ struct PasswordEditor: View {
                             if !draft.oneTimeCode.isEmpty {
                             Button { showsCode.toggle() } label: {
                                 Image(systemName: showsCode ? "eye.slash" : "eye")
-                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
                             .help(showsCode ? "Hide setup key" : "Show setup key")
                             .accessibilityLabel(showsCode ? "Hide setup key" : "Show setup key")
                             Button { draft.oneTimeCode = ""; scanNote = nil } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                    .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                             }
                             .orivButton(.quiet)
                             .help("Remove verification code")
@@ -505,7 +464,7 @@ struct PasswordEditor: View {
                                 if draft.sites.count > 1 {
                                     Button { if draft.sites.indices.contains(index) { draft.sites.remove(at: index) } } label: {
                                         Image(systemName: "minus.circle")
-                                            .frame(width: OrivTarget.macMinimum.width, height: OrivTarget.macMinimum.height)
+                                            .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
                                     }
                                     .orivButton(.quiet)
                                     .foregroundStyle(theme.textSecondary)

@@ -19,7 +19,6 @@ struct OrivSheetHeader: View {
 struct OrivSheet<Content: View, Actions: View>: View {
     enum Size: CGFloat { case small = 420, medium = 560, large = 760 }
 
-    @Environment(\.browserTheme) private var theme
     let title: String
     var subtitle: String? = nil
     var size: Size = .medium
@@ -34,7 +33,7 @@ struct OrivSheet<Content: View, Actions: View>: View {
             OrivSheetHeader(title: title, subtitle: subtitle)
             content()
             if let error {
-                Text(error).font(OrivType.caption).foregroundStyle(theme.danger)
+                OrivErrorLabel(error)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: OrivSpacing.small) {

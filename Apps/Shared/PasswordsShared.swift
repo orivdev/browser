@@ -111,8 +111,7 @@ struct PasswordsGate: View {
                             .onSubmit(recover)
                             .accessibilityIdentifier("passwordsRecoveryField")
                         if let recoveryError {
-                            Text(recoveryError).font(OrivType.caption).foregroundStyle(theme.danger)
-                                .fixedSize(horizontal: false, vertical: true)
+                            OrivErrorLabel(recoveryError)
                         }
                         Button("Unlock", action: recover)
                             .orivButton(.primary, busy: recovering)

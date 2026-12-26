@@ -12,7 +12,7 @@ struct MobilePageSource: View {
             PageSourceText(text: source.markup)
             Text("The page as it is now, including changes made by its scripts."
                  + (source.isTruncated ? " It’s too long to show in full, so the end is left out." : ""))
-                .font(OrivType.caption).foregroundStyle(theme.secondaryText)
+                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                 .padding(.horizontal)
         }
         .navigationTitle("Page Source").navigationBarTitleDisplayMode(.inline)

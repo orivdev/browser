@@ -63,7 +63,7 @@ struct PageRowContent: View {
     @ViewBuilder private var secondary: some View {
         if let address = highlightedAddress ?? address.map({ Text($0) }) {
             // Addresses stay on one line so Dynamic Type never splits a host, port or path token.
-            address.font(secondaryFont).foregroundStyle(theme.secondaryText).lineLimit(1).truncationMode(.middle)
+            address.font(secondaryFont).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.middle)
         }
     }
     @ViewBuilder private var identity: some View {
@@ -73,7 +73,7 @@ struct PageRowContent: View {
         }
         else if showsNewTabSymbol && url == nil {
             Image(systemName: isPrivate ? "eyeglasses" : "plus.square.dashed")
-                .foregroundStyle(theme.secondaryText).frame(width: iconSize).accessibilityHidden(true)
+                .foregroundStyle(theme.textSecondary).frame(width: iconSize).accessibilityHidden(true)
         } else { SiteIdentity(url: url, size: iconSize, isPrivate: isPrivate, isSelected: isSelected) }
     }
     @ViewBuilder private var trailing: some View {
@@ -82,7 +82,7 @@ struct PageRowContent: View {
         case .alreadyOpen: Badge.alreadyOpen
         case .selected:
             Image(systemName: "checkmark").font(OrivType.detail.weight(.semibold))
-                .foregroundStyle(theme.secondaryText).accessibilityHidden(true)
+                .foregroundStyle(theme.textSecondary).accessibilityHidden(true)
         }
     }
 }

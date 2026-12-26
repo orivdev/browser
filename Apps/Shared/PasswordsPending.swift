@@ -8,7 +8,6 @@ struct PendingPasswordView: View {
     let entry: VaultEntry
     let date: Date
     let passwords: OrivPasswords
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.small) {
@@ -29,11 +28,6 @@ struct PendingPasswordView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("passwordsPendingCard")
-        .task(id: copied) {
-            guard copied else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = false }
-        }
     }
 
     @ViewBuilder private var buttons: some View {
@@ -45,15 +39,10 @@ struct PendingPasswordView: View {
             .orivButton(.secondary)
             .accessibilityLabel("Keep old password")
             .accessibilityIdentifier("passwordsPendingDiscard")
-        Button(copied ? "Copied" : "Copy New") {
-            Task {
-                guard let password = await passwords.revealPending(entry) else { return }
-                SecretPasteboard.copy(password, secret: true)
-                copied = true
-            }
+        OrivCopyButton(name: "Copy new password", title: "Copy New", role: .secondary, announcement: "New password copied") {
+            guard let password = await passwords.revealPending(entry) else { return false }
+            return SecretPasteboard.copy(password, secret: true)
         }
-        .orivButton(.secondary)
-        .accessibilityLabel(copied ? "Copied" : "Copy new password")
         .accessibilityIdentifier("passwordsPendingCopy")
     }
 

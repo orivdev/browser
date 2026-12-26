@@ -277,7 +277,6 @@ struct RecoveryKeyView: View {
     let recoveryKey: String
     let done: () -> Void
     @State private var saved = false
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.large) {
@@ -303,8 +302,7 @@ struct RecoveryKeyView: View {
                 .accessibilityValue(recoveryKey.map(String.init).joined(separator: " "))
                 .accessibilityIdentifier("recoveryKeyText")
             HStack(spacing: OrivSpacing.medium) {
-                Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") { copy() }
-                    .orivButton(.secondary)
+                OrivCopyButton(name: "Copy recovery key", role: .secondary, announcement: "Recovery key copied", copy: copy)
                 Text("Keep it somewhere safe and offline, such as written down with your important papers.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -326,13 +324,13 @@ struct RecoveryKeyView: View {
         .tint(theme.accent)
     }
 
-    private func copy() {
+    private func copy() -> Bool {
         let pasteboard = NSPasteboard.general
         // The key stays on this Mac, out of Universal Clipboard.
         pasteboard.prepareForNewContents(with: .currentHostOnly)
-        pasteboard.setString(recoveryKey, forType: .string)
+        let took = pasteboard.setString(recoveryKey, forType: .string)
         // Clipboard managers that honor this skip the key.
         pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        copied = true
+        return took
     }
 }

@@ -20,7 +20,6 @@ struct CrashReportSheet: View {
     @State var complete = false
     @State private var busy = false
     @State private var error: String?
-    @State private var copied = false
     let openIssue: (URL) -> Void
 
     var body: some View {
@@ -45,10 +44,12 @@ struct CrashReportSheet: View {
                 .accessibilityLabel(complete ? "Complete report" : "Prefilled issue body")
             } actions: {
                 OrivSheetCancel { dismiss() }
-                Button(copied ? "Copied" : "Copy Complete Report") {
-                    copied = Self.copy(report, to: .general)
-                    error = copied ? nil : "Couldn’t copy the report."
-                }.orivButton(.secondary)
+                OrivCopyButton(name: "Copy Complete Report", title: "Copy Complete Report", role: .secondary,
+                               announcement: "Report copied") {
+                    let took = Self.copy(report, to: .general)
+                    error = took ? nil : "Couldn’t copy the report."
+                    return took
+                }
                 Button("Save Complete Report…") { save(report) }.orivButton(.secondary)
                 if complete {
                     Button("See GitHub Preview") { complete = false }.orivButton(.primary)

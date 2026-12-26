@@ -174,7 +174,7 @@ private struct LinkDestinationLabel: View {
         HStack(spacing: OrivSpacing.xs) {
             switch destination {
             case .privately:
-                Image(systemName: "eyeglasses").foregroundStyle(theme.privateAccent).accessibilityHidden(true)
+                Image(systemName: "eyeglasses").foregroundStyle(theme.private).accessibilityHidden(true)
                 Text("Private window")
             case .profile(let id):
                 if let profile = profiles.first(where: { $0.id == id }) {
