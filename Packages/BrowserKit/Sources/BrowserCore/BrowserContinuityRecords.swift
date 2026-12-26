@@ -197,6 +197,12 @@ public struct ContinuityReplica: Codable, Sendable {
     public var observedBookmarks: [UUID: [Bookmark]] = [:]
     /// Persisted before applying incoming changes. A crash cannot mistake an unapplied remote addition for a local deletion.
     public var pendingApplication = false
+    /// Names the changes being applied. A session saves the name together with them, so a relaunch can tell
+    /// whether they reached it. Missing in a journal from 1.7.3 or older.
+    public var journalID: UUID?
+    /// Each profile's settings when an unfinished journal was saved. A setting that differs after a crash
+    /// was changed since.
+    public var observedPreferences: [UUID: [String: String]]?
     public var seedKeys: Set<String> = []
     // Optional so a version-1 local replica from an older build safely retries all records once.
     private var dirtyRecordKeys: Set<String>? = []

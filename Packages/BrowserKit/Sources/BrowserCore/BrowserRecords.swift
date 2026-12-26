@@ -99,6 +99,8 @@ public struct BrowserSnapshot: Codable, Equatable, Sendable {
     public var archivedTabs: [ArchivedTab]?
     /// Pairs of tabs shown side by side. Local to this device.
     public var splits: [TabSplit]?
+    /// The last changes from sync that are in this session. Local to this device; older versions ignore it.
+    public var appliedJournal: UUID?
 
     public init(tabs: [TabRecord] = [], selectedTabID: UUID? = nil,
                 bookmarks: [Bookmark] = [], history: [HistoryEntry] = [], legacyBookmarksImported: Bool = false, appliedOpenRequests: Set<UUID> = []) {

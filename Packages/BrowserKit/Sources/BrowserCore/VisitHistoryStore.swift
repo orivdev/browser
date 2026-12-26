@@ -31,6 +31,8 @@ public final class VisitHistoryStore: @unchecked Sendable {
     #if DEBUG
     /// Statements run on this connection and rows they returned, for tests.
     private(set) var statementCount = 0, rowsRead = 0
+    /// Lets a crash test look at the files on both sides of each commit.
+    nonisolated(unsafe) static var probe: (() -> Void)?
     #endif
 
     public init(fileURL: URL? = nil, limit: Int = maximumVisits) throws {
@@ -200,6 +202,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
                 ON CONFLICT(domain) DO UPDATE SET through = max(through, excluded.through)
                 """, [.text(site.domain), .text(UUID().uuidString), .real(cutoff.timeIntervalSinceReferenceDate)])
             deletions = try readSiteHistoryDeletions()
+            try listLaterVisits(than: cutoff) { site.contains($0) }
             return try deleteSiteVisits([site: Date(timeIntervalSinceReferenceDate: .greatestFiniteMagnitude)])
         }
         return deletions
@@ -228,13 +231,23 @@ public final class VisitHistoryStore: @unchecked Sendable {
         return changed
     }
 
-    /// Returns how the cleared range is remembered until sync has it.
+    /// Lists each visit dated after `date`, as from a device whose clock is fast. A deletion up to now
+    /// doesn't cover those, and one that reaches further would also erase visits still to come.
+    private func listLaterVisits(than date: Date, where isErased: (URL) -> Bool = { _ in true }) throws {
+        let later = try query("SELECT id, url FROM visits WHERE date > ?", [.real(date.timeIntervalSinceReferenceDate)]) { (string($0, 0), URL(string: string($0, 1))) }
+        for (id, url) in later where url.map(isErased) != false {
+            try execute("INSERT OR IGNORE INTO history_deletions VALUES (?, NULL, NULL)", [.text(id)])
+        }
+    }
+
+    /// `historyDeletions` lists the cleared range, and any visit dated after it, until sync has them.
     @discardableResult public func clear(since: Date) throws -> (id: UUID, range: ClosedRange<Date>) {
         let id = UUID(), range = since...max(since, .now)
         try write(invalidateSuggestions: true) {
             try execute("INSERT INTO history_deletions VALUES (?, ?, ?)", [
                 .text(id.uuidString), .real(range.lowerBound.timeIntervalSinceReferenceDate), .real(range.upperBound.timeIntervalSinceReferenceDate)
             ])
+            try listLaterVisits(than: range.upperBound)
             if since == .distantPast {
                 try run("DELETE FROM visits")
             } else {
@@ -458,7 +471,13 @@ public final class VisitHistoryStore: @unchecked Sendable {
                                                 [.int(Self.sharedLimit)]) { string($0, 0) }
                     for id in extraShared { evicted += try demoteShared(where: "id = ?", [.text(id)]) }
                 }
+                #if DEBUG
+                Self.probe?()
+                #endif
                 try run("COMMIT")
+                #if DEBUG
+                Self.probe?()
+                #endif
                 // The oldest visits can include shared ones.
                 if !trimmed, let rows { sharedRows = follow?(rows) }
                 if invalidateSuggestions {

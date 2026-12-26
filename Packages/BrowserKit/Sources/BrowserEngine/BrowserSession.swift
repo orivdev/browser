@@ -156,6 +156,8 @@ public final class BrowserSession {
     @ObservationIgnored private(set) var siteHistoryDeletions: [UUID: SiteHistoryDeletion] = [:]
     /// History erased here that sync hasn't saved yet. The database has the same list.
     @ObservationIgnored private(set) var historyDeletions: [UUID: HistoryDeletion] = [:]
+    /// The last changes from sync that this session has, saved in the same file as they are.
+    @ObservationIgnored private(set) var appliedJournal: UUID?
     private var forgettingSite: BrowserSite?
     public private(set) var forgottenSiteRevision = 0
     @ObservationIgnored public var didResetSiteTab: ((UUID) -> Void)?
@@ -214,6 +216,7 @@ public final class BrowserSession {
                     lastSavedAt = sessionFile.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
                     legacyBookmarksImported = snapshot.legacyBookmarksImported == true
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
+                    appliedJournal = snapshot.appliedJournal
                     bookmarks = snapshot.bookmarks
                     tabs = (settings.restoresAllTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
                     // A tab with no saved time counts as used now, so an update never archives at once.
@@ -1285,8 +1288,8 @@ public final class BrowserSession {
     public func clearHistory(since date: Date = .distantPast) {
         guard let historyStore else { return }
         do {
-            let cleared = try historyStore.clear(since: date)
-            historyDeletions[cleared.id] = .range(cleared.range)
+            try historyStore.clear(since: date)
+            readHistoryDeletions()
             let index = suggestionIndex
             Task(priority: .utility) { await index.refreshHistory(from: historyStore) }
             livePages.forEach { $0.cancelPendingHistory() }; previewVisits = []
@@ -1315,6 +1318,10 @@ public final class BrowserSession {
         } catch { persistenceNotice = error.localizedDescription }
     }
 
+    private func readHistoryDeletions() {
+        // If this can't be read now, it's read at the next launch.
+        if let deletions = try? historyStore?.historyDeletions() { historyDeletions = deletions }
+    }
     /// Sync has saved these deletions, so the database needn't keep them.
     func finishHistoryDeletions(_ ids: Set<UUID>) throws {
         try historyStore?.forgetHistoryDeletions(ids)
@@ -1340,6 +1347,7 @@ public final class BrowserSession {
         defer { forgettingSite = nil }
 
         siteHistoryDeletions = try historyStore.forget(site)
+        readHistoryDeletions()
         refreshSharedHistory()
         historyRevision += 1; historyRemovals += 1
         forgottenSiteRevision += 1
@@ -1383,6 +1391,7 @@ public final class BrowserSession {
         let saved = Set(records.map(\.id))
         let savedSplits = splits.filter { $0.tabIDs.allSatisfy(saved.contains) }
         if !savedSplits.isEmpty { snapshot.splits = savedSplits }
+        snapshot.appliedJournal = appliedJournal
         return snapshot
     }
 
@@ -1392,6 +1401,7 @@ public final class BrowserSession {
         snapshot.tabLastActive = nil
         snapshot.archivedTabs = nil
         snapshot.splits = nil
+        snapshot.appliedJournal = nil
         snapshot.history = sharedHistory
         return snapshot
     }
@@ -1571,7 +1581,8 @@ public final class BrowserSession {
     public func applyContinuity(bookmarks: [Bookmark], history: [HistoryEntry],
                                 removedIDs: Set<UUID> = [],
                                 clearRanges: [ClosedRange<Date>] = [],
-                                siteDeletions: Set<SiteHistoryDeletion> = []) throws {
+                                siteDeletions: Set<SiteHistoryDeletion> = [],
+                                journal: UUID? = nil) throws {
         guard canPersist, let historyStore else { throw ContinuityError.invalidData }
         // Data bookmarks are local documents and are outside the continuity URL policy.
         let bookmarks = bookmarks + self.bookmarks.filter { AddressResolver.isDataURL($0.url) }
@@ -1579,6 +1590,9 @@ public final class BrowserSession {
         let removedIDs = removedIDs.subtracting(appliedHistoryRemovals)
         let clearRanges = Set(clearRanges).subtracting(appliedHistoryClears)
         let siteDeletions = siteDeletions.subtracting(appliedSiteHistoryDeletions)
+        // Goes into the file with the next save, here or later, so with any change made after this one.
+        let oldJournal = appliedJournal
+        if let journal { appliedJournal = journal }
         guard self.bookmarks != bookmarks || sharedHistory != history || !removedIDs.isEmpty || !clearRanges.isEmpty || !siteDeletions.isEmpty else { return }
         let oldBookmarks = self.bookmarks
         self.bookmarks = bookmarks
@@ -1599,7 +1613,7 @@ public final class BrowserSession {
             historyRevision += 1
             if !removedIDs.isEmpty || !clearRanges.isEmpty || !siteDeletions.isEmpty { historyRemovals += 1 }
             if store != nil { completeWrites(); keepTabsOfEarlierDay(); lastSavedSnapshot = current; lastQueuedSnapshot = current; lastSavedAt = now() }
-        } catch { self.bookmarks = oldBookmarks; throw error }
+        } catch { self.bookmarks = oldBookmarks; appliedJournal = oldJournal; throw error }
     }
 
     private func scheduleSave(notifyContinuity: Bool = true) {
