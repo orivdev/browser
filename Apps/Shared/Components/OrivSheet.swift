@@ -37,10 +37,9 @@ struct OrivSheet<Content: View, Actions: View>: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: OrivSpacing.small) {
-                    Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small).accessibilityLabel("In progress") }
                     actions()
-                }
+                }.frame(maxWidth: .infinity, alignment: .trailing)
                 VStack(alignment: .trailing, spacing: OrivSpacing.small) {
                     if busy { ProgressView().accessibilityLabel("In progress") }
                     actions()
@@ -68,3 +67,33 @@ struct OrivSheetCancel: View {
         if isDefault { button.keyboardShortcut(.defaultAction) } else { button }
     }
 }
+
+#if os(macOS)
+/// Closes a sheet whose changes are already saved. Esc and Return both work, but Return only while
+/// no field, list or selected text has the keyboard, because it means something there.
+struct OrivSheetDone: View {
+    /// Primary when the sheet ends a task, such as an import.
+    var role = OrivButtonRole.secondary
+    var identifier = ""
+    let action: () -> Void
+
+    var body: some View {
+        let isPrimary = role == .primary
+        Button("Done", action: action)
+            .orivButton(role)
+            .keyboardShortcut(isPrimary ? .defaultAction : .cancelAction)
+            .accessibilityIdentifier(identifier)
+            .background {
+                // A button answers to one shortcut, so the other key has a button of its own.
+                Button("Done") { if isPrimary || !Self.keyboardIsInUse { action() } }
+                    .keyboardShortcut(isPrimary ? .cancelAction : KeyboardShortcut(.return, modifiers: []))
+                    .buttonStyle(.plain).focusable(false).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+            }
+    }
+
+    @MainActor static var keyboardIsInUse: Bool { usesReturn(NSApp.keyWindow?.firstResponder) }
+    static func usesReturn(_ responder: NSResponder?) -> Bool {
+        responder is NSText || responder is NSTableView || responder is NSTextField
+    }
+}
+#endif

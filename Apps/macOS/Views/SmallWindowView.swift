@@ -29,6 +29,7 @@ struct SmallWindowView: View {
             SinglePageView(tab: tab, mode: mode, increasedContrast: increasedContrast, onEscape: { item.escape() },
                            fullscreenChanged: { _ in },
                            showsPage: { [weak item] in item.map { $0.controller.session.isWindowPage($0.tab) } ?? false }) { findBar }
+                .orivNotice(Bindable(item.controller).smallWindowNotices[tab.id])
         }
         .ignoresSafeArea()
         .background(OrivMacV3.Card.fill(mode), ignoresSafeAreaEdges: .all)
@@ -42,7 +43,7 @@ struct SmallWindowView: View {
     private func header(labelled: Bool) -> some View {
         HStack(spacing: OrivSpacing.xs) {
             if tab.canGoBack {
-                ToolbarButton(label: "Go back", symbol: "chevron.backward", help: "Go back (⌘[)", identifier: "smallWindowBack") { tab.goBack() }
+                ToolbarButton(label: "Go back", symbol: "chevron.backward", help: "Back (⌘[)", identifier: "smallWindowBack") { tab.goBack() }
             }
             SinglePageAddress(tab: tab, mode: mode, increasedContrast: increasedContrast)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,7 +65,7 @@ struct SmallWindowView: View {
                 }
             }
             .buttonStyle(ToolbarButtonStyle())
-            .help(item.isPrivateSession ? "Open in a full private window (⌘O)" : "Open as a tab (⌘O)")
+            .help(item.isPrivateSession ? "Open in a Full Private Window (⌘O)" : "Open as Tab (⌘O)")
             .accessibilityLabel(item.isPrivateSession ? "Open in a full private window" : "Open as a tab")
             .accessibilityIdentifier("smallWindowKeep")
         }
@@ -91,7 +92,7 @@ struct SmallWindowView: View {
                     .frame(width: OrivTarget.macToolbar.width, height: OrivTarget.macToolbar.height)
             }
             .menuStyle(.button).buttonStyle(ToolbarButtonStyle()).menuIndicator(.hidden).fixedSize()
-            .help("Open in a profile").accessibilityLabel("Open in a profile")
+            .help("Open in a Profile").accessibilityLabel("Open in a profile")
             .accessibilityIdentifier("smallWindowProfiles")
         }
     }

@@ -95,6 +95,10 @@ selected choice, with one column at accessibility text sizes.
 - Removing a bookmark offers one-level Undo, restoring its metadata and position without creating duplicates. Offer Undo only where the item can really be put back. Otherwise the removal is immediate and says so, or asks first when making the item again takes work.
 - A Mac Library row is removed with a quiet `xmark` and a tooltip that names the action. Keep the trash symbol for menus, swipes and anything that deletes a file, password or profile.
 - An Undo banner stays for 6 seconds. A short confirmation stays for 2, or for 4 with an action. The time stops while the pointer or VoiceOver is on it, a new one replaces the old one, and closing it or leaving the screen ends it.
+- On Mac, Esc from the page closes what floats over it one at a time: Hide Part, Find, Translate, then Summary. A small window closes only when nothing is left. ⌘F goes to the search field of any window or sheet that has one.
+- **Done** on a Mac sheet (`OrivSheetDone`) answers to Esc and Return. Return is left alone while a field, a list or selected text has the keyboard. It is primary only when the sheet ends a task, such as an import.
+- Changing a protection in Mac Site Privacy shows one quiet row with **Reload Page**, never an alert, and the row goes when the change is undone.
+- A profile's look applies as it's chosen on Mac, like Settings → Appearance. Its name and icon wait for **Save Changes**, and leaving with an unsaved one asks first.
 - Download feedback reports actual activity, bytes, completion or failure. Mobile downloads are temporary until saved or shared; their list is not restored across launches.
 - Success messages do not use error titles.
 
@@ -284,7 +288,7 @@ The Mac start page (see [the Mac design v3 spec](design/spec-mac-v3.md)) renders
 over the transparent rim-only page card on the tinted window backdrop with a
 724 pt column: profile chip + date, "Where to?" title, the shared `AddressField`
 in its 724 × 52 pt in-page slot (hiding the toolbar capsule), one row of up to
-eight 52 pt app-icon bookmark tiles, a two-column Frequently Visited card, and
+eight 52 pt app-icon bookmark tiles, a two-column Frequently visited card, and
 shortcut hints. The private start page shows "Private Browsing", the private
 search field, and a two-column privacy summary card.
 iPhone uses three flexible columns, with tiles in a row as tall as the tallest, at standard text sizes and one column at

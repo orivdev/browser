@@ -46,15 +46,15 @@ import WebKit
         let revision = tab.documentRevision
         let space = challenge.protectionSpace
         let alert = NSAlert(); alert.messageText = "Sign in to \(space.host):\(space.port)"
-        alert.informativeText = space.protocol == "https" ? "This website requires a username and password. Credentials are used for this browsing session." : "This website uses an unencrypted connection. Your username and password may be visible on the network."
+        alert.informativeText = space.protocol == "https" ? "This website requires a user name and password. Credentials are used for this browsing session." : "This website uses an unencrypted connection. Your user name and password may be visible on the network."
         let username = NSTextField(), password = NSSecureTextField()
-        username.placeholderString = "Username"; password.placeholderString = "Password"
-        username.setAccessibilityLabel("Website username"); password.setAccessibilityLabel("Website password")
+        username.placeholderString = OrivStrings.userName; password.placeholderString = "Password"
+        username.setAccessibilityLabel("Website user name"); password.setAccessibilityLabel("Website password")
         let fields = NSStackView(views: [username, password]); fields.orientation = .vertical; fields.spacing = 10
         fields.frame = NSRect(x: 0, y: 0, width: 320, height: 60)
         username.widthAnchor.constraint(equalToConstant: 320).isActive = true
         password.widthAnchor.constraint(equalToConstant: 320).isActive = true
-        alert.accessoryView = fields; alert.addButton(withTitle: "Sign in"); alert.addButton(withTitle: "Cancel")
+        alert.accessoryView = fields; alert.addButton(withTitle: "Sign In"); alert.addButton(withTitle: "Cancel")
         present(alert, on: view) { [weak tab] response in
             guard response == .alertFirstButtonReturn, let tab, tab.documentRevision == revision else { completion(.cancelAuthenticationChallenge, nil); return }
             completion(.useCredential, URLCredential(user: username.stringValue, password: password.stringValue, persistence: .forSession))

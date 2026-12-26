@@ -93,10 +93,12 @@ struct BrowserWindow: View {
     private var showsCrashNotice: Bool {
         !webpageFullscreen && profiles?.crashReports.showsNotice(in: controller) == true
     }
+    /// The Library has a banner of its own, and Undo gets its full time where the person is looking.
+    private var showsBookmarkUndo: Bool { session.bookmarkUndoOffer != nil && controller.library == nil }
     private var hasPageTopBars: Bool {
         showsExternalPrivateBar
             || showsCrashNotice
-            || session.canUndoBookmarkRemoval
+            || showsBookmarkUndo
             || profiles?.continuity.notice != nil
             || controller.browserNotice != nil
             || session.persistenceNotice != nil
@@ -1082,9 +1084,9 @@ struct BrowserWindow: View {
                 }
                 .buttonStyle(ToolbarButtonStyle())
                 .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
-                .accessibilityLabel(tab.isLoading ? "Stop loading" : "Reload page")
+                .accessibilityLabel(tab.isLoading ? OrivStrings.stop : OrivStrings.reload)
                 .accessibilityIdentifier("reloadButton")
-                .help(tab.isLoading ? "Stop loading" : "Reload (⌘R)")
+                .help(tab.isLoading ? "\(OrivStrings.stop) (⌘.)" : "\(OrivStrings.reload) (⌘R)")
                 .browserGeometryMarker("browserReloadGeometry")
             } else {
                 Spacer(minLength: .zero).frame(width: OrivTarget.macCompact.width).accessibilityHidden(true)
@@ -1106,7 +1108,7 @@ struct BrowserWindow: View {
         .modifier(OptionalForegroundStyle(color: usesOpaqueToolbar ? toolbarSecondaryInk : nil))
         .accessibilityLabel(label)
         .accessibilityIdentifier("translateButton")
-        .help(label)
+        .help(tab.translator != nil ? "Translation Controls" : label)
         .browserGeometryMarker("browserTranslateGeometry")
     }
 
@@ -1269,7 +1271,7 @@ struct BrowserWindow: View {
         .sheet(isPresented: Binding(get: { profiles?.showManager == true }, set: { profiles?.showManager = $0 }), onDismiss: { profiles?.finishProfileSheet() }) {
             if let profiles { ProfilesSheet(profiles: profiles) }
         }
-        .alert("Couldn’t complete profile action", isPresented: Binding(get: { profiles?.error != nil }, set: { if !$0 { profiles?.error = nil } })) {
+        .alert(OrivStrings.couldNot("change the profile"), isPresented: Binding(get: { profiles?.error != nil }, set: { if !$0 { profiles?.error = nil } })) {
             Button("OK") { profiles?.error = nil }
         } message: { Text(profiles?.error ?? "") }
         .sheet(item: $controller.readerCapture) { capture in ReaderTextView(capture: capture) }
@@ -1282,7 +1284,7 @@ struct BrowserWindow: View {
             Button("OK") { controller.browserError = nil }
         } message: { Text($0.message) }
         .forgetSiteAlert($ui.siteToForget, session: session) {
-            controller.browserError = BrowserActionError(title: "Couldn’t forget site", message: $0)
+            controller.browserError = BrowserActionError(title: OrivStrings.couldNot("forget site"), message: $0)
         }
     }
 
@@ -1303,11 +1305,7 @@ struct BrowserWindow: View {
                             .transition(.opacity)
                     }
                     if showsCrashNotice, let profiles { CrashNotice(reports: profiles.crashReports) }
-                    if session.canUndoBookmarkRemoval {
-                        OrivBanner(message: "Bookmark removed", dismiss: { session.dismissBookmarkUndo() }) {
-                            Button("Undo") { session.undoBookmarkRemoval() }.orivButton(.link)
-                        }
-                    }
+                    if showsBookmarkUndo { BookmarkUndoBanner(session: session) }
                     if let notice = profiles?.continuity.notice { ContinuityNotice(text: notice) }
                     if let notice = controller.browserNotice {
                         OrivBanner(notice, tone: .success, dismiss: { controller.browserNotice = nil })
@@ -1329,6 +1327,7 @@ struct BrowserWindow: View {
                     }
                     linkPreview(topInset: hasPageTopBars ? 0 : topInset)
                 }
+                .orivNotice($controller.pageNotice)
                 .animation(OrivMacV3.Motion.standard(reduceMotion: reduceMotion), value: session.visiblePreview?.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1356,9 +1355,11 @@ struct BrowserWindow: View {
         window.makeFirstResponder(page)
     }
 
-    /// Escape the page didn't use closes the find bar, so it works after clicking into the page.
+    /// Escape the page didn't use closes what floats over it, the top one first, so it works after
+    /// clicking into the page.
     private func pageEscape() -> Bool {
-        guard ui.showFind else { return false }
+        guard let page = session.frontTab else { return false }
+        guard page.itemPicker == nil, ui.showFind else { return page.closePageBar() }
         closeFindBar()
         return true
     }
@@ -1767,7 +1768,7 @@ private struct AddressClearButton<Empty: View>: View {
             }
             .buttonStyle(ToolbarButtonStyle())
             .accessibilityLabel("Clear address")
-            .help("Clear address")
+            .help("Clear Address")
             .browserGeometryMarker("browserAddressClearGeometry")
         }
     }

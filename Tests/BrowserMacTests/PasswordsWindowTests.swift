@@ -332,7 +332,7 @@ private final class TestClock: @unchecked Sendable {
         _ = await passwords.unlockWindow()
         let entry = try passwords.vault.add(VaultEdit(sites: ["https://demo.example/login"], password: "short"))
         let warning = try XCTUnwrap(passwords.securityIssues[entry.id])
-        XCTAssertEqual(warning.title, "Weak Password")
+        XCTAssertEqual(warning.title, "Weak password")
         XCTAssertFalse(warning.explanation.isEmpty)
         XCTAssertEqual(entry.changePasswordURL?.absoluteString, "https://demo.example/.well-known/change-password")
     }
@@ -675,7 +675,7 @@ extension PasswordsWindowTests {
         let passwords = presenter.passwords
         try window.type("discard", in: .password)
         try window.cancel()
-        try await window.confirm("Discard Changes")
+        try await window.confirm("Discard")
         try await eventually("discarded") { window.attachedSheet == nil && window.field(.title) == nil }
         XCTAssertTrue(passwords.vault.entries.isEmpty)
         presenter.state.newItemRequest = .login

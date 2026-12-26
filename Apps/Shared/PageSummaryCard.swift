@@ -63,7 +63,7 @@ struct PageSummaryCard: View {
     #endif
     private static let symbol = "text.line.3.summary"
     private var closing: PageBarClose {
-        PageBarClose(label: "Close summary", help: "Close Summary", identifier: "summaryClose") { tab.closeSummary() }
+        PageBarClose(label: "Close summary", help: "Close Summary (Esc)", identifier: "summaryClose") { tab.closeSummary() }
     }
 
     @ViewBuilder private var content: some View {
@@ -182,7 +182,7 @@ struct PageSummaryCard: View {
                 .contentShape(Rectangle())
             }
             .orivButton(.quiet)
-            .help("Show this part of the page")
+            .help("Show This Part of the Page")
             .accessibilityHint("Shows this part of the page")
             .accessibilityIdentifier("summaryPoint")
         }

@@ -120,6 +120,64 @@ import XCTest
         XCTAssertTrue(page.subviews.allSatisfy { !($0 is NSHostingView<FullscreenNoticeView>) })
     }
 
+    /// Turning a protection off used to put an alert over the page.
+    func testChangingAProtectionOffersAReloadInThePanelWithoutAnAlert() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        let panel = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false; defer { panel.close() }
+        panel.contentViewController = NSHostingController(rootView: AdBlockingPopover(session: controller.session).browserAppearance(.light))
+        BackgroundUIMode.show(panel, key: true)
+        try await eventually("the panel is drawn") { self.marker("sitePrivacyPanelGeometry", in: panel) != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(marker("reloadToApplyRow", in: panel), "Nothing has changed yet")
+        let privacy = controller.session.settings.privacy
+        let layer = try XCTUnwrap(PrivacyLayer.allCases.first { privacy.isEnabled($0, for: tab.url, isPrivate: false) })
+        privacy.setException(true, layer, for: tab.url, isPrivate: false)
+        try await eventually("the row offers a reload") { self.marker("reloadToApplyRow", in: panel) != nil }
+        XCTAssertNil(panel.attachedSheet); XCTAssertNil(window.attachedSheet)
+        privacy.setException(false, layer, for: tab.url, isPrivate: false)
+        try await eventually("changing it back needs no reload") { self.marker("reloadToApplyRow", in: panel) == nil }
+    }
+
+    func testRemovingABookmarkInTheLibraryOffersUndoThereAndCommandFFindsTheSearchField() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let page = Bookmark(title: "Atlas", url: URL(string: "https://example.test/atlas")!)
+        controller.session.importBookmarks([page])
+        let window = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentViewController = NSHostingController(rootView: LibraryView(controller: controller, section: .bookmarks).browserAppearance(.light))
+        BackgroundUIMode.show(window, key: true)
+        try await Task.sleep(for: .milliseconds(300))
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(window.firstResponder is NSText)
+        XCTAssertTrue(window.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))))
+        try await eventually("⌘F puts the cursor in the search field") { window.firstResponder is NSText }
+
+        controller.session.removeBookmark(page.id)
+        try await eventually("Undo is offered") { self.marker("bookmarkUndoBanner", in: window) != nil }
+        controller.session.undoBookmarkRemoval()
+        try await eventually("the offer ends") { self.marker("bookmarkUndoBanner", in: window) == nil }
+        XCTAssertEqual(controller.session.bookmarks, [page])
+        controller.session.removeBookmark(page.id)
+        try await eventually("a new offer leaves by itself", timeout: 12) {
+            controller.session.bookmarkUndoOffer == nil && self.marker("bookmarkUndoBanner", in: window) == nil
+        }
+        XCTAssertTrue(controller.session.canUndoBookmarkRemoval)
+    }
+
+    func testANoticeShowsOverThePageAndLeaves() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        controller.confirm(OrivNotice(message: "Link copied"), on: tab)
+        XCTAssertEqual(controller.pageNotice?.message, "Link copied")
+        try await eventually("it leaves after two seconds") { controller.pageNotice == nil }
+    }
+
     func testAnAddressThatCannotOpenIsExplainedUnderTheField() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let window = makeWindow(controller); defer { window.close() }

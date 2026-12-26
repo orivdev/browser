@@ -113,12 +113,12 @@ struct YouTubeAdControls: View {
 
     var body: some View {
         let adBlockingOff = session.adBlocker.mode == .off
-        SettingRow(detail: adBlockingOff ? "Turn on ad blocking to block YouTube ads." : nil) {
+        SettingRow(detail: adBlockingOff ? "Turn on ad and tracker blocking to block YouTube ads." : nil) {
             Toggle(PrivacyLayer.youtubeAds.title, isOn: Binding(get: { privacy.isEnabled(.youtubeAds) },
                                                                 set: { privacy.setEnabled($0, .youtubeAds) }))
                 .disabled(adBlockingOff)
         }
-        SettingRow(detail: "Presses YouTube's Skip Ad button as soon as it appears.") {
+        SettingRow(detail: "Presses YouTube’s Skip Ad button as soon as it appears.") {
             Toggle("Skip ads that still start", isOn: Binding(get: { privacy.skipYouTubeAds },
                                                               set: { privacy.skipYouTubeAds = $0 }))
                 .disabled(!privacy.isEnabled(.youtubeAds) || adBlockingOff)
@@ -127,36 +127,80 @@ struct YouTubeAdControls: View {
 }
 #endif
 
+/// Every protection this page can have, to tell whether it was loaded with other ones.
+struct SiteProtections: Equatable {
+    private let mode: AdBlockingMode
+    private let blocksAds: Bool
+    private let layers: [Bool]
+
+    @MainActor init(_ session: BrowserSession, _ tab: BrowserTab) {
+        mode = session.adBlocker.mode
+        blocksAds = session.adBlocker.isEnabled(for: tab.url, isPrivate: tab.isPrivate)
+        layers = PrivacyLayer.allCases.map { session.settings.privacy.isEnabled($0, for: tab.url, isPrivate: tab.isPrivate) }
+    }
+}
+
+/// Offers a reload once something the page was loaded with has changed. It never reloads by itself,
+/// because that can lose text typed on the page.
+struct ReloadToApplyRow: View {
+    @Environment(\.browserTheme) private var theme
+    let tab: BrowserTab
+    let reload: () -> Void
+
+    private var message: String {
+        tab.hasEditedFields ? "\(OrivStrings.reloadToApply) Text you typed on the page may be lost." : OrivStrings.reloadToApply
+    }
+
+    var body: some View {
+        HStack(spacing: OrivSpacing.small) {
+            Text(message).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(OrivStrings.reloadPage, action: reload).orivButton(.primary).shieldKeyboardFocus()
+                .accessibilityIdentifier("reloadToApply")
+        }
+        .onAppear { AccessibilityNotification.Announcement(message).post() }
+        #if os(macOS)
+        .browserGeometryMarker("reloadToApplyRow")
+        #endif
+    }
+}
+
 struct PrivacyShieldControls: View {
     @Environment(\.browserTheme) private var theme
     let session: BrowserSession
     let tab: BrowserTab
     #if os(macOS)
-    @State private var reloadPrompt = false
+    /// What the page on screen was loaded with, as far as this panel has seen.
+    @State private var loaded: SiteProtections?
     #endif
     private var privacy: BrowserPrivacy { session.settings.privacy }
     var body: some View {
         #if os(macOS)
-        selectableLabel(tab.hostname, font: .headline)
+        // The Mac shows the mode in the picker above this.
+        siteName
+            .onAppear { loaded = SiteProtections(session, tab) }
+            .onChange(of: [tab.id.hashValue, tab.documentRevision]) { _, _ in loaded = SiteProtections(session, tab) }
+        #else
+        LabeledContent(OrivStrings.adAndTrackerBlocking, value: session.adBlocker.mode.rawValue)
         #endif
-        LabeledContent("Ad & tracker blocking", value: session.adBlocker.mode.rawValue)
         Toggle("Block ads and trackers on this site", isOn: Binding(
             get: { session.adBlocker.isEnabled(for: tab.url, isPrivate: tab.isPrivate) },
-            set: { session.adBlocker.setException(!$0, for: tab.url, isPrivate: tab.isPrivate); requestReload() }
+            set: { session.adBlocker.setException(!$0, for: tab.url, isPrivate: tab.isPrivate) }
         )).disabled(session.adBlocker.mode == .off).shieldKeyboardFocus()
         if session.adBlocker.mode != .off, let site = session.adBlocker.listedSiteDefault(for: tab.url, isPrivate: tab.isPrivate) {
-            Text(site.note).font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            note(site.note)
         }
         ForEach(PrivacyLayer.allCases.filter { $0 != .youtubeAds || YouTubeProtection.supports(tab.url) }) { layer in
             Toggle(layer.title, isOn: Binding(
                 get: { privacy.isEnabled(layer, for: tab.url, isPrivate: tab.isPrivate) && (layer != .globalPrivacyControl || BrowserPrivacy.supportsGPC) && (layer != .youtubeAds || session.adBlocker.isEnabled(for: tab.url, isPrivate: tab.isPrivate)) },
-                set: { privacy.setException(!$0, layer, for: tab.url, isPrivate: tab.isPrivate); requestReload() }
+                set: { privacy.setException(!$0, layer, for: tab.url, isPrivate: tab.isPrivate) }
             )).disabled(!privacy.isEnabled(layer) || layer == .globalPrivacyControl && !BrowserPrivacy.supportsGPC
                         || layer == .youtubeAds && !session.adBlocker.isEnabled(for: tab.url, isPrivate: tab.isPrivate))
                 .shieldKeyboardFocus()
         }
-        if !BrowserPrivacy.supportsGPC { Text(OrivStrings.globalPrivacyControlUnavailable).font(.caption).foregroundStyle(theme.textSecondary) }
-        if let url = tab.url, HTTPSUpgradePolicy.isExempt(url) { Text("Oriv allows HTTP for this local or network sign-in address.").font(.caption).foregroundStyle(theme.textSecondary) }
+        if !BrowserPrivacy.supportsGPC { note(OrivStrings.globalPrivacyControlUnavailable) }
+        if let url = tab.url, HTTPSUpgradePolicy.isExempt(url) { note("Oriv allows HTTP for this local or network sign-in address.") }
         if privacy.isEnabled(.cookieBanners, for: tab.url, isPrivate: tab.isPrivate) {
             LabeledContent("Cookie banners", value: tab.cookieBannerResult ?? privacy.cookieBannerMode.rawValue)
                 .task(id: "\(tab.documentRevision) \(tab.isLoading)") {
@@ -168,46 +212,44 @@ struct PrivacyShieldControls: View {
                 }
         }
         HiddenItemsRow(session: session, tab: tab)
-        if tab.isPrivate { Label("Exceptions last only for this private session.", systemImage: "eyeglasses").font(.caption) }
+        if tab.isPrivate { Label("Exceptions last only for this private session.", systemImage: "eyeglasses").font(OrivType.caption) }
         #if os(macOS)
-        let disableTitle = "Site broken? Turn protections off for this site"
-        #else
-        let disableTitle = "Turn Off Site Protections"
-        #endif
-        Button(disableTitle) {
-            session.adBlocker.setException(true, for: tab.url, isPrivate: tab.isPrivate)
-            for layer in PrivacyLayer.allCases { privacy.setException(true, layer, for: tab.url, isPrivate: tab.isPrivate) }
-            requestReload()
-        }.shieldKeyboardFocus()
-        #if os(macOS)
-        Button("Reset Site Protections") {
+        if let loaded, loaded != SiteProtections(session, tab) {
+            ReloadToApplyRow(tab: tab) {
+                tab.reload()
+                self.loaded = SiteProtections(session, tab)
+            }
+        }
+        Divider()
+        turnOff.orivButton(.secondary).shieldKeyboardFocus()
+        Button(OrivStrings.resetSiteProtections) {
             session.adBlocker.resetSite(tab.url, isPrivate: tab.isPrivate)
             for layer in PrivacyLayer.allCases { privacy.setException(false, layer, for: tab.url, isPrivate: tab.isPrivate) }
-            requestReload()
-        }.shieldKeyboardFocus()
-        Button("Reload Page") { tab.reload() }.shieldKeyboardFocus()
-        Text("Reload to apply changes fully. Existing form contents stay in place until you choose to reload.").font(.caption).foregroundStyle(theme.textSecondary)
-        .alert("Reload this page?", isPresented: $reloadPrompt) {
-            Button("Later", role: .cancel) {}
-            Button("Reload") { tab.reload() }
-        } message: { Text("Reload applies the changed protections and may discard unsaved form contents.") }
+        }.orivButton(.secondary).shieldKeyboardFocus()
+        #else
+        turnOff
         #endif
     }
 
-    private func requestReload() {
-        #if os(macOS)
-        reloadPrompt = true
-        #endif
+    private var turnOff: some View {
+        Button(OrivStrings.turnOffProtections) {
+            session.adBlocker.setException(true, for: tab.url, isPrivate: tab.isPrivate)
+            for layer in PrivacyLayer.allCases { privacy.setException(true, layer, for: tab.url, isPrivate: tab.isPrivate) }
+        }
     }
 
-    private func selectableLabel(_ label: String, font: Font) -> some View {
-        Text(label).font(font).textSelection(.enabled)
-            #if os(macOS)
+    private func note(_ text: String) -> some View {
+        Text(text).font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    #if os(macOS)
+    private var siteName: some View {
+        Text(tab.hostname).font(OrivType.headline).textSelection(.enabled)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(.isStaticText)
-            #endif
+            .accessibilityLabel(tab.hostname)
+            .accessibilityAddTraits(.isHeader)
     }
+    #endif
 }
 
 private extension View {
@@ -221,18 +263,19 @@ private extension View {
 }
 
 struct PrivacyAcknowledgements: View {
+    private static let title = "Privacy acknowledgments"
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         #if os(macOS)
-        OrivSheet(title: "Privacy Acknowledgments", height: 600) {
+        OrivSheet(title: Self.title, height: 600) {
             acknowledgmentText
         } actions: {
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            OrivSheetDone { dismiss() }
         }
         #else
         NavigationStack {
             acknowledgmentText.padding(OrivSpacing.large)
-                .navigationTitle("Privacy Acknowledgments")
+                .navigationTitle(Self.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

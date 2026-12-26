@@ -12,7 +12,7 @@ import XCTest
         XCTAssertEqual(titles("zoom").first, "Default page zoom")
         XCTAssertEqual(titles("COOKIE").first, "Cookie banners")
         XCTAssertEqual(titles("cookies").first, "Cookie banners")
-        XCTAssertEqual(titles("tab order"), ["Control-Tab order"])
+        XCTAssertEqual(titles("tab order"), ["⌃Tab order"])
         XCTAssertTrue(titles("camera").contains("Saved permissions"))
         XCTAssertTrue(titles("incognito").contains("Isolate each private tab"))
         XCTAssertTrue(titles("privacy youtube").contains("Skip ads that still start"))
@@ -21,7 +21,16 @@ import XCTest
         XCTAssertEqual(titles("zoom banana"), [])
         XCTAssertEqual(titles("oom"), [])
         XCTAssertEqual(titles("   "), [])
-        XCTAssertEqual(titles("›…"), [])
+        XCTAssertEqual(titles("→…"), [])
+    }
+
+    /// Settings that got a new name are still found by the old one.
+    func testOldNamesStillFindTheirSettings() {
+        XCTAssertEqual(titles("control-tab order"), ["⌃Tab order"])
+        XCTAssertTrue(titles("ad blocking").contains { $0 == "Mode" || $0 == OrivStrings.adAndTrackerBlocking })
+        XCTAssertTrue(titles("blocking mode").contains { $0 == "Mode" || $0 == OrivStrings.adAndTrackerBlocking })
+        XCTAssertFalse(titles("manage passwords").isEmpty)
+        XCTAssertFalse(titles("reset all").isEmpty)
     }
 
     func testTitleMatchesComeFirst() {

@@ -138,6 +138,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
     /// How long after launch a download that was running at quit continues.
     @ObservationIgnored var launchResumeDelay: Duration = .seconds(2)
+    /// A new download has a place to go and has begun.
+    @ObservationIgnored var started: ((DownloadItem) -> Void)?
     @ObservationIgnored private let monitorsNetwork: Bool
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var isNetworkAvailable = true
@@ -211,6 +213,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             let temporaryURL = partialFileURL(isPrivate: item.isPrivate)
             item.temporaryURL = temporaryURL; item.status = "Downloading"
             reply(temporaryURL)
+            // A retry was asked for in the Downloads list, which shows it.
+            if chosen == nil { started?(item) }
         }
     }
 
@@ -222,7 +226,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
                 try Self.markDownloadedFile(temporary, source: item.isPrivate ? nil : item.sourceURL)
             } catch {
                 // Never hand over a file Gatekeeper wouldn't check.
-                item.status = "Could not save file: \(error.localizedDescription)"; item.isFailed = true
+                item.status = "\(OrivStrings.couldNot("save file")): \(error.localizedDescription)"; item.isFailed = true
                 item.isFinished = true; finish(download); return
             }
             do {
@@ -336,7 +340,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
                 try Self.markDownloadedFile(temporary, source: item.isPrivate ? nil : item.sourceURL)
                 try Self.place(temporary, at: url)
                 item.destination = url; item.temporaryURL = nil; item.needsSaveLocation = false; item.status = "Completed"
-            } catch { item.status = "Could not save file: \(error.localizedDescription)" }
+            } catch { item.status = "\(OrivStrings.couldNot("save file")): \(error.localizedDescription)" }
             persist()
         }
     }

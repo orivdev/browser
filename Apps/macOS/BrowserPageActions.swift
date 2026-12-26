@@ -20,13 +20,13 @@ extension BrowserController {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 guard size <= 5_000_000 else { throw BookmarkTransferError.tooLarge }
                 let parsed = try BookmarkTransfer.parse(Data(contentsOf: url))
-                let alert = NSAlert(); alert.messageText = "Import \(parsed.bookmarks.count) bookmark links?"
+                let alert = NSAlert(); alert.messageText = "Import \(parsed.bookmarks.count) bookmark link\(parsed.bookmarks.count == 1 ? "" : "s")?"
                 alert.informativeText = "Links will be added to Bookmarks. Existing links are skipped. Folders, passwords, history and website data are not imported. \(parsed.skipped) invalid or duplicate entries were skipped."
                 alert.addButton(withTitle: "Import"); alert.addButton(withTitle: "Cancel")
                 guard !parsed.bookmarks.isEmpty else { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: "The file had no HTTP or HTTPS bookmark links."); return }
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
                 let count = self.session.importBookmarks(parsed.bookmarks)
-                browserNotice = "Imported \(count) new bookmark links. Existing bookmark links were retained."
+                browserNotice = "Imported \(count) new bookmark link\(count == 1 ? "" : "s"). Bookmarks you already had were kept."
             } catch { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: error.localizedDescription) }
         }
     }

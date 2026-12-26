@@ -4,7 +4,7 @@ import OrivVault
 /// Words for security warnings, shared by Mac and iPhone.
 extension VaultSecurityIssue {
     var title: String {
-        isLeaked ? "Compromised Password" : isReused ? "Reused Password" : "Weak Password"
+        isLeaked ? "Compromised password" : isReused ? "Reused password" : "Weak password"
     }
 
     /// A row's second line.
@@ -68,7 +68,7 @@ extension VaultEntry {
 }
 
 enum PasswordsSecurityText {
-    static let leakCheckTitle = "Detect Compromised Passwords"
+    static let leakCheckTitle = "Detect compromised passwords"
     static let leakCheckDetail = "Checks your passwords against Have I Been Pwned’s list of known data leaks. Your passwords and websites never leave this device: Oriv sends only the first 5 characters of each password’s one-way hash, which thousands of passwords share, and looks for matches here."
 
     static func status(_ status: OrivPasswords.LeakCheckStatus) -> String? {

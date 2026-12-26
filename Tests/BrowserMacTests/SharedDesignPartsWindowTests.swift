@@ -73,6 +73,24 @@ private struct NoticePage: View {
         XCTAssertEqual(presses.count, 2)
     }
 
+    /// A page row in the Library is a wide quiet button with a time and a small button after it.
+    func testAWideQuietButtonFillsItsRow() async throws {
+        final class Row { var button = CGRect.zero; var time = CGRect.zero }
+        let row = Row()
+        let window = show(NSSize(width: 500, height: 60), HStack(spacing: 12) {
+            Button {} label: { Text("Example").frame(maxWidth: .infinity, alignment: .leading) }
+                .orivButton(.quiet)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { row.button = $0 }
+            Color.clear.frame(width: 40, height: 10)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { row.time = $0 }
+        }
+        .frame(width: 500, height: 60))
+        defer { window.close() }
+        try await eventually("the row is laid out") { row.button != .zero && row.time != .zero }
+        XCTAssertEqual(row.button.width, 448, accuracy: 0.5)
+        XCTAssertEqual(row.time.maxX, 500, accuracy: 0.5)
+    }
+
     func testClearingASearchPutsTheCursorBackInTheField() async throws {
         let model = PartsModel()
         model.text = "atlas"
@@ -85,6 +103,27 @@ private struct NoticePage: View {
         try await eventually("the text is cleared and the field has the keyboard") {
             model.text.isEmpty && window.firstResponder is NSText
         }
+    }
+
+    func testDoneAnswersToEscAndReturnButNotWhileSomethingUsesReturn() async throws {
+        for role in [OrivButtonRole.secondary, .primary] {
+            var closed = 0
+            let window = show(NSSize(width: 300, height: 100), OrivSheetDone(role: role) { closed += 1 })
+            defer { window.close() }
+            func press(_ characters: String, _ code: UInt16) throws -> Bool {
+                window.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+            }
+            try await eventually("Esc closes") { _ = try press("\u{1b}", 53); return closed > 0 }
+            let before = closed
+            try await eventually("Return closes") { _ = try press("\r", 36); return closed > before }
+        }
+        XCTAssertTrue(OrivSheetDone.usesReturn(NSTextView()))
+        XCTAssertTrue(OrivSheetDone.usesReturn(NSTextField()))
+        XCTAssertTrue(OrivSheetDone.usesReturn(NSTableView()))
+        XCTAssertFalse(OrivSheetDone.usesReturn(NSView()))
+        XCTAssertFalse(OrivSheetDone.usesReturn(nil))
     }
 
     func testAConfirmationLeavesByItselfAndANewOneReplacesIt() async throws {

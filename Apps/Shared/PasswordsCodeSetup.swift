@@ -132,7 +132,7 @@ enum PasswordsCodeSetupPicture {
 }
 
 enum PasswordsCodeSetupText {
-    static let title = "Add Verification Codes"
+    static let title = "Add verification codes"
     static let unsupported = "Oriv can’t make this kind of code. Keep using your current app for it."
     static let unrecognized = "This QR code isn’t for verification codes."
     static let repeated = "You’ve already added this QR code."

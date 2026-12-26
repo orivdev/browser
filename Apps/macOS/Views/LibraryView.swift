@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var confirmClearArchive = false
     @State private var siteToForget: BrowserSite?
     @State private var forgetError: String?
+    @State private var notice: OrivNotice?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
     private var archivePolicy: AutoArchivePolicy { profiles?.autoArchive ?? .never }
@@ -49,27 +50,24 @@ struct LibraryView: View {
                 HStack(alignment: .top) {
                     OrivSheetHeader(title: section.title, subtitle: subtitle)
                     Spacer()
-                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                    OrivSheetDone { dismiss() }
                 }.padding(.horizontal, OrivSpacing.xl).padding(.top, OrivSpacing.larger).padding(.bottom, OrivSpacing.large)
 
                 if section != .downloads {
-                    OrivSearchField(text: $search, focused: searchFocused, onClear: { searchFocused = true }) {
-                        TextField("Search \(section.title.lowercased())", text: $search)
+                    OrivSearchField(text: $search, shortcut: "⌘F", focused: searchFocused, focus: $searchFocused) {
+                        TextField(OrivStrings.search(section.title.lowercased()), text: $search)
                             .focused($searchFocused).accessibilityIdentifier("librarySearchField")
                     }
+                    .modifier(FindShortcut { searchFocused = true })
                     .padding(.horizontal, OrivSpacing.xl).padding(.bottom, OrivSpacing.medium)
                 }
                 Divider()
-                contents.frame(maxWidth: .infinity, maxHeight: .infinity)
+                contents.frame(maxWidth: .infinity, maxHeight: .infinity).orivNotice($notice)
                 Divider()
-                if controller.session.canUndoBookmarkRemoval {
-                    OrivBanner(message: "Bookmark removed", dismiss: { controller.session.dismissBookmarkUndo() }) {
-                        Button("Undo") { controller.session.undoBookmarkRemoval() }.orivButton(.link)
-                    }
-                }
+                BookmarkUndoBanner(session: controller.session, separatorBelow: true)
                 HStack {
                     if section == .history && count > 0 {
-                        Text("Private tabs aren’t included").font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                        Text(Self.noPrivateTabs).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                         Button(OrivStrings.clearHistoryPrompt, role: .destructive) { confirmClear = true }.orivButton(.destructive)
                     } else if section == .archived {
@@ -85,13 +83,13 @@ struct LibraryView: View {
                         Text(EarlierTabsView.footnote).font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                     } else if section == .downloads {
-                        Text("Downloads are kept for this session").font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                        Text("Downloads stay in this list until you quit Oriv.").font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                         if controller.downloads.canRemoveFinished {
-                            Button("Clear Finished") { controller.downloads.removeFinished() }
+                            Button("Clear Finished") { controller.downloads.removeFinished() }.orivButton(.secondary)
                         }
                     } else {
-                        Text(section == .bookmarks ? "Save a page with ⌘D" : "Private tabs aren’t included")
+                        Text(section == .bookmarks ? "Save a page with ⌘D." : Self.noPrivateTabs)
                             .font(OrivType.caption).foregroundStyle(theme.textSecondary)
                         Spacer()
                     }
@@ -109,9 +107,9 @@ struct LibraryView: View {
         } message: { Text("Archived tabs can’t be reopened after this. Your history keeps the pages you visited.") }
         .confirmationDialog("Clear browsing history?", isPresented: $confirmClear) {
             Button(OrivStrings.clearHistory, role: .destructive) { controller.session.clearHistory() }
-        } message: { Text("This removes your history list. Bookmarks and website login data will remain.") }
+        } message: { Text(Self.clearHistoryMessage) }
         .forgetSiteAlert($siteToForget, session: controller.session) { forgetError = $0 }
-        .alert("Unable to forget site", isPresented: Binding(get: { forgetError != nil }, set: { if !$0 { forgetError = nil } })) {
+        .alert(OrivStrings.couldNot("forget site"), isPresented: Binding(get: { forgetError != nil }, set: { if !$0 { forgetError = nil } })) {
             Button("OK") { forgetError = nil }
         } message: { Text(forgetError ?? "") }
     }
@@ -164,6 +162,15 @@ struct LibraryView: View {
         .background(theme.surface)
     }
 
+    private static let noPrivateTabs = "Private tabs aren’t included."
+    /// What clearing history also removes, said where the choice is made.
+    static let clearHistoryMessage = "This also clears Recently Closed, Archived tabs and Earlier tabs. If Sync is on, the history is removed from your other devices too. Bookmarks and website logins stay."
+
+    private func openInNewTab(_ url: URL) { controller.session.openSavedPage(url, inNewTab: true); dismiss() }
+    private func forgetAction(_ url: URL) -> (() -> Void)? {
+        controller.session.forgettableSite(forHistoryURL: url).map { site in { siteToForget = site } }
+    }
+
     @ViewBuilder private var contents: some View {
         switch section {
         case .devices:
@@ -172,16 +179,19 @@ struct LibraryView: View {
             if count == 0 {
                 BrowserEmptyState("No bookmarks yet. Save a page with ⌘D.")
             } else if bookmarks.isEmpty {
-                BrowserEmptyState("No results for “\(search)”.")
+                BrowserEmptyState(noResultsFor: search)
             } else {
                 let context = URLDisplay.Context(bookmarks.map { ($0.title, $0.url) })
                 List(bookmarks) { bookmark in
                     HStack(spacing: OrivSpacing.medium) {
                         pageRow(bookmark.title, url: bookmark.url, context: context)
-                        Button { controller.session.removeBookmark(bookmark.id) } label: {
-                            Image(systemName: "trash").font(OrivType.caption).frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
-                        }.buttonStyle(.borderless).foregroundStyle(theme.textSecondary)
-                            .accessibilityLabel("Remove bookmark for \(bookmark.title)")
+                        LibraryRemoveButton(help: OrivStrings.removeBookmark, label: "Remove bookmark for \(bookmark.title)") {
+                            controller.session.removeBookmark(bookmark.id)
+                        }
+                    }
+                    .contextMenu {
+                        PageRowMenu(url: bookmark.url, notice: $notice, openInNewTab: { openInNewTab(bookmark.url) },
+                                    removeTitle: OrivStrings.removeBookmark, remove: { controller.session.removeBookmark(bookmark.id) })
                     }
                 }.libraryListStyle()
             }
@@ -191,10 +201,11 @@ struct LibraryView: View {
             if count == 0 {
                 BrowserEmptyState("No history yet. Regular pages you visit appear here.")
             } else if history.isEmpty {
-                BrowserEmptyState("No results for “\(search)”.")
+                BrowserEmptyState(noResultsFor: search)
             } else {
                 let context = URLDisplay.Context(history.map { ($0.title, $0.url) })
                 List {
+                    LibraryListTop()
                     ForEach(HistoryDay.group(history)) { day in
                         Section(day.title) {
                             ForEach(day.entries) { entry in
@@ -203,13 +214,14 @@ struct LibraryView: View {
                                     Text(entry.visitedAt, format: .dateTime.hour().minute())
                                         .font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.textSecondary).fixedSize()
                                         .help(entry.visitedAt.formatted(date: .complete, time: .shortened))
-                                    Button { controller.session.removeHistory(entry.id) } label: { Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height) }
-                                        .buttonStyle(.borderless).foregroundStyle(theme.textSecondary).accessibilityLabel("Remove \(entry.title) from history")
+                                    LibraryRemoveButton(help: OrivStrings.removeFromHistory, label: "Remove \(entry.title) from history") {
+                                        controller.session.removeHistory(entry.id)
+                                    }
                                 }
                                 .contextMenu {
-                                    if let site = controller.session.forgettableSite(forHistoryURL: entry.url) {
-                                        Button("Forget This Site…", role: .destructive) { siteToForget = site }
-                                    }
+                                    PageRowMenu(url: entry.url, notice: $notice, openInNewTab: { openInNewTab(entry.url) },
+                                                removeTitle: OrivStrings.removeFromHistory, remove: { controller.session.removeHistory(entry.id) },
+                                                forget: forgetAction(entry.url))
                                 }
                             }
                         }
@@ -219,7 +231,7 @@ struct LibraryView: View {
                             Button("Previous Page") { historyOffset -= historyPageSize }.disabled(historyOffset == 0)
                             Spacer()
                             Button("Next Page") { historyOffset += historyPageSize }.disabled(page.count <= historyPageSize)
-                        }.buttonStyle(.borderless)
+                        }.orivButton(.link)
                     }
                 }.libraryListStyle()
             }
@@ -229,14 +241,18 @@ struct LibraryView: View {
             }
             if count == 0 {
                 if archivePolicy == .never {
-                    BrowserEmptyState("Auto-archive is off. Choose when unused tabs are closed in Settings → General → Tabs.") {
-                        Button("Open Settings…") { dismiss(); openSettings() }
+                    BrowserEmptyState("Auto-archive is off. Choose when unused tabs are closed in \(OrivStrings.path("Settings", "General", "Tabs")).") {
+                        Button("Open Settings…") {
+                            dismiss()
+                            SettingsNavigation.main.show(.general, group: "Tabs")
+                            openSettings()
+                        }.orivButton(.secondary)
                     }
                 } else {
                     BrowserEmptyState("No archived tabs yet. Tabs you haven’t used for \(archivePolicy.durationText) appear here.")
                 }
             } else if archived.isEmpty {
-                BrowserEmptyState("No results for “\(search)”.")
+                BrowserEmptyState(noResultsFor: search)
             } else {
                 let context = URLDisplay.Context(archived.compactMap { item in item.record.url.map { (item.record.title, $0) } })
                 List(archived) { item in
@@ -252,15 +268,14 @@ struct LibraryView: View {
                                 .accessibilityHint("Reopens this tab")
                             Text(item.archivedAt, format: .dateTime.month(.abbreviated).day())
                                 .font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize()
-                            Button { controller.session.removeArchivedTab(item.id) } label: {
-                                Image(systemName: "xmark").font(OrivIcon.close).frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
-                            }.buttonStyle(.borderless).foregroundStyle(theme.textSecondary)
-                                .accessibilityLabel("Remove \(item.record.title) from archived tabs")
+                            LibraryRemoveButton(help: OrivStrings.removeFromArchive, label: "Remove \(item.record.title) from archived tabs") {
+                                controller.session.removeArchivedTab(item.id)
+                            }
                         }
                         .contextMenu {
-                            if let site = controller.session.forgettableSite(forHistoryURL: url) {
-                                Button("Forget This Site…", role: .destructive) { siteToForget = site }
-                            }
+                            PageRowMenu(url: url, notice: $notice, openInNewTab: { openInNewTab(url) },
+                                        removeTitle: OrivStrings.removeFromArchive, remove: { controller.session.removeArchivedTab(item.id) },
+                                        forget: forgetAction(url))
                         }
                     }
                 }.libraryListStyle()
@@ -275,42 +290,71 @@ struct LibraryView: View {
             if controller.downloads.items.isEmpty {
                 BrowserEmptyState("No downloads yet. Save a file from a page to see it here.")
             } else {
-                List(controller.downloads.items) { item in
-                    HStack(spacing: OrivSpacing.medium) {
-                        Image(systemName: item.isFailed ? "exclamationmark.triangle" : "doc")
-                            .font(.system(size: OrivIcon.rail)).foregroundStyle(theme.textSecondary).frame(width: 32)
-                        VStack(alignment: .leading, spacing: OrivSpacing.xs) {
-                            Text(item.name).font(OrivType.bodyEmphasized).lineLimit(1)
-                            Text(item.status).font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                            if !item.isFinished && item.temporaryURL != nil {
-                                if let fraction = item.fractionCompleted { ProgressView(value: fraction).frame(maxWidth: 260) }
-                                else { ProgressView().controlSize(.small) }
-                                Text(item.totalBytes > 0 ? "\(ByteCountFormatter.string(fromByteCount: item.bytesReceived, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file))" : ByteCountFormatter.string(fromByteCount: item.bytesReceived, countStyle: .file))
-                                    .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                            }
-                            if item.isPrivate { Badge(text: "Private download", kind: .privateBrowsing) }
-                        }
-                        Spacer()
-                        if item.status == "Completed", let url = item.destination {
-                            Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-                                Image(systemName: "magnifyingglass").frame(width: 28, height: 28)
-                            }.buttonStyle(.borderless).accessibilityLabel("Show \(item.name) in Finder").help("Show in Finder")
-                        } else if item.canResume {
-                            Button("Resume") { controller.downloads.resume(item) }.buttonStyle(.borderless)
-                            Button("Cancel") { controller.downloads.cancel(item) }.buttonStyle(.borderless)
-                        } else if item.needsSaveLocation {
-                            Button("Save…") { controller.downloads.chooseSaveLocation(item) }.buttonStyle(.borderless)
-                            Button("Discard") { controller.downloads.cancel(item) }.buttonStyle(.borderless)
-                        } else if item.canRetry {
-                            Button("Retry") { controller.downloads.retry(item) }.buttonStyle(.borderless)
-                        } else if !item.isFinished {
-                            if item.temporaryURL != nil { Button("Pause") { controller.downloads.pause(item) }.buttonStyle(.borderless).disabled(item.isCancelling) }
-                            Button("Cancel") { controller.downloads.cancel(item) }.buttonStyle(.borderless).disabled(item.isCancelling)
-                        }
-                    }.padding(.vertical, OrivSpacing.small)
-                }.libraryListStyle()
+                List(controller.downloads.items) { item in downloadRow(item) }.libraryListStyle()
             }
         }
+    }
+
+    private func downloadRow(_ item: DownloadItem) -> some View {
+        HStack(spacing: OrivSpacing.medium) {
+            Image(systemName: item.isFailed ? "exclamationmark.triangle" : "doc")
+                // oriv:raw-metric As wide as the site icons in the other sections.
+                .font(.system(size: OrivIcon.rail)).foregroundStyle(theme.textSecondary).frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: OrivSpacing.xs) {
+                Text(item.name).font(OrivType.bodyEmphasized).lineLimit(1).truncationMode(.middle)
+                Text(item.status).font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                if !item.isFinished && item.temporaryURL != nil {
+                    // oriv:raw-metric A bar this long still reads as one download, not as the row's edge.
+                    if let fraction = item.fractionCompleted { ProgressView(value: fraction).tint(theme.accent).frame(maxWidth: 260) }
+                    else { ProgressView().controlSize(.small) }
+                    Text(received(item)).font(OrivType.caption.monospacedDigit()).foregroundStyle(theme.textSecondary)
+                }
+                if item.isPrivate { Badge(text: "Private download", kind: .privateBrowsing) }
+            }
+            Spacer(minLength: OrivSpacing.small)
+            HStack(spacing: OrivSpacing.xs) { downloadActions(item) }
+        }.padding(.vertical, OrivSpacing.small)
+    }
+
+    private func received(_ item: DownloadItem) -> String {
+        let received = ByteCountFormatter.string(fromByteCount: item.bytesReceived, countStyle: .file)
+        guard item.totalBytes > 0 else { return received }
+        return "\(received) of \(ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file))"
+    }
+
+    @ViewBuilder private func downloadActions(_ item: DownloadItem) -> some View {
+        if item.status == "Completed", let url = item.destination {
+            rowButton("Open", for: item) {
+                if !NSWorkspace.shared.open(url) {
+                    notice = OrivNotice(message: "\(OrivStrings.couldNot("open \(item.name)")). It may have been moved or deleted.", tone: .danger)
+                }
+            }
+            Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                Image(systemName: "folder").frame(width: OrivTarget.macToolbar.width, height: OrivTarget.macToolbar.height)
+            }.orivButton(.quiet).foregroundStyle(theme.textSecondary)
+                .accessibilityLabel("Show \(item.name) in Finder").help("Show in Finder")
+        } else if item.canResume {
+            rowButton("Resume", for: item) { controller.downloads.resume(item) }
+            rowButton("Cancel", for: item) { controller.downloads.cancel(item) }
+        } else if item.needsSaveLocation {
+            rowButton("Save…", for: item) { controller.downloads.chooseSaveLocation(item) }
+            rowButton("Discard", for: item) { controller.downloads.cancel(item) }
+        } else if item.canRetry {
+            rowButton(OrivStrings.tryAgain, for: item) { controller.downloads.retry(item) }
+        } else if !item.isFinished {
+            if item.temporaryURL != nil {
+                rowButton("Pause", for: item) { controller.downloads.pause(item) }.disabled(item.isCancelling)
+            }
+            rowButton("Cancel", for: item) { controller.downloads.cancel(item) }.disabled(item.isCancelling)
+        }
+    }
+
+    private func rowButton(_ title: String, for item: DownloadItem, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(OrivType.detail).padding(.horizontal, OrivSpacing.small)
+                .frame(minHeight: OrivTarget.macToolbar.height).contentShape(Rectangle())
+        }.orivButton(.quiet).foregroundStyle(theme.textSecondary).accessibilityLabel("\(title), \(item.name)")
     }
 
     private func pageRow(_ title: String, url: URL, context: URLDisplay.Context) -> some View {
@@ -324,8 +368,8 @@ struct LibraryView: View {
     }
     private var archiveStatus: String {
         switch archivePolicy {
-        case .never: "Auto-archive is off"
-        case let policy: "Tabs unused for \(policy.durationText) are archived"
+        case .never: "Auto-archive is off."
+        case let policy: "Tabs unused for \(policy.durationText) are archived."
         }
     }
     private func matches(_ title: String, _ url: URL) -> Bool {
@@ -339,5 +383,59 @@ extension View {
         listStyle(.inset).scrollContentBackground(.hidden)
             // Mac inset lists ignore content margins.
             .padding(.horizontal, OrivSpacing.small)
+            // `LibraryListTop` takes next to no room.
+            .environment(\.defaultMinListRowHeight, 1)
+    }
+}
+
+/// The first row of a list with headings. AppKit pins the first heading of an inset list above its
+/// place, which leaves more space under it than under the others. With a row before it, it stays put.
+struct LibraryListTop: View {
+    var body: some View {
+        Spacer(minLength: 0).frame(height: 1).listRowInsets(EdgeInsets()).listRowSeparator(.hidden).accessibilityHidden(true)
+    }
+}
+
+/// Takes a row out of a Library list. The tooltip names the action, VoiceOver the row too.
+struct LibraryRemoveButton: View {
+    @Environment(\.browserTheme) private var theme
+    let help: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(OrivIcon.close)
+                .frame(width: OrivTarget.macCompact.width, height: OrivTarget.macCompact.height)
+        }.orivButton(.quiet).foregroundStyle(theme.textSecondary).help(help).accessibilityLabel(label)
+    }
+}
+
+/// “Bookmark removed” with Undo, which the Edit menu keeps after the banner has gone.
+struct BookmarkUndoBanner: View {
+    let session: BrowserSession
+    var separatorBelow = false
+
+    var body: some View {
+        if let offer = session.bookmarkUndoOffer {
+            OrivBanner(message: "Bookmark removed", timing: .undo(offer) { session.endBookmarkUndoOffer() },
+                       dismiss: { session.endBookmarkUndoOffer() }) {
+                Button(OrivStrings.undo) { session.undoBookmarkRemoval() }.orivButton(.link)
+            }
+            .browserGeometryMarker("bookmarkUndoBanner")
+            if separatorBelow { Divider() }
+        }
+    }
+}
+
+/// ⌘F puts the cursor in a window's search field.
+struct FindShortcut: ViewModifier {
+    let focus: () -> Void
+
+    func body(content: Content) -> some View {
+        content.background {
+            Button("Search", action: focus).keyboardShortcut("f")
+                .buttonStyle(.plain).focusable(false).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
