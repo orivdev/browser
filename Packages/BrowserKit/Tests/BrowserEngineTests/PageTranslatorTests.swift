@@ -190,6 +190,47 @@ import XCTest
         XCTAssertEqual(BrowserSettings(defaults: defaults).translationTarget.languageCode?.identifier, "de")
     }
 
+    func testAPageThatKeepsUpdatingDoesntKeepItsOldTexts() async throws {
+        let view = try await open("""
+            <p id=still>\(Self.sentence)</p><p id=text>Le premier bateau</p><p id=data>Le deuxième bateau</p><div id=list><p>Le troisième bateau</p></div>
+            <div id=mixed>Le <a href=/a>vieux</a> port</div><div id=away><p id=back>Le port revient <b>bientôt</b></p></div>
+            """)
+        let page = translator(view) { block in
+            // The words around the link change places, which adds pieces of our own.
+            guard block.parts.count == 3 else { return Self.capitals(block) }
+            return [.init(part: 1, text: "OLD"), .init(part: 0, text: " THE "), .init(part: 2, text: "PORT")]
+        }
+        defer { page.detach() }
+        func run(_ script: String) async throws { _ = try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) }
+        func kept() async throws -> Int {
+            try await view.callAsyncJavaScript("return orivTranslation.blocks.size", arguments: [:], in: nil, contentWorld: PageTranslator.world) as? Int ?? -1
+        }
+        try await wait("translated") { page.state == .translated }
+        let atFirst = try await kept()
+        XCTAssertEqual(atFirst, 6)
+        // One part leaves the page for a while, but the site holds on to it.
+        try await run("window.held = back; back.remove()")
+        for round in 1...12 {
+            try await run("""
+                text.textContent = 'Le bateau numéro \(round) part'; data.firstChild.data = 'Le bateau numéro \(round) arrive';
+                list.innerHTML = '<p>Le bateau numéro \(round) attend</p>'; mixed.innerHTML = 'Le <a href=/a>vieux</a> port';
+                """)
+            try await wait("round \(round) is translated") {
+                try await self.js("[text, data, list, mixed].map(e => e.textContent).join('|')", view)
+                    == "LE BATEAU NUMÉRO \(round) PART|LE BATEAU NUMÉRO \(round) ARRIVE|LE BATEAU NUMÉRO \(round) ATTEND|OLD THE PORT"
+            }
+        }
+        try await run("away.append(held)")
+        try await wait("the page is looked at again") { try await kept() <= 6 }
+        // What the site puts there right before going back is left as the site wrote it.
+        try await run("data.firstChild.data = 'Le dernier bateau'")
+        page.restore()
+        try await wait("everything on the page is the original") {
+            try await self.js("[still, text, data, list, mixed, away].map(e => e.textContent).join('|')", view)
+                == "\(Self.sentence)|Le bateau numéro 12 part|Le dernier bateau|Le bateau numéro 12 attend|Le vieux port|Le port revient bientôt"
+        }
+    }
+
     func testPageDisappearsBetweenLanguageCheckAndTranslation() async throws {
         let view = try await open("<p>\(Self.sentence)</p>")
         let page = PageTranslator(webView: view, target: english) { _, _ in
