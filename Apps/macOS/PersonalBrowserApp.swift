@@ -134,6 +134,9 @@ struct PersonalBrowserApp: App {
     weak var profiles: BrowserProfiles? {
         didSet { flushPendingIncomingURLs() }
     }
+    /// Tests ask about a vault of their own, without a dialog.
+    var passwords = OrivPasswords.shared
+    var asksToQuit: (NSAlert) -> Bool = { $0.runModal() == .alertSecondButtonReturn }
     private var pendingIncomingURLs: [(url: URL, source: (name: String?, id: String?))] = []
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -267,12 +270,12 @@ struct PersonalBrowserApp: App {
         if SpeedometerBenchmark.configured { return .terminateNow }
         #endif
         let controllers = profiles?.allControllers ?? controller.map { [$0] } ?? []
-        let work = UnfinishedWork(in: controllers)
+        let work = UnfinishedWork(in: controllers, importing: passwords.vault.isImporting)
         guard !work.isEmpty else { return .terminateNow }
         let alert = NSAlert(); alert.messageText = "Quit Oriv?"
         alert.informativeText = work.message(quitting: true)
         alert.addButton(withTitle: "Keep Browsing"); alert.addButton(withTitle: "Quit")
-        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        guard asksToQuit(alert) else { return .terminateCancel }
         guard work.downloads else { return .terminateNow }
         // Pause running downloads first so their resume data is saved; this waits at most a few seconds.
         Task { @MainActor in

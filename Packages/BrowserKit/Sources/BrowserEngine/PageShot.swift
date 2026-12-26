@@ -19,10 +19,11 @@ public struct PageShot: Sendable {
     struct Words: Sendable { var lines: [Line] = [], links: [Link] = [], images: [CGRect] = [] }
 
     public let size: CGSize
-    /// The page was longer than Oriv captures, so this holds its top part.
+    /// The page was longer or wider than Oriv captures, so this holds its top or left part.
     public let isCutShort: Bool
     let tiles: [Tile]
     let words: Words
+    public var isTooWide = false
 
     public enum Failure: LocalizedError {
         case unreadable
@@ -86,7 +87,8 @@ public struct PageShot: Sendable {
         }
         try Task.checkCancellation()
         let words = await words(staging, within: CGRect(origin: .zero, size: full))
-        return PageShot(size: full, isCutShort: measured[1] - full.height > 1 || measured[0] - full.width > 1, tiles: tiles, words: words)
+        let isTooWide = measured[0] - full.width > 1
+        return PageShot(size: full, isCutShort: isTooWide || measured[1] - full.height > 1, tiles: tiles, words: words, isTooWide: isTooWide)
     }
 
     /// Where a screen of the page is in the web view.

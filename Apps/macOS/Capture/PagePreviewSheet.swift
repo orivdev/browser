@@ -83,7 +83,8 @@ import UniformTypeIdentifiers
     }
     /// Only the picture is too short when the page itself was read to its end.
     private static func cutShort(_ shot: PageShot) -> String {
-        shot.isCutShort ? "This page is very long, so the picture holds only its top part."
+        shot.isTooWide ? "This page is very wide, so the picture holds its left part."
+            : shot.isCutShort ? "This page is very long, so the picture holds only its top part."
             : "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page."
     }
     func copyPicture(to pasteboard: NSPasteboard = .general) {
@@ -95,7 +96,7 @@ import UniformTypeIdentifiers
             guard picture.isCutShort, let sheet else { return close() }
             // The preview stays, so the whole page can still be saved.
             let alert = NSAlert()
-            alert.messageText = "Only the top of this page was copied"
+            alert.messageText = "Only part of this page was copied"
             alert.informativeText = Self.cutShort(shot)
             await alert.beginSheetModal(for: sheet)
         }
@@ -230,7 +231,7 @@ struct PagePreviewSheet: View {
             }
             Spacer(minLength: 0)
             if preview.shot?.isCutShort == true, preview.look == .screen {
-                Text("This page is very long, so only its top part is here. Choose For paper to get all of it.")
+                Text("This page is very \(preview.shot?.isTooWide == true ? "wide, so only its left part" : "long, so only its top part") is here. Choose For paper to get all of it.")
                     .font(OrivType.caption).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
             }
             if let count {

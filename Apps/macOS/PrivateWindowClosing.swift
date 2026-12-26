@@ -5,9 +5,12 @@ import SwiftUI
 /// What quitting Oriv, or closing a private window, would stop or lose.
 @MainActor struct UnfinishedWork {
     let downloads, privateDownloads, unsavedDownloads, edited: Bool
+    /// Passwords are being imported. Only quitting stops that.
+    let importing: Bool
 
     /// `closed` is a page that is going anyway.
-    init(in controllers: [BrowserController], without closed: BrowserTab? = nil) {
+    init(in controllers: [BrowserController], without closed: BrowserTab? = nil, importing: Bool = false) {
+        self.importing = importing
         let items = controllers.flatMap(\.downloads.items)
         downloads = items.contains { !$0.isFinished }
         privateDownloads = items.contains { !$0.isFinished && $0.isPrivate }
@@ -17,13 +20,14 @@ import SwiftUI
     }
 
     var losesDownloads: Bool { downloads || unsavedDownloads }
-    var isEmpty: Bool { !losesDownloads && !edited }
+    var isEmpty: Bool { !losesDownloads && !edited && !importing }
 
     func message(quitting: Bool) -> String {
         let paused = quitting && downloads ? "Downloads will pause and continue when you next open Oriv. " : ""
         let stopped = quitting ? privateDownloads : downloads
         return paused + (stopped ? "Private downloads will stop. " : "")
             + (unsavedDownloads ? "Private downloads that aren’t saved yet will be deleted. " : "")
+            + (importing ? "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again. " : "")
             + (edited ? "Some pages have text you typed that hasn’t been sent." : "")
     }
 }

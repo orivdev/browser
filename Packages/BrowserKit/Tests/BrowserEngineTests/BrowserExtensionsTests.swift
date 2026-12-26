@@ -530,5 +530,67 @@ private final class LocalPage: @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(extensions.states["marker"]); XCTAssertEqual(ExtensionStore.present(in: directory), [])
     }
+
+    func testAddingAgainForgetsARemovalThatWasMissedAtLaunch() async throws {
+        let directory = try folder(), data = package(), listed = item(data)
+        try ExtensionStore.markRemoved("marker", in: directory)
+        func allow(_ mode: Int) throws { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: directory.path) }
+        defer { try? allow(0o755) }
+        // Oriv can't see what is there this time, so the mark stays.
+        try allow(0o333)
+        let first = session(directory, [listed]); addTeardownBlock { @MainActor in first.shutdown() }
+        try allow(0o755)
+        XCTAssertEqual(ExtensionStore.removed(in: directory), ["marker"])
+        let extensions = try XCTUnwrap(first.extensions)
+        extensions.fetch = { _ in data }; extensions.settleTime = .zero
+        extensions.add(listed)
+        try await eventually("it's on") { extensions.states["marker"] == .on }
+        XCTAssertEqual(ExtensionStore.removed(in: directory), [])
+        let second = session(directory, [listed]); addTeardownBlock { @MainActor in second.shutdown() }
+        XCTAssertEqual(second.extensions?.states["marker"], .on, "It was removed again at the next launch")
+    }
+
+    func testARemovedOneStaysAwayWhenItsFilesCantBeDeleted() async throws {
+        let directory = try folder(), data = package(), listed = item(data), files = directory.appendingPathComponent("marker")
+        _ = try ExtensionStore.install(data, listed, into: directory)
+        func allow(_ allowed: Bool, _ url: URL) throws { try FileManager.default.setAttributes([.posixPermissions: allowed ? 0o755 : 0o555], ofItemAtPath: url.path) }
+        defer { try? allow(true, directory); try? allow(true, files) }
+        func launch() throws -> BrowserExtensions {
+            let session = self.session(directory, [listed]); addTeardownBlock { @MainActor in session.shutdown() }
+            return try XCTUnwrap(session.extensions)
+        }
+        func problem(_ extensions: BrowserExtensions) -> String? { if case .notRemoved(let text) = extensions.states["marker"] { text } else { nil } }
+
+        let first = try launch()
+        try await eventually("it's on") { first.states["marker"] == .on }
+        try allow(false, files)
+        await first.remove(listed)
+        XCTAssertNotNil(ExtensionStore.record("marker", in: directory), "Its files are still here")
+        XCTAssertTrue(problem(first)?.contains("try again") == true, "The person hears about it: \(String(describing: first.states["marker"]))")
+
+        let second = try launch()
+        XCTAssertNotEqual(second.states["marker"], .on, "A removed extension came back")
+        try await eventually("it still can't be deleted") { problem(second) != nil }
+        XCTAssertTrue(second.active.isEmpty)
+        try allow(true, files)
+        let third = try launch()
+        try await eventually("the next launch finishes it") { third.states["marker"] == nil }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+
+        // Added again, it stays through the next launch.
+        third.fetch = { _ in data }; third.settleTime = .zero
+        third.add(listed)
+        try await eventually("it's on again") { third.states["marker"] == .on }
+        let fourth = try launch()
+        XCTAssertEqual(fourth.states["marker"], .on)
+
+        // Not even the removal can be remembered, so it must not sound done.
+        try allow(false, files); try allow(false, directory)
+        await fourth.remove(listed)
+        XCTAssertTrue(problem(fourth)?.contains("will be back") == true)
+        try allow(true, files); try allow(true, directory)
+        await fourth.remove(listed)
+        XCTAssertNil(fourth.states["marker"]); XCTAssertEqual(ExtensionStore.present(in: directory), [])
+    }
 }
 #endif

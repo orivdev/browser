@@ -672,6 +672,7 @@ struct MobilePasswordsImport: View {
     @State private var reading: URL?
     @State private var error: String?
     @State private var useImported = false
+    @State private var isSaving = false
     @State private var trash: TrashState = .notTried
     @State private var applied = 0
     @State private var failures = 0
@@ -775,9 +776,10 @@ struct MobilePasswordsImport: View {
                     Text(one ? "The replaced password moves to the login’s history." : "Replaced passwords move to each login’s history.")
                 }
                 .listRowBackground(theme.surfaceRaised)
+                .disabled(isSaving)
                 .accessibilityIdentifier("passwordsImportConflictChoice")
             }
-            let skipped = PasswordImportText.skippedLines(plan.file)
+            let skipped = PasswordImportText.skippedLines(plan)
             if !skipped.isEmpty {
                 Section("Not imported") {
                     ForEach(skipped, id: \.self) { line in
@@ -786,16 +788,20 @@ struct MobilePasswordsImport: View {
                 }
                 .listRowBackground(theme.surfaceRaised)
             }
-            if saving == 0 && plan.conflicts.isEmpty {
+            if saving == 0 && plan.conflicts.isEmpty && plan.differentCodes == 0 {
                 Section {} footer: { Text("Everything here is already in Oriv Passwords.") }
             }
         }
         .navigationTitle("Review import")
         .navigationBarBackButtonHidden()
+        .interactiveDismissDisabled(isSaving)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                if source.exportFile == nil { Button("Cancel") { dismiss() } }
-                else { Button("Back") { error = nil; step = .choose } }
+                Group {
+                    if source.exportFile == nil { Button("Cancel") { dismiss() } }
+                    else { Button("Back") { error = nil; step = .choose } }
+                }
+                .disabled(isSaving)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: .zero) {
@@ -803,6 +809,7 @@ struct MobilePasswordsImport: View {
                 bottomButton("Import \(PasswordImportText.count(saving, "Item", "Items"))", id: "passwordsImportConfirmButton") {
                     apply(plan, source: source)
                 }
+                .disabled(isSaving)
             } else {
                 bottomButton("Done", id: "passwordsImportDoneButton") { dismiss() }
             }
@@ -896,14 +903,22 @@ struct MobilePasswordsImport: View {
     }
 
     private func apply(_ plan: VaultImportPlan, source: PasswordImportSource) {
-        guard let result = passwords.apply(plan, replacingConflicts: useImported) else {
-            error = "Oriv couldn’t save the imported passwords. Nothing was changed."
-            failures += 1
-            return
-        }
+        guard !isSaving else { return }
+        isSaving = true
         error = nil
-        applied += 1
-        step = .done(result, source: source)
+        let replacing = useImported
+        Task {
+            defer { isSaving = false }
+            do {
+                let result = try await passwords.apply(plan, replacingConflicts: replacing)
+                applied += 1
+                step = .done(result, source: source)
+            } catch {
+                if let stopped = error as? VaultImportStopped { step = .review(stopped.rest, source: source) }
+                self.error = PasswordImportText.stopped(error, replacingConflicts: replacing)
+                failures += 1
+            }
+        }
     }
 
     private func moveToTrash(_ url: URL) {

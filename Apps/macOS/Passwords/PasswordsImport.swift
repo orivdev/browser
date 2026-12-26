@@ -24,6 +24,7 @@ struct PasswordsImportSheet: View {
     @State private var reading: URL?
     @State private var error: String?
     @State private var conflictChoice = ConflictChoice.keepSaved
+    @State private var isSaving = false
     @State private var trashed = false
     @State private var trashFailed = false
 
@@ -115,6 +116,7 @@ struct PasswordsImportSheet: View {
                         Text(one ? "Use imported password" : "Use imported passwords").tag(ConflictChoice.useImported)
                     }
                     .pickerStyle(.radioGroup)
+                    .disabled(isSaving)
                     .labelsHidden()
                     .accessibilityIdentifier("passwordsImportConflictChoice")
                     Text(one ? "The replaced password moves to the login’s history." : "Replaced passwords move to each login’s history.")
@@ -123,7 +125,7 @@ struct PasswordsImportSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .settingsGroupSurface()
             }
-            let skipped = PasswordImportText.skippedLines(plan.file)
+            let skipped = PasswordImportText.skippedLines(plan)
             if !skipped.isEmpty {
                 VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                     Text("Not imported").font(OrivType.sectionLabel).foregroundStyle(theme.textSecondary)
@@ -133,15 +135,17 @@ struct PasswordsImportSheet: View {
                     }
                 }
             }
-            if saving == 0 && plan.conflicts.isEmpty {
+            if saving == 0 && plan.conflicts.isEmpty && plan.differentCodes == 0 {
                 Text("Everything here is already in Oriv Passwords.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }
         } actions: {
             OrivSheetCancel(isDefault: saving == 0) { dismiss() }
+                .disabled(isSaving)
             if saving > 0 {
                 Button("Import \(PasswordImportText.count(saving, "Item", "Items"))") { apply(plan, source: source) }
-                    .orivButton(.primary)
+                    .orivButton(.primary, busy: isSaving)
+                    .disabled(isSaving)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("passwordsImportConfirmButton")
             }
@@ -207,12 +211,18 @@ struct PasswordsImportSheet: View {
     }
 
     private func apply(_ plan: VaultImportPlan, source: PasswordImportSource) {
-        guard let result = passwords.apply(plan, replacingConflicts: conflictChoice == .useImported) else {
-            error = "Oriv couldn’t save the imported passwords. Nothing was changed."
-            return
-        }
+        guard !isSaving else { return }
+        isSaving = true
         error = nil
-        step = .done(result, source: source)
+        let replacing = conflictChoice == .useImported
+        Task {
+            defer { isSaving = false }
+            do { step = .done(try await passwords.apply(plan, replacingConflicts: replacing), source: source) }
+            catch {
+                if let stopped = error as? VaultImportStopped { step = .review(stopped.rest, source: source) }
+                self.error = PasswordImportText.stopped(error, replacingConflicts: replacing)
+            }
+        }
     }
 
     private func trash(_ url: URL) {

@@ -813,7 +813,8 @@ private final class LeakRequests: @unchecked Sendable {
         let file = VaultImportFile(format: .credentialExchange,
                                    records: [VaultImportRecord(title: "Example", username: "ann", password: "sample-fourth")],
                                    withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
-        XCTAssertNotNil(passwords.apply(try passwords.importPlan(for: file), replacingConflicts: false))
+        let imported = try await passwords.apply(passwords.importPlan(for: file), replacingConflicts: false)
+        XCTAssertEqual(imported.added, 1)
         let all = passwords.vault.leakCheckPrefixes()
         XCTAssertEqual(all.count, 4)
         await service.release()
@@ -1546,12 +1547,22 @@ private final class LeakRequests: @unchecked Sendable {
         try await eventually("logins offered", scaleForWebKit: true) { assistant.panel.model.items.count == 2 }
         // The same when the field gets its focus while the vault is still opening.
         let field = try XCTUnwrap(tab.passwordForms.focus)
-        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
-        passwords.isEnabled = false
-        passwords.isEnabled = true
-        XCTAssertFalse(passwords.isReady)
-        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+        func focusWhileOpening() {
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
+            passwords.isEnabled = false
+            passwords.isEnabled = true
+            XCTAssertFalse(passwords.isReady)
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+            XCTAssertFalse(assistant.panel.isVisible)
+        }
+        // By the time it's open the person may be somewhere else.
+        assistant.hasKeyboard = { _ in false }
+        focusWhileOpening()
+        try await eventually("vault opens again") { passwords.isReady }
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(assistant.panel.isVisible)
+        assistant.hasKeyboard = { _ in true }
+        focusWhileOpening()
         try await eventually("logins offered once it's open") { assistant.panel.isVisible && assistant.panel.model.items.count == 2 }
         assistant.panel.model.choose(.login(picked))
         try await waitForFixtureCondition("user name filled", timeout: 10) {
