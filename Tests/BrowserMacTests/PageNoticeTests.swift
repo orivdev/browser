@@ -273,6 +273,26 @@ import XCTest
         XCTAssertEqual(controller.pageNotice?.message(over: nil), "Downloading example.pdf…")
     }
 
+    /// Pop-ups are a choice a page takes over only when it loads, and this panel is where it's made.
+    func testChangingPopupsInSiteInformationOffersAReload() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let tab = try await openPage("<p>One", in: controller)
+        let panel = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false; defer { panel.close() }
+        panel.contentViewController = NSHostingController(rootView: SiteInformationView(session: controller.session, tab: tab).browserAppearance(.light))
+        BackgroundUIMode.show(panel, key: true)
+        try await eventually("the panel is drawn") { self.marker("siteInformationPanelGeometry", in: panel) != nil }
+        XCTAssertNil(marker("reloadToApplyRow", in: panel))
+        var rule = controller.session.settings.rule(for: tab.url, isPrivate: false)
+        rule.allowsAutomaticPopups.toggle()
+        controller.session.settings.setRule(rule, for: tab.url, isPrivate: false)
+        try await eventually("the row offers a reload") { self.marker("reloadToApplyRow", in: panel) != nil }
+        rule.allowsAutomaticPopups.toggle()
+        controller.session.settings.setRule(rule, for: tab.url, isPrivate: false)
+        try await eventually("changing it back needs no reload") { self.marker("reloadToApplyRow", in: panel) == nil }
+    }
+
     func testANoticeShowsOverThePageAndLeaves() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         let window = makeWindow(controller); defer { window.close() }

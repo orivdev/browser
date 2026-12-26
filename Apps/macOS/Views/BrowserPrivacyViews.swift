@@ -28,6 +28,7 @@ struct SiteInformationView: View {
                 })).tint(theme.accent).focusable()
                 Text("Ask uses WebKit and macOS permission prompts. Changes apply to this exact site and port. Reload for pop-up changes.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                if tab.needsReloadToApply { ReloadToApplyRow(tab: tab) { tab.reload() } }
                 if tab.isCapturingCamera || tab.isCapturingMicrophone {
                     Label("This tab is using camera or microphone", systemImage: "record.circle.fill").foregroundStyle(theme.danger)
                     Button("Stop Camera and Microphone") { tab.stopCapture() }.orivButton(.secondary).focusable()
