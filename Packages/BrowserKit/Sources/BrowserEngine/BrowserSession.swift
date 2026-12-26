@@ -1779,7 +1779,6 @@ public enum CloseRisk: Equatable, Sendable {
     /// More regular tabs than Recently Closed keeps.
     case beyondRecentlyClosed(Int)
 
-    public var isUnsentText: Bool { if case .unsentText = self { true } else { false } }
     public var title: String {
         switch self {
         case .unsentText(let pages): pages.count == 1 ? "Close a page with unsent text?" : "Close pages with unsent text?"

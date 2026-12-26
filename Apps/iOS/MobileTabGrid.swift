@@ -257,7 +257,7 @@ struct MobileTabGrid: UIViewControllerRepresentable {
         cell.reduceMotion = model.reduceMotion
         cell.close = { controller.close([tab.id]) }
         cell.closeSwipe = { [weak cell] velocity in
-            if tab.isPrivate { cell?.restore() }
+            if tab.isPrivate || controller.closeNeedsConfirmation([tab.id]) { cell?.restore() }
             controller.close([tab.id], animation: { [weak cell] finish in
                 guard let cell, cell.representedTabID == tab.id else { finish(); return }
                 UIImpactFeedbackGenerator(style: .light, view: cell).impactOccurred()

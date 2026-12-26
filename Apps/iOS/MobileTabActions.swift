@@ -5,14 +5,17 @@ import BrowserEngine
 import WebKit
 
 extension MobileController {
-    /// Regular tabs close without asking; Recently Closed reopens them. Private tabs can't be
-    /// reopened, so closing asks for several at once, or for one holding text you typed and
-    /// haven't sent. Close All remains a confirmed bulk action.
+    /// Closing asks, as on the Mac, only when something couldn't be brought back: text you typed and
+    /// haven't sent, several private tabs, or more tabs than Recently Closed keeps. Close All always asks.
     func closeNeedsConfirmation(_ ids: [UUID], confirmAll: Bool = false) -> Bool {
-        confirmAll || closeRisk(ids) != nil
+        confirmAll || session.closeRisk(ids) != nil
     }
-    private func closeRisk(_ ids: [UUID]) -> CloseRisk? {
-        session.closeRisk(session.tabs.filter { $0.isPrivate && ids.contains($0.id) }.map(\.id))
+    /// A page closed itself. A regular one goes without asking; Recently Closed has it.
+    func closeByPage(_ tab: BrowserTab) {
+        if tab.isPrivate { close([tab.id]) } else { finishClosing([tab.id]) }
+    }
+    private func finishClosing(_ ids: [UUID]) {
+        ids.forEach { session.closeTab($0); tabPresentation.remove($0) }
     }
     func close(_ ids: [UUID], confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
@@ -20,12 +23,12 @@ extension MobileController {
         let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
         guard !ids.isEmpty else { completion?(); return }
         let privateTabs = session.tabs.contains { ids.contains($0.id) && $0.isPrivate }
-        let risk = closeRisk(ids)
+        let risk = session.closeRisk(ids)
         let operation = { [weak self] in
             guard let self else { return }
             let finish = { [weak self] in
                 guard let self, ifStillValid?() != false else { cancelled?(); return }
-                ids.forEach { self.session.closeTab($0); self.tabPresentation.remove($0) }
+                finishClosing(ids)
                 completion?()
             }
             if let animation { animation(finish) } else { finish() }
@@ -34,7 +37,7 @@ extension MobileController {
         guard closeConfirmation == nil, let presenter = MobileWebDelegate.presenter,
               !(presenter is UIAlertController) else { cancelled?(); return }
         let title = confirmAll ? (privateTabs ? "Close All Private Tabs?" : "Close All Tabs?") : risk?.title ?? "Close Tabs?"
-        let message = if let risk, !confirmAll || risk.isUnsentText { risk.message }
+        let message = if let risk { risk.message }
             else if privateTabs { "Private tabs can’t be reopened from History or Recently Closed." }
             else { "This closes \(ids.count) tabs. You can reopen them from Recently Closed Tabs." }
         // At the bottom, like every other question before something goes. A tap beside it cancels.
@@ -106,16 +109,14 @@ extension MobileController {
     }
     func move(_ tab: BrowserTab, to profile: BrowserProfile) {
         guard let profiles, profiles.canMove(tab, from: self, to: profile) else { return }
-        if tab.isPrivate {
-            let url = tab.url
-            close([tab.id], ifStillValid: { [weak self, weak profiles] in
-                guard let self, let profiles else { return false }
-                return tab.url == url && profiles.canMove(tab, from: self, to: profile)
-            }, completion: { [weak self,weak profiles] in
-                guard let self else { return }
-                profiles?.move(tab,from:self,to:profile)
-            })
-        } else { profiles.move(tab,from:self,to:profile) }
+        let url = tab.url
+        close([tab.id], ifStillValid: { [weak self, weak profiles] in
+            guard let self, let profiles else { return false }
+            return tab.url == url && profiles.canMove(tab, from: self, to: profile)
+        }, completion: { [weak self,weak profiles] in
+            guard let self else { return }
+            profiles?.move(tab,from:self,to:profile)
+        })
     }
 }
 
