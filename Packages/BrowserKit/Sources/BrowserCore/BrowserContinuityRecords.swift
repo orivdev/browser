@@ -445,7 +445,7 @@ public struct ContinuityReplica: Codable, Sendable {
         historyClears(for: profile).contains { $0.contains(date) }
     }
     #if DEBUG
-    /// Records read while looking for cleared history, counted only inside a test that sets this.
+    /// Records read while looking for cleared history or for devices, counted only inside a test that sets this.
     final class VisitCounter: @unchecked Sendable { var visits = 0 }
     @TaskLocal static var visitCounter: VisitCounter?
     #endif
@@ -488,7 +488,11 @@ public struct ContinuityReplica: Codable, Sendable {
         for key in expired { try put(key, nil) }
     }
     public var profiles: [ContinuityProfile] { records.values.compactMap { if case .profile(let value) = $0.payload { return value }; return nil }.sorted { $0.id.uuidString < $1.id.uuidString } }
-    public var devices: [ContinuityDevice] { records.values.compactMap { if case .device(let value) = $0.payload { return value }; return nil }.sorted { $0.name < $1.name } }
+    /// Looks through every record, so nothing that draws should ask for it.
+    public var devices: [ContinuityDevice] {
+        countVisits(records.count)
+        return records.values.compactMap { if case .device(let value) = $0.payload { return value }; return nil }.sorted { $0.name < $1.name }
+    }
     public func tabs(for profile: UUID, device: UUID) -> [TabRecord] {
         records.values.compactMap { record -> (TabRecord, Int)? in
             if case .tab(let owner, let source, let tab, let position) = record.payload, owner == profile, source == device { return (tab, position) }; return nil

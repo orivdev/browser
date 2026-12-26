@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-import BrowserCore
+@testable import BrowserCore
 @testable import BrowserEngine
 
 @MainActor final class ContinuityEfficiencyTests: XCTestCase {
@@ -13,6 +13,46 @@ import BrowserCore
         sync.setHandoff(true)
         sync.shutdown()
         XCTAssertEqual(try disk.load()?.handoffEnabled, true)
+    }
+
+    /// The browser bar asks for the devices on every redraw.
+    func testAskingForDevicesDoesNotReadTheRecords() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = BrowserProfile.personalID, cloud = EfficiencyTransport(), store = ContinuityStore(url: root.appendingPathComponent("replica.json"))
+        var saved = ContinuityReplica(deviceName: "Test device")
+        saved.enabled = true
+        for number in 0..<5_000 {
+            let entry = HistoryEntry(title: "Page \(number)", url: URL(string: "https://example.test/\(number)")!)
+            try saved.put(ContinuityRecord.historyKey(profile, entry.id), .history(profile, entry), seed: true)
+        }
+        let mac = ContinuityDevice(id: UUID(), name: "Example Mac"), key = ContinuityRecord.deviceKey(mac.id)
+        try saved.put(key, .device(mac))
+        try store.save(saved)
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(defaults: nil), settings: BrowserSettings(defaults: nil))
+        let sync = BrowserContinuity(root: nil, deviceName: "Test device", transportFactory: { cloud }, replicaStore: store)
+        sync.configure(profiles: { [.personal] }, source: { _ in ContinuitySource(session: session, preferences: { [:] }, applyPreferences: { _ in }) }, importProfiles: { _ in })
+        defer { sync.shutdown(); session.shutdown() }
+        let counter = ContinuityReplica.VisitCounter()
+        ContinuityReplica.$visitCounter.withValue(counter) {
+            for _ in 0..<100 {
+                XCTAssertEqual(sync.otherDevices.map(\.name), ["Example Mac"])
+                _ = sync.canSendPage
+            }
+        }
+        XCTAssertEqual(counter.visits, 0, "Drawing a menu must not look through history")
+
+        // A new name and a removal still arrive.
+        await sync.syncNow()
+        let writer = UUID()
+        cloud.incoming = [ContinuityRecord(id: key, counter: 50_000, writer: writer, payload: .device(ContinuityDevice(id: mac.id, name: "Studio Mac")))]
+        await sync.syncNow()
+        XCTAssertEqual(sync.otherDevices.map(\.name), ["Studio Mac"])
+        XCTAssertTrue(sync.canSendPage)
+        cloud.incoming = [ContinuityRecord(id: key, counter: 50_001, writer: writer, payload: nil)]
+        await sync.syncNow()
+        XCTAssertTrue(sync.otherDevices.isEmpty)
+        XCTAssertFalse(sync.canSendPage)
     }
 
     func testNoChangeCycleWithFiveThousandRecordsAndSessionSavePerformance() async throws {
