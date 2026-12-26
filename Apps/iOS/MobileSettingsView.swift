@@ -299,7 +299,8 @@ struct MobileClearBrowsingData: View {
                 Toggle("Browsing history", isOn: $history).tint(theme.accent)
                 Toggle("Cached website files", isOn: $cache).tint(theme.accent)
                 Toggle("Cookies and website data", isOn: $sites).tint(theme.accent)
-                Toggle("Site permissions and page zoom", isOn: $permissions).tint(theme.accent)
+                Toggle(OrivStrings.sitePermissionsZoomAndHiddenParts, isOn: $permissions).tint(theme.accent)
+                    .accessibilityIdentifier("clearSiteSettings")
             } footer: {
                 Text("Website data includes logins and offline work. WebKit applies the time range to stored records, which may contain older content. Bookmarks, open tabs and files you saved stay.\(history ? " \(Self.historyNote)" : "")")
             }.listRowBackground(theme.surfaceRaised).disabled(working)
@@ -331,10 +332,11 @@ struct MobileClearBrowsingData: View {
 private extension MobileClearBrowsingData {
     /// Names what was chosen, and only what matters for it.
     var confirmation: String {
-        let chosen = [history ? "browsing history" : nil, cache ? "cached website files" : nil, sites ? "cookies and website data" : nil,
-                      permissions ? "site permissions and page zoom" : nil].compactMap(\.self)
+        let chosen = (history ? ["browsing history"] : []) + (cache ? ["cached website files"] : [])
+            + (sites ? ["cookies and website data"] : []) + (permissions ? ["site permissions", "page zoom", "hidden parts"] : [])
         var text = "This clears \(chosen.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))."
         if history { text += " \(Self.historyNote)" }
+        if permissions { text += " \(OrivStrings.clearsSiteSettingsEverywhere)" }
         if sites { text += " You may be signed out of websites. Close website tabs first, or they may create new data." }
         return text + " This can’t be undone."
     }
