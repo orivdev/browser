@@ -1057,10 +1057,10 @@ enum PasswordDevice {
     }
 
     /// Removes an item in Recently Deleted for good, here and on every device. It stays if it was
-    /// recovered or deleted again since `entry` was shown.
+    /// recovered or deleted again since `entry` was shown, and then this returns false.
     @discardableResult
     func deletePermanently(_ entry: VaultEntry) -> Bool {
-        guard windowRequester != nil, (try? vault.deletePermanently(entry.id, deletedAt: entry.deletedAt)) != nil else { return false }
+        guard windowRequester != nil, (try? vault.deletePermanently(entry.id, deletedAt: entry.deletedAt)) == true else { return false }
         syncSoon()
         return true
     }

@@ -168,7 +168,7 @@ private final class TestClock: Sendable {
         try vault.restore(kept.id)
         XCTAssertEqual(vault.entries.map(\.id), [kept.id])
 
-        try vault.deletePermanently(kept.id)
+        XCTAssertFalse(try vault.deletePermanently(kept.id))
         XCTAssertNotNil(vault.entry(kept.id), "only items in Recently Deleted can be removed for good")
         clock.advance(Vault.recentlyDeletedLifetime - 60)
         XCTAssertEqual(try vault.purgeExpired(), 0)

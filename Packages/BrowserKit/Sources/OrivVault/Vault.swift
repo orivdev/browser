@@ -304,10 +304,13 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     /// Removes an item for good. Only items already in Recently Deleted can go, and with `deletedAt`
     /// only while that is still the deletion meant: another device can recover, change and delete it again.
-    public func deletePermanently(_ id: UUID, deletedAt: Date? = nil) throws {
+    /// Returns whether it went.
+    @discardableResult
+    public func deletePermanently(_ id: UUID, deletedAt: Date? = nil) throws -> Bool {
         let item = try existing(id)
-        guard item.isDeleted, deletedAt == nil || item.deletedAt == deletedAt else { return }
+        guard item.isDeleted, deletedAt == nil || item.deletedAt == deletedAt else { return false }
         try removePermanently([id])
+        return true
     }
 
     /// Removes everything in Recently Deleted for good, or only the given items whose deletion is
