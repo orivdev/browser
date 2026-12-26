@@ -543,6 +543,8 @@ final class BrowserController {
     func keepPreview() { if session.visiblePreview != nil { session.keepPreview() } }
     func splitPreview() { if session.visiblePreview != nil { session.splitPreview() } }
     func confirmClosingTab(_ id: UUID) -> Bool {
+        // A private window closes with its last tab.
+        if session.isExternalPrivate, session.tabs.map(\.id) == [id] { return confirmEndingSession() }
         guard let risk = session.closeRisk([id]) else { return true }
         let alert = NSAlert(); alert.messageText = risk.title
         alert.informativeText = risk.message
