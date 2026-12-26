@@ -108,6 +108,9 @@ enum ExtensionStore {
         // The record is written last, so an interrupted copy never counts as added.
         try archive.write(to: root.appendingPathComponent(archiveName), options: .atomic)
         let folder = try unpack(files, in: root)
+        // Added again after a removal that couldn't be finished, or was missed when Oriv opened.
+        let mark = Self.root(removedPrefix + item.id, directory)
+        if FileManager.default.fileExists(atPath: mark.path) { try FileManager.default.removeItem(at: mark) }
         try JSONEncoder().encode(record).write(to: root.appendingPathComponent(recordName), options: .atomic)
         return folder
     }

@@ -531,6 +531,25 @@ private final class LocalPage: @unchecked Sendable {
         XCTAssertNil(extensions.states["marker"]); XCTAssertEqual(ExtensionStore.present(in: directory), [])
     }
 
+    func testAddingAgainForgetsARemovalThatWasMissedAtLaunch() async throws {
+        let directory = try folder(), data = package(), listed = item(data)
+        try ExtensionStore.markRemoved("marker", in: directory)
+        func allow(_ mode: Int) throws { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: directory.path) }
+        defer { try? allow(0o755) }
+        // Oriv can't see what is there this time, so the mark stays.
+        try allow(0o333)
+        let first = session(directory, [listed]); addTeardownBlock { @MainActor in first.shutdown() }
+        try allow(0o755)
+        XCTAssertEqual(ExtensionStore.removed(in: directory), ["marker"])
+        let extensions = try XCTUnwrap(first.extensions)
+        extensions.fetch = { _ in data }; extensions.settleTime = .zero
+        extensions.add(listed)
+        try await eventually("it's on") { extensions.states["marker"] == .on }
+        XCTAssertEqual(ExtensionStore.removed(in: directory), [])
+        let second = session(directory, [listed]); addTeardownBlock { @MainActor in second.shutdown() }
+        XCTAssertEqual(second.extensions?.states["marker"], .on, "It was removed again at the next launch")
+    }
+
     func testARemovedOneStaysAwayWhenItsFilesCantBeDeleted() async throws {
         let directory = try folder(), data = package(), listed = item(data), files = directory.appendingPathComponent("marker")
         _ = try ExtensionStore.install(data, listed, into: directory)
