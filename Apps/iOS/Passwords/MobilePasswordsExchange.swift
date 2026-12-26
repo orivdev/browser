@@ -55,17 +55,14 @@ struct MobilePasswordsExchangeImport: View {
             if let plan, passwords.isWindowUnlocked {
                 MobilePasswordsImport(passwords: passwords, step: .review(plan, source: .app(sourceName)))
             } else if let failure {
-                ContentUnavailableView {
-                    Label("Passwords Not Imported", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(failure)
-                } actions: {
+                PasswordsCenteredState(symbol: "exclamationmark.triangle.fill", ink: theme.warning,
+                                       title: "Couldn’t import passwords", message: failure) {
                     Button("Done") { dismiss() }.orivButton(.primary)
                 }
-                .navigationTitle("Import Passwords")
+                .navigationTitle("Import passwords")
                 .navigationBarTitleDisplayMode(.inline)
             } else {
-                ProgressView().accessibilityLabel("Unlocking Oriv Passwords")
+                PasswordsCenteredState(symbol: nil, title: "Opening your passwords…") { EmptyView() }
             }
         }
         .task { await prepare() }

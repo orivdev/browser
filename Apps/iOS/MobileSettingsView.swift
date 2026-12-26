@@ -123,6 +123,8 @@ struct MobileSiteList: View {
                 ForEach(sites, id: \.self) { site in
                     HStack(spacing: OrivSpacing.medium) {
                         Text(name(site)).font(OrivType.body).foregroundStyle(theme.text).rowTitleLines()
+                            // The end of a long address says whose site it is.
+                            .truncationMode(.middle)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         // Borderless, so only the button itself removes the site.
                         Button(action) { perform(site) }
