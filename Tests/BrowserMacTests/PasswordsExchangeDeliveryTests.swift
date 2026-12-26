@@ -1,6 +1,7 @@
 import AppKit
 import AuthenticationServices
 import OrivVault
+import OSLog
 import XCTest
 @testable import PersonalBrowser
 
@@ -96,8 +97,11 @@ import XCTest
             exchange.receive(activity)
             return token
         }
-        func finish(_ token: UUID, _ result: Result<VaultImportFile, any Error>) async throws {
+        func isAsked(for token: UUID) async throws {
             try await eventually("the import is asked for") { self.waiting[token] != nil }
+        }
+        func finish(_ token: UUID, _ result: Result<VaultImportFile, any Error>) async throws {
+            try await isAsked(for: token)
             try XCTUnwrap(waiting.removeValue(forKey: token)).resume(with: result)
             for _ in 0..<20 { await Task.yield() }
         }
@@ -153,11 +157,78 @@ import XCTest
         XCTAssertNotNil(exchange.take().error)
     }
 
-    func testLockingDropsWhatWasReadAndKeepsWhatWasNot() async throws {
+    /// The window asks and locks in the same moment, before the read has begun.
+    func testLockingBeforeTheReadStartsLeavesTheExportWaiting() async throws {
+        for asksAgainAtOnce in [true, false] {
+            let sender = Sender(), exchange = sender.exchange, start = Date.now
+            exchange.now = { start }
+            let first = sender.send(), second = sender.send()
+            _ = exchange.take()
+            exchange.passwordsLocked()
+            if !asksAgainAtOnce {
+                for _ in 0..<50 { await Task.yield() }
+                XCTAssertEqual(sender.asked, [], "a locked window reads nothing")
+            }
+            XCTAssertTrue(exchange.hasPending)
+            exchange.now = { start.addingTimeInterval(9 * 60) }
+            let (file, error) = exchange.take()
+            XCTAssertNil(file)
+            XCTAssertNil(error, "nothing was lost, so there's nothing to say")
+            try await sender.finish(first, .success(Sender.file("First")))
+            XCTAssertEqual(sender.asked, [first], "its token is used once")
+            XCTAssertEqual(exchange.take().file?.sourceName, "First")
+
+            // Waiting again doesn't start the ten minutes over.
+            _ = exchange.take()
+            exchange.passwordsLocked()
+            exchange.now = { start.addingTimeInterval(10 * 60) }
+            let late = try await review(exchange)
+            XCTAssertEqual(late.error, PasswordsExchange.expiredMessage)
+            XCTAssertFalse(sender.asked.contains(second))
+            XCTAssertFalse(exchange.hasPending)
+        }
+    }
+
+    func testTurningOffBeforeTheReadStartsEndsTheWait() async throws {
+        let sender = Sender(), exchange = sender.exchange
+        _ = sender.send()
+        _ = exchange.take()
+        exchange.passwordsTurnedOff()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(sender.asked, [])
+        let (file, error) = exchange.take()
+        XCTAssertNil(file)
+        XCTAssertEqual(error, PasswordsExchange.lockedMessage)
+        XCTAssertFalse(exchange.hasPending)
+    }
+
+    /// An error can carry what the other app sent, and anyone at this Mac can read the log.
+    func testAFailedImportLogsOnlyTheKindOfError() async throws {
+        struct Quoting: Error, CustomStringConvertible { let description = "synthetic-secret-in-an-error" }
+        let sender = Sender(), exchange = sender.exchange, start = Date.now
+        let token = sender.send()
+        _ = exchange.take()
+        try await sender.finish(token, .failure(Quoting()))
+        XCTAssertEqual(exchange.take().error, PasswordsExchange.failedMessage)
+        let store = try OSLogStore(scope: .currentProcessIdentifier)
+        var messages: [String] = []
+        try await eventually("the failure is in the log") {
+            messages = try store.getEntries(at: store.position(date: start), matching: NSPredicate(format: "category == 'PasswordsExchange'"))
+                .map(\.composedMessage).filter { $0.contains("import failed") }
+            return !messages.isEmpty
+        }
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertFalse(messages.contains { $0.contains("synthetic-secret") })
+        let known = Quoting() as NSError
+        XCTAssertTrue(messages.allSatisfy { $0.hasSuffix("\(known.domain) \(known.code)") })
+    }
+
+    func testLockingDuringAReadDropsWhatWasReadAndKeepsWhatWasNot() async throws {
         for finishesFirst in [true, false] {
             let sender = Sender(), exchange = sender.exchange
             let first = sender.send(), second = sender.send()
             _ = exchange.take()
+            try await sender.isAsked(for: first)
             if finishesFirst { try await sender.finish(first, .success(Sender.file("First"))) }
             exchange.passwordsLocked()
             if !finishesFirst { try await sender.finish(first, .success(Sender.file("First"))) }

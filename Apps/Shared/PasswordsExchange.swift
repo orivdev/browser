@@ -30,7 +30,14 @@ import SwiftUI
     private var waiting: [Request] = []
     /// What the Mac window asked for, until it shows it. Never outlives the unlocked window.
     private var opened: Arrival?
-    private var opening: UUID?
+    private var opening: Opening?
+    private struct Opening {
+        /// Tells this try from a later one for the same export.
+        let id = UUID()
+        let request: Request
+        /// The one-use token has been handed in.
+        var started = false
+    }
     /// Imports being read. Locking empties this, and a late answer is then dropped.
     private var reads: Set<UUID> = []
     /// Whether an import is being read from the other app.
@@ -108,7 +115,9 @@ import SwiftUI
             return .problem("The other app didn’t send any logins or notes Oriv Passwords can hold.")
         } catch {
             guard reads.contains(request.id) else { return .problem(Self.lockedMessage) }
-            Self.log.error("Credential Exchange import failed: \(String(describing: error), privacy: .public)")
+            // An error's description can quote what the other app sent.
+            let error = error as NSError
+            Self.log.error("Credential Exchange import failed: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
             return .problem(Self.failedMessage)
         }
     }
@@ -125,11 +134,15 @@ import SwiftUI
         }
         guard opening == nil, let request = next() else { return (nil, nil) }
         if let problem = request.problem { return (nil, problem) }
-        opening = request.id
+        let opening = Opening(request: request)
+        self.opening = opening
         Task {
+            // Passwords may have locked before this began. The export then still waits, unread.
+            guard self.opening?.id == opening.id else { return }
+            self.opening?.started = true
             let arrival = await read(request)
-            guard opening == request.id else { return }
-            opening = nil
+            guard self.opening?.id == opening.id else { return }
+            self.opening = nil
             opened = arrival
             changes += 1
         }
@@ -142,9 +155,13 @@ import SwiftUI
     func passwordsLocked() {
         reads.removeAll()
         guard opening != nil || opened != nil else { return }
+        if let opening, !opening.started {
+            waiting.insert(opening.request, at: 0)
+        } else {
+            waiting.insert(Request(token: nil, problem: Self.lockedMessage, arrived: now()), at: 0)
+        }
         opening = nil
         opened = nil
-        waiting.insert(Request(token: nil, problem: Self.lockedMessage, arrived: now()), at: 0)
         changes += 1
     }
 
