@@ -1633,7 +1633,7 @@ struct BrowserWindow: View {
         else if inSplit {
             // Opening a site from a pane's start page opens it in that pane, however it was chosen.
             StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars,
-                      reservesAddressSlot: false, willOpen: { session.selectTab(tab.id) }, openLibrary: { controller.library = $0 })
+                      reservesAddressSlot: false, willOpen: { session.selectTab(tab.id) }, notice: $controller.pageNotice, openLibrary: { controller.library = $0 })
                 .background {
                     // A private start page draws light text on its own backdrop, even in a light window.
                     if tab.isPrivate && !isPrivateWindow {
@@ -1642,7 +1642,7 @@ struct BrowserWindow: View {
                 }
         }
         else {
-            StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in
+            StartPage(session: session, isPrivate: tab.isPrivate, profile: profiles?.active ?? controller.profile, hasTopBars: hasPageTopBars, notice: $controller.pageNotice, openLibrary: { controller.library = $0 }, onAddressSlotChange: { rect in
                 guard startAddressSlot != rect else { return }
                 var instant = Transaction()
                 instant.animation = nil
