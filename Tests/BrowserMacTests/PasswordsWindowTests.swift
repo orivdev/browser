@@ -714,6 +714,64 @@ extension PasswordsWindowTests {
         XCTAssertTrue(passwords.vault.entries.isEmpty)
     }
 
+    func testUndoTakesBackOnlyItsOwnRemoval() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        let entry = try XCTUnwrap(passwords.add(VaultEdit(title: "Atlas", password: "first"), kind: .login))
+        XCTAssertNil(passwords.removal(of: entry), "Nothing to undo before a removal")
+        XCTAssertTrue(passwords.moveToRecentlyDeleted(entry))
+        let first = try XCTUnwrap(passwords.removal(of: entry))
+
+        // Another device recovers it, then deletes it again.
+        clock.now += 1
+        try passwords.vault.restore(entry.id)
+        XCTAssertFalse(passwords.canUndo(first))
+        clock.now += 1
+        try passwords.vault.moveToRecentlyDeleted(entry.id)
+        XCTAssertFalse(passwords.undo(first))
+        XCTAssertNotNil(passwords.vault.entry(entry.id)?.deletedAt, "An old offer leaves a later deletion alone")
+
+        let second = try XCTUnwrap(passwords.removal(of: entry))
+        XCTAssertNotEqual(first.id, second.id)
+        passwords.lockWindow()
+        XCTAssertFalse(passwords.undo(second), "Not while locked")
+        _ = await passwords.unlockWindow()
+        XCTAssertTrue(passwords.undo(second))
+        XCTAssertNil(passwords.vault.entry(entry.id)?.deletedAt)
+
+        XCTAssertTrue(passwords.moveToRecentlyDeleted(entry))
+        let third = try XCTUnwrap(passwords.removal(of: entry))
+        XCTAssertTrue(passwords.deletePermanently(entry))
+        XCTAssertFalse(passwords.undo(third))
+        XCTAssertNil(passwords.vault.entry(entry.id))
+    }
+
+    /// Deletes the one saved login from its editor, as `testDeleteWhileEditing` does.
+    private func deleteFromEditor(_ window: NSWindow) async throws {
+        try await window.press("passwordsEditButton")
+        try await eventually("editing") { window.field(.title) != nil }
+        try await window.press("passwordsDeleteButton")
+        try await window.confirm("Delete")
+        try await eventually("Undo is offered") { window.marker("passwordsUndoBanner") != nil }
+    }
+
+    func testTheUndoOfferLeavesWhenAnotherDeviceDeletesTheLoginAgain() async throws {
+        let presenter = try await openEditor(.login)
+        let window = try XCTUnwrap(presenter.window)
+        let passwords = presenter.passwords
+        try window.type("delete", in: .password)
+        try window.save()
+        let id = try XCTUnwrap(passwords.vault.entries.first?.id)
+        try await deleteFromEditor(window)
+        clock.now += 1
+        try passwords.vault.restore(id)
+        clock.now += 1
+        try passwords.vault.moveToRecentlyDeleted(id)
+        // Well within the offer's own time.
+        try await eventually("the offer leaves", timeout: 2) { window.marker("passwordsUndoBanner") == nil }
+        XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [id])
+    }
+
     func testIncomingExchangeWaitsForDraftAndCurrentSheet() async throws {
         let presenter = try await openEditor(.login)
         let window = try XCTUnwrap(presenter.window)

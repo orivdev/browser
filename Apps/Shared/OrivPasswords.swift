@@ -955,6 +955,35 @@ enum PasswordDevice {
         return true
     }
 
+    /// An item just moved to Recently Deleted, for offering Undo. Each removal is a new offer, even
+    /// of the same item, so an old offer can't act on a later removal.
+    struct Removal: Identifiable, Equatable {
+        let id = UUID()
+        let itemID: UUID
+        let kind: VaultItem.Kind
+        let deletedAt: Date
+    }
+
+    /// The Undo to offer once `entry` is in Recently Deleted. Nil if it isn't.
+    func removal(of entry: VaultEntry) -> Removal? {
+        guard isReady, isWindowUnlocked, let current = vault.entry(entry.id), let deletedAt = current.deletedAt else { return nil }
+        return Removal(itemID: current.id, kind: current.kind, deletedAt: deletedAt)
+    }
+
+    /// Whether Undo still means this removal. Another device can recover the item, delete it again or
+    /// remove it for good meanwhile. A view that reads this takes its offer away when that happens.
+    func canUndo(_ removal: Removal) -> Bool {
+        isReady && isWindowUnlocked && vault.entry(removal.itemID)?.deletedAt == removal.deletedAt
+    }
+
+    /// Takes back exactly this removal, or does nothing.
+    @discardableResult
+    func undo(_ removal: Removal) -> Bool {
+        guard canUndo(removal), (try? vault.restore(removal.itemID)) != nil else { return false }
+        syncSoon()
+        return true
+    }
+
     /// Brings an item back from Recently Deleted.
     @discardableResult
     func restore(_ entry: VaultEntry) -> Bool {
