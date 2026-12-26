@@ -11,6 +11,17 @@ run_alone() {
     echo "$(basename "$1") in $PWD, since $(date +%H:%M)" > "$ORIV_HEAVY_JOB"
     return 0
   fi
+  # Oriv Layer lines up heavy jobs from every project and agent on this Mac. Wait there first:
+  # waiting for our own lock while holding a place in that line would hold up everyone else.
+  # Layer runs the script anyway if its queue is broken, so remember that we already asked.
+  if [[ -z "${ORIV_LAYER_JOB:-}${ORIV_ASKED_LAYER:-}" ]]; then
+    local layer
+    layer=$(command -v oriv-layer) || layer="$HOME/.local/bin/oriv-layer"
+    if [[ -x "$layer" ]]; then
+      export ORIV_ASKED_LAYER=1
+      exec "$layer" run --fail-open --label "$(basename "$1")" -- "$@"
+    fi
+  fi
   local common lock
   common=$(git -C "$(dirname "$1")" rev-parse --path-format=absolute --git-common-dir) || return 1
   lock="$common/oriv-heavy-job.lock"
