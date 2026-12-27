@@ -236,7 +236,9 @@ struct MobileRecoveryKeyView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let recoveryKey: String
     var replacesEarlier = false
-    let done: () -> Void
+    /// Says what went wrong, or nil when the key can go.
+    let done: () -> String?
+    @State private var problem: String?
     @State private var saved = false
     @State private var finished = 0
     @State private var veiled = UIApplication.shared.applicationState != .active
@@ -304,7 +306,11 @@ struct MobileRecoveryKeyView: View {
                     .font(OrivType.body).foregroundStyle(theme.text)
                     .tint(theme.accent)
                     .accessibilityIdentifier("recoveryKeySaved")
-                Button { finished += 1; done() } label: { Text("Done").frame(maxWidth: .infinity) }
+                if let problem { OrivErrorLabel(problem) }
+                Button {
+                    problem = done()
+                    if problem == nil { finished += 1 }
+                } label: { Text("Done").frame(maxWidth: .infinity) }
                     .orivButton(.primary)
                     .controlSize(.large)
                     .disabled(!saved)

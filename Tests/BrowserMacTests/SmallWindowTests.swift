@@ -71,6 +71,17 @@ import XCTest
         XCTAssertFalse(session.tabs.isEmpty, "The profile carries on")
     }
 
+    func testASetupLinkBelongsToThePageInTheSmallWindow() async throws {
+        let profiles = makeProfiles(); defer { profiles.shutdown() }
+        let item = try await open(profiles), setup = PasswordsCodeSetup.shared, passwords = OrivPasswords.shared
+        let (present, isEnabled) = (setup.present, passwords.isEnabled)
+        setup.present = {}
+        passwords.isEnabled = true
+        defer { setup.present = present; _ = setup.take(); passwords.isEnabled = isEnabled }
+        profiles.controller.session.handleExternalURL?(try XCTUnwrap(URL(string: "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP")), item.tab)
+        XCTAssertEqual(setup.take()?.page, URL(string: "https://example.test/article"))
+    }
+
     func testANoticeShowsInTheWindowItIsAboutAndLeavesWithIt() async throws {
         let profiles = makeProfiles(); defer { profiles.shutdown() }
         let controller = profiles.controller, item = try await open(profiles)

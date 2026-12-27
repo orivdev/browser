@@ -161,7 +161,7 @@ import WebKit
         session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
         session.handleExternalURL = { [weak self] url, tab in
             guard self?.session.isProfileActive == true else { return }
-            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self?.session.selectedTab?.url) { return }
+            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: tab.url) { return }
             guard self?.appQuestion?.controller?.presentingViewController == nil else { return }
             let alert = UIAlertController(title: "Open another app?", message: ExternalAppText.detail(url), preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))

@@ -87,6 +87,13 @@ import XCTest
         let stayed = await PasswordsCodeScan.fromCurrentPage()
         XCTAssertEqual(stayed, .found(link: try XCTUnwrap(OneTimeCodeSetup(Self.link)).link, site: "started.example"), "Another tab came to the front")
 
+        // Add Codes was asked about that page, whatever is in front by now.
+        let collector = PasswordsCodeCollector()
+        await collector.read(page: started)
+        XCTAssertTrue(front === other)
+        XCTAssertEqual(collector.page?.host(), "started.example")
+        XCTAssertEqual(collector.collection.setups.map(\.link), [try XCTUnwrap(OneTimeCodeSetup(Self.link)).link])
+
         front = started
         started.beforePicture = { try? await show(next, at: "https://started.example/another-account", in: started) }
         let moved = await PasswordsCodeScan.fromCurrentPage()

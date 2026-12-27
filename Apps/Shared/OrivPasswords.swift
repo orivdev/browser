@@ -142,13 +142,23 @@ enum PasswordDevice {
     let vault: Vault
     private(set) var status: Status = .off
     private(set) var syncStatus: SyncStatus
-    /// Shown after setup until the person confirms they saved it, which sets it to nil. Quitting or turning
-    /// Oriv Passwords off is no answer: the next start makes a new key.
-    var newRecoveryKey: RecoveryKey? {
-        didSet { if oldValue != nil, newRecoveryKey == nil, isEnabled { sync?.confirmRecoveryKey() } }
-    }
+    /// Shown after setup until the person confirms they saved it. Quitting or turning Oriv Passwords off is
+    /// no answer: the next start makes a new key.
+    var newRecoveryKey: RecoveryKey?
+    /// The copy in iCloud that `newRecoveryKey` opens.
+    @ObservationIgnored private var newRecoveryCopy: WrappedVaultKey?
     /// An earlier key may have been seen too, and no longer works.
     var recoveryKeyReplacesEarlier: Bool { sync?.replacesRecoveryKey == true }
+    /// The person has saved this recovery key. If that can't be written down, the next start would replace the
+    /// key, so it stays on screen and this returns what to say.
+    func confirm(_ shown: RecoveryKey) -> String? {
+        // A newer one is about to take its place on screen.
+        guard shown == newRecoveryKey else { return nil }
+        do { if let newRecoveryCopy { try sync?.confirmRecoveryKey(to: newRecoveryCopy) } }
+        catch { return OrivStrings.recoveryKeyNotConfirmed }
+        newRecoveryKey = nil; newRecoveryCopy = nil
+        return nil
+    }
     private(set) var neverSave: [String]
     private(set) var prompts: [UUID: SavePrompt] = [:]
     var isEnabled: Bool {
@@ -309,7 +319,7 @@ enum PasswordDevice {
         PasswordsExchange.shared.passwordsTurnedOff()
         stopLeakCheck()
         leakCheck = .idle
-        newRecoveryKey = nil
+        newRecoveryKey = nil; newRecoveryCopy = nil
         status = .off
         configuration.autoFill?.clear()
         syncStatus = hasCloud ? .waiting : .thisDeviceOnly
@@ -318,17 +328,26 @@ enum PasswordDevice {
     func start() {
         guard isEnabled, status != .starting, status != .ready else { return }
         status = .starting
-        startTask = Task { [weak self] in await self?.open() }
+        startTask = Task { [weak self, session] in await self?.open(session) }
     }
 
-    private func open() async {
+    private func keyManager(for session: UUID, _ sync: VaultSync) async throws -> VaultKeyManager {
+        try await sync.checkedKeyManager(keychain: configuration.keychain) { [weak self] in self?.session == session }
+    }
+
+    private func open(_ session: UUID) async {
         do {
             let setup: VaultKeySetup
+            var copy: WrappedVaultKey?
             if let sync {
                 do {
-                    setup = try await sync.checkedKeyManager(keychain: configuration.keychain).prepare()
+                    let keys = try await keyManager(for: session, sync)
+                    setup = try await keys.prepare()
+                    guard self.session == session else { return }
+                    copy = keys.newRecoveryCopy
                     cloudPrepared = true
                 } catch {
+                    guard self.session == session, !Task.isCancelled else { return }
                     // iCloud can't be reached or isn't signed in. A key already on this Mac still
                     // opens the vault. Without one, a new vault starts here only when iCloud
                     // can't hold one (no account, or iCloud refuses Oriv Passwords' records);
@@ -343,7 +362,7 @@ enum PasswordDevice {
             } else {
                 setup = try await VaultKeyManager(keychain: configuration.keychain, cloud: nil).prepare()
             }
-            guard isEnabled, !Task.isCancelled else { return }
+            guard self.session == session, !Task.isCancelled else { return }
             switch setup {
             case .needsRecoveryKey:
                 status = .needsRecoveryKey
@@ -351,12 +370,12 @@ enum PasswordDevice {
                 // The very first setup, or one nobody finished. Nothing else can show this key again, so nothing may come between.
                 try vault.unlock(with: key)
                 vaultDidOpen()
-                newRecoveryKey = recovery
+                newRecoveryCopy = copy; newRecoveryKey = recovery
             case .ready(let key, nil):
                 _ = try await unlock(with: key)
             }
         } catch {
-            guard isEnabled, !Task.isCancelled else { return }
+            guard self.session == session, !Task.isCancelled else { return }
             status = .failed(Self.message(for: error))
         }
     }
@@ -447,13 +466,15 @@ enum PasswordDevice {
         guard let sync else { return "\(PasswordDevice.This) isn’t connected to iCloud." }
         let session = self.session
         do {
-            let key = try await sync.checkedKeyManager(keychain: configuration.keychain).recover(with: recoveryKey)
+            let key = try await keyManager(for: session, sync).recover(with: recoveryKey)
             guard isEnabled, self.session == session, !Task.isCancelled else { return nil }
             cloudPrepared = true
             _ = try await unlock(with: key)
             return nil
         } catch VaultCryptoError.wrongKey {
             return "That recovery key doesn’t match the passwords in iCloud."
+        } catch is CancellationError {
+            return nil
         } catch {
             return Self.message(for: error)
         }
@@ -494,10 +515,10 @@ enum PasswordDevice {
             if !cloudPrepared {
                 // A Mac that opened its vault offline finishes iCloud setup now: it puts its key
                 // where other devices find it, and gets a recovery key if none exists yet.
-                let setup = try await sync.checkedKeyManager(keychain: configuration.keychain).prepare()
+                let keys = try await keyManager(for: session, sync), setup = try await keys.prepare()
                 guard self.session == session else { return }
                 switch setup {
-                case .ready(_, let recovery): if let recovery { newRecoveryKey = recovery }
+                case .ready(_, let recovery): if let recovery { newRecoveryCopy = keys.newRecoveryCopy; newRecoveryKey = recovery }
                 case .needsRecoveryKey: throw VaultSyncError.keyMismatch
                 }
                 cloudPrepared = true
@@ -1076,11 +1097,11 @@ enum PasswordDevice {
     }
 
     /// `entries` are the ones the person was asked about. One that synced in meanwhile stays, and so
-    /// does one deleted again since.
+    /// does one deleted again since. False when that leaves nothing to remove.
     @discardableResult
     func emptyRecentlyDeleted(_ entries: [VaultEntry]? = nil) -> Bool {
         let asked = entries.map { Dictionary($0.compactMap { entry in entry.deletedAt.map { (entry.id, $0) } }) { first, _ in first } }
-        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(asked)) != nil else { return false }
+        guard windowRequester != nil, (try? vault.emptyRecentlyDeleted(asked)) ?? 0 > 0 else { return false }
         syncSoon()
         return true
     }

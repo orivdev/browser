@@ -41,6 +41,7 @@ struct MobilePasswordsLifecycle: ViewModifier {
     static let shared = MobileRecoveryKeyPresenter(passwords: .shared)
     private let passwords: OrivPasswords
     private weak var controller: UIViewController?
+    private var shown: RecoveryKey?
     private var retry: Task<Void, Never>?
     var appearance: () -> BrowserAppearance = { .system }
 
@@ -59,19 +60,21 @@ struct MobilePasswordsLifecycle: ViewModifier {
         retry?.cancel()
         guard let key = passwords.newRecoveryKey else {
             controller?.dismiss(animated: true)
-            controller = nil
+            controller = nil; shown = nil
             return
         }
-        guard controller == nil else { return }
+        if let controller {
+            guard shown != key else { return }
+            // Once that one is away, this runs again.
+            if controller.isBeingPresented { tryAgainSoon() } else { controller.dismiss(animated: true) }
+            return
+        }
         // A sheet that's opening can't present yet; try again shortly.
         guard let presenter = MobileWebDelegate.presenter, !presenter.isBeingPresented, !presenter.isBeingDismissed else {
-            retry = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(400))
-                if !Task.isCancelled { self?.update() }
-            }
+            tryAgainSoon()
             return
         }
-        let view = MobileRecoveryKeyView(recoveryKey: key.displayString, replacesEarlier: passwords.recoveryKeyReplacesEarlier) { [weak self] in self?.passwords.newRecoveryKey = nil }
+        let view = MobileRecoveryKeyView(recoveryKey: key.displayString, replacesEarlier: passwords.recoveryKeyReplacesEarlier) { [weak self] in self?.passwords.confirm(key) }
             .browserAppearance(appearance())
         let hosting = Screen(rootView: AnyView(view))
         // What lies under it can close with its page and take it along. Only the person's own answer ends it.
@@ -79,7 +82,15 @@ struct MobilePasswordsLifecycle: ViewModifier {
         hosting.modalPresentationStyle = .fullScreen
         hosting.isModalInPresentation = true
         presenter.present(hosting, animated: true)
-        controller = hosting
+        controller = hosting; shown = key
+    }
+
+    private func tryAgainSoon() {
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { self?.update() }
+        }
     }
 
     private final class Screen: UIHostingController<AnyView> {

@@ -1046,14 +1046,18 @@ import XCTest
         profiles.continuity.setForeground(true)
         profiles.openExternalLinksPrivately = false
         let session = personal.session, link = try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one"))
-        let waiting = session.addTab(isPrivate: false, select: false, load: false)
+        let sent = ContinuityOpenRequest(targetDeviceID: profiles.continuity.state.deviceID, sourceDeviceID: UUID(), sourceDeviceName: "Test Mac",
+                                         url: try XCTUnwrap(URL(string: "http://127.0.0.1:8768/two")), title: "Two", profileID: BrowserProfile.personalID)
         let handoff = try XCTUnwrap(ContinuityPage(url: link, title: "One", profile: .personal, isPrivate: false))
         let host = try show(ProfileRoot(profiles: profiles))
         for way in ["Open on iPhone", "Handoff", "a link", "a private link"] {
             let tab = try await page("closing.example", in: session, isPrivate: false)
             let field = try await editPassword(from: tab, with: assistant, over: host)
             switch way {
-            case "Open on iPhone": profiles.continuity.didOpenRequest?(BrowserProfile.personalID, waiting.id)
+            case "Open on iPhone":
+                try profiles.continuity.open(sent, in: session)
+                XCTAssertEqual(session.tabs.last?.url, sent.url)
+                XCTAssertEqual(session.tabs.last?.isInstantiated, false, "Nothing loads behind the editor")
             case "Handoff": profiles.openContinuityPage(handoff)
             case "a link": profiles.route(link)
             default: profiles.openExternalLinksPrivately = true; profiles.route(link)
@@ -1064,7 +1068,7 @@ import XCTest
             try await discardDraft(in: host)
             try await eventually("\(way) is shown") {
                 let front = profiles.current.session.selectedTab
-                return front !== tab && (way == "Open on iPhone" ? front === waiting : front?.url == link)
+                return front !== tab && front?.url == (way == "Open on iPhone" ? sent.url : link)
             }
             XCTAssertEqual(profiles.current === personal, way != "a private link")
             try await eventually("nothing covers it") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
@@ -1093,6 +1097,61 @@ import XCTest
         }
     }
 
+    /// The setting, the profile in use or the profiles themselves can change before a waiting link opens.
+    func testAWaitingLinkKeepsItsProfileAndPrivacy() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), assistant = MobilePasswordAssistant.shared, link = try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one"))
+        defer { assistant.isEditing = false; profiles.externalPrivate?.shutdown(); profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
+        func arrive(privately: Bool) {
+            profiles.openExternalLinksPrivately = privately
+            profiles.current.sheet = .settings
+            assistant.isEditing = true
+            profiles.route(link)
+            profiles.openExternalLinksPrivately = !privately
+        }
+        let work = BrowserProfile(name: "Work"), gone = BrowserProfile(name: "Gone")
+        profiles.select(work)
+        arrive(privately: false)
+        profiles.select(.personal)
+        assistant.isEditing = false
+        try await eventually("the link opens") { profiles.current.session.selectedTab?.url == link }
+        XCTAssertEqual(profiles.current.profileID, work.id)
+
+        profiles.select(gone)
+        arrive(privately: false)
+        try profiles.continuity.deleteProfile(gone.id)
+        profiles.finishDeletedProfiles()
+        assistant.isEditing = false
+        try await eventually("the link opens without its profile") { profiles.current.session.selectedTab?.url == link }
+        XCTAssertEqual(profiles.current.profileID, BrowserProfile.personalID)
+        XCTAssertNil(profiles.externalPrivate)
+
+        arrive(privately: true)
+        assistant.isEditing = false
+        try await eventually("the link opens privately") { profiles.externalPrivate?.session.selectedTab?.url == link }
+        XCTAssertTrue(profiles.current === profiles.externalPrivate)
+    }
+
+    func testASetupLinkBelongsToThePageItIsOn() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true), session = profiles.current.session, passwords = OrivPasswords.shared, isEnabled = passwords.isEnabled
+        defer { passwords.isEnabled = isEnabled; _ = PasswordsCodeSetup.shared.take(); profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let tab = session.addTab(url: try XCTUnwrap(URL(string: "https://setup.example/")), select: false, load: false)
+        passwords.isEnabled = true
+        session.handleExternalURL?(try XCTUnwrap(URL(string: "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP")), tab)
+        XCTAssertEqual(PasswordsCodeSetup.shared.take()?.page, tab.url)
+    }
+
+    /// An answer that can't be saved would let the next start replace the key.
+    func testTheRecoveryKeyStaysUntilTheAnswerIsSaved() async throws {
+        var problems: [String?] = [OrivStrings.recoveryKeyNotConfirmed, nil]
+        let host = try show(MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345") { problems.removeFirst() }.browserAppearance(.light))
+        try await press("recoveryKeySaved", in: host)
+        try await press("recoveryKeyDone", in: host)
+        _ = try await element(OrivStrings.recoveryKeyNotConfirmed, in: host)
+        try await press("recoveryKeyDone", in: host)
+        try await eventually("the problem has gone") { AccessibilityTree.first(OrivStrings.recoveryKeyNotConfirmed, in: host.view.window) == nil }
+        XCTAssertTrue(problems.isEmpty)
+    }
+
     /// The app switcher keeps the last picture of the screen. The key can't be shown twice, so it's there again after.
     func testTheRecoveryKeyIsCoveredWhileOrivIsntInFront() async throws {
         func settled(_ window: UIWindow) async throws -> Data {
@@ -1106,7 +1165,7 @@ import XCTest
         }
         var open: [Data] = [], covered: [Data] = []
         for key in ["ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345", "2345-WXYZ-STUV-NPQR-JKLM-EFGH-ABCD"] {
-            let host = try show(MobileRecoveryKeyView(recoveryKey: key) {}.browserAppearance(.light)), window = try XCTUnwrap(host.view.window)
+            let host = try show(MobileRecoveryKeyView(recoveryKey: key) { nil }.browserAppearance(.light)), window = try XCTUnwrap(host.view.window)
             try await press("recoveryKeySaved", in: host)
             let before = try await settled(window)
             NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: UIApplication.shared)
@@ -1158,6 +1217,14 @@ import XCTest
         try await eventually("the preview has gone") { preview.viewIfLoaded?.window == nil }
         try await eventually("the key is shown again") { isShown() }
         XCTAssertEqual(AccessibilityTree.presented(over: host).count, 1)
+        // Only the newest key opens the copy in iCloud.
+        let next = RecoveryKey.generate()
+        passwords.newRecoveryKey = next
+        try await eventually("the newer key takes its place") {
+            // The page under it is in no window while it's covered.
+            let screen = AccessibilityTree.presented(over: host).last?.viewIfLoaded?.window
+            return isShown() && (AccessibilityTree.first("recoveryKeyText", in: screen)?.accessibilityValue ?? "") == next.displayString.map(String.init).joined(separator: " ")
+        }
         passwords.newRecoveryKey = nil
         try await eventually("the key has gone") { AccessibilityTree.presented(over: host).isEmpty }
         try await stays("The page without it") { AccessibilityTree.presented(over: host).isEmpty }
