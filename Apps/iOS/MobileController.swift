@@ -73,6 +73,8 @@ import WebKit
     }
     @ObservationIgnored weak var closeConfirmation: UIAlertController?
     @ObservationIgnored var pendingTabClose: MobileTabCloseConfirmation?
+    /// Tabs on their way out. They're still open until their cards have flown away.
+    @ObservationIgnored var leavingTabs: Set<UUID> = []
     weak var profiles: MobileProfiles?
     @ObservationIgnored var passwordAssistant = MobilePasswordAssistant.shared
     @ObservationIgnored private var protectionWarmup: Task<Void,Never>?
@@ -153,7 +155,7 @@ import WebKit
         session.handleDownload = { [weak self] download in
             // Before a destination is chosen, WebKit declines an unclaimed download.
             // Explicit cancellation here can remove its IPC receiver before DidFail arrives.
-            guard let self, session.isProfileActive, session.takesDownload(from: session.downloadOrigin) else { return }
+            guard let self, session.isProfileActive else { return }
             begin(download, from: session.downloadOrigin)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
@@ -183,6 +185,7 @@ import WebKit
     }
     /// A download from a page. It says so there once the file has a name.
     func begin(_ download: WKDownload, from tab: BrowserTab? = nil) {
+        guard session.takesDownload(from: tab) else { return }
         let page = tab.map { OrivNotice.Page(id: $0.id, isPrivate: $0.isPrivate) } ?? page(of: download.webView)
         downloads.begin(download, isPrivate: page?.isPrivate == true)
         if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page, forKey: id) }

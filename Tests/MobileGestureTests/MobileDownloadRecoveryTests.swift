@@ -176,6 +176,43 @@ import WebKit
         XCTAssertNil(c.closeConfirmation, "Nothing is left to stop")
     }
 
+    /// Two cards swiped away at once: while the first still flies, the second is already the last private tab.
+    func testClosingBothPrivateTabsAtOnceStillAsks() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        c.downloads.autoResumeDelay = { _ in .seconds(600) }
+        let first = c.session.addTab(isPrivate: true, load: false), second = c.session.addTab(isPrivate: true, load: false)
+        let (id, _) = try await orphan(in: c)
+        c.downloads.resume(id)
+        try await wait("Going on without its tab", c.downloads, id) { $0.status == "Downloading" }
+        var land: (() -> Void)?
+        c.close([first.id], animation: { land = $0 })
+        XCTAssertNil(c.closeConfirmation, "Another private tab stays")
+        XCTAssertTrue(c.closeNeedsConfirmation([second.id]))
+        var isCancelled = false
+        c.close([second.id], animation: { $0() }, cancelled: { isCancelled = true })
+        let question = try XCTUnwrap(c.closeConfirmation)
+        land?()
+        c.resolveTabClose(confirm: false)
+        question.dismiss(animated: false)
+        XCTAssertTrue(isCancelled)
+        XCTAssertEqual(c.session.tabs.filter(\.isPrivate).map(\.id), [second.id])
+        XCTAssertEqual(c.downloads.activeCount, 1)
+        XCTAssertTrue(c.leavingTabs.isEmpty)
+    }
+
+    /// Download Linked File hands its download over by itself, and that can be late.
+    func testALinkedFileReportedAfterPrivateBrowsingEndedDoesNotStart() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        let tab = c.session.addTab(isPrivate: true, load: false), view = tab.webView
+        var reported: WKDownload?
+        view.startDownload(using: URLRequest(url: dropping(resumable: true))) { reported = $0 }
+        c.session.closeTab(tab.id)
+        try await waitForFixtureCondition("WebKit reports it", timeout: 20) { reported != nil }
+        c.begin(try XCTUnwrap(reported), from: tab)
+        XCTAssertTrue(c.downloads.entries.isEmpty)
+        XCTAssertFalse(c.downloads.hasPrivateDownloads)
+    }
+
     func testCancellingWhileAResumeStartsLetsItsStorageGo() async throws {
         let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
         c.downloads.autoResumeDelay = { _ in .seconds(600) }

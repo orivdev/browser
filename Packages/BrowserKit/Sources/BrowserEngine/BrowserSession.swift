@@ -1262,9 +1262,10 @@ public final class BrowserSession {
     }
 
     /// What closing these tabs would lose that the person can't get back, or nil when nothing would be.
-    public func closeRisk(_ ids: [UUID]) -> CloseRisk? {
+    /// `leaving` are tabs whose closing is settled, but which are still here until their animation ends.
+    public func closeRisk(_ ids: [UUID], leaving: Set<UUID> = []) -> CloseRisk? {
         let risk = pageRisk(ids)
-        return stopsPrivateDownloads(closing: Set(ids)) ? .privateDownloads(and: risk) : risk
+        return stopsPrivateDownloads(closing: leaving.union(ids)) ? .privateDownloads(and: risk) : risk
     }
     private func pageRisk(_ ids: [UUID]) -> CloseRisk? {
         let ids = Set(ids), closing = tabs.filter { ids.contains($0.id) }
