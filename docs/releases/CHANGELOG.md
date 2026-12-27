@@ -9,7 +9,7 @@ No new features. Oriv is much more careful with what you've typed, downloaded, i
 **Text and tabs**
 
 - **Unsent text.** iPhone now asks before it closes or moves a tab with text you haven't sent. If a site fails to send your form, Oriv still knows the text is there, even if the site hid the form for a moment.
-- **After an update,** all your tabs and split views come back in every profile you had open, however you started the update and however long it took. This starts with the update after this one.
+- **After an update,** all your tabs and split views come back in every profile you had open. From the next update on, it no longer matters how you started the update or how long it took.
 - **Auto-archive** no longer closes tabs it can't keep or reopen, including results of a form you sent.
 - **Close Other Tabs** on iPhone closes nothing if the tab you wanted to keep has already gone.
 - **Closing many tabs** at once no longer loads the sleeping ones first.
