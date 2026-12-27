@@ -959,6 +959,8 @@ private final class Recorder: @unchecked Sendable {
     }
     private(set) var points: [Point] = []
     private var settled = 0
+    /// Two profiles' writers can land at the same moment.
+    private let lock = NSLock()
     var folder: URL?, isRecording = true, label = ""
     var cloud: CrashCloud.StateBox!
     var preferences = ["appearance": "initial"]
@@ -971,6 +973,7 @@ private final class Recorder: @unchecked Sendable {
     private var seenBookmarks: Set<UUID> = [], seenVisits: Set<UUID> = []
 
     func capture() {
+        lock.lock(); defer { lock.unlock() }
         guard isRecording, let folder else { return }
         var files: [String: Data] = [:]
         for name in ["session.json", "session.json.backup", "history.sqlite", "history.sqlite-journal", "continuity/replica.json",
@@ -982,6 +985,7 @@ private final class Recorder: @unchecked Sendable {
         points.append(point)
     }
     func settle(bookmarks: Set<UUID>, visits: Set<UUID>, label: String) {
+        lock.lock(); defer { lock.unlock() }
         seenBookmarks.formUnion(bookmarks); seenVisits.formUnion(visits)
         for index in settled..<points.count {
             points[index].after = (bookmarks, visits); points[index].label = label; points[index].visits = self.visits
