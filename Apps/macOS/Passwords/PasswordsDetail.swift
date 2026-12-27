@@ -525,12 +525,13 @@ struct PasswordEditor: View {
 }
 
 extension PasswordEditor {
-    /// Reads the setup QR code from the page open in the front browser window.
+    /// Reads the setup QR code from the page open in the front browser window now.
     fileprivate func scan() {
         scanning = true
+        let page = PasswordsCodeScan.currentPage()
         Task {
             defer { scanning = false }
-            let outcome = await PasswordsCodeScan.fromCurrentPage()
+            let outcome = await PasswordsCodeScan.fromCurrentPage { page }
             if case .found(let link, _) = outcome {
                 draft.oneTimeCode = link
                 showsCode = false

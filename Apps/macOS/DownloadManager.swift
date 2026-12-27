@@ -19,6 +19,8 @@ final class DownloadItem: Identifiable {
     var isFailed = false
     var isPaused = false
     var isCancelling = false
+    /// Cancelled while pausing, so nothing is kept to resume.
+    @ObservationIgnored var dropsPause = false
     var bytesReceived: Int64 = 0
     var totalBytes: Int64 = 0
     var sourceURL: URL?
@@ -121,6 +123,8 @@ enum DownloadIndicator: Equatable {
 final class DownloadManager: NSObject, WKDownloadDelegate {
     var items: [DownloadItem] = []
     var hasActiveDownloads: Bool { items.contains { !$0.isFinished } }
+    func needsStore(_ store: WKWebsiteDataStore) -> Bool { items.contains { $0.dataStore === store && (!$0.isFinished || $0.isPaused) } }
+    var hasPrivateDownloads: Bool { items.contains { $0.isPrivate && (!$0.isFinished || $0.isPaused) } }
     var indicator: DownloadIndicator {
         if hasActiveDownloads { return .downloading(percent: progressPercent) }
         return showsCompletion ? .completed : .idle
@@ -134,6 +138,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     @ObservationIgnored var chooseDestination: ((String) async -> URL?)?
     /// Supplies a web view in the given data store when the tab that began a download is gone.
     @ObservationIgnored var makeHostWebView: ((WKWebsiteDataStore) -> WKWebView?)?
+    /// A download ended, so what it needed can go.
+    @ObservationIgnored var ended: (() -> Void)?
     /// How long to wait before automatic resume attempt `n` (1-based).
     @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
     /// How long after launch a download that was running at quit continues.
@@ -150,6 +156,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     @ObservationIgnored private var unreadableRecords = false
     @ObservationIgnored private var isShutDown = false
     private static let recordsName = "downloads.plist"
+    private static let cannotResume = "Can’t resume after its private window closed"
 
     /// `monitorsNetwork` is off only in tests, which drive `networkChanged(_:)` themselves.
     init(monitorsNetwork: Bool = true, storageDirectory: URL? = nil) {
@@ -264,8 +271,9 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         guard let download = item.download, !item.isCancelling, item.temporaryURL != nil else { return }
         item.isCancelling = true; item.status = "Pausing…"
         download.cancel { [weak self] data in
+            let data = item.dropsPause ? nil : data
             item.isCancelling = false; item.isFinished = true; item.resumeData = data; item.isPaused = data != nil
-            item.status = data == nil ? "Stopped — this server does not support resuming" : "Paused"
+            item.status = item.dropsPause ? "Cancelled" : data == nil ? "Stopped — this server does not support resuming" : "Paused"
             self?.finish(download, preservingPartial: data != nil)
         }
     }
@@ -277,14 +285,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         guard let view = hostView(for: item) else {
             // Only a private download whose private windows have all closed lands here.
             cleanup(item); item.isPaused = false; item.retryRequest = nil
-            item.status = "Can’t resume after its private window closed"
+            item.status = Self.cannotResume
             persist()
             return
         }
-        item.resumeData = nil; item.isPaused = false; item.isFinished = false; item.status = "Resuming…"
+        item.resumeData = nil; item.isPaused = false; item.isFailed = false; item.isFinished = false; item.status = "Resuming…"
         persist()
+        let partial = item.temporaryURL
         view.resumeDownload(fromResumeData: data) { [weak self] download in
-            guard let self, !item.isFinished else { download.cancel { _ in }; return }
+            guard let self, !item.isFinished else { Self.drop(download, partial: partial); return }
             self.attach(download, to: item); item.status = "Downloading"
         }
     }
@@ -312,7 +321,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         return true
     }
     func cancel(_ item: DownloadItem) {
-        guard !item.isCancelling, !declineDestination(item) else { return }
+        guard !item.isCancelling else { item.dropsPause = true; return }
+        guard !declineDestination(item) else { return }
         item.isCancelling = true
         if let download = item.download {
             download.cancel { [weak self] _ in
@@ -323,6 +333,17 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             cleanup(item); item.isCancelling = false; item.isPaused = false; item.needsSaveLocation = false
             item.isFinished = true; item.status = "Cancelled"
             persist()
+            ended?()
+        }
+    }
+    /// Private browsing has ended, so nothing private goes on or starts again. A whole file that still
+    /// needs a place to be saved stays.
+    func endPrivate() {
+        for item in items where item.isPrivate {
+            let wasPaused = item.isPaused
+            if !item.isFinished || wasPaused { cancel(item) }
+            if wasPaused { item.isFailed = false; item.status = Self.cannotResume }
+            item.host = nil; item.sourceView = nil
         }
     }
     private func isRemovable(_ item: DownloadItem) -> Bool { item.isFinished && !item.isPaused && !item.needsSaveLocation }
@@ -378,7 +399,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         for item in items {
             if declineDestination(item) { continue }
             item.destinationPanel?.cancel(nil)
-            if let download = item.download, !item.isCancelling { download.cancel { _ in } }
+            if let download = item.download, !item.isCancelling { Self.drop(download, partial: item.temporaryURL) }
             item.isFinished = true
             if item.download == nil, isKept(item) {
                 // Its partial file stays for the next launch; only release this launch's access.
@@ -386,6 +407,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
                 if item.scopedAccess { item.destination?.stopAccessingSecurityScopedResource(); item.scopedAccess = false }
             } else { cleanup(item) }
         }
+        ended?()
+    }
+    /// WebKit can still write the partial file until it has stopped.
+    private static func drop(_ download: WKDownload, partial: URL?) {
+        download.cancel { _ in if let partial { try? FileManager.default.removeItem(at: partial) } }
     }
 
     /// Brings back downloads paused in an earlier launch, deleting partial files nothing
@@ -459,7 +485,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         refreshProgress()
         if item.isFinished && !item.isFailed && item.status == "Completed" && active.isEmpty { showCompletion() }
         notifyActivity(for: item)
-        if item.host != nil { item.host = nil; item.sourceView = nil }
+        releaseHost(item)
+        ended?()
     }
     private func scheduleAutoResume(_ item: DownloadItem) {
         startMonitoringNetwork()
@@ -571,6 +598,10 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         return view
     }
 
+    private func releaseHost(_ item: DownloadItem) {
+        if item.host != nil { item.host = nil; item.sourceView = nil }
+    }
+
     /// Combined progress of running downloads whose size is known, in whole percents.
     func refreshProgress() {
         var received = 0.0, total = 0.0
@@ -599,7 +630,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     }
     private func cleanup(_ item: DownloadItem) {
         if let temporary = item.temporaryURL { try? FileManager.default.removeItem(at: temporary) }
-        stopAutoResume(item)
+        stopAutoResume(item); releaseHost(item)
         item.temporaryURL = nil; item.resumeData = nil
         if item.scopedAccess { item.destination?.stopAccessingSecurityScopedResource(); item.scopedAccess = false }
     }

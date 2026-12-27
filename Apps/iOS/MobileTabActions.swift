@@ -5,36 +5,47 @@ import BrowserEngine
 import WebKit
 
 extension MobileController {
-    /// Regular tabs close without asking; Recently Closed reopens them. Private tabs can't be
-    /// reopened, so closing asks for several at once, or for one holding text you typed and
-    /// haven't sent. Close All remains a confirmed bulk action.
+    /// Closing asks, as on the Mac, only when something couldn't be brought back: text you typed and
+    /// haven't sent, several private tabs, or more tabs than Recently Closed keeps. Close All always asks.
     func closeNeedsConfirmation(_ ids: [UUID], confirmAll: Bool = false) -> Bool {
-        confirmAll || closeRisk(ids) != nil
+        confirmAll || session.closeRisk(ids, leaving: leavingTabs) != nil
     }
-    private func closeRisk(_ ids: [UUID]) -> CloseRisk? {
-        session.closeRisk(session.tabs.filter { $0.isPrivate && ids.contains($0.id) }.map(\.id))
+    /// A page closed itself. A regular one goes without asking; Recently Closed has it.
+    func closeByPage(_ tab: BrowserTab) {
+        if tab.isPrivate { close([tab.id]) } else { finishClosing([tab.id]) }
     }
-    func close(_ ids: [UUID], confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
+    private func finishClosing(_ ids: [UUID], keeping kept: UUID? = nil) {
+        session.closeTabs(ids, keeping: kept)
+        ids.forEach(tabPresentation.remove)
+    }
+    func close(_ ids: [UUID], keeping kept: UUID? = nil, confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
+        let open = Set(session.tabs.map(\.id))
         var seen = Set<UUID>()
-        let ids = ids.filter { id in seen.insert(id).inserted && session.tabs.contains { $0.id == id } }
+        let ids = ids.filter { open.contains($0) && seen.insert($0).inserted }, closing = seen
         guard !ids.isEmpty else { completion?(); return }
-        let privateTabs = session.tabs.contains { ids.contains($0.id) && $0.isPrivate }
-        let risk = closeRisk(ids)
+        let privateTabs = session.tabs.contains { closing.contains($0.id) && $0.isPrivate }
+        let risk = session.closeRisk(ids, leaving: leavingTabs)
         let operation = { [weak self] in
             guard let self else { return }
+            leavingTabs.formUnion(closing)
             let finish = { [weak self] in
+                self?.leavingTabs.subtract(closing)
                 guard let self, ifStillValid?() != false else { cancelled?(); return }
-                ids.forEach { self.session.closeTab($0); self.tabPresentation.remove($0) }
+                // While the question was open, the tab that stays can have closed itself, and others been pinned.
+                let others = kept.map { Set(self.session.otherTabIDs($0)) }
+                let ids = ids.filter { others?.contains($0) != false }
+                guard !ids.isEmpty else { cancelled?(); return }
+                finishClosing(ids, keeping: kept)
                 completion?()
             }
             if let animation { animation(finish) } else { finish() }
         }
-        guard closeNeedsConfirmation(ids, confirmAll: confirmAll) else { operation(); return }
+        guard confirmAll || risk != nil else { operation(); return }
         guard closeConfirmation == nil, let presenter = MobileWebDelegate.presenter,
               !(presenter is UIAlertController) else { cancelled?(); return }
         let title = confirmAll ? (privateTabs ? "Close All Private Tabs?" : "Close All Tabs?") : risk?.title ?? "Close Tabs?"
-        let message = if let risk, !confirmAll || risk.isUnsentText { risk.message }
+        let message = if let risk { risk.message }
             else if privateTabs { "Private tabs can’t be reopened from History or Recently Closed." }
             else { "This closes \(ids.count) tabs. You can reopen them from Recently Closed Tabs." }
         // At the bottom, like every other question before something goes. A tap beside it cancels.
@@ -57,7 +68,7 @@ extension MobileController {
     func closeAllTabs() { close(session.tabsInSelectedMode.map(\.id), confirmAll: true) }
     func closeOtherTabs(_ tab: BrowserTab) {
         guard session.tabs.contains(where: { $0 === tab }) else { return }
-        close(session.otherTabIDs(tab.id))
+        close(session.otherTabIDs(tab.id), keeping: tab.id)
     }
     func pasteAddress(search: Bool = false) {
         // No pasteboard contents are read while constructing a menu.
@@ -106,16 +117,14 @@ extension MobileController {
     }
     func move(_ tab: BrowserTab, to profile: BrowserProfile) {
         guard let profiles, profiles.canMove(tab, from: self, to: profile) else { return }
-        if tab.isPrivate {
-            let url = tab.url
-            close([tab.id], ifStillValid: { [weak self, weak profiles] in
-                guard let self, let profiles else { return false }
-                return tab.url == url && profiles.canMove(tab, from: self, to: profile)
-            }, completion: { [weak self,weak profiles] in
-                guard let self else { return }
-                profiles?.move(tab,from:self,to:profile)
-            })
-        } else { profiles.move(tab,from:self,to:profile) }
+        let url = tab.url
+        close([tab.id], ifStillValid: { [weak self, weak profiles] in
+            guard let self, let profiles else { return false }
+            return tab.url == url && profiles.canMove(tab, from: self, to: profile)
+        }, completion: { [weak self,weak profiles] in
+            guard let self else { return }
+            profiles?.move(tab,from:self,to:profile)
+        })
     }
 }
 
@@ -159,27 +168,67 @@ extension MobileController {
             guard let self else { return }
             defer { isMakingPicture = false }
             guard let tab, session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive else { return }
-            do {
-                let shot = try await PageShot.whole(tab.webView), paper = Self.paper
-                let data = try await Task.detached(priority: .userInitiated) {
-                    copy == .picture ? try shot.picture().png : try shot.pdf(paper: paper, margin: 28, title: title)
-                }.value
-                guard session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil,
-                      MobileWebDelegate.idlePresenter != nil else { return }
-                if copy == .print { printPage(data, title: title); return }
-                let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
-                try? FileManager.default.removeItem(at: folder)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let file = folder.appending(path: Self.pictureName(title, ending: copy == .pdf ? "pdf" : "png"))
-                try data.write(to: file, options: [.atomic, .completeFileProtection])
-                // Nothing of the page stays behind once the sheet closes.
-                share([file], of: tab.id) { try? FileManager.default.removeItem(at: folder) }
-            } catch {
+            do { try await handOver(PageShot.whole(tab.webView), as: copy, of: tab, revision: revision, title: title) }
+            catch {
                 if session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive {
                     fail(copy == .print ? "print the page" : "save the page", error)
                 }
             }
         }
+    }
+    /// A page that didn't fit is only handed over once the person knows.
+    func handOver(_ shot: PageShot, as copy: PageCopy, of tab: BrowserTab, revision: Int, title: String) async throws {
+        let paper = Self.paper
+        let (data, isCutShort) = try await Task.detached(priority: .userInitiated) {
+            guard copy == .picture else { return (try shot.pdf(paper: paper, margin: 28, title: title), shot.isCutShort) }
+            let picture = try shot.picture()
+            return (picture.png, picture.isCutShort)
+        }.value
+        guard session.selectedTab === tab, tab.documentRevision == revision, session.isProfileActive, sheet == nil,
+              let presenter = MobileWebDelegate.idlePresenter else { return }
+        guard isCutShort else { try open(data, as: copy, of: tab.id, title: title); return }
+        // Only the picture is too short when the page itself was read to its end.
+        let hasWholePDF = !shot.isCutShort
+        let part = shot.isTooWide ? "left" : "top"
+        let alert = UIAlertController(title: "Only the \(part) of this page", message: hasWholePDF
+            ? "This page is too long for one picture, so it holds the top part. Save as PDF keeps the whole page."
+            : "This page is very \(shot.isTooWide ? "wide" : "long"), so only its \(part) part can be \(copy == .print ? "printed" : "saved").", preferredStyle: .alert)
+        func choice(_ title: String, _ action: @escaping @MainActor (MobileController) async throws -> Void) {
+            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self, weak tab] _ in
+                Task { @MainActor in
+                    // The alert has to be gone before anything else opens.
+                    for _ in 0..<20 where MobileWebDelegate.idlePresenter == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    guard let self, let tab, self.session.selectedTab === tab, self.session.isProfileActive else { return }
+                    let task = copy == .print ? "print the page" : "save the page"
+                    guard tab.documentRevision == revision else { self.fail(task, "The page changed in the meantime. Try again."); return }
+                    guard self.sheet == nil, MobileWebDelegate.idlePresenter != nil else { return }
+                    do { try await action(self) } catch { self.fail(task, error) }
+                }
+            })
+        }
+        if hasWholePDF {
+            choice("Save as PDF") { [weak tab] controller in
+                guard let tab, !controller.isMakingPicture else { return }
+                controller.isMakingPicture = true
+                defer { controller.isMakingPicture = false }
+                try await controller.handOver(shot, as: .pdf, of: tab, revision: revision, title: title)
+            }
+        }
+        choice("\(copy == .print ? "Print" : "Save") \(part.capitalized) Part") { [id = tab.id] in try $0.open(data, as: copy, of: id, title: title) }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
+        pageCover = MobilePageCover(tab: tab.id, controller: alert)
+    }
+    /// The share sheet, or iOS's print screen.
+    private func open(_ data: Data, as copy: PageCopy, of tab: UUID, title: String) throws {
+        if copy == .print { printPage(data, title: title); return }
+        let folder = URL.temporaryDirectory.appending(path: "OrivPicture", directoryHint: .isDirectory)
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: Self.pictureName(title, ending: copy == .pdf ? "pdf" : "png"))
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        // Nothing of the page stays behind once the sheet closes.
+        share([file], of: tab) { try? FileManager.default.removeItem(at: folder) }
     }
     /// The sheets are already laid out, so iOS shows and prints them as they are.
     private func printPage(_ data: Data, title: String) {

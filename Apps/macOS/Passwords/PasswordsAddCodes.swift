@@ -150,8 +150,9 @@ struct PasswordsAddCodesSheet: View {
 
     private func scanPage() {
         reading = true
+        let page = PasswordsCodeScan.currentPage()
         Task {
-            await collector.readCurrentPage()
+            await collector.read(page: page)
             reading = false
             if collector.isComplete, collector.note?.isProblem == false { startReview() }
         }

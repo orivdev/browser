@@ -234,7 +234,7 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertEqual(passwords.status, .off)
     }
 
-    /// Nothing can show that key again, so opening takes no turn of its own in which it could be lost.
+    /// The first setup has nothing to read, so its key needn't wait for a turn in the background.
     func testTheFirstSetupOpensAtOnceAndOffersItsRecoveryKey() async throws {
         restoreFormsAfterTest()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), cloud = MemoryCloud()
@@ -249,9 +249,11 @@ private final class LeakRequests: @unchecked Sendable {
         passwords.isEnabled = true
         try await eventually("vault opens") { passwords.isReady }
         let shown = try XCTUnwrap(passwords.newRecoveryKey)
-        XCTAssertEqual(try shown.unwrap(XCTUnwrap(cloud.recovery)).identifier, cloud.key?.identifier)
+        XCTAssertNil(cloud.recovery, "Nobody has saved it yet")
         XCTAssertEqual(onMain.withLock { $0 }, [true])
-        passwords.newRecoveryKey = nil
+        let answer = await passwords.confirm(shown)
+        XCTAssertEqual(answer, .saved)
+        XCTAssertEqual(try shown.unwrap(XCTUnwrap(cloud.recovery)).identifier, cloud.key?.identifier)
         passwords.isEnabled = false
         passwords.isEnabled = true
         try await eventually("vault opens again") { passwords.isReady }
@@ -813,7 +815,8 @@ private final class LeakRequests: @unchecked Sendable {
         let file = VaultImportFile(format: .credentialExchange,
                                    records: [VaultImportRecord(title: "Example", username: "ann", password: "sample-fourth")],
                                    withoutPassword: 0, verificationCodes: 0, unsupported: 0, sourceName: "Example")
-        XCTAssertNotNil(passwords.apply(try passwords.importPlan(for: file), replacingConflicts: false))
+        let imported = try await passwords.apply(passwords.importPlan(for: file), replacingConflicts: false)
+        XCTAssertEqual(imported.added, 1)
         let all = passwords.vault.leakCheckPrefixes()
         XCTAssertEqual(all.count, 4)
         await service.release()
@@ -1047,7 +1050,7 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertTrue(unlocked)
         let entry = try XCTUnwrap(passwords.add(VaultEdit(sites: ["a.example"], password: "pw"), kind: .login))
         let other = try XCTUnwrap(passwords.add(VaultEdit(sites: ["b.example"], password: "pw"), kind: .login))
-        XCTAssertTrue(passwords.deletePermanently(entry))
+        XCTAssertFalse(passwords.deletePermanently(entry))
         XCTAssertNotNil(passwords.vault.entry(entry.id), "an item not in Recently Deleted stays")
         XCTAssertTrue(passwords.moveToRecentlyDeleted(entry))
         XCTAssertTrue(passwords.moveToRecentlyDeleted(other))
@@ -1067,11 +1070,12 @@ private final class LeakRequests: @unchecked Sendable {
         XCTAssertTrue(passwords.restore(asked))
         XCTAssertTrue(passwords.moveToRecentlyDeleted(asked))
         XCTAssertNotEqual(passwords.vault.entry(later.id)?.deletedAt, asked.deletedAt)
-        XCTAssertTrue(passwords.emptyRecentlyDeleted([asked]))
-        XCTAssertTrue(passwords.deletePermanently(asked))
+        XCTAssertFalse(passwords.emptyRecentlyDeleted([asked]), "nothing went")
+        XCTAssertFalse(passwords.deletePermanently(asked), "nothing went")
         XCTAssertEqual(passwords.vault.recentlyDeleted.map(\.id), [later.id], "a newer deletion stays")
         XCTAssertTrue(passwords.emptyRecentlyDeleted())
         XCTAssertEqual(passwords.vault.recentlyDeleted, [])
+        XCTAssertFalse(passwords.emptyRecentlyDeleted())
     }
 
     func testRecoveryKeyIsShownOnceForANewICloudVault() async throws {
@@ -1090,7 +1094,7 @@ private final class LeakRequests: @unchecked Sendable {
         defer { passwords.isEnabled = false }
         passwords.isEnabled = true
         try await eventually("initial sync") { if case .synced = passwords.syncStatus { true } else { false } }
-        XCTAssertNotNil(passwords.newRecoveryKey)
+        let first = try XCTUnwrap(passwords.newRecoveryKey)
         let opened = await passwords.unlockWindow()
         XCTAssertTrue(opened)
         let saved = try passwords.vault.add(VaultEdit(title: "saved"))
@@ -1105,7 +1109,169 @@ private final class LeakRequests: @unchecked Sendable {
         passwords.isEnabled = true
         try await eventually("reopened") { passwords.isReady }
         XCTAssertEqual(passwords.vault.entry(saved.id)?.title, "saved")
+        let second = try XCTUnwrap(passwords.newRecoveryKey, "Nobody confirmed the first one")
+        XCTAssertNotEqual(second, first)
+    }
+
+    /// Quitting is no answer to the recovery key, and neither is turning Oriv Passwords off.
+    func testARecoveryKeyNobodyConfirmedIsReplacedAtTheNextStart() async throws {
+        restoreFormsAfterTest()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), cloud = MemoryCloud()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = OrivPasswords.Configuration.testing(cloud: cloud, presence: ApprovingPresence())
+        config.directory = root
+        func launch() async throws -> OrivPasswords {
+            let passwords = OrivPasswords(config)
+            passwords.isEnabled = true
+            // A sync still running could write to the files the next one reads.
+            try await eventually("vault opens and syncs") { if case .synced = passwords.syncStatus { passwords.isReady } else { false } }
+            return passwords
+        }
+        let first = try await launch(), unseen = try XCTUnwrap(first.newRecoveryKey)
+        // The process ends here: nothing more is asked of it, and the next one has only the files, the keychain and iCloud.
+        let second = try await launch(), shown = try XCTUnwrap(second.newRecoveryKey)
+        XCTAssertNotEqual(shown, unseen)
+        XCTAssertNil(cloud.recovery, "Nobody has saved a key")
+        let files = try FileManager.default.subpathsOfDirectory(atPath: root.path).compactMap { try? Data(contentsOf: root.appendingPathComponent($0)) }
+        for text in [shown.displayString, shown.displayString.replacingOccurrences(of: "-", with: "")] {
+            XCTAssertFalse(files.contains { $0.range(of: Data(text.utf8)) != nil }, "The key itself is never written down")
+        }
+        _ = await second.confirm(unseen)
+        XCTAssertEqual(second.newRecoveryKey, shown, "The answer was about another key")
+        XCTAssertNil(cloud.recovery)
+        // Done, but iCloud can't be reached.
+        cloud.refusingRecovery = true
+        guard case .failed(let problem) = await second.confirm(shown) else { return XCTFail("There is no copy") }
+        XCTAssertTrue(problem.hasSuffix(OrivStrings.recoveryKeyNotNow), problem)
+        XCTAssertEqual(second.newRecoveryKey, shown, "It stays on screen")
+        // Not Now.
+        second.closeRecoveryKey(shown)
+        XCTAssertNil(second.newRecoveryKey)
+        let third = try await launch(), last = try XCTUnwrap(third.newRecoveryKey, "It's asked again")
+        cloud.refusingRecovery = false
+        let answer = await third.confirm(last)
+        XCTAssertEqual(answer, .saved)
+        XCTAssertNil(third.newRecoveryKey)
+        let held = try XCTUnwrap(cloud.recovery)
+        XCTAssertEqual(try last.unwrap(held).identifier, cloud.key?.identifier)
+        let fourth = try await launch()
+        XCTAssertNil(fourth.newRecoveryKey)
+        XCTAssertEqual(cloud.recovery, held)
+        for passwords in [first, second, third, fourth] { passwords.isEnabled = false }
+    }
+
+    func testAKeySavedOnAnotherDeviceFirstIsTheOneInUse() async throws {
+        restoreFormsAfterTest()
+        let cloud = MemoryCloud()
+        let devices = (0..<2).map { _ in OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence())) }
+        defer { devices.forEach { $0.isEnabled = false } }
+        for device in devices {
+            device.isEnabled = true
+            try await eventually("a key to save, and a sync") { if case .synced = device.syncStatus { device.newRecoveryKey != nil } else { false } }
+        }
+        let theirs = try XCTUnwrap(devices[1].newRecoveryKey), mine = try XCTUnwrap(devices[0].newRecoveryKey)
+        let first = await devices[1].confirm(theirs), held = cloud.recovery, second = await devices[0].confirm(mine)
+        XCTAssertEqual(first, .saved)
+        XCTAssertEqual(second, .otherKeyInUse)
+        XCTAssertEqual(devices[0].newRecoveryKey, mine, "It says so before it closes")
+        XCTAssertEqual(cloud.recovery, held)
+        devices[0].closeRecoveryKey(mine)
+        XCTAssertNil(devices[0].newRecoveryKey)
+    }
+
+    /// iCloud can take minutes to give up.
+    func testNotNowAppearsWhileICloudTakesTooLong() async throws {
+        let answering = RecoveryKeyAnswering(patience: .milliseconds(10))
+        var answer: CheckedContinuation<Void, Never>?
+        answering.send { await withCheckedContinuation { answer = $0 }; return .saved }
+        try await eventually("a way out") { answering.offersNotNow && answer != nil }
+        XCTAssertTrue(answering.isSending)
+        XCTAssertNil(answering.problem)
+        answer?.resume()
+        try await eventually("the answer") { answering.answer == .saved }
+        XCTAssertFalse(answering.isSending)
+
+        let quick = RecoveryKeyAnswering()
+        quick.send { .saved }
+        try await eventually("the answer") { quick.answer == .saved }
+        XCTAssertFalse(quick.offersNotNow, "Nothing went wrong")
+    }
+
+    func testPasswordsNoDeviceHereCanOpenAreLeftAloneWithWhatToDo() async throws {
+        restoreFormsAfterTest()
+        let cloud = MemoryCloud(), mac = OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence()))
+        defer { mac.isEnabled = false }
+        mac.isEnabled = true
+        try await eventually("vault opens") { mac.isReady }
+        let key = cloud.key
+        try mac.vault.add(VaultEdit(title: "Fixture"))
+        mac.syncSoon(delay: 0)
+        try await eventually("the item is in iCloud") { !cloud.savedIDs.isEmpty }
+        cloud.key = nil
+        let new = OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence()))
+        defer { new.isEnabled = false }
+        new.isEnabled = true
+        try await eventually("it says what to do") {
+            if case .failed(let text) = new.status { text.contains("Open Oriv on a device that has them") } else { false }
+        }
+        XCTAssertNil(cloud.key, "No second key")
+        cloud.key = key
+        new.retry()
+        try await eventually("vault opens") { new.isReady }
+    }
+
+    func testASetupFromBeforeTurningOffNeverReplacesTheKeyOnScreen() async throws {
+        restoreFormsAfterTest()
+        let cloud = MemoryCloud(), passwords = OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence()))
+        defer { passwords.isEnabled = false }
+        // iCloud can answer long after nobody waits for it.
+        var answer: CheckedContinuation<Void, Never>?
+        cloud.atNextKeySave = { await withCheckedContinuation { answer = $0 } }
+        passwords.isEnabled = true
+        try await eventually("the first setup waits for iCloud") { answer != nil }
+        passwords.isEnabled = false
+        passwords.isEnabled = true
+        // Long enough for the second to finish, if it didn't take turns.
+        try await Task.sleep(for: .milliseconds(200))
+        answer?.resume()
+        try await eventually("a key to save, and a sync") { if case .synced = passwords.syncStatus { passwords.newRecoveryKey != nil } else { false } }
+        // And for the first to end, however late it goes on.
+        try await Task.sleep(for: .milliseconds(200))
+        let shown = try XCTUnwrap(passwords.newRecoveryKey), result = await passwords.confirm(shown)
+        XCTAssertEqual(result, .saved)
+        XCTAssertEqual(try shown.unwrap(XCTUnwrap(cloud.recovery)).identifier, cloud.key?.identifier)
+    }
+
+    func testTurningOffWhileICloudTakesTheRecoveryCopyLeavesNoKeyOnScreen() async throws {
+        restoreFormsAfterTest()
+        let cloud = MemoryCloud(), passwords = OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence()))
+        defer { passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("a key to save") { passwords.newRecoveryKey != nil }
+        let shown = try XCTUnwrap(passwords.newRecoveryKey)
+        cloud.onRecoverySaved = { [weak passwords] in passwords?.isEnabled = false }
+        _ = await passwords.confirm(shown)
+        XCTAssertNil(passwords.newRecoveryKey, "Nothing appears once it's off")
+        cloud.onRecoverySaved = nil
+        passwords.isEnabled = true
+        try await eventually("opens and syncs") { if case .synced = passwords.syncStatus { passwords.isReady } else { false } }
+        XCTAssertNil(passwords.newRecoveryKey, "It was saved")
+        XCTAssertEqual(try shown.unwrap(XCTUnwrap(cloud.recovery)).identifier, cloud.key?.identifier)
+    }
+
+    func testAVaultStartedOfflineShowsItsKeyOnceICloudAnswers() async throws {
+        restoreFormsAfterTest()
+        let cloud = MemoryCloud()
+        cloud.refusingRecords = true
+        let passwords = OrivPasswords(.testing(cloud: cloud, presence: ApprovingPresence()))
+        defer { passwords.isEnabled = false }
+        passwords.isEnabled = true
+        try await eventually("paused") { if case .paused = passwords.syncStatus { passwords.isReady } else { false } }
         XCTAssertNil(passwords.newRecoveryKey)
+        cloud.refusingRecords = false
+        passwords.syncSoon(delay: 0)
+        try await eventually("a key to save") { passwords.newRecoveryKey != nil }
+        XCTAssertNil(cloud.recovery)
     }
 
     func testRefusedRecordsStayLocalThenUploadWithoutSyncingNeverList() async throws {
@@ -1484,12 +1650,22 @@ private final class LeakRequests: @unchecked Sendable {
         try await eventually("logins offered", scaleForWebKit: true) { assistant.panel.model.items.count == 2 }
         // The same when the field gets its focus while the vault is still opening.
         let field = try XCTUnwrap(tab.passwordForms.focus)
-        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
-        passwords.isEnabled = false
-        passwords.isEnabled = true
-        XCTAssertFalse(passwords.isReady)
-        assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+        func focusWhileOpening() {
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: nil)
+            passwords.isEnabled = false
+            passwords.isEnabled = true
+            XCTAssertFalse(passwords.isReady)
+            assistant.passwordForms(tab.passwordForms, in: tab, didFocus: field)
+            XCTAssertFalse(assistant.panel.isVisible)
+        }
+        // By the time it's open the person may be somewhere else.
+        assistant.hasKeyboard = { _ in false }
+        focusWhileOpening()
+        try await eventually("vault opens again") { passwords.isReady }
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(assistant.panel.isVisible)
+        assistant.hasKeyboard = { _ in true }
+        focusWhileOpening()
         try await eventually("logins offered once it's open") { assistant.panel.isVisible && assistant.panel.model.items.count == 2 }
         assistant.panel.model.choose(.login(picked))
         try await waitForFixtureCondition("user name filled", timeout: 10) {
@@ -1764,6 +1940,7 @@ private final class LeakRequests: @unchecked Sendable {
     func delete(_ ids: [UUID]) async throws { ids.forEach { items[$0] = nil } }
     func fetchKey() async throws -> VaultKey? { keyReads += 1; try checkAvailability(); return key }
     func saveKeyIfAbsent(_ key: VaultKey) async throws -> VaultKey {
+        if let hold = atNextKeySave { atNextKeySave = nil; await hold() }
         keySaveAttempts += 1
         try checkAvailability()
         if let existing = self.key { return existing }
@@ -1771,10 +1948,16 @@ private final class LeakRequests: @unchecked Sendable {
         return key
     }
     var onRecovery: (() -> Void)?
+    var onRecoverySaved: (() -> Void)?
+    var refusingRecovery = false
+    /// Runs once, when the next setup saves its key.
+    var atNextKeySave: (() async -> Void)?
     func fetchRecovery() async throws -> WrappedVaultKey? { keyReads += 1; onRecovery?(); return recovery }
     func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
+        if refusingRecovery { throw URLError(.notConnectedToInternet) }
         if let recovery { return recovery }
         recovery = wrapped
+        onRecoverySaved?()
         return wrapped
     }
 }

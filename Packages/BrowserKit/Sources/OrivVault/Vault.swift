@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import Synchronization
 
 public enum VaultError: Error, Equatable, Sendable {
     case locked
@@ -123,8 +124,21 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     public private(set) var isLocked = true
     /// Counts locks and unlocks, so a read in the background can tell whether it was overtaken.
     /// Each stops the reads under way, however many there are.
-    @ObservationIgnored private var lockChanges = 0 { didSet { for reading in readings.values { reading.cancel() }; readings = [:] } }
+    @ObservationIgnored private var lockChanges = 0 { didSet {
+        for reading in readings.values { reading.cancel() }; readings = [:]
+        stopImports()
+    } }
     @ObservationIgnored private(set) var readings: [UUID: Task<Result<Opening, any Error>, Never>] = [:]
+    /// These stay listed until they have really ended, as the next unlock waits for them.
+    @ObservationIgnored private(set) var writings: [UUID: Task<Written, Never>] = [:]
+    @ObservationIgnored private var gates: [UUID: WriteGate] = [:]
+    /// Counts the times imports were stopped, so one can tell whether that happened since it began.
+    @ObservationIgnored private(set) var importStops = 0
+    /// The last import in line. Each waits for the one before it.
+    @ObservationIgnored var lastImport: Task<VaultImportResult, any Error>?
+    public var isImporting: Bool { lastImport != nil }
+    /// What was saved by anything else since the import last compared itself with the vault.
+    @ObservationIgnored let arrivals = Arrivals()
     /// SHA-1 hashes of passwords a leak check found, and of every password checked this session.
     /// Kept in memory only, like the passwords themselves.
     var leakedHashes: Set<String> = [] { didSet { knownIssues = nil } }
@@ -173,13 +187,18 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         try open(Opening(storage, key: key), with: key, readOnly: readOnly)
     }
 
-    /// Unlocks like `unlock`, but reads and decrypts off the main actor. Nothing can change the stored
-    /// items while the vault is locked. If it was locked or unlocked during the read, what was read may be
-    /// out of date or no longer wanted, so it stops, what it has is dropped and the answer is false.
+    /// Unlocks like `unlock`, but reads and decrypts off the main actor. An import that locking stopped may
+    /// still be writing one item, so it waits for that. Otherwise nothing can change the stored items while
+    /// the vault is locked. If it was locked or unlocked during the read, what was read may be out of date
+    /// or no longer wanted, so it stops, what it has is dropped and the answer is false.
     public func unlockInBackground(with key: VaultKey) async throws -> Bool {
         guard isLocked else { return false }
         let started = lockChanges, storage = storage, id = UUID()
-        let reading = Task.detached(priority: .userInitiated) { Result { try Opening(storage, key: key, checking: Task.checkCancellation) } }
+        let writings = Array(writings.values)
+        let reading = Task.detached(priority: .userInitiated) {
+            for writing in writings { _ = await writing.value }
+            return Result { try Opening(storage, key: key, checking: Task.checkCancellation) }
+        }
         readings[id] = reading
         defer { readings[id] = nil }
         let read = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
@@ -226,6 +245,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         agentLog = []
         isLocked = true
         lockChanges += 1
+        arrivals.removeAll()
     }
 
     // MARK: Lists
@@ -266,14 +286,103 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
     @discardableResult
     public func add(_ edit: VaultEdit, kind: VaultItem.Kind = .login) throws -> VaultEntry {
         try requireUnlocked()
+        let item = try newItem(edit, kind: kind)
+        try persist(item)
+        return VaultEntry(item)
+    }
+
+    func newItem(_ edit: VaultEdit, kind: VaultItem.Kind) throws -> VaultItem {
         let date = now()
         var item = VaultItem(kind: kind, createdAt: date)
         item.apply(try Self.normalized(edit), at: date)
         if item.title.isEmpty, let host = item.sites.first.flatMap(URL.init(string:))?.host {
             item.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
-        try persist(item)
-        return VaultEntry(item)
+        return item
+    }
+
+    /// How many items were dealt with, in order, and what stopped the rest.
+    struct Written: Sendable {
+        var count = 0
+        /// Positions of those that arrived from elsewhere meanwhile, so they weren't added.
+        var arrived: Set<Int> = []
+        var failure: (any Error)?
+    }
+
+    /// Accounts and notes, to notice when an import and something else add the same one.
+    final class Arrivals: Sendable {
+        private enum Name: Hashable { case login(site: String, username: String), note(title: String, text: String) }
+        private let names = Mutex<Set<Name>>([])
+
+        private static func names(of item: VaultItem) -> [Name] {
+            guard item.kind == .login else { return [.note(title: item.title, text: item.notes)] }
+            let username = item.username.folding(options: .caseInsensitive, locale: nil)
+            return (item.sites.isEmpty ? [""] : item.sites).map { .login(site: $0, username: username) }
+        }
+        func insert(_ item: VaultItem) { names.withLock { $0.formUnion(Self.names(of: item)) } }
+        func contains(_ item: VaultItem) -> Bool { names.withLock { names in Self.names(of: item).contains { names.contains($0) } } }
+        func removeAll() { names.withLock { $0 = [] } }
+        var isEmpty: Bool { names.withLock { $0.isEmpty } }
+    }
+
+    /// Stops the import under way and those waiting. What is saved stays, and nothing is written after this.
+    public func stopImports() {
+        importStops += 1
+        for writing in writings.values { writing.cancel() }
+        for gate in gates.values { gate.close() }
+    }
+
+    /// Lets an import be stopped between two writes.
+    private final class WriteGate: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var closing: Date?, isWriting = false
+
+        func write(_ save: () throws -> Void) throws {
+            guard condition.withLock({ isWriting = closing == nil; return isWriting }) else { throw VaultError.locked }
+            defer { condition.withLock { isWriting = false; condition.broadcast() } }
+            try save()
+        }
+        /// Waits for the one small file being written. Only a disk that hangs takes longer, and doesn't hang Oriv.
+        /// Locking again doesn't wait again.
+        func close() {
+            condition.withLock {
+                let limit = closing ?? Date(timeIntervalSinceNow: 0.25)
+                closing = limit
+                while isWriting, condition.wait(until: limit) {}
+            }
+        }
+    }
+
+    /// Encrypts and writes new items off the main actor, then shows them all at once. Nothing else knows
+    /// a new item yet, so nothing else can change or remove it meanwhile. Locking stops it. What was
+    /// written by then stays, and is there after the next unlock. It ends early at an item that just arrived
+    /// from elsewhere, and takes back one that arrived while it was being written.
+    func addInBackground(_ new: [VaultItem]) async -> Written {
+        guard let key else { return Written(failure: VaultError.locked) }
+        guard !new.isEmpty else { return Written() }
+        let started = lockChanges, storage = storage, id = UUID(), gate = WriteGate(), arrivals = arrivals
+        let writing = Task.detached(priority: .userInitiated) {
+            var written = Written()
+            do {
+                for item in new {
+                    if arrivals.contains(item) { break }
+                    let sealed = try SealedItem.seal(item, with: key)
+                    try gate.write { try storage.save(sealed) }
+                    written.count += 1
+                }
+            } catch { written.failure = error }
+            return written
+        }
+        writings[id] = writing; gates[id] = gate
+        var written = await writing.value
+        writings[id] = nil; gates[id] = nil
+        guard lockChanges == started else { written.failure = VaultError.locked; return written }
+        for (index, item) in new.prefix(written.count).enumerated() where arrivals.contains(item) {
+            if (try? storage.remove(id: item.id)) != nil { written.arrived.insert(index) }
+        }
+        let added = new.prefix(written.count).enumerated().filter { !written.arrived.contains($0.offset) }
+        items.merge(added.map { ($0.element.id, $0.element) }) { current, _ in current }
+        return written
     }
 
     public func update(_ id: UUID, with edit: VaultEdit) throws {
@@ -306,10 +415,13 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
 
     /// Removes an item for good. Only items already in Recently Deleted can go, and with `deletedAt`
     /// only while that is still the deletion meant: another device can recover, change and delete it again.
-    public func deletePermanently(_ id: UUID, deletedAt: Date? = nil) throws {
+    /// Returns whether it went.
+    @discardableResult
+    public func deletePermanently(_ id: UUID, deletedAt: Date? = nil) throws -> Bool {
         let item = try existing(id)
-        guard item.isDeleted, deletedAt == nil || item.deletedAt == deletedAt else { return }
+        guard item.isDeleted, deletedAt == nil || item.deletedAt == deletedAt else { return false }
         try removePermanently([id])
+        return true
     }
 
     /// Removes everything in Recently Deleted for good, or only the given items whose deletion is
@@ -566,6 +678,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         guard let key else { throw VaultError.locked }
         try storage.save(SealedItem.seal(item, with: key))
         items[item.id] = item
+        if isImporting, !item.isDeleted { arrivals.insert(item) }
     }
 
     private func sorted(_ values: some Sequence<VaultItem>) -> [VaultEntry] {

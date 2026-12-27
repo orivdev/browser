@@ -657,7 +657,7 @@ struct MobilePasswordsImport: View {
     enum Step: Equatable {
         case choose
         case review(VaultImportPlan, source: PasswordImportSource)
-        case done(VaultImportResult, source: PasswordImportSource)
+        case done(VaultImportResult, source: PasswordImportSource, needsExport: Bool)
     }
 
     @Environment(\.browserTheme) private var theme
@@ -672,6 +672,7 @@ struct MobilePasswordsImport: View {
     @State private var reading: URL?
     @State private var error: String?
     @State private var useImported = false
+    @State private var isSaving = false
     @State private var trash: TrashState = .notTried
     @State private var applied = 0
     @State private var failures = 0
@@ -690,7 +691,7 @@ struct MobilePasswordsImport: View {
             switch step {
             case .choose: choose
             case .review(let plan, let source): review(plan, source: source)
-            case .done(let result, let source): done(result, source: source)
+            case .done(let result, let source, let needsExport): done(result, source: source, needsExport: needsExport)
             }
         }
         .orivListStyle(theme)
@@ -775,9 +776,10 @@ struct MobilePasswordsImport: View {
                     Text(one ? "The replaced password moves to the login’s history." : "Replaced passwords move to each login’s history.")
                 }
                 .listRowBackground(theme.surfaceRaised)
+                .disabled(isSaving)
                 .accessibilityIdentifier("passwordsImportConflictChoice")
             }
-            let skipped = PasswordImportText.skippedLines(plan.file)
+            let skipped = PasswordImportText.skippedLines(plan)
             if !skipped.isEmpty {
                 Section("Not imported") {
                     ForEach(skipped, id: \.self) { line in
@@ -786,23 +788,28 @@ struct MobilePasswordsImport: View {
                 }
                 .listRowBackground(theme.surfaceRaised)
             }
-            if saving == 0 && plan.conflicts.isEmpty {
+            if saving == 0 && plan.conflicts.isEmpty && plan.differentCodes == 0 {
                 Section {} footer: { Text("Everything here is already in Oriv Passwords.") }
             }
         }
         .navigationTitle("Review import")
         .navigationBarBackButtonHidden()
+        .interactiveDismissDisabled(isSaving)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                if source.exportFile == nil { Button("Cancel") { dismiss() } }
-                else { Button("Back") { error = nil; step = .choose } }
+                Group {
+                    if source.exportFile == nil { Button("Cancel") { dismiss() } }
+                    else { Button("Back") { error = nil; step = .choose } }
+                }
+                .disabled(isSaving)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             if saving > 0 {
-                bottomButton("Import \(PasswordImportText.count(saving, "Item", "Items"))", id: "passwordsImportConfirmButton") {
+                bottomButton(PasswordImportText.action(changes), id: "passwordsImportConfirmButton") {
                     apply(plan, source: source)
                 }
+                .disabled(isSaving)
             } else {
                 bottomButton("Done", id: "passwordsImportDoneButton") { dismiss() }
             }
@@ -810,7 +817,7 @@ struct MobilePasswordsImport: View {
         .navigationSubtitle(source.subtitle(plan.file))
     }
 
-    private func done(_ result: VaultImportResult, source: PasswordImportSource) -> some View {
+    private func done(_ result: VaultImportResult, source: PasswordImportSource, needsExport: Bool) -> some View {
         Form {
             Section {
                 Label {
@@ -820,35 +827,37 @@ struct MobilePasswordsImport: View {
                 }
             }
             .listRowBackground(theme.surfaceRaised)
-            if let file = source.exportFile {
-            Section {
-                switch trash {
-                case .trashed:
-                    Label {
-                        VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                            Text("Export file moved to Recently Deleted").font(OrivType.headline).foregroundStyle(theme.text)
-                            Text("Empty Recently Deleted in Files when you’re ready to remove it for good.")
-                                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                        }
-                    } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success) }
-                case .failed:
-                    Label {
-                        Text("Oriv couldn’t remove this file automatically. Open Files and delete \(file.lastPathComponent), then empty Recently Deleted.")
-                            .font(OrivType.detail).foregroundStyle(theme.text)
-                    } icon: { Image(systemName: "info.circle").foregroundStyle(theme.warning) }
-                case .notTried:
-                    Label {
-                        VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
-                            Text("Delete your export file").font(OrivType.headline).foregroundStyle(theme.text)
-                            Text("\(file.lastPathComponent) isn’t encrypted. Delete it so your passwords don’t stay readable on this iPhone.")
-                                .font(OrivType.detail).foregroundStyle(theme.textSecondary)
-                        }
-                    } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme.warning) }
-                    DestructiveRow(title: "Delete Export File", symbol: "trash") { moveToTrash(file) }
-                        .accessibilityIdentifier("passwordsImportTrashButton")
+            if let file = source.exportFile, needsExport {
+                Section {} footer: { Text(PasswordImportText.keepExport(file)) }
+            } else if let file = source.exportFile {
+                Section {
+                    switch trash {
+                    case .trashed:
+                        Label {
+                            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                                Text("Export file moved to Recently Deleted").font(OrivType.headline).foregroundStyle(theme.text)
+                                Text("Empty Recently Deleted in Files when you’re ready to remove it for good.")
+                                    .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                            }
+                        } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success) }
+                    case .failed:
+                        Label {
+                            Text("Oriv couldn’t remove this file automatically. Open Files and delete \(file.lastPathComponent), then empty Recently Deleted.")
+                                .font(OrivType.detail).foregroundStyle(theme.text)
+                        } icon: { Image(systemName: "info.circle").foregroundStyle(theme.warning) }
+                    case .notTried:
+                        Label {
+                            VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
+                                Text("Delete your export file").font(OrivType.headline).foregroundStyle(theme.text)
+                                Text("\(file.lastPathComponent) isn’t encrypted. Delete it so your passwords don’t stay readable on this iPhone.")
+                                    .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                            }
+                        } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme.warning) }
+                        DestructiveRow(title: "Delete Export File", symbol: "trash") { moveToTrash(file) }
+                            .accessibilityIdentifier("passwordsImportTrashButton")
+                    }
                 }
-            }
-            .listRowBackground(theme.surfaceRaised)
+                .listRowBackground(theme.surfaceRaised)
             }
         }
         .navigationTitle("Import complete")
@@ -896,14 +905,23 @@ struct MobilePasswordsImport: View {
     }
 
     private func apply(_ plan: VaultImportPlan, source: PasswordImportSource) {
-        guard let result = passwords.apply(plan, replacingConflicts: useImported) else {
-            error = "Oriv couldn’t save the imported passwords. Nothing was changed."
-            failures += 1
-            return
-        }
+        guard !isSaving else { return }
+        isSaving = true
         error = nil
-        applied += 1
-        step = .done(result, source: source)
+        let replacing = useImported
+        Task {
+            defer { isSaving = false }
+            do {
+                let result = try await passwords.apply(plan, replacingConflicts: replacing)
+                applied += 1
+                step = .done(result, source: source,
+                             needsExport: PasswordImportText.needsExport(result, of: plan, replacingConflicts: replacing))
+            } catch {
+                if let stopped = error as? VaultImportStopped { step = .review(stopped.rest, source: source) }
+                self.error = PasswordImportText.stopped(error, replacingConflicts: replacing)
+                failures += 1
+            }
+        }
     }
 
     private func moveToTrash(_ url: URL) {

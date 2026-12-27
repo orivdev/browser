@@ -2,6 +2,46 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.7 (2026-12-27)
+
+No new features. Oriv is much more careful with what you've typed, downloaded, imported and saved.
+
+**Text and tabs**
+
+- **Unsent text.** iPhone now asks before it closes or moves a tab with text you haven't sent. If a site fails to send your form, Oriv still knows the text is there, even if the site hid the form for a moment.
+- **After an update,** all your tabs and split views come back in every profile you had open. From the next update on, it no longer matters how you started the update or how long it took.
+- **Auto-archive** no longer closes tabs it can't keep or reopen, including results of a form you sent.
+- **Close Other Tabs** on iPhone closes nothing if the tab you wanted to keep has already gone.
+- **Closing many tabs** at once no longer loads the sleeping ones first.
+
+**Private windows and downloads**
+
+- **Closing a private window** on Mac asks first if you'd lose text you typed, or a download that's running, paused or not saved yet.
+- **A page that closes itself** no longer takes your private download with it. You can still continue one you paused, or that lost its connection, as long as private browsing is open.
+- **Closing your last private tab** asks first if a private download hasn't finished. Then it stops, and its unfinished file is deleted.
+
+**Oriv Passwords**
+
+- **Recovery key.** Your recovery key works once you've saved it and chosen Done, and a key that's in use is never replaced. If Oriv closes before that, you get a new one next time. If iCloud can't be reached, you can try again or choose Not Now. If another of your devices set up its key first, Oriv tells you. The key is also hidden in the iPhone app switcher.
+- **After an iCloud reset,** a device with other passwords, or none, no longer puts its own key in iCloud, which could stop your recovery key from working.
+- **Importing** no longer freezes Oriv, overwrites a login that changed after you reviewed the import, clears a password when only its verification code is imported, or adds logins twice. It says what was left out and why, and how much was saved if it stops halfway. Oriv only offers to delete the export once everything in it is saved. Locking Passwords stops an import, and quitting during one asks first.
+- **Editing on iPhone.** A page opened from another app or device waits until you've finished editing a password. It opens only in the profile it was meant for; if that profile is gone, Oriv tells you instead.
+- **Scanning a page for a verification code** only reads the page you started on.
+- **Deleting for good** no longer says it worked when nothing was removed.
+
+**Long pages**
+
+- **iPhone** tells you when a page is too long to save or print in full, and offers a PDF when that keeps all of it.
+- **Mac** tells you when a copied picture holds only part of the page.
+
+**Fixes**
+
+- History you cleared is no longer sent to iCloud when one of your profiles is damaged, even after you archive it.
+- The question about opening another app goes away when its page closes.
+- A damaged bookmark file no longer freezes Oriv while importing, and bookmarks are no longer reported as imported into a profile you've left.
+- An extension you remove stays removed, and one you add again stays.
+- Translation no longer uses more and more memory on pages that update all the time, and keeps going when a page moves its text. Show Original also restores text that comes back later.
+
 ## 1.7.6 (2026-12-27)
 
 No new features. Oriv has less to wait for after an install and when it opens, and iPhone screens close with the page they belong to without losing what you're writing.

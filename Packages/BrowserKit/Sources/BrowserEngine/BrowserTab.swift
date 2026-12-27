@@ -377,6 +377,11 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
     }
 
+    /// Whether its address brings an open page back. What a site answered to a sent form can't be asked for again.
+    var reopensFromAddress: Bool {
+        backingWebView == nil || !pendingNavigationHasBody && !committedNavigationHasBody
+            && [pendingNavigationMethod, committedNavigationMethod].allSatisfy { ($0 ?? "GET") == "GET" }
+    }
     public var record: TabRecord {
         let restorableURL = url.flatMap { url -> URL? in
             #if os(macOS)
@@ -1458,8 +1463,9 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
 
     /// Reports whether a frame holds text the person typed and would have to type again: text in a
     /// text area or rich editor, or in two or more single-line fields. Search and filter boxes,
-    /// passwords, checkboxes, menus and sliders never count, and neither does text that was sent
-    /// (a submitted form, or a chat box the site emptied), deleted, or removed with its form.
+    /// passwords, checkboxes, menus and sliders never count, and neither does text that was deleted,
+    /// emptied by the site after sending, or removed with its form. Submitting a form isn't enough:
+    /// the site may send it by script and fail, with the text still there.
     /// Each frame reports under its own token so one frame can't clear another's text.
     static let editedTextScript = """
         (() => {
@@ -1469,8 +1475,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         const lineTypes = new Set(['text', 'email', 'tel', 'url', 'number']);
         const searchWords = /search|query|filter|find/i;
         const before = new WeakMap();
-        const touched = new Set();
-        let edited = false, timer = 0, observer = null;
+        const touched = new Set(), rich = new WeakSet(), submitted = new WeakMap();
+        let edited = false, timer = 0, following = 0, observer = null, watching = '';
         function post(value) { window.webkit.messageHandlers.editedField.postMessage({frame, edited: value}); }
         function host(node) {
             let element = node instanceof Element ? node : node && node.parentElement;
@@ -1485,16 +1491,17 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             const label = [element.getAttribute('name'), element.id, element.getAttribute('placeholder'),
                            element.getAttribute('aria-label')].join(' ');
             if (searchWords.test(label)) return null;
-            if (element.isContentEditable) return 'text';
-            if (element.readOnly || element.disabled) return null;
+            if (element.isContentEditable || rich.has(element)) return 'text';
             if (element instanceof HTMLTextAreaElement) return 'text';
             if (element instanceof HTMLInputElement && lineTypes.has(element.type)) return 'line';
             return null;
         }
-        function read(element) { return (element.isContentEditable ? element.textContent : element.value) || ''; }
+        // Sites lock fields while they send, so this counts only when typing starts.
+        function locked(element) { return element.readOnly || element.disabled; }
+        function read(element) { return (rich.has(element) || element.isContentEditable ? element.textContent : element.value) || ''; }
         function remember(event) {
             const element = host(event.target);
-            if (element && !before.has(element) && kind(element)) before.set(element, read(element));
+            if (element && !before.has(element) && !locked(element) && kind(element)) before.set(element, read(element));
         }
         function changed(element) {
             const now = read(element).trim();
@@ -1503,43 +1510,59 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         }
         function measure() {
             clearTimeout(timer); timer = 0;
-            let lines = 0, text = false;
+            let lines = 0, text = false, awaited = false;
             for (const element of touched) {
-                if (!element.isConnected) { touched.delete(element); continue; }
+                // A site can take a form away or hide it while it sends, and bring it back when that fails.
+                const recent = performance.now() - submitted.get(element) < 120000;
+                if (!element.isConnected) {
+                    if (recent) awaited = true; else touched.delete(element);
+                    continue;
+                }
                 const type = kind(element);
                 if (!type || !changed(element)) continue;
-                if (type === 'text') { text = true; break; }
-                lines += 1;
+                if (submitted.has(element) && !element.checkVisibility()) { awaited ||= recent; continue; }
+                if (type === 'text') text = true; else lines += 1;
             }
-            update(text || lines >= 2);
+            update(text || lines >= 2, awaited);
         }
-        function update(value) {
+        function update(value, awaited) {
+            // Only a page with unsent text is watched, so a site that empties or removes it is noticed. While a
+            // form just sent is away or hidden, that includes what can show it again.
+            const watch = value ? 'text' : awaited ? 'form' : '';
+            if (watch !== watching) {
+                watching = watch;
+                if (observer) observer.disconnect();
+                observer = watch ? new MutationObserver(() => schedule()) : null;
+                const changes = {childList: true, subtree: true, characterData: true};
+                if (watch === 'form') changes.attributeFilter = ['class', 'style', 'hidden', 'open'];
+                if (observer) observer.observe(document, changes);
+            }
             if (value === edited) return;
             edited = value;
             post(value);
-            // Only a page with unsent text is watched, so a site that empties or removes it is noticed.
-            if (value && !observer) {
-                observer = new MutationObserver(() => schedule());
-                observer.observe(document, {childList: true, subtree: true, characterData: true});
-            } else if (!value && observer) {
-                observer.disconnect(); observer = null;
-            }
         }
         function schedule() { if (!timer) timer = setTimeout(measure, 250); }
         function recheck() { if (edited) { schedule(); setTimeout(schedule, 1500); } }
         function track(event) {
             if (!event.isTrusted) return;
             const element = host(event.target);
-            if (!element || !kind(element)) return;
-            touched.add(element);
+            if (!element || locked(element) || !kind(element)) return;
+            if (element.isContentEditable) rich.add(element);
+            touched.add(element); submitted.delete(element);
             measure();
+        }
+        // A site that has sent a form empties, hides or removes it, sometimes much later and without
+        // changing anything the observer sees. So this looks again for two minutes, less and less often.
+        function follow(delay) {
+            clearTimeout(following);
+            following = setTimeout(() => { measure(); if (touched.size && delay < 60000) follow(delay * 2); }, delay);
         }
         function sent(event) {
             const form = event.target;
-            for (const field of form && form.elements ? Array.from(form.elements) : []) {
-                if (touched.has(field)) before.set(field, read(field));
+            for (const element of touched) {
+                if (element.form === form || form.contains(element)) submitted.set(element, performance.now());
             }
-            measure();
+            follow(250);
         }
         document.addEventListener('focusin', remember, true);
         document.addEventListener('beforeinput', remember, true);
@@ -1553,6 +1576,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         window.addEventListener('popstate', recheck);
         window.addEventListener('hashchange', recheck);
         window.addEventListener('pageshow', () => { if (edited) post(true); });
+        // Timers all but stop in a page that isn't on screen.
+        document.addEventListener('visibilitychange', () => { if (touched.size) measure(); });
         window.addEventListener('pagehide', () => { if (edited) post(false); });
         })();
         """

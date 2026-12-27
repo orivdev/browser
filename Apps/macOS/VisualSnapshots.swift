@@ -526,7 +526,7 @@ import WebKit
                 stage(PasswordSavePromptView(prompt: update, passwords: passwords)).environment(\.controlActiveState, .key)
             }
             await capture("mac-passwords-\(name)-recovery", directory, CGSize(width: 520, height: 420), key: false, settle: 300, appearance: appearance) {
-                RecoveryKeyView(recoveryKey: RecoveryKey.generate().displayString) {}
+                RecoveryKeyView(recoveryKey: RecoveryKey.generate().displayString)
             }
             profiles.controller.appearance = appearance
             await capture("mac-passwords-\(name)-settings", directory, CGSize(width: 800, height: 1320), key: false,
@@ -624,7 +624,7 @@ import WebKit
                     PasswordsImportSheet(passwords: passwords, step: .review(plan, source: .file(file)))
                 }
                 await capture("mac-passwords-import-\(name)-done", directory, CGSize(width: 560, height: 360), key: false, settle: 300, appearance: appearance) {
-                    PasswordsImportSheet(passwords: passwords, step: .done(VaultImportResult(added: 2, updated: 1), source: .file(file)))
+                    PasswordsImportSheet(passwords: passwords, step: .done(VaultImportResult(added: 2, updated: 1), source: .file(file), needsExport: false))
                 }
             }
         } else {

@@ -83,9 +83,14 @@ import BrowserEngine
             if updated != self.storedProfiles { self.storedProfiles = updated; self.persist() }
         })
         continuity.didOpenRequest = { [weak self] profileID, tabID in
-            guard let self, self.continuity.isForeground, let profile = self.profiles.first(where: { $0.id == profileID }) else { return }
-            self.current.sheet = nil; self.select(profile); self.current.session.selectTab(tabID)
+            guard let self, self.continuity.isForeground || self.isWriting else { return }
+            self.showFromOutside { [weak self] in
+                guard let self, let profile = self.profiles.first(where: { $0.id == profileID }) else { return }
+                if self.continuity.isForeground { self.current.sheet = nil; self.select(profile) }
+                self.controllers[profileID]?.session.selectTab(tabID)
+            }
         }
+        continuity.selectsOpenedPage = { [weak self] in self?.isWriting != true }
         finishDeletedProfiles()
     }
     /// Profiles another device deleted.
@@ -126,7 +131,13 @@ import BrowserEngine
         created.profiles = self
         controllers[profile.id] = created; return created
     }
-    func openContinuityPage(_ page: ContinuityPage) {
+    /// A password is being added or edited. An editor can't be left without its sheet.
+    private var isWriting: Bool { current.sheet != nil && current.passwordAssistant.isEditing }
+    private func showFromOutside(_ show: @escaping () -> Void) {
+        if isWriting { current.passwordAssistant.afterEditing(show) } else { show() }
+    }
+    func openContinuityPage(_ page: ContinuityPage) { showFromOutside { [weak self] in self?.show(page) } }
+    private func show(_ page: ContinuityPage) {
         current.perform("open this page") {
             guard !continuity.state.isProfileDeleted(page.profile.id) else { throw ProfileError.missing }
             if !profiles.contains(where: { $0.id == page.profile.id }) {
@@ -193,8 +204,19 @@ import BrowserEngine
     func background() { controllers.values.forEach { $0.background() }; externalPrivate?.background(); continuity.setForeground(false) }
     func route(_ url: URL) {
         guard ExternalLinkRouting.accepts(url) else { return }
-        guard openExternalLinksPrivately else {
-            if current.profileID == nil, let profile = profiles.first(where: { $0.id == lastRegularProfileID }) { select(profile) }
+        let isPrivate = openExternalLinksPrivately, profile = lastRegularProfileID
+        showFromOutside { [weak self] in self?.show(url, isPrivate: isPrivate, profile: profile) }
+    }
+    /// Where a link belongs is settled when it arrives, even if it has to wait.
+    private func show(_ url: URL, isPrivate: Bool, profile id: UUID) {
+        guard isPrivate else {
+            if current.profileID != id, let profile = profiles.first(where: { $0.id == id }) { select(profile) }
+            // Archived or deleted by now. No other profile takes the link.
+            guard current.profileID == id, !continuity.state.isProfileDeleted(id) else {
+                current.sheet = nil
+                current.notice = OrivNotice(message: OrivStrings.linkProfileGone, tone: .danger)
+                return
+            }
             current.route(url); return
         }
         current.sheet = nil; current.background(leavingProfile: current.profileID != nil)

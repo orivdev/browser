@@ -117,7 +117,8 @@ public final class BrowserSession {
     @ObservationIgnored public var handleDownload: ((WKDownload) -> Void)?
     /// The tab a download began in, while `handleDownload` runs. The download's own web view can be gone by then.
     @ObservationIgnored public private(set) weak var downloadOrigin: BrowserTab?
-    @ObservationIgnored public var handleExternalURL: ((URL) -> Void)?
+    /// A link for another app, and the page it's on.
+    @ObservationIgnored public var handleExternalURL: ((URL, BrowserTab) -> Void)?
     @ObservationIgnored public var shouldSelectTab: ((BrowserTab) -> Bool)?
     @ObservationIgnored public var didSelectTab: ((BrowserTab) -> Void)?
     public private(set) var linkPreview: LinkPreview?
@@ -186,6 +187,15 @@ public final class BrowserSession {
     @ObservationIgnored var now: () -> Date = { Date() }
     @ObservationIgnored private let regularDataStore: WKWebsiteDataStore
     @ObservationIgnored private var privateDataStore: WKWebsiteDataStore?
+    /// Private stores whose pages have gone while a download still needs them. They end with the private
+    /// session at the latest.
+    @ObservationIgnored private var downloadStores: [WKWebsiteDataStore] = []
+    /// Whether a download from this store is running or can go on.
+    @ObservationIgnored public var downloadNeedsStore: ((WKWebsiteDataStore) -> Bool)?
+    /// Whether a private download is running or can go on.
+    @ObservationIgnored public var hasPrivateDownloads: (() -> Bool)?
+    /// The last private tab has closed, so private downloads that haven't finished stop.
+    @ObservationIgnored public var privateBrowsingEnded: (() -> Void)?
     @ObservationIgnored private var prewarmWebView: WKWebView?
     @ObservationIgnored private var prewarmReleaseTask: Task<Void, Never>?
     @ObservationIgnored private var didPrewarmWebKit = false
@@ -201,7 +211,7 @@ public final class BrowserSession {
 
     public init(store: (any BrowserSessionStore)? = nil, dataStore: WKWebsiteDataStore = .default(),
                 adBlocker: AdBlocker = AdBlocker(), settings: BrowserSettings = BrowserSettings(), externalPrivate: Bool = false, faviconDirectory: URL? = nil,
-                recordsQAFixtureHistory: Bool = false) {
+                recordsQAFixtureHistory: Bool = false, reopensEveryTab: Bool = false) {
         siteIcons = SiteIconStore(directory: externalPrivate ? nil : faviconDirectory)
         isExternalPrivate = externalPrivate
         self.recordsQAFixtureHistory = recordsQAFixtureHistory
@@ -223,7 +233,7 @@ public final class BrowserSession {
                     appliedOpenRequests = snapshot.appliedOpenRequests ?? []
                     appliedJournal = snapshot.appliedJournal
                     bookmarks = snapshot.bookmarks
-                    tabs = (settings.restoresAllTabs ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
+                    tabs = (settings.restoreTabs || reopensEveryTab ? snapshot.tabs : snapshot.tabs.filter(\.isPinned)).map { makeTab(record: $0) }
                     // A tab with no saved time counts as used now, so an update never archives at once.
                     let activity = snapshot.tabLastActive ?? [:]
                     for tab in tabs { if let date = activity[tab.id.uuidString] { tab.lastActiveAt = date } }
@@ -329,13 +339,26 @@ public final class BrowserSession {
     public var regularWebsiteDataStore: WKWebsiteDataStore { regularDataStore }
 
     /// A blank, detached web view in `store`, used to resume or retry a download after the
-    /// tab that started it has closed. A private store only qualifies while one of this
-    /// session's tabs still uses it, so a private download never outlives its private session.
+    /// tab that started it has closed. A private store only qualifies while one of this session's
+    /// tabs, or an unfinished download, still uses it, and a private download never outlives its
+    /// private session.
     public func makeDownloadHost(for store: WKWebsiteDataStore) -> WKWebView? {
-        guard !isShutDown, store === regularDataStore || livePages.contains(where: { $0.websiteDataStore === store }) else { return nil }
+        guard !isShutDown, store === regularDataStore || livePages.contains(where: { $0.websiteDataStore === store })
+                || downloadStores.contains(where: { $0 === store }) else { return nil }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         return WKWebView(frame: .zero, configuration: configuration)
+    }
+    /// A private page can report a download after it closed. Once private browsing has ended, nothing may start.
+    public func takesDownload(from tab: BrowserTab?) -> Bool { tab?.isPrivate != true || livePages.contains(where: \.isPrivate) }
+    /// Call when a download has ended.
+    public func releaseDownloadStores() { downloadStores.removeAll { downloadNeedsStore?($0) != true } }
+    private func close(_ tab: BrowserTab) {
+        if tab.isPrivate, let store = tab.websiteDataStore, !downloadStores.contains(where: { $0 === store }), downloadNeedsStore?(store) == true {
+            downloadStores.append(store)
+        }
+        tab.close()
+        didCloseTab?(tab.id)
     }
 
     /// Start WebKit and its networking process for the active regular profile at launch, along
@@ -418,7 +441,8 @@ public final class BrowserSession {
             tabs.removeAll()
             selectedTabID = nil
         }
-        privateDataStore = nil
+        privateDataStore = nil; downloadStores = []
+        downloadNeedsStore = nil; hasPrivateDownloads = nil; privateBrowsingEnded = nil
         adBlocker.endPrivateSession()
         settings.endPrivateSession()
         tabSnapshots.removeAll()
@@ -639,6 +663,24 @@ public final class BrowserSession {
 
     public func closeTab(_ id: UUID) { removeTab(id, rememberInRecentlyClosed: true) }
 
+    /// Closes several tabs. The one that stays, `kept` or the next in line, is selected before any of them
+    /// goes, so none in between wakes up only to close.
+    public func closeTabs(_ ids: [UUID], keeping kept: UUID? = nil) {
+        if kept == nil, ids.count == 1 { closeTab(ids[0]); return }
+        let closing = Set(ids)
+        if let index = tabs.firstIndex(where: { $0.id == selectedTabID }), closing.contains(tabs[index].id) {
+            let stays = { (tab: BrowserTab) in !closing.contains(tab.id) }
+            // Selecting one side of a split wakes the other.
+            splits.removeAll { $0.tabIDs.contains(where: closing.contains) }
+            if let next = tabs.first(where: { $0.id == kept && stays($0) }) ?? tabs[index...].first(where: stays) ?? tabs.last(where: stays) {
+                selectTab(next.id)
+            }
+        }
+        // With no tab left to select, the selected one goes last.
+        for id in ids where id != selectedTabID { closeTab(id) }
+        if let selectedTabID, closing.contains(selectedTabID) { closeTab(selectedTabID) }
+    }
+
     /// A page an agent opened that the person hasn't looked at or pinned. It isn't saved, synced or kept once the
     /// agent is done; its visits are in History.
     private func isUnseenAgentTab(_ tab: BrowserTab) -> Bool {
@@ -666,11 +708,11 @@ public final class BrowserSession {
     }
     #endif
 
-    /// Whether auto-archive may close this tab: a regular, unpinned page in the background with
-    /// nothing in progress that closing would lose or interrupt.
+    /// Whether auto-archive may close this tab: a regular, unpinned page in the background, at an address
+    /// the archive can reopen, with nothing in progress that closing would lose or interrupt.
     public func canArchive(_ tab: BrowserTab) -> Bool {
-        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id && tab.url != nil
-            && !isBusy(tab)
+        !tab.isPrivate && !tab.isPinned && tab.id != selectedTabID && tab.id != splitPartner?.id
+            && tab.record.url != nil && tab.reopensFromAddress && !isBusy(tab)
     }
 
     /// Something on the page would be lost or interrupted by closing it.
@@ -684,13 +726,20 @@ public final class BrowserSession {
     }
 
     /// Closes tabs unused for at least `interval` into the archive, newest first, and returns their ids.
+    /// A full archive makes room only for a tab used since its oldest entry was archived. The rest stay
+    /// open; otherwise, with more old tabs than it holds, each look would push out what the last put away.
     @discardableResult
     public func archiveIdleTabs(unusedFor interval: TimeInterval, now: Date = Date()) -> [UUID] {
         guard !isExternalPrivate, canPersist else { return [] }
-        let idle = tabs.filter { canArchive($0) && now.timeIntervalSince($0.lastActiveAt) >= interval }
+        var kept = archivedTabs
+        var idle = tabs.filter { canArchive($0) && now.timeIntervalSince($0.lastActiveAt) >= interval }
+            .sorted { $0.lastActiveAt > $1.lastActiveAt }
+        for (index, tab) in idle.enumerated() where index + kept.count >= ArchivedTab.limit {
+            guard let oldest = kept.last, tab.lastActiveAt > oldest.archivedAt else { idle = Array(idle.prefix(index)); break }
+            kept.removeLast()
+        }
         guard !idle.isEmpty else { return [] }
-        let archived = idle.sorted { $0.lastActiveAt > $1.lastActiveAt }.map { ArchivedTab(record: $0.record, archivedAt: now) }
-        archivedTabs = Array((archived + archivedTabs).prefix(ArchivedTab.limit))
+        archivedTabs = idle.map { ArchivedTab(record: $0.record, archivedAt: now) } + kept
         for tab in idle { removeTab(tab.id, rememberInRecentlyClosed: false) }
         scheduleSave()
         return idle.map(\.id)
@@ -733,12 +782,13 @@ public final class BrowserSession {
         // Releasing the view can synchronously finish a WebKit request and re-enter closeTab.
         tabs.remove(at: index)
         openers[id] = nil
-        tab.close()
-        didCloseTab?(id)
+        close(tab)
         if let privateDataStore, !tabs.contains(where: { $0.isPrivate && $0.websiteDataStore === privateDataStore }) {
             self.privateDataStore = nil
         }
         if !tabs.contains(where: \.isPrivate) {
+            downloadStores = []
+            privateBrowsingEnded?()
             siteIcons.endPrivateSession()
             adBlocker.endPrivateSession()
             settings.endPrivateSession()
@@ -832,8 +882,7 @@ public final class BrowserSession {
     public func closePreview() {
         guard let preview = linkPreview else { return }
         linkPreview = nil; previewVisits = []
-        preview.tab.close()
-        didCloseTab?(preview.tab.id)
+        close(preview.tab)
     }
 
     // MARK: Small windows (Mac)
@@ -868,8 +917,7 @@ public final class BrowserSession {
     public func closeWindowPage(_ tab: BrowserTab) {
         guard isWindowPage(tab) else { return }
         windowPages.removeAll { $0 === tab }
-        tab.close()
-        didCloseTab?(tab.id)
+        close(tab)
     }
 
     // MARK: Split view
@@ -1045,7 +1093,7 @@ public final class BrowserSession {
         moveTab(id, offset: end - source)
     }
     public func closeOtherTabs(_ id: UUID, toRight: Bool = false) {
-        otherTabIDs(id, toRight: toRight).forEach { closeTab($0) }
+        closeTabs(otherTabIDs(id, toRight: toRight), keeping: id)
     }
     /// The unpinned tabs in the same privacy group that Close Other Tabs (or Close Tabs to the Right) closes.
     public func otherTabIDs(_ id: UUID, toRight: Bool = false) -> [UUID] {
@@ -1133,7 +1181,7 @@ public final class BrowserSession {
             if let selection = change.selection.flatMap({ current($0)?.id }), selection != selectedTabID { selectTab(selection) }
             // Tabs the change opened go again, unless they've been used or closing them would lose something.
             for opened in change.opened {
-                guard let tab = current(opened.id), opened.isBlank ? tab.url == nil : closeRisk([tab.id]) == nil,
+                guard let tab = current(opened.id), !opened.isBlank || tab.url == nil, closeRisk([tab.id]) == nil,
                       tabs.count > 1 else { continue }
                 removeTab(tab.id, rememberInRecentlyClosed: tab.url != nil)
             }
@@ -1207,9 +1255,20 @@ public final class BrowserSession {
 
     public func requiresCloseConfirmation(_ id: UUID) -> Bool { closeRisk([id]) != nil }
 
+    /// Whether private browsing ends with these tabs while a private download hasn't finished.
+    public func stopsPrivateDownloads(closing ids: Set<UUID>) -> Bool {
+        let privateTabs = tabs.filter(\.isPrivate)
+        return !privateTabs.isEmpty && privateTabs.allSatisfy { ids.contains($0.id) } && hasPrivateDownloads?() == true
+    }
+
     /// What closing these tabs would lose that the person can't get back, or nil when nothing would be.
-    public func closeRisk(_ ids: [UUID]) -> CloseRisk? {
-        let closing = tabs.filter { ids.contains($0.id) }
+    /// `leaving` are tabs whose closing is settled, but which are still here until their animation ends.
+    public func closeRisk(_ ids: [UUID], leaving: Set<UUID> = []) -> CloseRisk? {
+        let risk = pageRisk(ids)
+        return stopsPrivateDownloads(closing: leaving.union(ids)) ? .privateDownloads(and: risk) : risk
+    }
+    private func pageRisk(_ ids: [UUID]) -> CloseRisk? {
+        let ids = Set(ids), closing = tabs.filter { ids.contains($0.id) }
         let edited = closing.filter(\.hasEditedFields)
             + (linkPreview.map { ids.contains($0.opener) && $0.tab.hasEditedFields ? [$0.tab] : [] } ?? [])
         if !edited.isEmpty { return .unsentText(pages: edited.map(\.displayTitle)) }
@@ -1573,7 +1632,8 @@ public final class BrowserSession {
     /// Save the receipt atomically with the new regular tab, before activating its WebView.
     /// If the replica tombstone write fails, recovery observes this receipt and never opens a duplicate,
     /// even if the user has since closed the delivered tab or disabled session restoration.
-    @discardableResult public func applyOpenRequest(_ request: ContinuityOpenRequest) throws -> Bool {
+    /// Without `select` the tab stays asleep at the end of the list.
+    @discardableResult public func applyOpenRequest(_ request: ContinuityOpenRequest, select: Bool = true) throws -> Bool {
         _ = try request.validated()
         guard canPersist, !isExternalPrivate else { throw ContinuityError.invalidData }
         guard !appliedOpenRequests.contains(request.id) else { return false }
@@ -1582,7 +1642,8 @@ public final class BrowserSession {
         // must append a distinct tab, never create duplicate identities or replace that page.
         let tabID = tabs.contains { $0.id == request.id } ? UUID() : request.id
         let tab = makeTab(record: TabRecord(id: tabID, title: request.title, url: request.url))
-        tabs.append(tab); appliedOpenRequests.insert(request.id); selectedTabID = tab.id
+        tabs.append(tab); appliedOpenRequests.insert(request.id)
+        if select { selectedTabID = tab.id }
         do {
             let snapshot = snapshot()
             try writer?.saveAndWait(snapshot)
@@ -1591,7 +1652,7 @@ public final class BrowserSession {
             tabs.removeAll { $0 === tab }; appliedOpenRequests.remove(request.id); selectedTabID = previousSelection
             tab.close(); throw error
         }
-        if isProfileActive { tab.activate() }
+        if select, isProfileActive { tab.activate() }
         return true
     }
 
@@ -1744,10 +1805,11 @@ public final class BrowserSession {
             else if self.isWindowPage(tab) { self.bringWindowPageForward?(tab) }
         }
         tab.onExternalURL = { [weak self, weak tab] url in
+            guard let tab else { return }
             #if os(macOS)
-            guard tab?.refusesForAgent != true else { return }
+            guard !tab.refusesForAgent else { return }
             #endif
-            self?.handleExternalURL?(url)
+            self?.handleExternalURL?(url, tab)
         }
         tab.onOpenLink = { [weak self, weak tab] url, select in
             guard let self, let tab else { return }
@@ -1771,20 +1833,22 @@ public enum TabSwipeTarget: Equatable, Sendable {
 }
 
 /// Why closing tabs asks first: something would be lost that the person can't get back.
-public enum CloseRisk: Equatable, Sendable {
+public indirect enum CloseRisk: Equatable, Sendable {
     /// Titles of the pages holding text the person typed and hasn't sent.
     case unsentText(pages: [String])
     /// Private tabs can't be reopened. One at a time closes without asking, like a regular tab.
     case privatePages(Int)
     /// More regular tabs than Recently Closed keeps.
     case beyondRecentlyClosed(Int)
+    /// Private downloads stop when the last private tab closes, whatever else closing would lose.
+    case privateDownloads(and: CloseRisk?)
 
-    public var isUnsentText: Bool { if case .unsentText = self { true } else { false } }
     public var title: String {
         switch self {
         case .unsentText(let pages): pages.count == 1 ? "Close a page with unsent text?" : "Close pages with unsent text?"
         case .privatePages(let count): "Close \(count) private tabs?"
         case .beyondRecentlyClosed(let count): "Close \(count) tabs?"
+        case .privateDownloads(let other): other?.title ?? "Close your last private tab?"
         }
     }
     public var message: String {
@@ -1794,6 +1858,7 @@ public enum CloseRisk: Equatable, Sendable {
                 : "You typed text on \(pages.count) pages that hasn’t been sent. Closing the tabs may lose it."
         case .privatePages: "Private tabs can’t be reopened from History or Recently Closed."
         case .beyondRecentlyClosed: "Recently Closed keeps the last \(BrowserSession.recentlyClosedLimit) tabs, so some of these can’t be reopened."
+        case .privateDownloads(let other): [other?.message, "Private downloads that haven’t finished will stop."].compactMap(\.self).joined(separator: " ")
         }
     }
 }

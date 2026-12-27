@@ -116,6 +116,7 @@ import Observation
                 bundleID: Bundle.main.bundleIdentifier ?? "local.personalbrowser.mac"
             )
         }
+        if !isTesting { UpdateRelaunch.begin(profiles: loaded.profiles.map(\.id)) }
         let selected = loaded.profiles.first { $0.id == loaded.activeID } ?? .personal
         controller = BrowserController(profile: selected, rootDirectory: root, testing: isTesting, privateTabIsolation: privateTabIsolation)
         controller.session.previewsLinks = previewsLinks
@@ -247,6 +248,7 @@ import Observation
         next.profiles[index].name = name; next.profiles[index].color = color; next.profiles[index].setIcon(icon)
         try commit(next)
     }
+    var openProfileIDs: [UUID] { Array(controllers.keys) }
     func loadedController(_ id: UUID) -> BrowserController? { controllers[id] }
     func finishProfileSheet() {
         guard let id = pendingSelection else { return }

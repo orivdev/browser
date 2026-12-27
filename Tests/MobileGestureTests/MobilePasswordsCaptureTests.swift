@@ -243,7 +243,7 @@ import XCTest
                 NavigationStack { MobilePasswordsImport(passwords: passwords, step: .review(plan, source: .file(file))) }
             }
             try await present("\(p)-12-import-done", controller, siteIcons: icons) {
-                NavigationStack { MobilePasswordsImport(passwords: passwords, step: .done(VaultImportResult(added: 1, updated: 1), source: .file(file))) }
+                NavigationStack { MobilePasswordsImport(passwords: passwords, step: .done(VaultImportResult(added: 1, updated: 1), source: .file(file), needsExport: false)) }
             }
             try await present("\(p)-13-settings", controller, siteIcons: icons) {
                 NavigationStack {
@@ -252,7 +252,7 @@ import XCTest
                 }
             }
             try await present("\(p)-14-recovery-key", controller, siteIcons: icons) {
-                MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345") {}
+                MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345")
             }
             try await present("\(p)-15-empty", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsEmptyCapture(passwords: locked) }

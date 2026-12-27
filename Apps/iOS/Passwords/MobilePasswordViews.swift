@@ -216,15 +216,30 @@ struct MobilePasswordSavePrompt: View {
     }
 }
 
+/// Covers secrets in the app switcher while Oriv isn't in front.
+struct MobilePasswordsVeil: View {
+    @Environment(\.browserTheme) private var theme
+
+    var body: some View {
+        ZStack {
+            theme.surface.ignoresSafeArea()
+            Image(systemName: "lock.fill").font(OrivType.windowTitle).foregroundStyle(theme.textSecondary)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// Shows a new recovery key once, over everything, until the person says they've saved it.
 struct MobileRecoveryKeyView: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
     let recoveryKey: String
-    let done: () -> Void
+    var confirm: () async -> OrivPasswords.RecoveryKeyAnswer = { .saved }
+    var close: () -> Void = {}
+    @State private var answering = RecoveryKeyAnswering()
     @State private var saved = false
-    @State private var finished = 0
+    @State private var veiled = UIApplication.shared.applicationState != .active
 
     var body: some View {
         ScrollView {
@@ -235,43 +250,15 @@ struct MobileRecoveryKeyView: View {
                     .background(theme.fill, in: .circle)
                     .accessibilityHidden(true)
                 VStack(spacing: OrivSpacing.small) {
-                    Text("Save your recovery key").font(OrivType.windowTitle).foregroundStyle(theme.text)
+                    Text(isInUse ? "Save your recovery key" : OrivStrings.recoveryKeyNotInUse).font(OrivType.windowTitle).foregroundStyle(theme.text)
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
-                    Text("Your Apple devices unlock Oriv Passwords on their own. If you ever lose all of them, or reset iCloud’s end-to-end encryption, this key is the only way to get your passwords back. Oriv can’t show it again.")
+                    Text(isInUse ? OrivStrings.recoveryKeyDetail : OrivStrings.recoveryKeyNotInUseDetail)
                         .font(OrivType.body).foregroundStyle(theme.textSecondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(Self.lines(recoveryKey, groupsPerLine: typeSize.isAccessibilitySize ? 2 : 4))
-                    .font(OrivType.title.monospaced())
-                    .foregroundStyle(theme.text)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.75)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity)
-                    .padding(OrivSpacing.large)
-                    .background(theme.fill, in: RoundedRectangle(cornerRadius: OrivRadius.panel))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: OrivRadius.panel)
-                            .strokeBorder(contrast == .increased ? theme.separatorStrong : theme.separator,
-                                          lineWidth: contrast == .increased ? OrivOutline.enhanced : OrivOutline.hairline)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Recovery key")
-                    .accessibilityValue(recoveryKey.map(String.init).joined(separator: " "))
-                    .accessibilityIdentifier("recoveryKeyText")
-                OrivCopyButton(name: "Copy recovery key", title: "Copy Recovery Key", role: .secondary, announcement: "Recovery key copied") {
-                    // Kept off Universal Clipboard, but not cleared, so there's time to store it.
-                    SecretPasteboard.copy(recoveryKey, secret: true, expires: false)
-                    return true
-                }
-                .controlSize(.large)
-                .accessibilityIdentifier("recoveryKeyCopy")
-                Text("Keep it somewhere safe and offline, such as written down with your important papers.")
-                    .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                if isInUse { key }
             }
             .padding(OrivSpacing.xl)
             .frame(maxWidth: OrivLayout.contentMaxWidth)
@@ -280,23 +267,76 @@ struct MobileRecoveryKeyView: View {
         .background(theme.surface.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: .zero) {
             VStack(spacing: OrivSpacing.medium) {
-                Toggle("I’ve saved my recovery key", isOn: $saved)
-                    .font(OrivType.body).foregroundStyle(theme.text)
-                    .tint(theme.accent)
-                    .accessibilityIdentifier("recoveryKeySaved")
-                Button { finished += 1; done() } label: { Text("Done").frame(maxWidth: .infinity) }
-                    .orivButton(.primary)
-                    .controlSize(.large)
-                    .disabled(!saved)
-                    .accessibilityIdentifier("recoveryKeyDone")
+                if isInUse {
+                    Toggle("I’ve saved my recovery key", isOn: $saved)
+                        .font(OrivType.body).foregroundStyle(theme.text)
+                        .tint(theme.accent)
+                        .accessibilityIdentifier("recoveryKeySaved")
+                    if let problem = answering.problem { OrivErrorLabel(problem) }
+                    Button { answering.send(confirm) } label: { Text("Done").frame(maxWidth: .infinity) }
+                        .orivButton(.primary, busy: answering.isSending)
+                        .controlSize(.large)
+                        .disabled(!saved)
+                        .accessibilityIdentifier("recoveryKeyDone")
+                    if answering.offersNotNow {
+                        Button(action: close) { Text("Not Now").frame(maxWidth: .infinity) }
+                            .orivButton(.secondary)
+                            .controlSize(.large)
+                            .accessibilityIdentifier("recoveryKeyNotNow")
+                    }
+                } else {
+                    Button(action: close) { Text("Done").frame(maxWidth: .infinity) }
+                        .orivButton(.primary)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("recoveryKeyClose")
+                }
             }
             .padding(OrivSpacing.large)
             .frame(maxWidth: .infinity)
             .background(theme.surface.ignoresSafeArea(edges: .bottom))
             .overlay(alignment: .top) { Divider() }
         }
-        .sensoryFeedback(.success, trigger: finished)
+        .overlay { if veiled { MobilePasswordsVeil() } }
+        // UIKit presents this screen, so it gets no scene phase.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in veiled = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in veiled = false }
+        .sensoryFeedback(.success, trigger: answering.answer) { _, answer in answer == .saved }
         .interactiveDismissDisabled(true)
+    }
+
+    /// False once iCloud turned out to have another device's key.
+    private var isInUse: Bool { answering.answer != .otherKeyInUse }
+
+    @ViewBuilder private var key: some View {
+        Text(Self.lines(recoveryKey, groupsPerLine: typeSize.isAccessibilitySize ? 2 : 4))
+            .font(OrivType.title.monospaced())
+            .foregroundStyle(theme.text)
+            .multilineTextAlignment(.center)
+            .minimumScaleFactor(0.75)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity)
+            .padding(OrivSpacing.large)
+            .background(theme.fill, in: RoundedRectangle(cornerRadius: OrivRadius.panel))
+            .overlay {
+                RoundedRectangle(cornerRadius: OrivRadius.panel)
+                    .strokeBorder(contrast == .increased ? theme.separatorStrong : theme.separator,
+                                  lineWidth: contrast == .increased ? OrivOutline.enhanced : OrivOutline.hairline)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Recovery key")
+            .accessibilityValue(recoveryKey.map(String.init).joined(separator: " "))
+            .accessibilityIdentifier("recoveryKeyText")
+        OrivCopyButton(name: "Copy recovery key", title: "Copy Recovery Key", role: .secondary, announcement: "Recovery key copied") {
+            // Kept off Universal Clipboard, but not cleared, so there's time to store it.
+            SecretPasteboard.copy(recoveryKey, secret: true, expires: false)
+            return true
+        }
+        .controlSize(.large)
+        .accessibilityIdentifier("recoveryKeyCopy")
+        Text("Keep it somewhere safe and offline, such as written down with your important papers.")
+            .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The key in lines of whole groups, so a group never breaks across lines.

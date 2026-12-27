@@ -112,6 +112,7 @@ struct PersonalBrowserApp: App {
         BrowserWindow(controller: context, profiles: externalProfiles)
             .frame(minWidth: 760, minHeight: 520)
             .browserAppearance(context.appearance)
+            .background(PrivateWindowClosing(controller: context))
             .onChange(of: context.session.tabs.isEmpty) { _, empty in
                 if empty { dismiss() }
             }
@@ -133,6 +134,9 @@ struct PersonalBrowserApp: App {
     weak var profiles: BrowserProfiles? {
         didSet { flushPendingIncomingURLs() }
     }
+    /// Tests ask about a vault of their own, without a dialog.
+    var passwords = OrivPasswords.shared
+    var asksToQuit: (NSAlert) -> Bool = { $0.runModal() == .alertSecondButtonReturn }
     private var pendingIncomingURLs: [(url: URL, source: (name: String?, id: String?))] = []
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -159,7 +163,7 @@ struct PersonalBrowserApp: App {
     func applicationWillFinishLaunching(_ notification: Notification) { BackgroundUIMode.installAtLaunch() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Starts Sparkle in Developer ID builds; a no-op everywhere else.
-        _ = AppUpdater.shared
+        AppUpdater.shared.openProfiles = { [weak self] in self?.profiles?.openProfileIDs ?? [] }
         #if DEBUG
         if SyncTimingProbe.requested {
             Task {
@@ -191,8 +195,6 @@ struct PersonalBrowserApp: App {
         startPasswords()
         // Labels web content processes with their sites in Oriv Pulse, only while Pulse runs.
         PulseSiteSharing.shared.start()
-        // Profiles opened later in this run follow the user's own restore setting again.
-        Task { try? await Task.sleep(for: .seconds(60)); UpdateRelaunch.clear() }
     }
     private func startPasswords() {
         PasswordAssistant.shared.install()
@@ -268,18 +270,13 @@ struct PersonalBrowserApp: App {
         if SpeedometerBenchmark.configured { return .terminateNow }
         #endif
         let controllers = profiles?.allControllers ?? controller.map { [$0] } ?? []
-        let downloads = controllers.contains { $0.downloads.hasActiveDownloads }
-        let privateDownloads = controllers.contains { $0.downloads.items.contains { !$0.isFinished && $0.isPrivate } }
-        let edited = controllers.contains { $0.session.livePages.contains(where: \.hasEditedFields) }
-        guard downloads || edited else { return .terminateNow }
+        let work = UnfinishedWork(in: controllers, importing: passwords.vault.isImporting)
+        guard !work.isEmpty else { return .terminateNow }
         let alert = NSAlert(); alert.messageText = "Quit Oriv?"
-        let downloadNote = privateDownloads
-            ? "Downloads will pause and continue when you next open Oriv. Private downloads will stop. "
-            : "Downloads will pause and continue when you next open Oriv. "
-        alert.informativeText = (downloads ? downloadNote : "") + (edited ? "Some pages have text you typed that hasn’t been sent." : "")
+        alert.informativeText = work.message(quitting: true)
         alert.addButton(withTitle: "Keep Browsing"); alert.addButton(withTitle: "Quit")
-        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        guard downloads else { return .terminateNow }
+        guard asksToQuit(alert) else { return .terminateCancel }
+        guard work.downloads else { return .terminateNow }
         // Pause running downloads first so their resume data is saved; this waits at most a few seconds.
         Task { @MainActor in
             for controller in controllers { await controller.downloads.suspendForQuit() }
@@ -289,6 +286,7 @@ struct PersonalBrowserApp: App {
     }
     func applicationWillTerminate(_ notification: Notification) {
         SecretPasteboard.clearOnQuit()
+        AppUpdater.shared.willQuit()
         profiles?.crashReports.finish()
         PulseSiteSharing.shared.stop()
         if let profiles { profiles.saveAll(terminating: true); profiles.shutdown() }

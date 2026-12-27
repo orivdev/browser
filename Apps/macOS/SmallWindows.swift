@@ -92,9 +92,21 @@ import SwiftUI
         item.controller.smallWindowNotices[item.tab.id] = nil
         if key === item { key = nil }
         item.close()
-        guard item.isPrivateSession, !open.contains(where: { $0.controller === item.controller }),
-              profiles?.privateWindows.values.contains(where: { $0 === item.controller }) != true else { return }
-        item.controller.shutdown()
+        if endsSession(item) { item.controller.shutdown() }
+    }
+
+    /// The page went by itself. Downloads left in its private session move to a full window.
+    func pageLeft(_ item: SmallWindow) {
+        guard open.contains(where: { $0 === item }) else { return }
+        let full = endsSession(item) && !UnfinishedWork(in: [item.controller]).isEmpty ? profiles?.adoptPrivateWindow(item.controller) : nil
+        dismiss(item)
+        if let full { profiles?.showPrivateWindow?(full) }
+    }
+
+    /// Whether a private session has no window but this one.
+    func endsSession(_ item: SmallWindow) -> Bool {
+        item.isPrivateSession && !open.contains { $0 !== item && $0.controller === item.controller }
+            && profiles?.privateWindows.values.contains { $0 === item.controller } != true
     }
 
     /// A full private window is closing and takes its session with it.
@@ -201,7 +213,11 @@ import SwiftUI
     /// Downloads are listed in the full window, so the page moves there.
     func showDownloads() { let controller = controller; keep(); if controller.session.isWindowPage(tab) == false { controller.library = .downloads } }
     func requestClose() { window?.performClose(nil) }
-    func confirmClosing() -> Bool { controller.confirmClosing(tab, title: "Keep Window", close: "Close Window", closing: "Closing the window") }
+    func confirmClosing() -> Bool {
+        // The last window of a private session takes its downloads with it.
+        if owner?.endsSession(self) == true, UnfinishedWork(in: [controller]).losesDownloads { return controller.confirmEndingSession() }
+        return controller.confirmClosing(tab, title: "Keep Window", close: "Close Window", closing: "Closing the window")
+    }
     /// Closes what floats over the page first, then the window.
     func escape() -> Bool {
         if tab.itemPicker == nil, showsFind { closeFind() } else if !tab.closePageBar() { requestClose() }
@@ -231,7 +247,7 @@ import SwiftUI
 
     // MARK: Window
     /// The page left by itself: it closed its window, or its site's data was removed.
-    func pageLeft() { owner?.dismiss(self) }
+    func pageLeft() { owner?.pageLeft(self) }
     func close() {
         guard let window else { return }
         self.window = nil

@@ -75,8 +75,6 @@ public final class BrowserSettings {
             siteHiddenItems = (try? JSONDecoder().decode([String: SiteHiddenItems].self, from: data)) ?? [:]
         }
     }
-    /// Restore every tab at launch: the user's choice, or a relaunch to install an update.
-    public var restoresAllTabs: Bool { restoreTabs || UpdateRelaunch.isRecent(defaults == nil ? nil : .standard) }
     public func rule(for url: URL?, isPrivate: Bool) -> SiteRule {
         guard let url, let origin = SiteOrigin(url) else { return SiteRule() }
         return (isPrivate ? privateRules : rules)[origin.id] ?? SiteRule()

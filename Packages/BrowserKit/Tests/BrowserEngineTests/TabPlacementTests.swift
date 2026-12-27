@@ -137,4 +137,69 @@ import AppKit
         XCTAssertEqual(s.closeRisk(s.otherTabIDs(a.id)), .beyondRecentlyClosed(many.count + regular.count))
         XCTAssertNil(s.closeRisk(many.map(\.id)), "Exactly as many as Recently Closed keeps")
     }
+
+    func testTheLastPrivateTabsStopPrivateDownloads() throws {
+        let s = session(); defer { s.shutdown() }
+        var isDownloading = true, ended = 0
+        s.hasPrivateDownloads = { isDownloading }
+        s.privateBrowsingEnded = { ended += 1 }
+        let regular = try XCTUnwrap(s.selectedTab)
+        let p1 = s.addTab(url: url("p1"), isPrivate: true, load: false), p2 = s.addTab(url: url("p2"), isPrivate: true, load: false)
+        XCTAssertNil(s.closeRisk([p1.id]), "The other private tab keeps the download")
+        XCTAssertNil(s.closeRisk([regular.id]))
+        let both = try XCTUnwrap(s.closeRisk([p1.id, p2.id]))
+        XCTAssertEqual(both, .privateDownloads(and: .privatePages(2)))
+        XCTAssertEqual(both.title, "Close 2 private tabs?")
+        XCTAssertEqual(both.message, "Private tabs can’t be reopened from History or Recently Closed. Private downloads that haven’t finished will stop.")
+        s.closeTab(p1.id)
+        XCTAssertEqual(ended, 0)
+        XCTAssertEqual(s.closeRisk([p2.id]), .privateDownloads(and: nil))
+        p2.recordFieldEdit()
+        XCTAssertEqual(s.closeRisk([p2.id]), .privateDownloads(and: .unsentText(pages: [p2.displayTitle])))
+        p2.recordFieldEdit(false)
+        isDownloading = false
+        XCTAssertNil(s.closeRisk([p2.id]))
+        s.closeTab(regular.id)
+        XCTAssertEqual(ended, 0)
+        s.closeTab(p2.id)
+        XCTAssertEqual(ended, 1)
+        isDownloading = true
+        XCTAssertNil(s.closeRisk(s.tabs.map(\.id)), "No private tab is left to close")
+
+        // Undo closes the empty tabs it opened without asking, but not one that keeps a download going.
+        var opened: BrowserTab?
+        let change = try XCTUnwrap(s.recordingChange("Open Tabs") {
+            s.addTab(url: url("r"), load: false)
+            opened = s.addTab(isPrivate: true, load: false)
+        })
+        s.revert(change)
+        XCTAssertTrue(s.tabs.contains { $0 === opened }); XCTAssertEqual(ended, 1)
+    }
+
+    #if os(macOS)
+    func testClosingManyTabsWakesOnlyTheOneThatStays() throws {
+        for kept in [3, 27] {
+            let s = session(); defer { s.shutdown() }
+            for number in 0..<40 { s.addTab(url: url("\(number)"), select: false, load: false) }
+            let tabs = s.orderedTabs, stays = tabs[kept]
+            // Tab 21 is beside the selected tab, tab 35 beside the one that stays.
+            XCTAssertNotNil(s.splitTab(tabs[20].id, with: tabs[21].id, focus: tabs[20].id))
+            XCTAssertNotNil(s.splitTab(stays.id, with: tabs[35].id, focus: stays.id))
+            s.selectTab(tabs[20].id)
+            var selected: [UUID] = [], woken: [UUID] = []
+            s.didSelectTab = { selected.append($0.id) }
+            s.configureWebView = { woken.append($1.id) }
+            let change = try XCTUnwrap(s.recordingChange("Close Tabs") { s.closeOtherTabs(stays.id) })
+            XCTAssertEqual(s.tabs.map(\.id), [stays.id])
+            XCTAssertEqual(selected, [stays.id], "Nothing in between is selected")
+            XCTAssertTrue(Set(woken).isSubset(of: [stays.id]), "Nothing in between loads")
+            XCTAssertEqual(s.recentlyClosedTabs.count, BrowserSession.recentlyClosedLimit)
+            // One change puts it all back, but for the blank tab the session started with.
+            s.revert(change)
+            XCTAssertEqual(s.tabs.count, 40)
+            XCTAssertEqual(s.selectedTab?.url, url("19"))
+            XCTAssertEqual(s.splits.count, 2)
+        }
+    }
+    #endif
 }

@@ -248,7 +248,7 @@ extension Vault {
         try persist(item)
     }
 
-    private func home(for passkey: VaultPasskey) -> VaultItem? {
+    func home(for passkey: VaultPasskey) -> VaultItem? {
         let live = allItems.filter { $0.kind == .login && !$0.isDeleted }
         if let same = live.first(where: { $0.passkey?.relyingParty == passkey.relyingParty && $0.passkey?.userHandle == passkey.userHandle }) {
             return same

@@ -14,6 +14,8 @@ public enum VaultSyncError: Error, Equatable, Sendable {
     case keyMismatch
     /// iCloud holds a vault, but its key is gone (for example after an iCloud encryption reset).
     case needsRecoveryKey
+    /// iCloud holds passwords, but neither their key nor a recovery copy. Only a device that has the key can help.
+    case keyUnavailable
     case invalidData
 }
 
@@ -42,6 +44,8 @@ public struct VaultCloudChanges: Sendable, Equatable {
     public var deleted: [UUID]
     public var token: Data?
     public var unreadable = 0
+    /// Part of a page didn't arrive.
+    var isIncomplete = false
     var unreadableIDs: Set<UUID> = []
 
     public init(changed: [VaultCloudItem], deleted: [UUID], token: Data?) {

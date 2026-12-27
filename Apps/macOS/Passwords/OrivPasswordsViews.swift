@@ -244,6 +244,7 @@ struct PasswordsAutoFillRow: View {
     static let shared = RecoveryKeyPresenter(passwords: .shared)
     private let passwords: OrivPasswords
     private var window: NSWindow?
+    private var shown: RecoveryKey?
     /// The browser's appearance; set by the app.
     var appearance: () -> BrowserAppearance = { .system }
 
@@ -259,9 +260,11 @@ struct PasswordsAutoFillRow: View {
     }
 
     private func update() {
-        guard let key = passwords.newRecoveryKey else { window?.close(); window = nil; return }
-        guard window == nil else { return }
-        let view = RecoveryKeyView(recoveryKey: key.displayString) { [weak self] in self?.passwords.newRecoveryKey = nil }
+        guard let key = passwords.newRecoveryKey else { window?.close(); window = nil; shown = nil; return }
+        guard window == nil || shown != key else { return }
+        window?.close()
+        shown = key
+        let view = RecoveryKeyView(recoveryKey: key.displayString, confirm: { [passwords] in await passwords.confirm(key) }, close: { [passwords] in passwords.closeRecoveryKey(key) })
             .browserAppearance(appearance())
         let window = BackgroundUIMode.Window(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentViewController = NSHostingController(rootView: view)
@@ -276,51 +279,74 @@ struct PasswordsAutoFillRow: View {
 struct RecoveryKeyView: View {
     @Environment(\.browserTheme) private var theme
     let recoveryKey: String
-    let done: () -> Void
+    var confirm: () async -> OrivPasswords.RecoveryKeyAnswer = { .saved }
+    var close: () -> Void = {}
     @State private var saved = false
+    @State private var answering = RecoveryKeyAnswering()
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrivSpacing.large) {
-            VStack(alignment: .leading, spacing: OrivSpacing.small) {
-                HStack(spacing: OrivSpacing.medium) {
-                    Image(systemName: "key.viewfinder").font(OrivType.title).foregroundStyle(theme.accent)
-                        .accessibilityHidden(true)
-                    Text("Save your recovery key").font(OrivType.title).foregroundStyle(theme.text)
-                }
-                Text("Your Apple devices unlock Oriv Passwords on their own. If you ever lose all of them, or reset iCloud’s end-to-end encryption, this key is the only way to get your passwords back. Oriv can’t show it again.")
-                    .font(OrivType.body).foregroundStyle(theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Text(recoveryKey)
-                .font(OrivType.title.monospaced())
-                .foregroundStyle(theme.text)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity)
-                .padding(OrivSpacing.large)
-                .background(theme.fill, in: RoundedRectangle(cornerRadius: OrivRadius.panel))
-                .orivOutline()
-                .accessibilityLabel("Recovery key")
-                .accessibilityValue(recoveryKey.map(String.init).joined(separator: " "))
-                .accessibilityIdentifier("recoveryKeyText")
-            HStack(spacing: OrivSpacing.medium) {
-                OrivCopyButton(name: "Copy recovery key", role: .secondary, announcement: "Recovery key copied", copy: copy)
-                Text("Keep it somewhere safe and offline, such as written down with your important papers.")
-                    .font(OrivType.caption).foregroundStyle(theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Divider()
-            Toggle("I’ve saved my recovery key", isOn: $saved)
-                .accessibilityIdentifier("recoveryKeySaved")
-            HStack {
-                Spacer()
-                OrivSheetDone(role: .primary, identifier: "recoveryKeyDone", action: done)
-                    .disabled(!saved)
-            }
+            if answering.answer == .otherKeyInUse { notInUse } else { question }
         }
         .padding(OrivSpacing.xl)
         // oriv:raw-metric Fits the 34-character key at title size on one line.
         .frame(width: 520)
         .tint(theme.accent)
+    }
+
+    @ViewBuilder private var notInUse: some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.small) {
+            Text(OrivStrings.recoveryKeyNotInUse).font(OrivType.title).foregroundStyle(theme.text)
+            Text(OrivStrings.recoveryKeyNotInUseDetail).font(OrivType.body).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        HStack {
+            Spacer()
+            OrivSheetDone(role: .primary, identifier: "recoveryKeyClose", action: close)
+        }
+    }
+
+    @ViewBuilder private var question: some View {
+        VStack(alignment: .leading, spacing: OrivSpacing.small) {
+            HStack(spacing: OrivSpacing.medium) {
+                Image(systemName: "key.viewfinder").font(OrivType.title).foregroundStyle(theme.accent)
+                    .accessibilityHidden(true)
+                Text("Save your recovery key").font(OrivType.title).foregroundStyle(theme.text)
+            }
+            Text(OrivStrings.recoveryKeyDetail)
+                .font(OrivType.body).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Text(recoveryKey)
+            .font(OrivType.title.monospaced())
+            .foregroundStyle(theme.text)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity)
+            .padding(OrivSpacing.large)
+            .background(theme.fill, in: RoundedRectangle(cornerRadius: OrivRadius.panel))
+            .orivOutline()
+            .accessibilityLabel("Recovery key")
+            .accessibilityValue(recoveryKey.map(String.init).joined(separator: " "))
+            .accessibilityIdentifier("recoveryKeyText")
+        HStack(spacing: OrivSpacing.medium) {
+            OrivCopyButton(name: "Copy recovery key", role: .secondary, announcement: "Recovery key copied", copy: copy)
+            Text("Keep it somewhere safe and offline, such as written down with your important papers.")
+                .font(OrivType.caption).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Divider()
+        Toggle("I’ve saved my recovery key", isOn: $saved)
+            .accessibilityIdentifier("recoveryKeySaved")
+        if let problem = answering.problem { OrivErrorLabel(problem) }
+        HStack(spacing: OrivSpacing.small) {
+            Spacer()
+            if answering.isSending { ProgressView().controlSize(.small) }
+            if answering.offersNotNow {
+                Button("Not Now", action: close).orivButton(.secondary).accessibilityIdentifier("recoveryKeyNotNow")
+            }
+            OrivSheetDone(role: .primary, identifier: "recoveryKeyDone", action: { answering.send(confirm) })
+                .disabled(!saved || answering.isSending)
+        }
     }
 
     private func copy() -> Bool {

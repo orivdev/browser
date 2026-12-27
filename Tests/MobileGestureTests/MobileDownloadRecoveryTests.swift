@@ -1,4 +1,5 @@
 import XCTest
+import BrowserCore
 import BrowserEngine
 import WebKit
 @testable import OrivMobile
@@ -22,9 +23,9 @@ import WebKit
         letSleep = try keepWebKitAwake()
     }
     override func tearDown() async throws { letSleep?(); letSleep = nil; try? FileManager.default.removeItem(at: staging) }
-    private func dropping(resumable: Bool) -> URL {
+    private func dropping(resumable: Bool, slow: Bool = false) -> URL {
         base.appendingPathComponent(resumable ? "drop-resumable-download" : "drop-download")
-            .appending(queryItems: [URLQueryItem(name: "id", value: UUID().uuidString)])
+            .appending(queryItems: [URLQueryItem(name: "id", value: UUID().uuidString)] + (slow ? [URLQueryItem(name: "slow", value: "1")] : []))
     }
     private func manager() -> MobileDownloads {
         let downloads = MobileDownloads(stagingDirectory: staging)
@@ -79,6 +80,150 @@ import WebKit
         downloads.resumeInterrupted()
         try await wait("Resumed on returning to the foreground", downloads, id) { $0.status == self.ready }
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(entry(downloads, id)?.url)), Data(repeating: 68, count: 1024 * 1024))
+    }
+    func testAPrivateDownloadGoesOnAfterItsTabClosesUntilPrivateBrowsingEnds() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        let s = c.session
+        c.downloads.autoResumeDelay = { _ in .seconds(600) }
+        let other = s.addTab(isPrivate: true, load: false)
+        func drop() async throws -> UUID {
+            let tab = s.addTab(isPrivate: true, load: false), count = c.downloads.entries.count
+            tab.webView.startDownload(using: URLRequest(url: dropping(resumable: true))) { [weak tab] in tab?.onDownload?($0) }
+            try await waitForFixtureCondition("Download started", timeout: 20) { c.downloads.entries.count > count }
+            let id = c.downloads.entries[0].id
+            try await wait("Download dropped", c.downloads, id) { $0.canResume }
+            weak let view = tab.webView
+            s.closeTab(tab.id)
+            try await waitForFixtureCondition("Its page is gone", timeout: 10) { view == nil }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: partial(id).path))
+            return id
+        }
+        let first = try await drop()
+        c.downloads.resume(first)
+        try await wait("Resumed without its tab", c.downloads, first) { $0.status == self.ready }
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(entry(c.downloads, first)?.url)), Data(repeating: 68, count: 1024 * 1024))
+
+        let second = try await drop()
+        s.closeTab(other.id)
+        c.downloads.resume(second)
+        XCTAssertEqual(entry(c.downloads, second)?.status, "Can’t resume after its private tabs closed")
+        XCTAssertEqual(entry(c.downloads, second)?.canResume, false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial(second).path))
+    }
+    /// A private download cut off in a tab that has closed since. `store` tells what still holds its storage.
+    private func orphan(in c: MobileController) async throws -> (id: UUID, store: () -> WKWebsiteDataStore?) {
+        let tab = c.session.addTab(isPrivate: true, load: false), count = c.downloads.entries.count
+        weak let view = tab.webView
+        weak let store = tab.webView.configuration.websiteDataStore
+        tab.webView.startDownload(using: URLRequest(url: dropping(resumable: true, slow: true))) { [weak tab] in tab?.onDownload?($0) }
+        try await waitForFixtureCondition("Download started", timeout: 20) { c.downloads.entries.count > count }
+        let id = c.downloads.entries[0].id
+        try await wait("Download dropped", c.downloads, id) { $0.canResume }
+        c.session.closeTab(tab.id)
+        try await waitForFixtureCondition("Its page is gone", timeout: 10) { view == nil }
+        XCTAssertNotNil(store, "Kept to resume")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial(id).path))
+        return (id, { store })
+    }
+    private func partial(_ id: UUID) -> URL { SessionFactory.downloadStagingDirectory(for: BrowserProfile.personalID).appendingPathComponent(id.uuidString) }
+    private func expectGone(_ id: UUID, in c: MobileController, store: () -> WKWebsiteDataStore?) async throws {
+        XCTAssertEqual(entry(c.downloads, id)?.status, "Cancelled"); XCTAssertEqual(c.downloads.activeCount, 0)
+        XCTAssertEqual(entry(c.downloads, id)?.canResume, false); XCTAssertEqual(entry(c.downloads, id)?.canRetry, false)
+        try await eventually("its storage is let go") { store() == nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(entry(c.downloads, id)?.status, "Cancelled", "Nothing late brings it back")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial(id).path))
+    }
+
+    func testClosingTheLastPrivateTabStopsADownloadGoingOnWithoutItsTab() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        c.downloads.autoResumeDelay = { _ in .seconds(600) }
+        let whole = UUID()
+        c.downloads.entries = [.init(id: whole, name: "whole.bin", url: partial(whole), status: ready, isActive: false)]
+        for isRunning in [true, false] {
+            let other = c.session.addTab(isPrivate: true, load: false)
+            let (id, store) = try await orphan(in: c)
+            let received = try XCTUnwrap(entry(c.downloads, id)).bytesReceived
+            c.downloads.resume(id)
+            if isRunning { try await wait("Going on without its tab", c.downloads, id) { $0.status == "Downloading" && $0.bytesReceived > received } }
+            else { XCTAssertEqual(entry(c.downloads, id)?.status, "Resuming…") }
+            c.session.closeTab(other.id)
+            try await expectGone(id, in: c, store: store)
+        }
+        XCTAssertEqual(entry(c.downloads, whole)?.status, ready, "A whole file stays, to be saved")
+        XCTAssertNotNil(entry(c.downloads, whole)?.url)
+    }
+
+    func testClosingTheLastPrivateTabAsksAboutADownloadGoingOnWithoutItsTab() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        c.downloads.autoResumeDelay = { _ in .seconds(600) }
+        let other = c.session.addTab(isPrivate: true, load: false)
+        let (id, store) = try await orphan(in: c)
+        c.downloads.resume(id)
+        try await wait("Going on without its tab", c.downloads, id) { $0.status == "Downloading" }
+        for isConfirmed in [false, true] {
+            try await waitForFixtureCondition("no question is open", timeout: 5) { !(MobileWebDelegate.presenter is UIAlertController) }
+            c.close([other.id])
+            let question = try XCTUnwrap(c.closeConfirmation)
+            XCTAssertEqual(question.title, "Close your last private tab?")
+            XCTAssertEqual(question.message, "Private downloads that haven’t finished will stop.")
+            XCTAssertEqual(c.downloads.activeCount, 1)
+            c.resolveTabClose(confirm: isConfirmed)
+            question.dismiss(animated: false)
+        }
+        try await expectGone(id, in: c, store: store)
+        c.close([c.session.addTab(isPrivate: true, load: false).id])
+        XCTAssertNil(c.closeConfirmation, "Nothing is left to stop")
+    }
+
+    /// Two cards swiped away at once: while the first still flies, the second is already the last private tab.
+    func testClosingBothPrivateTabsAtOnceStillAsks() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        c.downloads.autoResumeDelay = { _ in .seconds(600) }
+        let first = c.session.addTab(isPrivate: true, load: false), second = c.session.addTab(isPrivate: true, load: false)
+        let (id, _) = try await orphan(in: c)
+        c.downloads.resume(id)
+        try await wait("Going on without its tab", c.downloads, id) { $0.status == "Downloading" }
+        var land: (() -> Void)?
+        c.close([first.id], animation: { land = $0 })
+        XCTAssertNil(c.closeConfirmation, "Another private tab stays")
+        XCTAssertTrue(c.closeNeedsConfirmation([second.id]))
+        var isCancelled = false
+        c.close([second.id], animation: { $0() }, cancelled: { isCancelled = true })
+        let question = try XCTUnwrap(c.closeConfirmation)
+        land?()
+        c.resolveTabClose(confirm: false)
+        question.dismiss(animated: false)
+        XCTAssertTrue(isCancelled)
+        XCTAssertEqual(c.session.tabs.filter(\.isPrivate).map(\.id), [second.id])
+        XCTAssertEqual(c.downloads.activeCount, 1)
+        XCTAssertTrue(c.leavingTabs.isEmpty)
+    }
+
+    /// Download Linked File hands its download over by itself, and that can be late.
+    func testALinkedFileReportedAfterPrivateBrowsingEndedDoesNotStart() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        let tab = c.session.addTab(isPrivate: true, load: false), view = tab.webView
+        var reported: WKDownload?
+        view.startDownload(using: URLRequest(url: dropping(resumable: true))) { reported = $0 }
+        c.session.closeTab(tab.id)
+        try await waitForFixtureCondition("WebKit reports it", timeout: 20) { reported != nil }
+        c.begin(try XCTUnwrap(reported), from: tab)
+        XCTAssertTrue(c.downloads.entries.isEmpty)
+        XCTAssertFalse(c.downloads.hasPrivateDownloads)
+    }
+
+    func testCancellingWhileAResumeStartsLetsItsStorageGo() async throws {
+        let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
+        c.downloads.autoResumeDelay = { _ in .seconds(600) }
+        c.session.addTab(isPrivate: true, load: false)
+        for ending in [c.downloads.cancel, { _ in c.shutdown() }] {
+            let (id, store) = try await orphan(in: c)
+            c.downloads.resume(id)
+            XCTAssertEqual(entry(c.downloads, id)?.status, "Resuming…")
+            ending(id)
+            try await expectGone(id, in: c, store: store)
+        }
     }
     func testDownloadWithoutResumeSupportRetries() async throws {
         let downloads = manager(), view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())

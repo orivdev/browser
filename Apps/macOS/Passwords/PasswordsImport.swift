@@ -9,7 +9,7 @@ struct PasswordsImportSheet: View {
     enum Step: Equatable {
         case choose
         case review(VaultImportPlan, source: PasswordImportSource)
-        case done(VaultImportResult, source: PasswordImportSource)
+        case done(VaultImportResult, source: PasswordImportSource, needsExport: Bool)
     }
 
     enum ConflictChoice: Hashable { case keepSaved, useImported }
@@ -24,6 +24,7 @@ struct PasswordsImportSheet: View {
     @State private var reading: URL?
     @State private var error: String?
     @State private var conflictChoice = ConflictChoice.keepSaved
+    @State private var isSaving = false
     @State private var trashed = false
     @State private var trashFailed = false
 
@@ -39,7 +40,7 @@ struct PasswordsImportSheet: View {
             switch step {
             case .choose: choose
             case .review(let plan, let source): review(plan, source: source)
-            case .done(let result, let source): done(result, source: source)
+            case .done(let result, let source, let needsExport): done(result, source: source, needsExport: needsExport)
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .json, .plainText]) { result in
@@ -115,6 +116,7 @@ struct PasswordsImportSheet: View {
                         Text(one ? "Use imported password" : "Use imported passwords").tag(ConflictChoice.useImported)
                     }
                     .pickerStyle(.radioGroup)
+                    .disabled(isSaving)
                     .labelsHidden()
                     .accessibilityIdentifier("passwordsImportConflictChoice")
                     Text(one ? "The replaced password moves to the login’s history." : "Replaced passwords move to each login’s history.")
@@ -123,7 +125,7 @@ struct PasswordsImportSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .settingsGroupSurface()
             }
-            let skipped = PasswordImportText.skippedLines(plan.file)
+            let skipped = PasswordImportText.skippedLines(plan)
             if !skipped.isEmpty {
                 VStack(alignment: .leading, spacing: OrivSpacing.xxs) {
                     Text("Not imported").font(OrivType.sectionLabel).foregroundStyle(theme.textSecondary)
@@ -133,24 +135,32 @@ struct PasswordsImportSheet: View {
                     }
                 }
             }
-            if saving == 0 && plan.conflicts.isEmpty {
+            if saving == 0 && plan.conflicts.isEmpty && plan.differentCodes == 0 {
                 Text("Everything here is already in Oriv Passwords.")
                     .font(OrivType.caption).foregroundStyle(theme.textSecondary)
             }
         } actions: {
             OrivSheetCancel(isDefault: saving == 0) { dismiss() }
+                .disabled(isSaving)
             if saving > 0 {
-                Button("Import \(PasswordImportText.count(saving, "Item", "Items"))") { apply(plan, source: source) }
-                    .orivButton(.primary)
+                Button(PasswordImportText.action(changes)) { apply(plan, source: source) }
+                    .orivButton(.primary, busy: isSaving)
+                    .disabled(isSaving)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("passwordsImportConfirmButton")
             }
         }
     }
 
-    private func done(_ result: VaultImportResult, source: PasswordImportSource) -> some View {
+    private func done(_ result: VaultImportResult, source: PasswordImportSource, needsExport: Bool) -> some View {
         OrivSheet(title: "Import complete", subtitle: PasswordImportText.summary(result)) {
-            if let file = source.exportFile { exportFileCard(file) }
+            if let file = source.exportFile {
+                if needsExport {
+                    Label(PasswordImportText.keepExport(file), systemImage: "exclamationmark.triangle")
+                        .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else { exportFileCard(file) }
+            }
         } actions: {
             OrivSheetDone(role: .primary, identifier: "passwordsImportDone") { dismiss() }
         }
@@ -207,12 +217,22 @@ struct PasswordsImportSheet: View {
     }
 
     private func apply(_ plan: VaultImportPlan, source: PasswordImportSource) {
-        guard let result = passwords.apply(plan, replacingConflicts: conflictChoice == .useImported) else {
-            error = "Oriv couldn’t save the imported passwords. Nothing was changed."
-            return
-        }
+        guard !isSaving else { return }
+        isSaving = true
         error = nil
-        step = .done(result, source: source)
+        let replacing = conflictChoice == .useImported
+        Task {
+            defer { isSaving = false }
+            do {
+                let result = try await passwords.apply(plan, replacingConflicts: replacing)
+                step = .done(result, source: source,
+                             needsExport: PasswordImportText.needsExport(result, of: plan, replacingConflicts: replacing))
+            }
+            catch {
+                if let stopped = error as? VaultImportStopped { step = .review(stopped.rest, source: source) }
+                self.error = PasswordImportText.stopped(error, replacingConflicts: replacing)
+            }
+        }
     }
 
     private func trash(_ url: URL) {

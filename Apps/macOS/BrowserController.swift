@@ -334,6 +334,7 @@ final class BrowserController {
             PageChrome.install(on: view, isPrivate: tab.isPrivate)
             guard let self else { return }
             let adapter = MacWebUIDelegate(session: self.session, tab: tab)
+            adapter.closeTab = { [weak self] in self?.closeByPage($0) }
             self.adapters[tab.id] = adapter
             SessionFactory.attach(adapter, to: view, tab: tab)
             self.privacyMenus.removeValue(forKey: tab.id)?.invalidate()
@@ -371,13 +372,17 @@ final class BrowserController {
             confirm(.downloading(item.name, from: source, action: .init(title: "Open") { [weak self] in self?.showDownloads(from: page) }), on: page)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
+        downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
+        session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
+        session.hasPrivateDownloads = { [weak self] in self?.downloads.hasPrivateDownloads == true }
+        session.privateBrowsingEnded = { [weak self] in self?.downloads.endPrivate() }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
             self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }
         session.handleDownload = { [weak self] download in
             // Left unclaimed, WebKit declines the download itself.
-            guard let self, self.session.isRunning(self.session.downloadOrigin) else { return }
+            guard let self, self.session.isRunning(self.session.downloadOrigin), self.session.takesDownload(from: self.session.downloadOrigin) else { return }
             self.downloads.begin(download, from: self.session.downloadOrigin)
         }
         session.extensions?.openPage = { [weak session] item, url, configuration in
@@ -385,12 +390,14 @@ final class BrowserController {
         }
         session.extensions?.isPageOpen = { [weak session] in ExtensionPageWindow.isKey($0, of: session) }
         session.extensions?.openApp = { [weak self] item, url in
-            self?.askToOpen(url, "Open another application for \(item.name)?")
+            if Self.question(url, "Open another application for \(item.name)?").runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
         }
-        session.handleExternalURL = { [weak self] url in
+        session.handleExternalURL = { [weak self] url, tab in
             guard let self, self.session.isProfileActive || !self.session.windowPages.isEmpty else { return }
-            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self.session.frontTab?.url) { return }
-            askToOpen(url, "Open another application?")
+            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: tab.url) { return }
+            let alert = Self.question(url, "Open another application?")
+            guard let view = tab.webViewIfLoaded else { return }
+            adapters[tab.id]?.present(alert, on: view) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
         }
     }
 
@@ -408,13 +415,13 @@ final class BrowserController {
         if PrivacyPasteboard.copy(url, original: original) { confirm(OrivNotice(message: OrivStrings.linkCopied), on: page) }
     }
 
-    private func askToOpen(_ url: URL, _ question: String) {
+    private static func question(_ url: URL, _ question: String) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText = ExternalAppText.detail(url)
         alert.addButton(withTitle: "Open")
         alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+        return alert
     }
 
     @ObservationIgnored weak var sidebarWithPendingDrop: SidebarCollectionData?
@@ -543,6 +550,8 @@ final class BrowserController {
     func keepPreview() { if session.visiblePreview != nil { session.keepPreview() } }
     func splitPreview() { if session.visiblePreview != nil { session.splitPreview() } }
     func confirmClosingTab(_ id: UUID) -> Bool {
+        // A private window closes with its last tab.
+        if session.isExternalPrivate, session.tabs.map(\.id) == [id] { return confirmEndingSession() }
         guard let risk = session.closeRisk([id]) else { return true }
         let alert = NSAlert(); alert.messageText = risk.title
         alert.informativeText = risk.message
@@ -573,7 +582,7 @@ final class BrowserController {
         // New arrivals were never confirmed. A tab pinned or moved out of scope also stays.
         let ids = session.otherTabIDs(id, toRight: toRight).filter { confirmed?.contains($0) ?? true }
         guard !ids.isEmpty else { return }
-        undoably(ids.count == 1 ? "Close Tab" : "Close \(ids.count) Tabs") { ids.forEach { session.closeTab($0) } }
+        undoably(ids.count == 1 ? "Close Tab" : "Close \(ids.count) Tabs") { session.closeTabs(ids, keeping: id) }
     }
     /// Works on one kind of tab, regular or private: the kind on screen unless told.
     func closeDuplicateTabs(isPrivate: Bool? = nil) {

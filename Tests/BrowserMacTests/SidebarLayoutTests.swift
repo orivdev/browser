@@ -182,7 +182,7 @@ import XCTest
 
     func testDownloadedUpdateOffersRelaunchInTheFooterAndReopensEveryTab() async throws {
         let controller = BrowserController(testing: true)
-        defer { controller.shutdown(); AppUpdater.shared.resetForTesting(); UpdateRelaunch.clear() }
+        defer { controller.shutdown(); AppUpdater.shared.resetForTesting(); UpdateRelaunch.begin(profiles: []) }
         let window = makeWindow(controller, rtl: false, largestText: false, appearance: .light, key: false)
         defer { window.close() }
         try await eventually("footer") { self.geometry("sidebarFooter-Settings", in: window) != nil }
@@ -204,15 +204,34 @@ import XCTest
         XCTAssertEqual(update.minY - footer.maxY, MacBrowserLayout.sidebarFooterGap, accuracy: 1)
         XCTAssertGreaterThan(newTab.minY, update.maxY)
 
-        let suite = try XCTUnwrap(UserDefaults(suiteName: "oriv.tests.update-relaunch.\(UUID())"))
-        suite.set(false, forKey: "browser.restoreTabs")
-        XCTAssertFalse(BrowserSettings(defaults: suite).restoresAllTabs)
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        let unopened = try profiles.create(name: "Unopened", color: .ocean, symbol: .work)
+        try profiles.select(work.id)
+        let all = profiles.registry.profiles.map(\.id)
+        AppUpdater.shared.openProfiles = { profiles.openProfileIDs }
+        UpdateRelaunch.begin(profiles: all)
+        XCTAssertFalse(UpdateRelaunch.isThisLaunch)
         AppUpdater.shared.relaunchToUpdate()
         XCTAssertEqual(installs, 1, "Relaunch to Update installs the downloaded version")
-        XCTAssertTrue(BrowserSettings(defaults: suite).restoresAllTabs, "The relaunch reopens every tab")
+        AppUpdater.shared.willQuit()
+        XCTAssertFalse(UpdateRelaunch.isRecent(.standard), "Quitting is only for the update once Sparkle says so")
+        // Sparkle says so for its own update window too, before it asks Oriv to quit.
+        let willRelaunch = NSSelectorFromString("updaterWillRelaunchApplication:")
+        XCTAssertTrue(AppUpdater.shared.responds(to: willRelaunch))
+        AppUpdater.shared.perform(willRelaunch, with: AppUpdater.shared)
+        XCTAssertFalse(UpdateRelaunch.isRecent(.standard), "A question about quitting can stay open, or be answered with no")
+        AppUpdater.shared.willQuit()
+        XCTAssertTrue(UpdateRelaunch.isRecent(.standard))
         XCTAssertFalse(UpdateRelaunch.isRecent(.standard, now: .now.addingTimeInterval(121)), "Only the relaunch itself counts")
-        UpdateRelaunch.clear()
-        XCTAssertFalse(BrowserSettings(defaults: suite).restoresAllTabs)
+        UpdateRelaunch.begin(profiles: all)
+        XCTAssertTrue(UpdateRelaunch.isThisLaunch)
+        XCTAssertEqual(all.filter { UpdateRelaunch.reopens($0) }, [BrowserProfile.personalID, work.id],
+                       "The relaunch reopens every tab of the profiles that were open, on screen or not")
+        XCTAssertFalse(UpdateRelaunch.reopens(unopened.id))
+        XCTAssertFalse(UpdateRelaunch.reopens(work.id), "Once")
+        UpdateRelaunch.begin(profiles: all)
+        XCTAssertFalse(UpdateRelaunch.isThisLaunch)
     }
 
     func testRowButtonsAreInTheAccessibilityTreeWithoutHovering() async throws {

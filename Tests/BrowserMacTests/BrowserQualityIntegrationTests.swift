@@ -200,6 +200,8 @@ import XCTest
         defer { try? FileManager.default.removeItem(at: directory) }
         let controller = BrowserController(testing: true); defer { controller.shutdown() }
         controller.downloads.chooseDestination = { _ in directory.appendingPathComponent("download.bin") }
+        // Another private tab keeps private browsing going. Without one, the download never starts.
+        let other = controller.session.addTab(isPrivate: true, load: false)
         let tab = controller.session.addTab(isPrivate: true, load: false)
         try await downloadOutlivingItsView({ tab.webView }, close: { controller.session.closeTab(tab.id) }) { tab.onDownload?($0) }
         let item = try XCTUnwrap(controller.downloads.items.first)
@@ -209,6 +211,9 @@ import XCTest
         for page in [nil, controller.session.selectedTabID, tab.id] {
             XCTAssertEqual(controller.pageNotice?.message(over: page), OrivStrings.downloadingAFile)
         }
+        try await wait("The download ends") { item.isFinished }
+        try await downloadOutlivingItsView({ other.webView }, close: { controller.session.closeTab(other.id) }) { other.onDownload?($0) }
+        XCTAssertEqual(controller.downloads.items.count, 1, "Private browsing had ended")
     }
 
     func testADownloadFromAnUnknownPageIsNotNamed() async throws {
@@ -396,6 +401,32 @@ import XCTest
         XCTAssertTrue(session.makeDownloadHost(for: privateStore)?.configuration.websiteDataStore === privateStore)
         session.closeTab(privateTab.id)
         XCTAssertNil(session.makeDownloadHost(for: privateStore))
+    }
+    func testAnUnfinishedDownloadKeepsItsPrivateStoreUntilThePrivateSessionEnds() {
+        let session = BrowserSession(dataStore: .nonPersistent(), settings: BrowserSettings(defaults: nil))
+        defer { session.shutdown() }
+        var needed: WKWebsiteDataStore?
+        session.downloadNeedsStore = { $0 === needed }
+        let source = session.addTab(isPrivate: true), other = session.addTab(isPrivate: true)
+        let store = source.webView.configuration.websiteDataStore
+        XCTAssertFalse(store === other.webView.configuration.websiteDataStore, "Private tabs don't share storage")
+        needed = store
+        session.closeTab(source.id)
+        XCTAssertTrue(session.makeDownloadHost(for: store)?.configuration.websiteDataStore === store)
+        session.releaseDownloadStores()
+        XCTAssertNotNil(session.makeDownloadHost(for: store), "Another download ended, not this one")
+        session.closeTab(other.id)
+        XCTAssertNil(session.makeDownloadHost(for: store), "Its private session is over")
+
+        let second = session.addTab(isPrivate: true), last = session.addTab(isPrivate: true)
+        let released = second.webView.configuration.websiteDataStore
+        needed = released
+        session.closeTab(second.id)
+        XCTAssertNotNil(session.makeDownloadHost(for: released))
+        needed = nil
+        session.releaseDownloadStores()
+        XCTAssertNil(session.makeDownloadHost(for: released))
+        session.closeTab(last.id)
     }
     private func downloadDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

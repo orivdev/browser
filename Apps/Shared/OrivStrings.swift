@@ -13,6 +13,11 @@ enum OrivStrings {
     static let searchPrivateTabs = "Search private tabs"
     #endif
     static let pageError = "This page couldn’t load"
+    static let recoveryKeyDetail = "Your Apple devices unlock Oriv Passwords on their own. If you ever lose all of them, or reset iCloud’s end-to-end encryption, this key is the only way to get your passwords back. It works once you’ve saved it and chosen Done. Oriv can’t show it again."
+    static let recoveryKeyNotInUse = "This recovery key isn’t in use"
+    static let recoveryKeyNotInUseDetail = "Another of your devices set up its recovery key first, and only that one works. Keep the key from that device and throw this one away."
+    static let recoveryKeyNotNow = "Choose Done to try again, or Not Now and Oriv asks again the next time it opens. Keep this key until Oriv shows you a new one."
+    static let linkProfileGone = "The link wasn’t opened, because its profile is no longer available"
     static let pageErrorRecovery = "Check the address or your connection."
     static let tryAgain = "Try Again"
     static let sitePrivacy = "Site Privacy"

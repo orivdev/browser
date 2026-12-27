@@ -187,7 +187,7 @@ import WebKit
         try await wait { delegate.touchedImageURL != nil }
         XCTAssertEqual(delegate.touchedImageRevision, tab.documentRevision)
     }
-    func testNormalEditedCloseIsImmediateAndRecoverableButSeveralPrivateAndBulkRequireConfirmation() async throws {
+    func testEditedSeveralPrivateAndBulkClosesAskAndRegularTabsAreRecoverable() async throws {
         let c = MobileController(); defer { c.session.shutdown() }
         let tab = try XCTUnwrap(c.session.selectedTab)
         let detach = try mountWebFixture(tab)
@@ -196,9 +196,17 @@ import WebKit
         try await waitForWebFixture(tab, at: draft) { tab.navigate(to: draft) }
         _ = try await tab.webView.callAsyncJavaScript("window.webkit.messageHandlers.editedField.postMessage(true)",arguments:[:],in:nil,contentWorld:.world(name:"OrivTabState"))
         try await wait { c.session.requiresCloseConfirmation(tab.id) }
-        XCTAssertFalse(c.closeNeedsConfirmation([tab.id]))
+        XCTAssertTrue(c.closeNeedsConfirmation([tab.id]), "Unsent text can't be reopened")
         XCTAssertTrue(c.closeNeedsConfirmation([tab.id],confirmAll:true))
-        c.close([tab.id])
+        for confirm in [false,true] {
+            c.close([tab.id])
+            XCTAssertTrue(c.session.tabs.contains { $0.id == tab.id })
+            let alert = try XCTUnwrap(c.closeConfirmation)
+            XCTAssertEqual(alert.title,"Close a page with unsent text?")
+            c.resolveTabClose(confirm:confirm); alert.dismiss(animated:false)
+            XCTAssertEqual(c.session.tabs.contains { $0.id == tab.id },!confirm)
+            try await wait { !(MobileWebDelegate.presenter is UIAlertController) }
+        }
         XCTAssertFalse(c.session.tabs.contains { $0.id == tab.id })
         XCTAssertTrue(c.session.recentlyClosedTabs.contains { $0.id == tab.id })
         let closed = try XCTUnwrap(c.session.recentlyClosedTabs.first)
@@ -209,7 +217,7 @@ import WebKit
         XCTAssertTrue(c.closeNeedsConfirmation([privateTab.id],confirmAll:true))
         let secondPrivate = c.session.addTab(url:URL(string:"https://example.test/private-2"),isPrivate:true,load:false)
         XCTAssertTrue(c.closeNeedsConfirmation([privateTab.id,secondPrivate.id]))
-        XCTAssertFalse(c.closeNeedsConfirmation([tab.id,privateTab.id]), "Regular tabs never count")
+        XCTAssertFalse(c.closeNeedsConfirmation([tab.id,privateTab.id]), "One of each reopens or is only one private tab")
         XCTAssertFalse(c.session.recentlyClosedTabs.contains { $0.id == privateTab.id })
     }
     func testSwipeVelocityThresholdAndPrivateSnapshotRemoval() async throws {
@@ -481,7 +489,7 @@ extension MobileGestureIntegrationTests {
             XCTAssertNil(download.delegate)
             delivered = true
         }
-        old.session.handleExternalURL?(URL(string: "oriv-fixture://open")!)
+        old.session.handleExternalURL?(URL(string: "oriv-fixture://open")!, tab)
         try await waitForFixtureCondition("inactive profile download delivered to the guard", timeout: 25) { delivered }
         XCTAssertTrue(old.downloads.entries.isEmpty)
         XCTAssertNil(presenter.presentedViewController)

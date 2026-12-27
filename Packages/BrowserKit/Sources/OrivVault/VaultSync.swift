@@ -32,6 +32,7 @@ struct VaultSyncState: Codable, Equatable {
     private var state: VaultSyncState
     /// True from the start of a sync to its end, which can come late if it was cancelled during a wait.
     public private(set) var isRunning = false
+    private let keyTurns = VaultKeyTurns()
     /// The backup under way, if any. What iCloud sends can replace the only old copy of a passkey, so it
     /// goes into the vault only once that copy is safe or the backup has failed. Nothing may wait between
     /// the last look at this and the change, or another backup could begin.
@@ -50,10 +51,11 @@ struct VaultSyncState: Codable, Equatable {
     /// The Apple account this vault syncs with, once it has synced.
     public var accountIdentifier: String? { state.account }
 
-    /// Setup and recovery can read or write keys before the vault is unlocked.
-    public func checkedKeyManager(keychain: any VaultKeychain) async throws -> VaultKeyManager {
+    /// Setup and recovery can read or write keys before the vault is unlocked. They change no key once
+    /// `isWanted` says no or their task is cancelled.
+    public func checkedKeyManager(keychain: any VaultKeychain, isWanted: @escaping @MainActor () -> Bool = { true }) async throws -> VaultKeyManager {
         _ = try await checkedAccount()
-        return VaultKeyManager(keychain: keychain, cloud: transport)
+        return VaultKeyManager(keychain: keychain, cloud: transport, turns: keyTurns, isWanted: isWanted)
     }
 
     private func checkedAccount() async throws -> String {

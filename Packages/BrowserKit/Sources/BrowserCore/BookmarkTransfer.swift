@@ -17,28 +17,61 @@ public enum BookmarkTransfer {
         public let bookmarks: [Bookmark]
         public let skipped: Int
     }
+    private static let maximumSize = 5_000_000, maximumCount = 5_000
+
+    /// Reads a file away from the main actor. A file that grows meanwhile is still held to the limit.
+    @concurrent public nonisolated static func read(from url: URL) async throws -> Import {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var data = Data()
+        while let chunk = try file.read(upToCount: maximumSize + 1 - data.count), !chunk.isEmpty { data.append(chunk) }
+        return try parse(data)
+    }
+    /// Goes through the file once, so a damaged one takes no longer than any other of its size.
     public static func parse(_ data: Data) throws -> Import {
-        guard data.count <= 5_000_000 else { throw BookmarkTransferError.tooLarge }
+        guard data.count <= maximumSize else { throw BookmarkTransferError.tooLarge }
         guard let text = String(data: data, encoding: .utf8) else { throw BookmarkTransferError.invalidEncoding }
-        let anchors = try NSRegularExpression(pattern: #"<a\b([^>]*)>(.*?)</a\s*>"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
+        let anchors = try NSRegularExpression(pattern: #"(<a\b)|</a\s*>"#, options: [.caseInsensitive])
         let href = try NSRegularExpression(pattern: #"(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#, options: [.caseInsensitive])
-        let tags = try NSRegularExpression(pattern: "<[^>]*>")
-        var result: [Bookmark] = [], seen = Set<URL>(), skipped = 0
-        let matches = anchors.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        guard matches.count <= 5_000 else { throw BookmarkTransferError.tooMany }
+        var result: [Bookmark] = [], seen = Set<URL>(), skipped = 0, count = 0
         let source = text as NSString
-        for match in matches {
-            let attributes = source.substring(with: match.range(at: 1))
+        func add(_ attributes: String, _ body: String) {
             guard let link = href.firstMatch(in: attributes, range: NSRange(attributes.startIndex..., in: attributes)),
-                  let group = (1...3).first(where: { link.range(at: $0).location != NSNotFound }) else { skipped += 1; continue }
+                  let group = (1...3).first(where: { link.range(at: $0).location != NSNotFound }) else { skipped += 1; return }
             let raw = decodeEntities((attributes as NSString).substring(with: link.range(at: group))).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let url = URL(string: raw), AddressResolver.isBookmarkURL(url), seen.insert(url).inserted else { skipped += 1; continue }
-            let body = source.substring(with: match.range(at: 2))
-            let stripped = tags.stringByReplacingMatches(in: body, range: NSRange(body.startIndex..., in: body), withTemplate: "")
-            let title = decodeEntities(stripped).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: raw), AddressResolver.isBookmarkURL(url), seen.insert(url).inserted else { skipped += 1; return }
+            let title = decodeEntities(withoutTags(body)).trimmingCharacters(in: .whitespacesAndNewlines)
             result.append(Bookmark(title: title.isEmpty ? (url.host ?? "Saved page") : String(title.prefix(500)), url: url))
         }
+        // The link being read: where its attributes begin and where its title does.
+        var open: (attributes: Int, body: Int)?
+        anchors.enumerateMatches(in: text, range: NSRange(location: 0, length: source.length)) { match, _, stop in
+            guard let match else { return }
+            let isOpening = match.range(at: 1).location != NSNotFound
+            guard let link = open else {
+                guard isOpening else { return }
+                let start = match.range.upperBound, end = source.range(of: ">", options: .literal, range: NSRange(start..<source.length))
+                // Without another ">" no later link can be whole either.
+                if end.location == NSNotFound { stop.pointee = true } else { open = (start, end.upperBound) }
+                return
+            }
+            guard !isOpening, match.range.location >= link.body else { return }
+            count += 1
+            guard count <= maximumCount else { stop.pointee = true; return }
+            add(source.substring(with: NSRange(link.attributes..<link.body - 1)), source.substring(with: NSRange(link.body..<match.range.location)))
+            open = nil
+        }
+        guard count <= maximumCount else { throw BookmarkTransferError.tooMany }
         return Import(bookmarks: result, skipped: skipped)
+    }
+    private static func withoutTags(_ value: String) -> String {
+        var result = "", rest = value.unicodeScalars[...]
+        while let start = rest.firstIndex(of: "<"), let end = rest[start...].firstIndex(of: ">") {
+            result.unicodeScalars.append(contentsOf: rest[..<start])
+            rest = rest[rest.index(after: end)...]
+        }
+        result.unicodeScalars.append(contentsOf: rest)
+        return result
     }
     public static func export(_ bookmarks: [Bookmark]) -> Data {
         let links = bookmarks.filter { AddressResolver.isBookmarkURL($0.url) }.map {
@@ -60,17 +93,20 @@ public enum BookmarkTransfer {
     }
     private static func decodeEntities(_ value: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: #"&(#x[0-9a-fA-F]+|#[0-9]+|amp|quot|apos|lt|gt);"#) else { return value }
-        var result = value
-        for match in regex.matches(in: value, range: NSRange(value.startIndex..., in: value)).reversed() {
-            let entity = (value as NSString).substring(with: match.range(at: 1))
-            let replacements = ["amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">"]
+        let source = value as NSString, replacements = ["amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">"]
+        var result = "", end = 0
+        for match in regex.matches(in: value, range: NSRange(value.startIndex..., in: value)) {
+            let entity = source.substring(with: match.range(at: 1))
             let decoded: String?
             if entity.hasPrefix("#") {
                 let number = entity.hasPrefix("#x") ? UInt32(entity.dropFirst(2), radix: 16) : UInt32(entity.dropFirst())
                 decoded = number.flatMap(UnicodeScalar.init).map(String.init)
             } else { decoded = replacements[entity] }
-            if let decoded, let range = Range(match.range, in: result) { result.replaceSubrange(range, with: decoded) }
+            guard let decoded else { continue }
+            result += source.substring(with: NSRange(end..<match.range.location)) + decoded
+            end = match.range.upperBound
         }
+        result += source.substring(from: end)
         return result
     }
 }

@@ -22,6 +22,8 @@ import Observation
     public private(set) var notice: String?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored public var didOpenRequest: ((UUID, UUID) -> Void)?
+    /// Whether a page sent here is selected at once. If not, `didOpenRequest` selects it later.
+    @ObservationIgnored public var selectsOpenedPage: () -> Bool = { true }
     @ObservationIgnored private let store: (any ContinuityReplicaStore)?
     @ObservationIgnored let writer = OrderedFileWriter()
     /// Changes that keep coming, like a page renaming itself every second, can't hold these back for long.
@@ -48,6 +50,8 @@ import Observation
     @ObservationIgnored private var isHearingChange = false
     /// Erased history that is in `state` and still listed in its session's database.
     @ObservationIgnored private var recordedErasures: [UUID: Set<UUID>] = [:]
+    /// Open profiles whose erased history has all been taken over since they opened here.
+    @ObservationIgnored private var readErasures: Set<UUID> = []
     @ObservationIgnored private var pendingProfiles: Set<UUID> = []
     @ObservationIgnored private var captured: [UUID: BrowserSnapshot] = [:]
     @ObservationIgnored private var capturedPreferences: [UUID: [String: String]] = [:]
@@ -59,6 +63,8 @@ import Observation
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var sourcesPrepared = false
+    /// The replica on disk still says that a reopened profile's erasures are known.
+    @ObservationIgnored private var hasUnsavedReopening = false
     @ObservationIgnored private var sources: [UUID: ContinuitySource] = [:]
     @ObservationIgnored private var getProfiles: () -> [BrowserProfile] = { [] }
     @ObservationIgnored private var obtainSource: (BrowserProfile) throws -> ContinuitySource? = { _ in nil }
@@ -267,6 +273,10 @@ import Observation
     }
 
     private func detachSource(_ id: UUID) {
+        if !state.isProfileDeleted(id), (try? captureErasures(id)) != nil, readErasures.contains(id) {
+            state.settledProfiles = (state.settledProfiles ?? []).union([id]); otherChanges += 1
+        }
+        readErasures.remove(id)
         if let source = sources.removeValue(forKey: id) {
             source.session.onContinuitySnapshotChange = nil
             source.session.onContinuityChange = nil
@@ -291,8 +301,9 @@ import Observation
         guard !applying, canSave, state.enabled || state.accountID != nil else { return }
         perform {
             if !sourcesPrepared { try prepareSources() }
-            for profile in getProfiles() where pendingProfiles.contains(profile.id) ||
-                state.records[ContinuityRecord.profileKey(profile.id)]?.payload != .profile(ContinuityProfile(profile)) { try capture(profile) }
+            try capture(getProfiles().filter {
+                pendingProfiles.contains($0.id) || state.records[ContinuityRecord.profileKey($0.id)]?.payload != .profile(ContinuityProfile($0))
+            })
             try captureHeartbeat()
             schedulePersistence()
             if unfinishedJournal { try writeAndWait() }
@@ -309,6 +320,15 @@ import Observation
                 return nil
             }
             for key in keys { try state.put(key, nil) }
+        }
+        // A reopened profile can erase again, so it counts as unread from here on. On disk too, before it's attached.
+        if let settled = state.settledProfiles, !settled.isDisjoint(with: active) {
+            state.settledProfiles = settled.subtracting(active); otherChanges += 1
+            hasUnsavedReopening = true
+        }
+        if hasUnsavedReopening {
+            do { try writeAndWait() } catch { sourcesPrepared = false; throw error }
+            hasUnsavedReopening = false
         }
         for profile in profiles where sources[profile.id] == nil {
             guard let source = try obtainSource(profile) else { continue }
@@ -351,6 +371,19 @@ import Observation
             if unfinishedJournal { try writeAndWait() }
         }
     }
+    /// A damaged profile doesn't keep the others from being read.
+    private func capture(_ profiles: [BrowserProfile]) throws {
+        var failure: (any Error)?
+        for profile in profiles { do { try capture(profile) } catch { failure = failure ?? error } }
+        if let failure { throw failure }
+    }
+    /// Until a profile has been read, nobody knows which of its visits it erased.
+    private var recordsToSend: [ContinuityRecord] {
+        let known = readErasures.union(state.settledProfiles ?? [])
+        return state.dirtyRecords.filter {
+            if case .history(let profile, _) = $0.payload { known.contains(profile) } else { true }
+        }
+    }
     private func capture(_ profile: BrowserProfile, readPreferences: Bool = true) throws {
         guard let source = sources[profile.id] else { return }
         guard source.session.canPersist else { throw ContinuityError.invalidData }
@@ -379,9 +412,11 @@ import Observation
     /// so one that a crash, a failed write or a pause kept from sync is found here.
     private func captureErasures(_ id: UUID) throws {
         guard let session = sources[id]?.session else { return }
+        readErasures.remove(id)
+        guard session.canPersist else { throw ContinuityError.invalidData }
         try state.captureSiteHistoryDeletions(profile: id, deletions: session.siteHistoryDeletions)
         let erased = session.historyDeletions.filter { recordedErasures[id]?.contains($0.key) != true }
-        guard !erased.isEmpty else { return }
+        guard !erased.isEmpty else { readErasures.insert(id); return }
         if state.observedBookmarks[id] == nil {
             // Erased before this profile joined sync, which must not erase the other devices' history.
             let before = state.counter
@@ -392,6 +427,7 @@ import Observation
             try state.captureHistoryDeletions(profile: id, deletions: erased)
             recordedErasures[id, default: []].formUnion(erased.keys)
         }
+        readErasures.insert(id)
     }
     private func captureHeartbeat() throws {
         if Date.now >= nextHeartbeat {
@@ -434,7 +470,7 @@ import Observation
         status = "Syncing with iCloud…"
         do {
             persistenceDelay.cancel()
-            if !sourcesPrepared { try prepareSources(); for profile in getProfiles() { try capture(profile) } }
+            if !sourcesPrepared { try prepareSources(); try capture(getProfiles()) }
             if transport == nil {
                 let created = transportFactory()
                 created.watchAccountChanges { [weak self] in
@@ -481,7 +517,7 @@ import Observation
             try captureHeartbeat(); try state.expireOpenRequests()
             // Applied before the upload, so while iCloud answers, the files agree with what is on screen.
             if reachesSessions || state.pendingApplication || hasReadyOpenRequests { try applyReceived(); needsApplying = false }
-            let changed = state.dirtyRecords
+            let changed = recordsToSend
             var uploadError: (any Error)?
             var conflicts: [ContinuityRecord] = []
             if !changed.isEmpty {
@@ -536,7 +572,7 @@ import Observation
             updateMaintenance()
             if let uploadError { retryUploadLater(); throw uploadError }
             failedUploads = 0
-            if !state.dirtyKeys.isEmpty { needsSync = true }
+            if !recordsToSend.isEmpty { needsSync = true }
             status = conflicts.isEmpty ? (needsSync ? "Local changes waiting to sync…" : "Up to date") : "Changes merged. Finishing sync…"
             pushResult = changedRemote ? .newData : .noData
 
@@ -631,9 +667,7 @@ import Observation
                 // an archived profile stays archived, with delivery pending until restored/expired.
                 guard getProfiles().contains(where: { $0.id == request.profileID }),
                       let source = sources[request.profileID] else { continue }
-                let opened = try source.session.applyOpenRequest(request)
-                try state.put(ContinuityRecord.openRequestKey(request.id), nil)
-                if opened, let tabID = source.session.selectedTabID { didOpenRequest?(request.profileID, tabID); showNotice("Opened from \(request.sourceDeviceName)") }
+                try open(request, in: source.session)
             }
         }
         state.pendingApplication = false; state.observedPreferences = nil
@@ -658,6 +692,11 @@ import Observation
             capturedPreferences[profile.id] = source.preferences()
             observeSource(profile.id)
         }
+    }
+    func open(_ request: ContinuityOpenRequest, in session: BrowserSession) throws {
+        let opened = try session.applyOpenRequest(request, select: selectsOpenedPage())
+        try state.put(ContinuityRecord.openRequestKey(request.id), nil)
+        if opened, let tab = session.tabs.last { didOpenRequest?(request.profileID, tab.id); showNotice("Opened from \(request.sourceDeviceName)") }
     }
     private func hasApplied(_ journal: UUID?, _ session: BrowserSession) -> Bool { journal != nil && session.appliedJournal == journal }
     /// Takes over what the person changed since the interrupted journal was written, so that replaying keeps it.

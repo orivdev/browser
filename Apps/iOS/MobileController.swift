@@ -13,6 +13,8 @@ import WebKit
     var sheet: MobileSheet? {
         // These can hold something from a private page, so they go with their sheet.
         didSet {
+            // A password editor goes with the sheet it was opened from.
+            if sheet != oldValue { passwordAssistant.isEditing = false }
             if sheet != .images, pageImages != nil { pageImages = nil }
             if sheet != .source, pageSource != nil { pageSource = nil }
             sharedAddress = sheet == .share ? session.selectedTab?.url.map { URLCleaner.clean($0) } : nil
@@ -25,6 +27,8 @@ import WebKit
     private(set) var sharedAddress: URL?
     /// What a page's own menus opened over the browser. It closes with the page too.
     @ObservationIgnored var pageCover: MobilePageCover?
+    /// The question a link to another app asks. It closes with its page as well.
+    @ObservationIgnored private var appQuestion: MobilePageCover?
     var pageSource: PageSource?
     var pageImages: MobilePageImageList?
     var addressFocusRequest = 0
@@ -69,6 +73,8 @@ import WebKit
     }
     @ObservationIgnored weak var closeConfirmation: UIAlertController?
     @ObservationIgnored var pendingTabClose: MobileTabCloseConfirmation?
+    /// Tabs on their way out. They're still open until their cards have flown away.
+    @ObservationIgnored var leavingTabs: Set<UUID> = []
     weak var profiles: MobileProfiles?
     @ObservationIgnored var passwordAssistant = MobilePasswordAssistant.shared
     @ObservationIgnored private var protectionWarmup: Task<Void,Never>?
@@ -153,16 +159,22 @@ import WebKit
             begin(download, from: session.downloadOrigin)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
-        session.handleExternalURL = { [weak self] url in
+        downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
+        session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
+        session.hasPrivateDownloads = { [weak self] in self?.downloads.hasPrivateDownloads == true }
+        session.privateBrowsingEnded = { [weak self] in self?.downloads.endPrivate() }
+        session.handleExternalURL = { [weak self] url, tab in
             guard self?.session.isProfileActive == true else { return }
-            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self?.session.selectedTab?.url) { return }
+            if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: tab.url) { return }
+            guard self?.appQuestion?.controller?.presentingViewController == nil else { return }
             let alert = UIAlertController(title: "Open another app?", message: ExternalAppText.detail(url), preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            alert.addAction(UIAlertAction(title: "Open", style: .default) { [weak self] _ in
-                guard self?.session.isProfileActive == true else { return }
+            alert.addAction(UIAlertAction(title: "Open", style: .default) { [weak self, id = tab.id] _ in
+                guard self?.session.isProfileActive == true, self?.isOpen(id) == true else { return }
                 UIApplication.shared.open(url)
             })
             MobileWebDelegate.presenter?.present(alert, animated: true)
+            self?.appQuestion = MobilePageCover(tab: tab.id, controller: alert)
         }
         if profile == nil, let source {
             appearance = source.appearance
@@ -173,8 +185,9 @@ import WebKit
     }
     /// A download from a page. It says so there once the file has a name.
     func begin(_ download: WKDownload, from tab: BrowserTab? = nil) {
-        downloads.begin(download)
+        guard session.takesDownload(from: tab) else { return }
         let page = tab.map { OrivNotice.Page(id: $0.id, isPrivate: $0.isPrivate) } ?? page(of: download.webView)
+        downloads.begin(download, isPrivate: page?.isPrivate == true)
         if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page, forKey: id) }
     }
     /// A page that has gone already counts as private when it kept nothing, or when nobody can say which it was.
@@ -186,6 +199,7 @@ import WebKit
     /// What only shows the page goes too. What the person is writing stays when the page goes, but only a message
     /// opened from Share can outlast its profile.
     func closeWhatIsAbout(_ tab: UUID? = nil) {
+        if let question = appQuestion, tab == nil || question.tab == tab { appQuestion = nil; question.close() }
         if let cover = pageCover, tab == nil || (cover.tab == tab && !cover.isEdited()) { pageCover = nil; cover.close() }
         // Before the list opens, or behind an editor that stays, there is no longer a page to fill.
         if let picker = passwordAssistant.picker, tab.map({ $0 == picker.tabID }) ?? isOpen(picker.tabID) { passwordAssistant.picker = nil }
@@ -322,6 +336,7 @@ import WebKit
         closeWhatIsAbout()
         pageImages = nil; pageSource = nil
         session.shutdown()
+        downloads.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()
         chromes.values.forEach { $0.observe(nil) }

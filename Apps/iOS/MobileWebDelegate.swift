@@ -115,7 +115,7 @@ import os
               let session, session.isProfileActive, let tab else { return nil }
         return session.openPopup(from: tab, url: navigationAction.request.url, configuration: configuration)
     }
-    func webViewDidClose(_ webView: WKWebView) { if let tab { controller?.close([tab.id]) } }
+    func webViewDidClose(_ webView: WKWebView) { if let tab { controller?.closeByPage(tab) } }
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
         let alert = dialog(message, frame: frame)
@@ -207,6 +207,8 @@ import os
     private(set) var hasActivity = false
     /// Supplies a web view in a data store when the tab that began a download is gone.
     @ObservationIgnored var makeHostWebView: ((WKWebsiteDataStore) -> WKWebView?)?
+    /// A download ended, so what it needed can go.
+    @ObservationIgnored var ended: (() -> Void)?
     /// How long to wait before automatic resume attempt `n` (1-based).
     @ObservationIgnored var autoResumeDelay: (Int) -> Duration = DownloadRecovery.delay(forAttempt:)
     @ObservationIgnored private var observations: [UUID: [NSKeyValueObservation]] = [:]
@@ -225,6 +227,7 @@ import os
     private struct Recovery {
         weak var source: WKWebView?
         weak var store: WKWebsiteDataStore?
+        var isPrivate = false
         var host: WKWebView?
         var request: URLRequest?
         var destination: URL?
@@ -237,9 +240,15 @@ import os
     }
     @ObservationIgnored private var recovery: [UUID: Recovery] = [:]
 
-    func begin(_ download: WKDownload) {
+    func needsStore(_ store: WKWebsiteDataStore) -> Bool {
+        entries.contains { ($0.isActive || $0.canResume) && recovery[$0.id]?.store === store }
+    }
+
+    var hasPrivateDownloads: Bool { entries.contains { ($0.isActive || $0.canResume) && recovery[$0.id]?.isPrivate == true } }
+
+    func begin(_ download: WKDownload, isPrivate: Bool = false) {
         let id = UUID(); entries.insert(Entry(id: id, name: "Download", status: "Starting"), at: 0)
-        recovery[id] = Recovery(source: download.webView, store: download.webView?.configuration.websiteDataStore,
+        recovery[id] = Recovery(source: download.webView, store: download.webView?.configuration.websiteDataStore, isPrivate: isPrivate,
                                 request: download.originalRequest.flatMap(DownloadRecovery.retryableRequest))
         track(download, id: id, destination: nil)
     }
@@ -305,13 +314,17 @@ import os
             active[ObjectIdentifier(download)] = (download, entry.1, url)
             recovery[entry.1]?.destination = url
             update(entry.1) { $0.name = url.lastPathComponent; $0.status = "Downloading" }; completionHandler(url)
-        } catch { update(entry.1) { $0.status = error.localizedDescription; $0.isActive = false }; completionHandler(nil) }
+        } catch {
+            active[ObjectIdentifier(download)] = nil; completionHandler(nil)
+            stop(entry.1, status: error.localizedDescription)
+        }
     }
     func downloadDidFinish(_ download: WKDownload) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
         observations[entry.1] = nil; recovery[entry.1] = nil
         showFinalProgress(download, entry.1)
         update(entry.1) { $0.url = entry.2; $0.status = "Ready to save to Files or share"; $0.isActive = false; $0.canRetry = false }
+        ended?()
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         guard let entry = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
@@ -337,6 +350,7 @@ import os
             $0.status = automatic ? "Connection interrupted — resuming automatically…" : error.localizedDescription
         }
         if automatic { scheduleAutoResume(id) }
+        ended?()
     }
     private func scheduleAutoResume(_ id: UUID) {
         guard var state = recovery[id] else { return }
@@ -357,7 +371,7 @@ import os
         if !automatic { state.attempts = 0 }
         guard let view = hostView(&state) else {
             state.resumeData = nil; state.request = nil; recovery[id] = state; removePartial(id)
-            update(id) { $0.canResume = false; $0.canRetry = false; $0.status = "Can’t resume after its private tabs closed" }
+            update(id) { $0.canResume = false; $0.canRetry = false; $0.status = Self.cannotResume }
             return
         }
         state.resumeData = nil; recovery[id] = state
@@ -398,16 +412,32 @@ import os
         state.host = view; state.source = view
         return view
     }
-    func cancel(_ id: UUID) {
+    private static let cannotResume = "Can’t resume after its private tabs closed"
+    func cancel(_ id: UUID) { stop(id, status: "Cancelled") }
+    /// Private browsing has ended, so nothing private goes on or starts again. A finished file has no
+    /// recovery and stays.
+    func endPrivate() {
+        for (id, state) in recovery where state.isPrivate {
+            guard let entry = entries.first(where: { $0.id == id }) else { continue }
+            if entry.isActive { cancel(id) }
+            else if entry.canResume { stop(id, status: Self.cannotResume) }
+            else { recovery[id]?.source = nil }
+        }
+    }
+    /// The profile or private group is going, and nothing could resume what it leaves.
+    func shutdown() { recovery.keys.forEach(cancel) }
+    private func stop(_ id: UUID, status: String) {
         // A Cancel tap may have left the progress row just as WebKit finished.
         guard let state = recovery.removeValue(forKey: id) else { return }
         state.autoResume?.cancel()
         if let pair = active.first(where: { $0.value.1 == id }) {
-            pair.value.0.cancel { _ in }; active.removeValue(forKey: pair.key); observations[id] = nil
+            pair.value.0.cancel { _ in }; active.removeValue(forKey: pair.key)
         }
+        observations[id] = nil
         endAttempt(id)
         removePartial(id)
-        update(id) { $0.status = "Cancelled"; $0.isActive = false; $0.canResume = false; $0.canRetry = false }
+        update(id) { $0.status = status; $0.isActive = false; $0.canResume = false; $0.canRetry = false }
+        ended?()
     }
     private func removePartial(_ id: UUID) {
         try? FileManager.default.removeItem(at: stagingDirectory.appendingPathComponent(id.uuidString, isDirectory: true))
