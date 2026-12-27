@@ -22,9 +22,10 @@ No new features. Oriv is much more careful with what you've typed, downloaded, i
 
 **Oriv Passwords**
 
-- **Recovery key.** If Oriv closes before you've confirmed that you saved your recovery key, you get a new one next time. A key you confirmed is never replaced. It's also hidden in the iPhone app switcher.
-- **Importing** no longer freezes Oriv, overwrites a login that changed after you reviewed the import, clears a password when only its verification code is imported, or adds logins twice. It says what was left out and why, and how much was saved if it stops halfway. Locking Passwords stops an import, and quitting during one asks first.
-- **Editing on iPhone.** A page opened from another app or device waits until you've finished editing a password, and opens in the profile it was meant for.
+- **Recovery key.** Your recovery key works once you've saved it and chosen Done, and a key that's in use is never replaced. If Oriv closes before that, you get a new one next time. If iCloud can't be reached, you can try again or choose Not Now. If another of your devices set up its key first, Oriv tells you. The key is also hidden in the iPhone app switcher.
+- **After an iCloud reset,** a device with other passwords, or none, no longer puts its own key in iCloud, which could stop your recovery key from working.
+- **Importing** no longer freezes Oriv, overwrites a login that changed after you reviewed the import, clears a password when only its verification code is imported, or adds logins twice. It says what was left out and why, and how much was saved if it stops halfway. Oriv only offers to delete the export once everything in it is saved. Locking Passwords stops an import, and quitting during one asks first.
+- **Editing on iPhone.** A page opened from another app or device waits until you've finished editing a password. It opens only in the profile it was meant for; if that profile is gone, Oriv tells you instead.
 - **Scanning a page for a verification code** only reads the page you started on.
 - **Deleting for good** no longer says it worked when nothing was removed.
 
