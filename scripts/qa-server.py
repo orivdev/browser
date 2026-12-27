@@ -526,8 +526,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def dropping_download(self, resumable):
         """A 1 MB download whose first request per ?id= drops the connection a quarter of the
-        way in. The resumable variant sends validators and serves byte ranges."""
-        token = parse_qs(urlsplit(self.path).query).get('id', [''])[0]
+        way in. The resumable variant sends validators and serves byte ranges. With slow=1 the rest
+        takes several seconds, so a test can act while it runs."""
+        query = parse_qs(urlsplit(self.path).query)
+        token = query.get('id', [''])[0]
         length = 1024 * 1024
         match = re.fullmatch(r'bytes=(\d+)-', self.headers.get('Range', '')) if resumable else None
         start = int(match.group(1)) if match else 0
@@ -551,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
             for position in range(start, end, 65536):
                 self.wfile.write(b'D' * min(65536, end - position))
                 self.wfile.flush()
-                time.sleep(0.02)
+                time.sleep(0.5 if match and 'slow' in query else 0.02)
             if drop:
                 time.sleep(0.2)
                 self.close_connection = True

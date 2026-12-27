@@ -45,12 +45,12 @@ extension BrowserController {
         return askBeforeClosing(alert) == .alertSecondButtonReturn
     }
 
-    /// A page closed itself. After the last one of a private window, an empty tab keeps the window while
-    /// there is something to lose, and closing that asks.
+    /// A page closed itself. After the last private one, an empty tab keeps private browsing, or the private
+    /// window, while there is something to lose, and closing that asks.
     func closeByPage(_ tab: BrowserTab) {
-        if session.isExternalPrivate, session.tabs.map(\.id) == [tab.id], !UnfinishedWork(in: [self], without: tab).isEmpty {
-            session.addTab(isPrivate: true)
-        }
+        let loses = session.isExternalPrivate ? session.tabs.map(\.id) == [tab.id] && !UnfinishedWork(in: [self], without: tab).isEmpty
+            : session.stopsPrivateDownloads(closing: [tab.id])
+        if loses { session.addTab(isPrivate: true, select: session.selectedTabID == tab.id) }
         session.closeTab(tab.id)
     }
 }
