@@ -63,6 +63,8 @@ import Observation
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var sourcesPrepared = false
+    /// The replica on disk still says that a reopened profile's erasures are known.
+    @ObservationIgnored private var hasUnsavedReopening = false
     @ObservationIgnored private var sources: [UUID: ContinuitySource] = [:]
     @ObservationIgnored private var getProfiles: () -> [BrowserProfile] = { [] }
     @ObservationIgnored private var obtainSource: (BrowserProfile) throws -> ContinuitySource? = { _ in nil }
@@ -319,10 +321,14 @@ import Observation
             }
             for key in keys { try state.put(key, nil) }
         }
-        // On disk before a reopened profile can erase anything.
+        // A reopened profile can erase again, so it counts as unread from here on. On disk too, before it's attached.
         if let settled = state.settledProfiles, !settled.isDisjoint(with: active) {
             state.settledProfiles = settled.subtracting(active); otherChanges += 1
-            do { try writeAndWait() } catch { state.settledProfiles = settled; sourcesPrepared = false; throw error }
+            hasUnsavedReopening = true
+        }
+        if hasUnsavedReopening {
+            do { try writeAndWait() } catch { sourcesPrepared = false; throw error }
+            hasUnsavedReopening = false
         }
         for profile in profiles where sources[profile.id] == nil {
             guard let source = try obtainSource(profile) else { continue }
