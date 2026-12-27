@@ -172,3 +172,31 @@ struct PasswordsGate: View {
         }
     }
 }
+
+/// What came of Done on the recovery key screen.
+@MainActor @Observable final class RecoveryKeyAnswering {
+    private(set) var answer: OrivPasswords.RecoveryKeyAnswer?
+    private(set) var isSending = false
+    /// iCloud can take minutes to give up, and nobody has to wait for it.
+    private(set) var offersNotNow = false
+    @ObservationIgnored private let patience: Duration
+
+    init(patience: Duration = .seconds(5)) { self.patience = patience }
+
+    var problem: String? { if case .failed(let text) = answer, !isSending { text } else { nil } }
+
+    func send(_ confirm: @escaping () async -> OrivPasswords.RecoveryKeyAnswer) {
+        guard !isSending else { return }
+        isSending = true
+        let waiting = Task {
+            try await Task.sleep(for: patience)
+            offersNotNow = true
+        }
+        Task {
+            answer = await confirm()
+            waiting.cancel()
+            isSending = false
+            if problem != nil { offersNotNow = true }
+        }
+    }
+}

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public struct VaultSyncReport: Sendable, Equatable {
@@ -19,15 +18,12 @@ struct VaultSyncState: Codable, Equatable {
     /// The fingerprint of each item as iCloud last had it. An item whose local fingerprint differs
     /// needs uploading, which survives a crash between saving and uploading.
     var uploaded: [UUID: String] = [:]
-    /// Digests of the recovery copies made here whose key nobody has said they saved.
-    /// Each is of ciphertext that iCloud has anyway. Missing in files from 1.7.6 or older.
-    var unconfirmedRecovery: Set<Data>?
 }
 
 /// Keeps the vault and iCloud in step: downloads changes and merges them field by field, then
 /// uploads what changed here. A remote deletion only removes items that are already in
 /// Recently Deleted here; anything else is uploaded again, so no device can wipe another.
-@MainActor public final class VaultSync: RecoveryCopies {
+@MainActor public final class VaultSync {
     static let maximumRounds = 3
 
     private let vault: Vault
@@ -59,28 +55,7 @@ struct VaultSyncState: Codable, Equatable {
     /// `isWanted` says no or their task is cancelled.
     public func checkedKeyManager(keychain: any VaultKeychain, isWanted: @escaping @MainActor () -> Bool = { true }) async throws -> VaultKeyManager {
         _ = try await checkedAccount()
-        return VaultKeyManager(keychain: keychain, cloud: transport, copies: self, turns: keyTurns, isWanted: isWanted)
-    }
-
-    func isUnconfirmed(_ copy: WrappedVaultKey) -> Bool { state.unconfirmedRecovery?.contains(Self.digest(copy)) == true }
-
-    func willSave(_ copy: WrappedVaultKey) throws {
-        var next = state
-        next.unconfirmedRecovery = (state.unconfirmedRecovery ?? []).union([Self.digest(copy)])
-        try save(next)
-    }
-
-    private static func digest(_ wrapped: WrappedVaultKey) -> Data { Data(SHA256.hash(data: wrapped.ciphertext)) }
-
-    /// The recovery key made last isn't the first one the person could have seen.
-    public var replacesRecoveryKey: Bool { (state.unconfirmedRecovery?.count ?? 0) > 1 }
-
-    /// The person has the key to this copy, so it stays. If that can't be saved, the copy still counts as unconfirmed.
-    public func confirmRecoveryKey(to copy: WrappedVaultKey) throws {
-        guard isUnconfirmed(copy) else { return }
-        var next = state
-        next.unconfirmedRecovery?.remove(Self.digest(copy))
-        try save(next)
+        return VaultKeyManager(keychain: keychain, cloud: transport, turns: keyTurns, isWanted: isWanted)
     }
 
     private func checkedAccount() async throws -> String {
@@ -92,7 +67,7 @@ struct VaultSyncState: Codable, Equatable {
     /// Forgets the sync position and account, so the next sync starts over. Used after the person
     /// confirms what to do about an account change.
     public func reset() throws {
-        state = VaultSyncState(unconfirmedRecovery: state.unconfirmedRecovery)
+        state = VaultSyncState()
         try saveState()
     }
 
@@ -112,7 +87,7 @@ struct VaultSyncState: Codable, Equatable {
         let unreadable: Set<UUID>
         do { unreadable = try await pull(keyID, &report) }
         catch VaultSyncError.remoteReset {
-            state = VaultSyncState(account: account, unconfirmedRecovery: state.unconfirmedRecovery)
+            state = VaultSyncState(account: account)
             try saveState()
             unreadable = try await pull(keyID, &report)
         }
@@ -225,11 +200,9 @@ struct VaultSyncState: Codable, Equatable {
         guard vault.keyIdentifier == keyID else { throw VaultError.locked }
     }
 
-    private func saveState() throws { try save(state) }
-    private func save(_ next: VaultSyncState) throws {
-        guard let stateURL else { state = next; return }
+    private func saveState() throws {
+        guard let stateURL else { return }
         try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(next).write(to: stateURL, options: .atomic)
-        state = next
+        try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
     }
 }

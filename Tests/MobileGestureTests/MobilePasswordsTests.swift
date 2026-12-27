@@ -306,7 +306,6 @@ import XCTest
         func saveKeyIfAbsent(_ key: VaultKey) async throws -> VaultKey { self.key = self.key ?? key; return self.key ?? key }
         func fetchRecovery() async throws -> WrappedVaultKey? { recovery }
         func saveRecoveryIfAbsent(_ wrapped: WrappedVaultKey) async throws -> WrappedVaultKey { recovery = recovery ?? wrapped; return recovery ?? wrapped }
-        func replaceRecovery(_ old: WrappedVaultKey, with wrapped: WrappedVaultKey) async throws -> WrappedVaultKey { recovery = wrapped; return wrapped }
     }
 
     /// An export can launch Oriv, long before Passwords has opened.

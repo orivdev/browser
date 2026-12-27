@@ -480,6 +480,50 @@ import XCTest
         }
     }
 
+    /// Nothing listens to a profile that couldn't be attached again, so what it erases then is unknown.
+    func testAProfileArchivedAgainAfterAFailedRestoreCountsAsUnread() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("SyncCrashTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cloud = CrashCloud(), work = BrowserProfile(name: "Work"), first = ProfilePair(root, work, cloud)
+        try await first.join()
+        let visit = HistoryEntry(title: "Visit", url: URL(string: "https://example.test/visit")!), key = ContinuityRecord.historyKey(work.id, visit.id)
+        first.work.selectedTab?.recordHistoryVisit?(visit, true)
+        for session in [first.personal, first.work] { session.saveNow(); session.flushPersistence() }
+        first.sync.refreshLocal()
+        first.isWorkArchived = true
+        first.sync.profilesChanged()
+        first.sync.flushPersistence(); first.finish()
+
+        let second = ProfilePair(root, work, cloud)
+        second.isWorkArchived = true
+        second.sync.refreshLocal()
+        XCTAssertEqual(second.sync.state.settledProfiles, [work.id])
+        XCTAssertTrue(second.sync.state.dirtyKeys.contains(key), "The visit still waits to be sent")
+        second.replica.failing = .always
+        second.isWorkArchived = false
+        second.sync.profilesChanged()
+        second.work.removeHistory(visit.id)
+        for session in [second.personal, second.work] { session.saveNow(); session.flushPersistence() }
+        second.isWorkArchived = true
+        second.sync.profilesChanged()
+        second.replica.failing = .none
+        func isSent() -> Bool { cloud.received.contains { $0.id == key && $0.payload != nil } }
+        for _ in 0..<3 { await second.sync.syncNow() }
+        XCTAssertFalse(isSent())
+        second.sync.flushPersistence(); second.finish()
+
+        let third = ProfilePair(root, work, cloud)
+        third.isWorkArchived = true
+        for _ in 0..<3 { await third.sync.syncNow() }
+        XCTAssertFalse(isSent(), "Nor at the next launch")
+        third.isWorkArchived = false
+        third.sync.profilesChanged()
+        for _ in 0..<3 { await third.sync.syncNow() }
+        XCTAssertFalse(isSent())
+        XCTAssertTrue(third.sync.state.dirtyKeys.isEmpty, "Read again, nothing is left waiting")
+        third.finish()
+    }
+
     func testClearingHistoryBeforeJoiningLeavesOtherDevicesAlone() async throws {
         let world = CrashWorld()
         addTeardownBlock { @MainActor in world.finish() }
@@ -959,6 +1003,8 @@ private final class Recorder: @unchecked Sendable {
     }
     private(set) var points: [Point] = []
     private var settled = 0
+    /// Two profiles' writers can land at the same moment.
+    private let lock = NSLock()
     var folder: URL?, isRecording = true, label = ""
     var cloud: CrashCloud.StateBox!
     var preferences = ["appearance": "initial"]
@@ -971,6 +1017,7 @@ private final class Recorder: @unchecked Sendable {
     private var seenBookmarks: Set<UUID> = [], seenVisits: Set<UUID> = []
 
     func capture() {
+        lock.lock(); defer { lock.unlock() }
         guard isRecording, let folder else { return }
         var files: [String: Data] = [:]
         for name in ["session.json", "session.json.backup", "history.sqlite", "history.sqlite-journal", "continuity/replica.json",
@@ -982,6 +1029,7 @@ private final class Recorder: @unchecked Sendable {
         points.append(point)
     }
     func settle(bookmarks: Set<UUID>, visits: Set<UUID>, label: String) {
+        lock.lock(); defer { lock.unlock() }
         seenBookmarks.formUnion(bookmarks); seenVisits.formUnion(visits)
         for index in settled..<points.count {
             points[index].after = (bookmarks, visits); points[index].label = label; points[index].visits = self.visits
