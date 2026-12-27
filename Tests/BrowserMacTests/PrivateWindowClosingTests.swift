@@ -81,7 +81,7 @@ import XCTest
         XCTAssertTrue(questions.isEmpty, "Another tab keeps the window, and the download with it")
 
         context.requestCloseTab(first.id)
-        XCTAssertEqual(questions.map(\.informativeText), ["Private downloads will stop. "])
+        XCTAssertEqual(questions.map(\.informativeText), ["Private downloads will stop."])
         XCTAssertTrue(context.session.tabs.contains { $0 === first })
         answer = .alertSecondButtonReturn
         context.requestCloseTab(first.id)
@@ -115,7 +115,7 @@ import XCTest
         alone.controller.askBeforeClosing = { [unowned self] in questions.append($0); return answer }
         let item = download(in: alone.controller)
         alone.requestClose()
-        XCTAssertEqual(questions.last?.informativeText, "Private downloads will stop. ")
+        XCTAssertEqual(questions.last?.informativeText, "Private downloads will stop.")
         XCTAssertEqual(questions.count, 2); XCTAssertEqual(profiles.smallWindows.open.count, 1)
         item.isFinished = true
         alone.requestClose()
@@ -124,7 +124,7 @@ import XCTest
 
     func testAPausedOrUnsavedPrivateDownloadCounts() throws {
         let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
-        let (_, context) = try open(profiles), message = "Private downloads that aren’t saved yet will be deleted. "
+        let (_, context) = try open(profiles), message = "Private downloads that aren’t saved yet will be deleted."
         for state in [\DownloadItem.isPaused, \.needsSaveLocation] {
             questions = []
             let item = download(in: context)
