@@ -9,7 +9,7 @@ struct PasswordsImportSheet: View {
     enum Step: Equatable {
         case choose
         case review(VaultImportPlan, source: PasswordImportSource)
-        case done(VaultImportResult, source: PasswordImportSource)
+        case done(VaultImportResult, source: PasswordImportSource, needsExport: Bool)
     }
 
     enum ConflictChoice: Hashable { case keepSaved, useImported }
@@ -40,7 +40,7 @@ struct PasswordsImportSheet: View {
             switch step {
             case .choose: choose
             case .review(let plan, let source): review(plan, source: source)
-            case .done(let result, let source): done(result, source: source)
+            case .done(let result, let source, let needsExport): done(result, source: source, needsExport: needsExport)
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .json, .plainText]) { result in
@@ -143,7 +143,7 @@ struct PasswordsImportSheet: View {
             OrivSheetCancel(isDefault: saving == 0) { dismiss() }
                 .disabled(isSaving)
             if saving > 0 {
-                Button("Import \(PasswordImportText.count(saving, "Item", "Items"))") { apply(plan, source: source) }
+                Button(PasswordImportText.action(changes)) { apply(plan, source: source) }
                     .orivButton(.primary, busy: isSaving)
                     .disabled(isSaving)
                     .keyboardShortcut(.defaultAction)
@@ -152,9 +152,15 @@ struct PasswordsImportSheet: View {
         }
     }
 
-    private func done(_ result: VaultImportResult, source: PasswordImportSource) -> some View {
+    private func done(_ result: VaultImportResult, source: PasswordImportSource, needsExport: Bool) -> some View {
         OrivSheet(title: "Import complete", subtitle: PasswordImportText.summary(result)) {
-            if let file = source.exportFile { exportFileCard(file) }
+            if let file = source.exportFile {
+                if needsExport {
+                    Label(PasswordImportText.keepExport(file), systemImage: "exclamationmark.triangle")
+                        .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else { exportFileCard(file) }
+            }
         } actions: {
             OrivSheetDone(role: .primary, identifier: "passwordsImportDone") { dismiss() }
         }
@@ -217,7 +223,11 @@ struct PasswordsImportSheet: View {
         let replacing = conflictChoice == .useImported
         Task {
             defer { isSaving = false }
-            do { step = .done(try await passwords.apply(plan, replacingConflicts: replacing), source: source) }
+            do {
+                let result = try await passwords.apply(plan, replacingConflicts: replacing)
+                step = .done(result, source: source,
+                             needsExport: PasswordImportText.needsExport(result, of: plan, replacingConflicts: replacing))
+            }
             catch {
                 if let stopped = error as? VaultImportStopped { step = .review(stopped.rest, source: source) }
                 self.error = PasswordImportText.stopped(error, replacingConflicts: replacing)

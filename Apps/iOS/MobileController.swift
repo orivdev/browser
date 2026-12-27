@@ -73,6 +73,8 @@ import WebKit
     }
     @ObservationIgnored weak var closeConfirmation: UIAlertController?
     @ObservationIgnored var pendingTabClose: MobileTabCloseConfirmation?
+    /// Tabs on their way out. They're still open until their cards have flown away.
+    @ObservationIgnored var leavingTabs: Set<UUID> = []
     weak var profiles: MobileProfiles?
     @ObservationIgnored var passwordAssistant = MobilePasswordAssistant.shared
     @ObservationIgnored private var protectionWarmup: Task<Void,Never>?
@@ -159,6 +161,8 @@ import WebKit
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
         session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
+        session.hasPrivateDownloads = { [weak self] in self?.downloads.hasPrivateDownloads == true }
+        session.privateBrowsingEnded = { [weak self] in self?.downloads.endPrivate() }
         session.handleExternalURL = { [weak self] url, tab in
             guard self?.session.isProfileActive == true else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: tab.url) { return }
@@ -181,8 +185,9 @@ import WebKit
     }
     /// A download from a page. It says so there once the file has a name.
     func begin(_ download: WKDownload, from tab: BrowserTab? = nil) {
-        downloads.begin(download)
+        guard session.takesDownload(from: tab) else { return }
         let page = tab.map { OrivNotice.Page(id: $0.id, isPrivate: $0.isPrivate) } ?? page(of: download.webView)
+        downloads.begin(download, isPrivate: page?.isPrivate == true)
         if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page, forKey: id) }
     }
     /// A page that has gone already counts as private when it kept nothing, or when nobody can say which it was.
@@ -331,6 +336,7 @@ import WebKit
         closeWhatIsAbout()
         pageImages = nil; pageSource = nil
         session.shutdown()
+        downloads.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()
         chromes.values.forEach { $0.observe(nil) }

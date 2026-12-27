@@ -264,6 +264,50 @@ import XCTest
         try await wait("so is what came back") { try await self.js("away.textContent", view) == "Le vieux port" }
     }
 
+    func testTranslatingAgainAndAgainLeavesNothingBehind() async throws {
+        let view = try await open("<p id=still>\(Self.sentence)</p><div id=away><p id=back>Le <a href=/a>vieux</a> port</p></div>")
+        func run(_ script: String, in world: WKContentWorld = .page) async throws { _ = try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: world) }
+        try await run("""
+            globalThis.watching = 0;
+            const Original = MutationObserver;
+            globalThis.MutationObserver = class extends Original {
+                observe(...all) { watching++; super.observe(...all); }
+                disconnect() { watching--; super.disconnect(); }
+            };
+            """, in: PageTranslator.world)
+        for round in 1...4 {
+            let page = translator(view) { block in
+                guard block.parts.count == 3 else { return Self.capitals(block) }
+                return [.init(part: 1, text: "OLD"), .init(part: 0, text: " THE "), .init(part: 2, text: "PORT")]
+            }
+            try await wait("round \(round) is translated") { try await self.js("away.textContent", view) == "OLD THE PORT" }
+            try await run("window.held = back; back.remove()")
+            // Sometimes the page is looked at again before the person goes back, and sometimes not.
+            if round.isMultiple(of: 2) {
+                try await wait("the text gets its own words back") { try await self.js("held.textContent", view) == "Le vieux port" }
+            }
+            page.restore()
+            try await wait("the rest is the original") { try await self.js("still.textContent", view) == Self.sentence }
+            let left = try await view.callAsyncJavaScript("return [watching, globalThis.orivTranslation ? 1 : 0]", arguments: [:], in: nil, contentWorld: PageTranslator.world) as? [Int]
+            XCTAssertEqual(left, [0, 0], "Round \(round) left something watching the page")
+            try await run("away.append(held)")
+            try await Task.sleep(for: .milliseconds(50))
+            let text: String? = try await js("away.textContent", view)
+            XCTAssertEqual(text, "Le vieux port")
+        }
+    }
+
+    func testTextThatComesBackWhileThePageIsTranslatedIsTranslatedAgain() async throws {
+        let view = try await open("<p>\(Self.sentence)</p><div id=away><p id=back>Le vieux port</p></div>")
+        let page = translator(view) { Self.capitals($0) }
+        defer { page.detach() }
+        try await wait("translated") { try await self.js("away.textContent", view) == "LE VIEUX PORT" }
+        _ = try await view.callAsyncJavaScript("window.held = back; back.remove()", arguments: [:], in: nil, contentWorld: .page)
+        try await wait("it's forgotten") { try await self.js("held.textContent", view) == "Le vieux port" }
+        _ = try await view.callAsyncJavaScript("away.append(held)", arguments: [:], in: nil, contentWorld: .page)
+        try await wait("translated again") { try await self.js("away.textContent", view) == "LE VIEUX PORT" }
+    }
+
     func testPageDisappearsBetweenLanguageCheckAndTranslation() async throws {
         let view = try await open("<p>\(Self.sentence)</p>")
         let page = PageTranslator(webView: view, target: english) { _, _ in

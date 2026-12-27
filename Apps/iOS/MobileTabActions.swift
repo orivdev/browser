@@ -8,7 +8,7 @@ extension MobileController {
     /// Closing asks, as on the Mac, only when something couldn't be brought back: text you typed and
     /// haven't sent, several private tabs, or more tabs than Recently Closed keeps. Close All always asks.
     func closeNeedsConfirmation(_ ids: [UUID], confirmAll: Bool = false) -> Bool {
-        confirmAll || session.closeRisk(ids) != nil
+        confirmAll || session.closeRisk(ids, leaving: leavingTabs) != nil
     }
     /// A page closed itself. A regular one goes without asking; Recently Closed has it.
     func closeByPage(_ tab: BrowserTab) {
@@ -21,14 +21,16 @@ extension MobileController {
     func close(_ ids: [UUID], keeping kept: UUID? = nil, confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
         let open = Set(session.tabs.map(\.id))
-        var closing = Set<UUID>()
-        let ids = ids.filter { open.contains($0) && closing.insert($0).inserted }
+        var seen = Set<UUID>()
+        let ids = ids.filter { open.contains($0) && seen.insert($0).inserted }, closing = seen
         guard !ids.isEmpty else { completion?(); return }
         let privateTabs = session.tabs.contains { closing.contains($0.id) && $0.isPrivate }
-        let risk = session.closeRisk(ids)
+        let risk = session.closeRisk(ids, leaving: leavingTabs)
         let operation = { [weak self] in
             guard let self else { return }
+            leavingTabs.formUnion(closing)
             let finish = { [weak self] in
+                self?.leavingTabs.subtract(closing)
                 guard let self, ifStillValid?() != false else { cancelled?(); return }
                 // While the question was open, the tab that stays can have closed itself, and others been pinned.
                 let others = kept.map { Set(self.session.otherTabIDs($0)) }

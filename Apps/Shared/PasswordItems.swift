@@ -139,10 +139,27 @@ enum PasswordImportText {
     }
 
     static func summary(_ result: VaultImportResult) -> String {
-        guard !result.changedSince.isEmpty else { return saved(result) }
-        let changed = result.changedSince.count == 1 ? "1 saved login changed after you reviewed the import, so Oriv left it as it is."
-            : "\(result.changedSince.count) saved logins changed after you reviewed the import, so Oriv left them as they are."
-        return result.total == 0 ? changed : "\(saved(result)) \(changed)"
+        var lines = result.total == 0 && result.leavesOut ? [] : [saved(result)]
+        if !result.changedSince.isEmpty {
+            lines.append(result.changedSince.count == 1 ? "1 saved login changed after you reviewed the import, so Oriv left it as it is."
+                : "\(result.changedSince.count) saved logins changed after you reviewed the import, so Oriv left them as they are.")
+        }
+        if result.differentCodes > 0 {
+            lines.append(result.differentCodes == 1 ? "1 verification code was left out, because a different one is already saved for its login."
+                : "\(result.differentCodes) verification codes were left out, because different ones are already saved for their logins.")
+        }
+        return lines.joined(separator: " ")
+    }
+
+    /// "Import 2 Changes". One saved login can get both a password and a code, so these aren't items.
+    static func action(_ changes: VaultImportResult) -> String { "Import \(count(changes.total, "Change", "Changes"))" }
+
+    /// Whether the export still holds something Oriv Passwords doesn't, so it isn't time to delete it.
+    static func needsExport(_ result: VaultImportResult, of plan: VaultImportPlan, replacingConflicts: Bool) -> Bool {
+        result.leavesOut || !skippedLines(plan).isEmpty || (!replacingConflicts && !plan.conflicts.isEmpty)
+    }
+    static func keepExport(_ file: URL) -> String {
+        "\(file.lastPathComponent) still has what wasn’t imported. It isn’t encrypted, so delete it once you no longer need it."
     }
 
     private static func saved(_ result: VaultImportResult) -> String {
@@ -184,7 +201,6 @@ enum PasswordImportText {
             return "Oriv couldn’t save the imported passwords. Nothing was changed."
         }
         let saved = rest.savedEarlier.total, all = saved + rest.changes(replacingConflicts: replacingConflicts).total
-        // A saved login can get both a password and a code, so these aren't items.
         return "Oriv saved \(saved) of \(count(all, "change", "changes")), but couldn’t save the rest. Import again to add only what’s missing."
     }
 

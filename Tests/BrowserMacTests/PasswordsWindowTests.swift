@@ -408,6 +408,29 @@ private final class TestClock: @unchecked Sendable {
         XCTAssertEqual(PasswordImportText.summary(again), "1 saved login changed after you reviewed the import, so Oriv left it as it is.")
     }
 
+    func testTheExportIsOnlyOfferedForDeletionWhenEverythingCameIn() async throws {
+        let passwords = try await makePasswords(CountingPresence(clock: clock))
+        _ = await passwords.unlockWindow()
+        func plan(_ rows: String) throws -> VaultImportPlan { try passwords.importPlan(for: Data(("url,username,password,totp\n" + rows).utf8)) }
+        let first = try plan("demo.example,sam,pw,JBSWY3DPEHPK3PXP"), second = try plan("demo.example,sam,pw,KRSXG5CTMVRXEZLU")
+        let all = try await passwords.apply(first, replacingConflicts: false)
+        XCTAssertFalse(PasswordImportText.needsExport(all, of: first, replacingConflicts: false))
+        // The other code turns out to be a different one only after the review.
+        let left = try await passwords.apply(second, replacingConflicts: false)
+        XCTAssertEqual(PasswordImportText.summary(left), "1 verification code was left out, because a different one is already saved for its login.")
+        XCTAssertTrue(PasswordImportText.needsExport(left, of: second, replacingConflicts: false))
+
+        let mixed = try plan("mail.example,kim,pw,\nnone.example,bo,,\n"), added = try await passwords.apply(mixed, replacingConflicts: false)
+        XCTAssertEqual(added.added, 1)
+        XCTAssertTrue(PasswordImportText.needsExport(added, of: mixed, replacingConflicts: false), "One login had no password")
+        let changed = try plan("mail.example,kim,new,JBSWY3DPEHPK3PXP")
+        XCTAssertEqual(PasswordImportText.action(changed.changes(replacingConflicts: true)), "Import 2 Changes")
+        XCTAssertEqual(PasswordImportText.action(changed.changes(replacingConflicts: false)), "Import 1 Change")
+        let kept = try await passwords.apply(changed, replacingConflicts: false)
+        XCTAssertTrue(PasswordImportText.needsExport(kept, of: changed, replacingConflicts: false), "Its password is only in the export")
+        XCTAssertFalse(PasswordImportText.needsExport(kept, of: changed, replacingConflicts: true))
+    }
+
     func testCodeOnlyDraftShowsItsCodeAndRemainingTimeUntilLocked() async throws {
         let passwords = try await makePasswords(CountingPresence(clock: clock))
         _ = await passwords.unlockWindow()

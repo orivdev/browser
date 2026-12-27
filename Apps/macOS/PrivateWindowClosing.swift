@@ -24,11 +24,13 @@ import SwiftUI
 
     func message(quitting: Bool) -> String {
         let stopped = quitting ? privateDownloads : downloads
-        return [quitting && downloads ? "Downloads will pause and continue when you next open Oriv." : nil,
-                stopped ? "Private downloads will stop." : nil,
-                unsavedDownloads ? "Private downloads that aren’t saved yet will be deleted." : nil,
-                importing ? "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again." : nil,
-                edited ? "Some pages have text you typed that hasn’t been sent." : nil].compactMap(\.self).joined(separator: " ")
+        return [
+            quitting && downloads ? "Downloads will pause and continue when you next open Oriv." : nil,
+            stopped ? "Private downloads will stop." : nil,
+            unsavedDownloads ? "Private downloads that aren’t saved yet will be deleted." : nil,
+            importing ? "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again." : nil,
+            edited ? "Some pages have text you typed that hasn’t been sent." : nil,
+        ].compactMap(\.self).joined(separator: " ")
     }
 }
 
@@ -45,12 +47,12 @@ extension BrowserController {
         return askBeforeClosing(alert) == .alertSecondButtonReturn
     }
 
-    /// A page closed itself. After the last one of a private window, an empty tab keeps the window while
-    /// there is something to lose, and closing that asks.
+    /// A page closed itself. After the last private one, an empty tab keeps private browsing, or the private
+    /// window, while there is something to lose, and closing that asks.
     func closeByPage(_ tab: BrowserTab) {
-        if session.isExternalPrivate, session.tabs.map(\.id) == [tab.id], !UnfinishedWork(in: [self], without: tab).isEmpty {
-            session.addTab(isPrivate: true)
-        }
+        let loses = session.isExternalPrivate ? session.tabs.map(\.id) == [tab.id] && !UnfinishedWork(in: [self], without: tab).isEmpty
+            : session.stopsPrivateDownloads(closing: [tab.id])
+        if loses { session.addTab(isPrivate: true, select: session.selectedTabID == tab.id) }
         session.closeTab(tab.id)
     }
 }
