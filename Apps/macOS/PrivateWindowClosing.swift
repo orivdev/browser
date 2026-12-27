@@ -24,11 +24,13 @@ import SwiftUI
 
     func message(quitting: Bool) -> String {
         let stopped = quitting ? privateDownloads : downloads
-        return [quitting && downloads ? "Downloads will pause and continue when you next open Oriv." : nil,
-                stopped ? "Private downloads will stop." : nil,
-                unsavedDownloads ? "Private downloads that aren’t saved yet will be deleted." : nil,
-                importing ? "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again." : nil,
-                edited ? "Some pages have text you typed that hasn’t been sent." : nil].compactMap(\.self).joined(separator: " ")
+        return [
+            quitting && downloads ? "Downloads will pause and continue when you next open Oriv." : nil,
+            stopped ? "Private downloads will stop." : nil,
+            unsavedDownloads ? "Private downloads that aren’t saved yet will be deleted." : nil,
+            importing ? "Oriv is still importing passwords. What isn’t saved yet will be missing until you import again." : nil,
+            edited ? "Some pages have text you typed that hasn’t been sent." : nil,
+        ].compactMap(\.self).joined(separator: " ")
     }
 }
 

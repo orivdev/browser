@@ -239,6 +239,61 @@ private final class SlowWrites: VaultStorage {
         XCTAssertFalse(vault.isImporting)
     }
 
+    func testACodeOnOnlyOneOfTwoEqualRowsComesIn() async throws {
+        let code = "JBSWY3DPEHPK3PXP", other = "KRSXG5CTMVRXEZLU"
+        for (codes, left) in [(["", code], 0), ([code, ""], 0), (["", code, other], 1), (["", code, code], 0)] {
+            let vault = try makeVault()
+            let plan = try vault.importPlan(for: read("url,username,password,totp\n" + codes.map { "demo.example,sam,pw,\($0)" }.joined(separator: "\n")))
+            XCTAssertEqual([plan.new.count, plan.differentCodes, plan.alreadySaved], [1, left, codes.count - 1 - left])
+            let result = try await vault.apply(plan, replacingConflicts: false)
+            XCTAssertEqual([result.added, result.differentCodes], [1, left])
+            XCTAssertEqual(vault.allItems.map(\.oneTimeCode), [OneTimeCodeSetup(code)?.link], "\(codes)")
+        }
+    }
+
+    func testACodeLeftOutAfterWaitingIsInTheResult() async throws {
+        let vault = try makeVault()
+        let first = try vault.importPlan(for: read("url,username,password,totp\ndemo.example,sam,pw,JBSWY3DPEHPK3PXP"))
+        let second = try vault.importPlan(for: read("url,username,password,totp\ndemo.example,sam,pw,KRSXG5CTMVRXEZLU"))
+        XCTAssertEqual(second.differentCodes, 0, "Nothing is saved yet at the review")
+        try await vault.apply(first, replacingConflicts: false)
+        let result = try await vault.apply(second, replacingConflicts: false)
+        XCTAssertEqual([result.total, result.differentCodes], [0, 1])
+        XCTAssertTrue(result.leavesOut)
+        XCTAssertEqual(vault.allItems.map(\.oneTimeCode), [OneTimeCodeSetup("JBSWY3DPEHPK3PXP")?.link])
+    }
+
+    func testLoginsThatArriveWhileAnImportWritesArentAddedTwice() async throws {
+        let storage = HeldWrites(), vault = Vault(storage: storage), phone = Vault(storage: MemoryVaultStorage()), key = VaultKey.generate()
+        try vault.unlock(with: key); try phone.unlock(with: key)
+        let importing = Task { try await vault.apply(vault.importPlan(for: read(Self.fiveLogins)), replacingConflicts: false) }
+        try await eventually("writing starts") { storage.hasStarted() }
+        // The first is being written right now. The others are still to come, one of them with another password.
+        for (site, password) in [("site1", "pw1"), ("site2", "other"), ("site3", "pw3")] {
+            let id = try phone.add(VaultEdit(sites: ["https://\(site).example"], username: "USER", password: password)).id
+            try vault.receive(phone.sealed(id))
+        }
+        storage.letGo()
+        let result = try await importing.value
+        XCTAssertEqual([result.added, result.changedSince.count], [2, 1])
+        XCTAssertEqual(vault.allItems.map { "\($0.title) \($0.password)" }.sorted(),
+                       ["site1.example pw1", "site2.example other", "site3.example pw3", "site4.example pw4", "site5.example pw5"])
+        XCTAssertEqual(Set(try storage.loadAll().map(\.id)), Set(vault.entries.map(\.id)), "Nothing extra is left on disk")
+    }
+
+    func testLockingTwiceWaitsOnce() async throws {
+        let storage = HeldWrites(), vault = Vault(storage: storage)
+        try vault.unlock(with: .generate())
+        let importing = Task { try await vault.apply(vault.importPlan(for: read(Self.fiveLogins)), replacingConflicts: false) }
+        try await eventually("writing starts") { storage.hasStarted() }
+        let clock = ContinuousClock()
+        let first = clock.measure { vault.stopImports() }, again = clock.measure { vault.stopImports(); vault.lock() }
+        storage.letGo()
+        _ = try? await importing.value
+        XCTAssertGreaterThan(first, .milliseconds(200))
+        XCTAssertLessThan(again, .milliseconds(100))
+    }
+
     func testStoppingAlsoStopsTheImportsThatWait() async throws {
         let storage = HeldWrites(), vault = Vault(storage: storage)
         try vault.unlock(with: .generate())

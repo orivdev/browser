@@ -243,7 +243,7 @@ import XCTest
                 NavigationStack { MobilePasswordsImport(passwords: passwords, step: .review(plan, source: .file(file))) }
             }
             try await present("\(p)-12-import-done", controller, siteIcons: icons) {
-                NavigationStack { MobilePasswordsImport(passwords: passwords, step: .done(VaultImportResult(added: 1, updated: 1), source: .file(file))) }
+                NavigationStack { MobilePasswordsImport(passwords: passwords, step: .done(VaultImportResult(added: 1, updated: 1), source: .file(file), needsExport: false)) }
             }
             try await present("\(p)-13-settings", controller, siteIcons: icons) {
                 NavigationStack {
