@@ -193,4 +193,8 @@ extension OneTimeCodeSetup {
     public func makesSameCodes(as other: OneTimeCodeSetup) -> Bool {
         secret == other.secret && algorithm == other.algorithm && digits == other.digits && period == other.period
     }
+    static func areSame(_ one: String, _ other: String) -> Bool {
+        guard let first = Self(one), let second = Self(other) else { return one == other }
+        return first.makesSameCodes(as: second)
+    }
 }
