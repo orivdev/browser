@@ -624,7 +624,7 @@ import WebKit
                     PasswordsImportSheet(passwords: passwords, step: .review(plan, source: .file(file)))
                 }
                 await capture("mac-passwords-import-\(name)-done", directory, CGSize(width: 560, height: 360), key: false, settle: 300, appearance: appearance) {
-                    PasswordsImportSheet(passwords: passwords, step: .done(VaultImportResult(added: 2, updated: 1), source: .file(file)))
+                    PasswordsImportSheet(passwords: passwords, step: .done(VaultImportResult(added: 2, updated: 1), source: .file(file), needsExport: false))
                 }
             }
         } else {
