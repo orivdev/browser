@@ -153,12 +153,14 @@ import WebKit
         session.handleDownload = { [weak self] download in
             // Before a destination is chosen, WebKit declines an unclaimed download.
             // Explicit cancellation here can remove its IPC receiver before DidFail arrives.
-            guard let self, session.isProfileActive else { return }
+            guard let self, session.isProfileActive, session.takesDownload(from: session.downloadOrigin) else { return }
             begin(download, from: session.downloadOrigin)
         }
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
         session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
+        session.hasPrivateDownloads = { [weak self] in self?.downloads.hasPrivateDownloads == true }
+        session.privateBrowsingEnded = { [weak self] in self?.downloads.endPrivate() }
         session.handleExternalURL = { [weak self] url, tab in
             guard self?.session.isProfileActive == true else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: self?.session.selectedTab?.url) { return }
@@ -181,8 +183,8 @@ import WebKit
     }
     /// A download from a page. It says so there once the file has a name.
     func begin(_ download: WKDownload, from tab: BrowserTab? = nil) {
-        downloads.begin(download)
         let page = tab.map { OrivNotice.Page(id: $0.id, isPrivate: $0.isPrivate) } ?? page(of: download.webView)
+        downloads.begin(download, isPrivate: page?.isPrivate == true)
         if let id = downloads.entries.first?.id { unannouncedDownloads.updateValue(page, forKey: id) }
     }
     /// A page that has gone already counts as private when it kept nothing, or when nobody can say which it was.
@@ -331,6 +333,7 @@ import WebKit
         closeWhatIsAbout()
         pageImages = nil; pageSource = nil
         session.shutdown()
+        downloads.shutdown()
         delegates.values.forEach { $0.invalidate() }
         delegates.removeAll()
         chromes.values.forEach { $0.observe(nil) }
