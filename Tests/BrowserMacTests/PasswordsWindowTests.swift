@@ -428,7 +428,9 @@ private final class TestClock: @unchecked Sendable {
         XCTAssertEqual(PasswordImportText.action(changed.changes(replacingConflicts: false)), "Import 1 Change")
         let kept = try await passwords.apply(changed, replacingConflicts: false)
         XCTAssertTrue(PasswordImportText.needsExport(kept, of: changed, replacingConflicts: false), "Its password is only in the export")
-        XCTAssertFalse(PasswordImportText.needsExport(kept, of: changed, replacingConflicts: true))
+        let replacing = try plan("mail.example,kim,new,JBSWY3DPEHPK3PXP"), replaced = try await passwords.apply(replacing, replacingConflicts: true)
+        XCTAssertEqual(replaced.updated, 1)
+        XCTAssertFalse(PasswordImportText.needsExport(replaced, of: replacing, replacingConflicts: true))
 
         let again = try plan("demo.example,sam,pw,JBSWY3DPEHPK3PXP")
         try passwords.vault.moveToRecentlyDeleted(XCTUnwrap(passwords.vault.entries.first { $0.title == "demo.example" }).id)
