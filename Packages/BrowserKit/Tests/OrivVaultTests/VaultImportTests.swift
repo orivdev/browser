@@ -556,6 +556,31 @@ private final class SlowWrites: VaultStorage {
         XCTAssertEqual(repeated.alreadySaved, records.count + 1)
     }
 
+    func testManyLoginsForOneSiteOrNoneAreComparedQuickly() async throws {
+        let vault = try makeVault()
+        for site in ["", "https://one.example"] {
+            let file = VaultImportFile(format: .csv, records: (0..<5_000).map {
+                VaultImportRecord(sites: site.isEmpty ? [] : [site], username: "User\($0)", password: "pw\($0)")
+            }, withoutPassword: 0, verificationCodes: 0, unsupported: 0)
+            let result = try await vault.apply(vault.importPlan(for: file), replacingConflicts: false)
+            XCTAssertEqual(result.added, 5_000)
+            XCTAssertFalse(result.fileHasMore)
+            let clock = ContinuousClock()
+            let took = try clock.measure { XCTAssertEqual(try vault.importPlan(for: file).alreadySaved, 5_000) }
+            XCTAssertLessThan(took, .seconds(2))
+        }
+    }
+
+    func testASiteThatOnlyTheFileHasIsNoticed() async throws {
+        let vault = try makeVault()
+        try vault.add(VaultEdit(sites: ["https://one.example"], username: "sam", password: "pw"))
+        let file = VaultImportFile(format: .csv, records: [VaultImportRecord(sites: ["one.example", "two.example"], username: "Sam", password: "pw")],
+                                   withoutPassword: 0, verificationCodes: 0, unsupported: 0)
+        let result = try await vault.apply(vault.importPlan(for: file), replacingConflicts: false)
+        XCTAssertEqual(result.total, 0)
+        XCTAssertTrue(result.fileHasMore)
+    }
+
     func testCSVQuotingCommasAndLineBreaks() throws {
         let rows = try CSV.rows("a,\"b,c\",\"say \"\"hi\"\"\"\r\n\"multi\nline\",,x\n")
         XCTAssertEqual(rows, [["a", "b,c", "say \"hi\""], ["multi\nline", "", "x"]])

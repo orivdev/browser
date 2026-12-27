@@ -357,6 +357,15 @@ public struct VaultImportResult: Sendable, Equatable {
     }
 }
 
+/// A place an account can be found: one of its websites, and its username in any case.
+private struct AccountPlace: Hashable {
+    let site: String, username: String
+    static func all(_ sites: [String], _ username: String) -> [AccountPlace] {
+        let username = username.folding(options: .caseInsensitive, locale: nil)
+        return (sites.isEmpty ? [""] : sites).map { AccountPlace(site: $0, username: username) }
+    }
+}
+
 public extension Vault {
     func importPlan(for file: VaultImportFile) throws -> VaultImportPlan {
         guard !isLocked else { throw VaultError.locked }
@@ -381,12 +390,13 @@ public extension Vault {
             let contents: String
         }
         var notes = Set<Note>()
-        var savedBySite: [String: [Int]] = [:]
+        // By username too: thousands of logins can share a website, or have none.
+        var savedAccounts: [AccountPlace: [Int]] = [:]
         for (index, item) in saved.enumerated() {
             if item.kind == .note {
                 notes.insert(Note(title: item.title, contents: item.notes))
             } else {
-                for site in item.sites.isEmpty ? [""] : item.sites { savedBySite[site, default: []].append(index) }
+                for place in AccountPlace.all(item.sites, item.username) { savedAccounts[place, default: []].append(index) }
             }
         }
         var addingCode: [UUID: String] = [:], differentCodes = 0
@@ -398,10 +408,8 @@ public extension Vault {
             case .login:
                 let sites = record.sites.isEmpty ? [""] : record.sites
                 // Keep the original traversal order for ties, even for overlapping sites.
-                let matching = Set(sites.flatMap { savedBySite[$0] ?? [] })
-                let logins = matching.sorted().map { saved[$0] }.filter {
-                    $0.username.compare(record.username, options: .caseInsensitive) == .orderedSame
-                }
+                let matching = Set(AccountPlace.all(record.sites, record.username).flatMap { savedAccounts[$0] ?? [] })
+                let logins = matching.sorted().map { saved[$0] }
                 let latest = logins.max(by: { $0.modifiedAt < $1.modifiedAt })
                 let keys = sites.map { SitePassword(site: $0, password: record.password) }
                 let repeated = keys.lazy.compactMap { key in
@@ -573,20 +581,22 @@ public extension Vault {
     }
 
     /// Compares the whole file with the vault once more. Sync, pages and people change logins after the review too,
-    /// and the review itself doesn't look at the notes of a login.
+    /// and the review itself doesn't look at a login's notes, or at every website of one.
     private func holdsEverything(in file: VaultImportFile) -> Bool {
-        struct Notes: Hashable { let site: String, username: String, text: String }
         let saved = allItems.filter { !$0.isDeleted }, missing = importPlan(for: file, comparedWith: saved)
         guard missing.new.isEmpty, missing.newCodes.isEmpty, missing.differentCodes == 0, missing.newPasskeys.isEmpty,
               missing.conflicts.allSatisfy({ conflict in
                   item(conflict.existing)?.passwordHistory.contains { $0.password == conflict.record.password } == true
               }) else { return false }
-        func notes(_ sites: [String], _ username: String, _ text: String) -> [Notes] {
-            (sites.isEmpty ? [""] : sites).map { Notes(site: $0, username: username.folding(options: .caseInsensitive, locale: nil), text: text) }
+        var notes: [AccountPlace: Set<String>] = [:]
+        for login in saved where login.kind == .login {
+            for place in AccountPlace.all(login.sites, login.username) { notes[place, default: []].insert(login.notes) }
         }
-        let held = Set(saved.filter { $0.kind == .login && !$0.notes.isEmpty }.flatMap { notes($0.sites, $0.username, $0.notes) })
         return file.records.allSatisfy { record in
-            record.kind != .login || record.notes.isEmpty || notes(record.sites, record.username, record.notes).contains(where: held.contains)
+            guard record.kind == .login else { return true }
+            let places = AccountPlace.all(record.sites, record.username)
+            return places.allSatisfy { notes[$0] != nil }
+                && (record.notes.isEmpty || places.contains { notes[$0]?.contains(record.notes) == true })
         }
     }
 }
