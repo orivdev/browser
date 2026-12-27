@@ -74,7 +74,7 @@ struct MobilePasswordsLifecycle: ViewModifier {
             tryAgainSoon()
             return
         }
-        let view = MobileRecoveryKeyView(recoveryKey: key.displayString, replacesEarlier: passwords.recoveryKeyReplacesEarlier) { [weak self] in self?.passwords.confirm(key) }
+        let view = MobileRecoveryKeyView(recoveryKey: key.displayString, confirm: { [passwords] in await passwords.confirm(key) }, close: { [passwords] in passwords.closeRecoveryKey(key) })
             .browserAppearance(appearance())
         let hosting = Screen(rootView: AnyView(view))
         // What lies under it can close with its page and take it along. Only the person's own answer ends it.

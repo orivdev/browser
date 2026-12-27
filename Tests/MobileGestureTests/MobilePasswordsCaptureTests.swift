@@ -252,7 +252,7 @@ import XCTest
                 }
             }
             try await present("\(p)-14-recovery-key", controller, siteIcons: icons) {
-                MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345") { nil }
+                MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345")
             }
             try await present("\(p)-15-empty", controller, siteIcons: icons) {
                 NavigationStack { MobilePasswordsEmptyCapture(passwords: locked) }

@@ -22,9 +22,8 @@ import XCTest
     var keySavedByPeerDuringSetup: VaultKey?
     /// iCloud has the recovery copy, but its answer never arrives.
     var losesRecoveryAnswer = false
-    /// Runs once: when the next setup saves its key, and right before the next recovery copy is replaced.
+    /// Runs once, when the next setup saves its key.
     var atNextKeySave: (() async -> Void)?
-    var beforeNextRecoveryReplace: (() -> Void)?
     var beforeNextPush: (() throws -> Void)?
 
     func record(_ id: UUID, deleted: Bool) {
@@ -116,13 +115,6 @@ import XCTest
         if server.losesRecoveryAnswer { server.losesRecoveryAnswer = false; throw URLError(.networkConnectionLost) }
         return wrapped
     }
-    func replaceRecovery(_ old: WrappedVaultKey, with wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
-        if let first = server.beforeNextRecoveryReplace { server.beforeNextRecoveryReplace = nil; first() }
-        if let held = server.recovery, held != old { return held }
-        server.recovery = wrapped
-        return wrapped
-    }
-
     private func cloud(_ stored: FakeVaultServer.Stored) -> VaultCloudItem {
         VaultCloudItem(sealed: stored.sealed, tag: Data(String(stored.version).utf8))
     }
@@ -788,6 +780,9 @@ private final class Clock: Sendable {
         }
         XCTAssertEqual(try macKeychain.load()?.identifier, key.identifier)
         XCTAssertEqual(server.key?.identifier, key.identifier)
+        XCTAssertNil(server.recovery, "Nobody has saved the key yet")
+        let isInUse = try await VaultKeyManager(keychain: macKeychain, cloud: FakeVaultTransport(server)).saveRecovery(recovery)
+        XCTAssertTrue(isInUse)
         XCTAssertEqual(try recovery.unwrap(XCTUnwrap(server.recovery)).identifier, key.identifier)
 
         guard case .ready(let again, nil) = try await VaultKeyManager(keychain: macKeychain, cloud: FakeVaultTransport(server)).prepare() else {
@@ -810,6 +805,7 @@ private final class Clock: Sendable {
         let manager = VaultKeyManager(keychain: MemoryVaultKeychain(), cloud: FakeVaultTransport(server))
         guard case .ready(let key, let recovery?) = try await manager.prepare() else { return XCTFail() }
         XCTAssertEqual(key.identifier, winner.identifier)
+        _ = try await manager.saveRecovery(recovery)
         XCTAssertEqual(try recovery.unwrap(XCTUnwrap(server.recovery)).identifier, winner.identifier)
     }
 
@@ -823,146 +819,146 @@ private final class Clock: Sendable {
         XCTAssertNil(server.keySavedByPeerDuringSetup)
         XCTAssertEqual(key.identifier, peer.identifier)
         XCTAssertEqual(try local.load()?.identifier, peer.identifier)
+        _ = try await manager.saveRecovery(recovery)
         XCTAssertEqual(try recovery.unwrap(XCTUnwrap(server.recovery)).identifier, peer.identifier)
     }
 
-    /// Oriv can stop at any moment between sending the recovery copy and the person saving its key.
-    func testARecoveryKeyIsMadeAgainUntilThePersonHasIt() async throws {
-        for losesAnswer in [true, false] {
-            let server = FakeVaultServer(), keychain = MemoryVaultKeychain()
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OrivVaultRecovery-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: directory) }
-            /// A new process on the same files.
-            func sync(_ name: String = "mac") -> VaultSync {
-                VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: directory.appendingPathComponent("\(name).json"))
-            }
-            func start(_ sync: VaultSync, _ keychain: MemoryVaultKeychain) async throws -> RecoveryKey? {
-                guard case .ready(_, let recovery) = try await sync.checkedKeyManager(keychain: keychain).prepare() else { return nil }
-                return recovery
-            }
-            server.losesRecoveryAnswer = losesAnswer
-            let lost = try? await start(sync(), keychain)
-            XCTAssertEqual(lost == nil, losesAnswer)
-            let unseen = try XCTUnwrap(server.recovery)
-
-            let other = try await start(sync("phone"), MemoryVaultKeychain())
-            XCTAssertNil(other, "Another device can't tell, and changes nothing")
-            XCTAssertEqual(server.recovery, unseen)
-
-            let second = sync(), made = try await start(second, keychain), shown = try XCTUnwrap(made)
-            XCTAssertTrue(second.replacesRecoveryKey)
-            let held = try XCTUnwrap(server.recovery)
-            XCTAssertEqual(try shown.unwrap(held).identifier, server.key?.identifier)
-            try second.confirmRecoveryKey(to: held)
-            let later = try await start(sync(), keychain)
-            XCTAssertNil(later, "The person has it")
-            XCTAssertEqual(server.recovery, held)
-        }
+    private func manager(_ server: FakeVaultServer, _ keychain: MemoryVaultKeychain = MemoryVaultKeychain()) -> VaultKeyManager {
+        VaultKeyManager(keychain: keychain, cloud: FakeVaultTransport(server))
+    }
+    /// A start of Oriv on a device, and the recovery key it shows.
+    private func start(_ server: FakeVaultServer, _ keychain: MemoryVaultKeychain) async throws -> RecoveryKey? {
+        guard case .ready(_, let recovery) = try await manager(server, keychain).prepare() else { throw VaultSyncError.needsRecoveryKey }
+        return recovery
+    }
+    /// Seals an item with the key, as a device that syncs does.
+    private func putItem(_ key: VaultKey, in server: FakeVaultServer) async throws {
+        let vault = Vault(storage: MemoryVaultStorage())
+        try vault.unlock(with: key)
+        try vault.add(VaultEdit(title: "Fixture"))
+        try await VaultSync(vault: vault, transport: FakeVaultTransport(server), stateURL: nil).sync()
     }
 
-    private func onDisk() throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OrivVaultRecovery-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        addTeardownBlock {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        return directory
-    }
-    private func start(_ sync: VaultSync, _ keychain: MemoryVaultKeychain) async throws -> (key: RecoveryKey, copy: WrappedVaultKey)? {
-        let keys = try await sync.checkedKeyManager(keychain: keychain)
-        guard case .ready(_, let recovery) = try await keys.prepare() else { return nil }
-        return try recovery.map { ($0, try XCTUnwrap(keys.newRecoveryCopy)) }
+    func testICloudGetsARecoveryCopyOnlyOnceItsKeyIsSaved() async throws {
+        let server = FakeVaultServer(), mac = MemoryVaultKeychain(), phone = MemoryVaultKeychain()
+        // Written down on the Mac, but never answered.
+        let first = try await start(server, mac), written = try XCTUnwrap(first)
+        XCTAssertNil(server.recovery)
+        let second = try await start(server, phone), shown = try XCTUnwrap(second, "The phone has no copy to go by either")
+        let isInUse = try await manager(server, phone).saveRecovery(shown)
+        XCTAssertTrue(isInUse)
+        let held = try XCTUnwrap(server.recovery)
+
+        // The Mac starts again and quits.
+        let third = try await start(server, mac)
+        XCTAssertNil(third)
+        XCTAssertEqual(server.recovery, held, "A key somebody saved is never replaced")
+        // The Mac's key was never in use, and now says so.
+        let late = try await manager(server, mac).saveRecovery(written)
+        XCTAssertFalse(late)
+        XCTAssertEqual(server.recovery, held)
+
+        let vaultKey = server.key
+        server.key = nil
+        let new = manager(server)
+        guard case .needsRecoveryKey = try await new.prepare() else { return XCTFail("The key is gone") }
+        let recovered = try await new.recover(with: shown)
+        XCTAssertEqual(recovered.identifier, vaultKey?.identifier)
     }
 
-    func testAConfirmationCountsOnlyOnceItIsSavedAndOnlyForItsOwnCopy() async throws {
-        let server = FakeVaultServer(), keychain = MemoryVaultKeychain(), directory = try onDisk()
-        func open() -> VaultSync {
-            VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: directory.appendingPathComponent("sync-state.json"))
-        }
-        let first = try await start(open(), keychain), sync = open(), made = try await start(sync, keychain)
-        let earlier = try XCTUnwrap(first), shown = try XCTUnwrap(made)
-        try sync.confirmRecoveryKey(to: earlier.copy)
-        XCTAssertTrue(sync.isUnconfirmed(shown.copy), "The person answered about another key")
-
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        XCTAssertThrowsError(try sync.confirmRecoveryKey(to: shown.copy))
-        XCTAssertTrue(sync.isUnconfirmed(shown.copy), "Asked again, it still has something to save")
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-        try sync.confirmRecoveryKey(to: shown.copy)
-        let next = try await start(open(), keychain)
-        XCTAssertNil(next)
-        XCTAssertEqual(server.recovery, shown.copy)
+    func testARecoveryKeyIsAskedAboutAgainUntilItsCopyArrives() async throws {
+        let server = FakeVaultServer(), keychain = MemoryVaultKeychain()
+        let first = try await start(server, keychain), second = try await start(server, keychain), shown = try XCTUnwrap(second)
+        XCTAssertNotNil(first)
+        XCTAssertNotEqual(first, second)
+        server.losesRecoveryAnswer = true
+        do { _ = try await manager(server, keychain).saveRecovery(shown); XCTFail("There was no answer") } catch {}
+        let again = try await manager(server, keychain).saveRecovery(shown)
+        XCTAssertTrue(again, "The copy had arrived, and it's this key's")
+        let third = try await start(server, keychain)
+        XCTAssertNil(third)
     }
 
     /// Oriv Passwords is turned off and on while the first setup waits for iCloud.
     func testASetupNobodyWaitsForChangesNoKeyAfterTheNextOne() async throws {
         let server = FakeVaultServer(), keychain = MemoryVaultKeychain()
         let sync = VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: nil)
-        _ = try await start(sync, keychain)
-        let gate = AsyncStream<Void>.makeStream()
-        var isWaiting = false, isWanted = true
-        server.atNextKeySave = { isWaiting = true; for await _ in gate.stream {} }
-        let old = Task { try await sync.checkedKeyManager(keychain: keychain, isWanted: { isWanted }).prepare() }
-        while !isWaiting { await Task.yield() }
+        var answer: CheckedContinuation<Void, Never>?, isWanted = true, order: [String] = []
+        server.atNextKeySave = { await withCheckedContinuation { answer = $0 } }
+        let old = Task { defer { order.append("old") }; return try await sync.checkedKeyManager(keychain: keychain, isWanted: { isWanted }).prepare() }
+        while answer == nil { await Task.yield() }
         isWanted = false
-        let new = Task { try await self.start(sync, keychain) }
+        let new = Task { defer { order.append("new") }; return try await sync.checkedKeyManager(keychain: keychain).prepare() }
         for _ in 0..<50 { await Task.yield() }
-        gate.continuation.finish()
-        let made = try await new.value, shown = try XCTUnwrap(made)
+        XCTAssertNil(try keychain.load(), "One setup at a time")
+        answer?.resume()
         do { _ = try await old.value; XCTFail("The old setup stops") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        XCTAssertEqual(server.recovery, shown.copy, "The key on screen is the one that works")
+        guard case .ready(let key, let shown?) = try await new.value else { return XCTFail() }
+        XCTAssertEqual(order, ["old", "new"])
+        XCTAssertEqual(key.identifier, server.key?.identifier)
+        let isInUse = try await sync.checkedKeyManager(keychain: keychain).saveRecovery(shown)
+        XCTAssertTrue(isInUse)
     }
 
-    /// Its request can still arrive after its task was cancelled.
-    func testALateCopyFromHereDoesNotLeaveThePersonWithoutAKey() async throws {
+    func testARecoveryKeyFromBeforeTurningOffIsNeverSent() async throws {
         let server = FakeVaultServer(), keychain = MemoryVaultKeychain()
         let sync = VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: nil)
-        _ = try await start(sync, keychain)
-        let late = try RecoveryKey.generate().wrap(XCTUnwrap(server.key))
-        try sync.willSave(late)
-        server.beforeNextRecoveryReplace = { server.recovery = late }
-        let made = try await start(sync, keychain)
-        XCTAssertEqual(server.recovery, try XCTUnwrap(made).copy)
+        let made = try await start(server, keychain), shown = try XCTUnwrap(made)
+        do { _ = try await sync.checkedKeyManager(keychain: keychain, isWanted: { false }).saveRecovery(shown); XCTFail("Nobody waits for it") }
+        catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertNil(server.recovery)
     }
 
-    func testRecoveringWithAKeyConfirmsIt() async throws {
-        let server = FakeVaultServer(), directory = try onDisk()
-        func open() -> VaultSync {
-            VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: directory.appendingPathComponent("sync-state.json"))
-        }
-        let first = try await start(open(), MemoryVaultKeychain()), written = try XCTUnwrap(first)
-        // Written down, but never answered. Then the keys are lost.
+    /// Without a recovery copy, only the items tell that there is a vault already.
+    func testADeviceWithoutTheKeyNeverMakesASecondOne() async throws {
+        let server = FakeVaultServer(), mac = MemoryVaultKeychain(), phone = MemoryVaultKeychain()
+        _ = try await start(server, mac)
+        let key = try XCTUnwrap(mac.load())
+        try await putItem(key, in: server)
         server.key = nil
-        let keychain = MemoryVaultKeychain()
-        guard case .needsRecoveryKey = try await open().checkedKeyManager(keychain: keychain).prepare() else { return XCTFail("The key is gone") }
-        _ = try await open().checkedKeyManager(keychain: keychain).recover(with: written.key)
-        let next = try await start(open(), keychain)
-        XCTAssertNil(next, "The person has this key")
-        XCTAssertEqual(server.recovery, written.copy)
+        do { _ = try await start(server, phone); XCTFail("It can't open what's there") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .keyUnavailable) }
+        XCTAssertNil(server.key)
+        XCTAssertNil(try phone.load())
+
+        // An item it can't even read is somebody's too.
+        let other = FakeVaultServer()
+        other.unreadableRecordIDs = [UUID()]
+        do { _ = try await start(other, phone); XCTFail("It can't open what's there") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .keyUnavailable) }
+        XCTAssertNil(other.key)
+
+        // The device that has the key puts it back, and the other one goes on.
+        _ = try await start(server, mac)
+        _ = try await start(server, phone)
+        XCTAssertEqual(try phone.load()?.identifier, key.identifier)
     }
 
-    func testStartingSyncOverDoesNotForgetAnUnansweredKey() async throws {
-        let server = FakeVaultServer(), keychain = MemoryVaultKeychain(), vault = Vault(storage: MemoryVaultStorage())
-        let sync = VaultSync(vault: vault, transport: FakeVaultTransport(server), stateURL: nil)
-        let first = try await start(sync, keychain), made = try XCTUnwrap(first)
-        try vault.unlock(with: XCTUnwrap(server.key))
-        try await sync.sync()
-        server.resetPending = true
-        try await sync.sync()
-        XCTAssertTrue(sync.isUnconfirmed(made.copy))
-        try sync.reset()
-        XCTAssertTrue(sync.isUnconfirmed(made.copy))
+    /// After a reset of the key zone, a key that opens nothing there would shut out the one that does.
+    func testAnUnrelatedLocalKeyNeverTakesThePlaceOfALostOne() async throws {
+        for hasCopy in [true, false] {
+            let server = FakeVaultServer(), mac = MemoryVaultKeychain(), other = MemoryVaultKeychain(.generate())
+            let made = try await start(server, mac), shown = try XCTUnwrap(made), key = try XCTUnwrap(mac.load())
+            if hasCopy { _ = try await manager(server, mac).saveRecovery(shown) } else { try await putItem(key, in: server) }
+            server.key = nil
+            do { _ = try await start(server, other); XCTFail("Its passwords are other ones") }
+            catch { XCTAssertEqual(error as? VaultSyncError, .keyMismatch) }
+            XCTAssertNil(server.key)
+            if hasCopy {
+                let recovered = try await manager(server).recover(with: shown)
+                XCTAssertEqual(recovered.identifier, key.identifier)
+            } else { _ = try await start(server, mac) }
+            XCTAssertEqual(server.key?.identifier, key.identifier)
+        }
     }
 
-    func testARecoveryCopyFromAnotherDeviceIsNeverReplaced() async throws {
+    func testAKeyThatDoesNotOpenTheRecoveryCopyIsNotAdopted() async throws {
         let server = FakeVaultServer(), keychain = MemoryVaultKeychain()
-        let sync = VaultSync(vault: Vault(storage: MemoryVaultStorage()), transport: FakeVaultTransport(server), stateURL: nil)
-        guard case .ready(let key, _?) = try await sync.checkedKeyManager(keychain: keychain).prepare() else { return XCTFail() }
-        let theirs = try RecoveryKey.generate().wrap(key)
-        server.recovery = theirs
-        guard case .ready(_, nil) = try await sync.checkedKeyManager(keychain: keychain).prepare() else { return XCTFail("It isn't this device's to replace") }
-        XCTAssertEqual(server.recovery, theirs)
+        server.key = .generate()
+        server.recovery = try RecoveryKey.generate().wrap(.generate())
+        do { _ = try await start(server, keychain); XCTFail("They belong to two vaults") }
+        catch { XCTAssertEqual(error as? VaultSyncError, .keyMismatch) }
+        XCTAssertNil(try keychain.load())
     }
 
     func testSyncProgressFromAnOlderVersionIsStillRead() throws {
@@ -975,6 +971,7 @@ private final class Clock: Sendable {
         guard case .ready(let key, let recovery?) = try await VaultKeyManager(keychain: MemoryVaultKeychain(), cloud: FakeVaultTransport(server)).prepare() else {
             return XCTFail()
         }
+        _ = try await VaultKeyManager(keychain: MemoryVaultKeychain(key), cloud: FakeVaultTransport(server)).saveRecovery(recovery)
         server.key = nil   // the end-to-end encrypted zone is gone; items and recovery remain
 
         let newPhone = VaultKeyManager(keychain: MemoryVaultKeychain(), cloud: FakeVaultTransport(server))
@@ -990,7 +987,8 @@ private final class Clock: Sendable {
     func testADeviceWithTheKeyRestoresItToICloudAfterAReset() async throws {
         let server = FakeVaultServer()
         let keychain = MemoryVaultKeychain()
-        guard case .ready(let key, _) = try await VaultKeyManager(keychain: keychain, cloud: FakeVaultTransport(server)).prepare() else { return XCTFail() }
+        guard case .ready(let key, let recovery?) = try await VaultKeyManager(keychain: keychain, cloud: FakeVaultTransport(server)).prepare() else { return XCTFail() }
+        _ = try await VaultKeyManager(keychain: keychain, cloud: FakeVaultTransport(server)).saveRecovery(recovery)
         server.key = nil
         guard case .ready(let same, nil) = try await VaultKeyManager(keychain: keychain, cloud: FakeVaultTransport(server)).prepare() else { return XCTFail() }
         XCTAssertEqual(same.identifier, key.identifier)

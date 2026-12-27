@@ -1123,6 +1123,8 @@ import XCTest
         assistant.isEditing = false
         try await eventually("a notice says so") { profiles.current.notice?.message == OrivStrings.linkProfileGone }
         XCTAssertEqual(profiles.current.profileID, BrowserProfile.personalID)
+        XCTAssertNil(profiles.current.sheet, "Nothing covers it")
+        XCTAssertFalse(profiles.openControllers.contains { $0.profileID != work.id && $0.session.tabs.contains { $0.url == link } }, "No other profile takes the link")
         XCTAssertNil(profiles.externalPrivate)
 
         arrive(privately: true)
@@ -1140,16 +1142,24 @@ import XCTest
         XCTAssertEqual(PasswordsCodeSetup.shared.take()?.page, tab.url)
     }
 
-    /// An answer that can't be saved would let the next start replace the key.
-    func testTheRecoveryKeyStaysUntilTheAnswerIsSaved() async throws {
-        var problems: [String?] = [OrivStrings.recoveryKeyNotConfirmed, nil]
-        let host = try show(MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345") { problems.removeFirst() }.browserAppearance(.light))
+    /// Until iCloud has its copy, the key opens nothing.
+    func testTheRecoveryKeyStaysUntilICloudHasItsCopy() async throws {
+        var answers: [OrivPasswords.RecoveryKeyAnswer] = [.failed("Fixture problem"), .otherKeyInUse], closed = 0
+        let host = try show(MobileRecoveryKeyView(recoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345", confirm: { answers.removeFirst() }, close: { closed += 1 })
+            .browserAppearance(.light))
         try await press("recoveryKeySaved", in: host)
+        XCTAssertNil(AccessibilityTree.first("recoveryKeyNotNow", in: host.view.window))
         try await press("recoveryKeyDone", in: host)
-        _ = try await element(OrivStrings.recoveryKeyNotConfirmed, in: host)
+        _ = try await element("Fixture problem", in: host)
+        XCTAssertNotNil(AccessibilityTree.first("recoveryKeyText", in: host.view.window))
+        try await press("recoveryKeyNotNow", in: host)
+        XCTAssertEqual(closed, 1)
         try await press("recoveryKeyDone", in: host)
-        try await eventually("the problem has gone") { AccessibilityTree.first(OrivStrings.recoveryKeyNotConfirmed, in: host.view.window) == nil }
-        XCTAssertTrue(problems.isEmpty)
+        _ = try await element(OrivStrings.recoveryKeyNotInUseDetail, in: host)
+        XCTAssertNil(AccessibilityTree.first("recoveryKeyText", in: host.view.window), "It opens nothing")
+        try await press("recoveryKeyClose", in: host)
+        XCTAssertEqual(closed, 2)
+        XCTAssertTrue(answers.isEmpty)
     }
 
     /// The app switcher keeps the last picture of the screen. The key can't be shown twice, so it's there again after.
@@ -1165,7 +1175,7 @@ import XCTest
         }
         var open: [Data] = [], covered: [Data] = []
         for key in ["ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345", "2345-WXYZ-STUV-NPQR-JKLM-EFGH-ABCD"] {
-            let host = try show(MobileRecoveryKeyView(recoveryKey: key) { nil }.browserAppearance(.light)), window = try XCTUnwrap(host.view.window)
+            let host = try show(MobileRecoveryKeyView(recoveryKey: key).browserAppearance(.light)), window = try XCTUnwrap(host.view.window)
             try await press("recoveryKeySaved", in: host)
             let before = try await settled(window)
             NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: UIApplication.shared)

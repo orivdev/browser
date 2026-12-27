@@ -71,6 +71,7 @@ import Foundation
             throw translate(error)
         }
         changes.token = checkpoint.token
+        changes.isIncomplete = checkpoint.needsRetry
         return changes
     }
 
@@ -161,15 +162,6 @@ import Foundation
         return wrapped
     }
 
-    public func replaceRecovery(_ old: WrappedVaultKey, with wrapped: WrappedVaultKey) async throws -> WrappedVaultKey {
-        guard let record = try await existingRecord(recoveryRecordID) else { return try await saveRecoveryIfAbsent(wrapped) }
-        let held = try Self.wrappedKey(from: record)
-        guard held == old else { return held }
-        record["wrapped"] = try JSONEncoder().encode(wrapped)
-        if let current = try await saveIfUnchanged(record) { return try Self.wrappedKey(from: current) }
-        return wrapped
-    }
-
     // MARK: Private
 
     /// Returns true if the zone had to be created.
@@ -193,7 +185,7 @@ import Foundation
         }
     }
 
-    /// Saves a new record, or one just fetched. Returns the one in iCloud if that is another by now.
+    /// Returns the record in iCloud if there is one already.
     private func saveIfUnchanged(_ record: CKRecord) async throws -> CKRecord? {
         let result = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: true)
         switch result.saveResults[record.recordID] {
