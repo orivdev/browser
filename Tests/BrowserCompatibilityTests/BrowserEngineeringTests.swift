@@ -2,6 +2,7 @@ import BrowserCore
 @testable import BrowserEngine
 import Foundation
 import WebKit
+import Synchronization
 import XCTest
 
 private final class CountingSessionStore: BrowserSessionStore {
@@ -61,11 +62,17 @@ private final class CountingSessionStore: BrowserSessionStore {
         try await eventually("the answer after a freeze", timeout: 2) { flag.isSet }
         // Without a freeze, the limit is the limit.
         let started = ContinuousClock.now
+        // XCTest can take many seconds to write its first failure down, so the clock stops when it hears of it.
+        let ended = Mutex<ContinuousClock.Instant?>(nil)
         let expected = XCTExpectedFailure.Options()
-        expected.issueMatcher = { $0.compactDescription.contains("waiting for nothing") }
+        expected.issueMatcher = { issue in
+            guard issue.compactDescription.contains("waiting for nothing") else { return false }
+            ended.withLock { $0 = $0 ?? .now }
+            return true
+        }
         XCTExpectFailure("Nothing comes", options: expected)
         do { try await eventually("nothing", timeout: 2) { false } } catch {}
-        XCTAssertLessThan(started.duration(to: .now), .seconds(4))
+        XCTAssertLessThan(try started.duration(to: XCTUnwrap(ended.withLock { $0 })), .seconds(4))
     }
 
     func testPlatformSessionStorageRootKeepsItsExistingName() {
