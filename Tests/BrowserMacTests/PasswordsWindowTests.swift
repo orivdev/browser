@@ -429,6 +429,11 @@ private final class TestClock: @unchecked Sendable {
         let kept = try await passwords.apply(changed, replacingConflicts: false)
         XCTAssertTrue(PasswordImportText.needsExport(kept, of: changed, replacingConflicts: false), "Its password is only in the export")
         XCTAssertFalse(PasswordImportText.needsExport(kept, of: changed, replacingConflicts: true))
+
+        let again = try plan("demo.example,sam,pw,JBSWY3DPEHPK3PXP")
+        try passwords.vault.moveToRecentlyDeleted(XCTUnwrap(passwords.vault.entries.first { $0.title == "demo.example" }).id)
+        let deleted = try await passwords.apply(again, replacingConflicts: false)
+        XCTAssertTrue(PasswordImportText.needsExport(deleted, of: again, replacingConflicts: false), "It was saved at the review, but not at the end")
     }
 
     func testCodeOnlyDraftShowsItsCodeAndRemainingTimeUntilLocked() async throws {

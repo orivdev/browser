@@ -281,6 +281,65 @@ private final class SlowWrites: VaultStorage {
         XCTAssertEqual(Set(try storage.loadAll().map(\.id)), Set(vault.entries.map(\.id)), "Nothing extra is left on disk")
     }
 
+    func testNotesThatOnlyTheFileHasAreNoticed() async throws {
+        let storage = HeldWrites(), vault = Vault(storage: storage), phone = Vault(storage: MemoryVaultStorage()), key = VaultKey.generate()
+        try vault.unlock(with: key); try phone.unlock(with: key)
+        let file = try read("url,username,password,notes\nsite1.example,user,pw1,only in the file\nsite2.example,user,pw2,both")
+        let importing = Task { try await vault.apply(vault.importPlan(for: file), replacingConflicts: false) }
+        try await eventually("writing starts") { storage.hasStarted() }
+        // The same logins come from another device, one of them without its note.
+        for (site, password, notes) in [("site1", "pw1", ""), ("site2", "pw2", "both")] {
+            let id = try phone.add(VaultEdit(sites: ["https://\(site).example"], username: "user", password: password, notes: notes)).id
+            try vault.receive(phone.sealed(id))
+        }
+        storage.letGo()
+        let result = try await importing.value
+        XCTAssertEqual([result.added, vault.entries.count], [0, 2])
+        XCTAssertTrue(result.fileHasMore)
+        try vault.update(XCTUnwrap(vault.allItems.first { $0.password == "pw1" }).id, with: VaultEdit(notes: "only in the file"))
+        let again = try await vault.apply(vault.importPlan(for: file), replacingConflicts: false)
+        XCTAssertFalse(again.fileHasMore)
+    }
+
+    func testWhatWasSavedAtTheReviewIsCheckedAgainAtTheEnd() async throws {
+        let first = "JBSWY3DPEHPK3PXP", second = "KRSXG5CTMVRXEZLU"
+        let edits: [(String, (Vault, UUID) throws -> Void, Bool)] = [
+            ("nothing", { _, _ in }, false),
+            ("another code", { try $0.update($1, with: VaultEdit(oneTimeCode: second)) }, true),
+            ("no code", { try $0.update($1, with: VaultEdit(oneTimeCode: "")) }, true),
+            ("another password", { try $0.update($1, with: VaultEdit(password: "new")) }, false), // The old one is in its history.
+            ("deleted", { try $0.moveToRecentlyDeleted($1) }, true)]
+        for (name, edit, hasMore) in edits {
+            let vault = try makeVault()
+            let file = try read("url,username,password,totp\ndemo.example,sam,pw,\(first)")
+            try await vault.apply(vault.importPlan(for: file), replacingConflicts: false)
+            let plan = try vault.importPlan(for: file)
+            XCTAssertEqual(plan.alreadySaved, 1)
+            try edit(vault, XCTUnwrap(vault.entries.first).id)
+            let result = try await vault.apply(plan, replacingConflicts: false)
+            XCTAssertEqual(result.fileHasMore, hasMore, name)
+            XCTAssertEqual(result.total, 0, name)
+        }
+    }
+
+    func testNothingAboutArrivedItemsStaysAfterLockingOrImporting() async throws {
+        for locks in [true, false] {
+            let storage = HeldWrites(), vault = Vault(storage: storage)
+            try vault.unlock(with: .generate())
+            let importing = Task { try await vault.apply(vault.importPlan(for: read(Self.fiveLogins)), replacingConflicts: false) }
+            try await eventually("writing starts") { storage.hasStarted() }
+            try vault.add(VaultEdit(title: "Private", notes: "Text"), kind: .note)
+            XCTAssertFalse(vault.arrivals.isEmpty)
+            if locks {
+                vault.lock()
+                XCTAssertTrue(vault.arrivals.isEmpty, "Gone as soon as it's locked")
+            }
+            storage.letGo()
+            _ = try? await importing.value
+            XCTAssertTrue(vault.arrivals.isEmpty)
+        }
+    }
+
     func testLockingTwiceWaitsOnce() async throws {
         let storage = HeldWrites(), vault = Vault(storage: storage)
         try vault.unlock(with: .generate())
@@ -655,7 +714,9 @@ private final class SlowWrites: VaultStorage {
         let person = VaultRequester.person(PresenceProof(verifiedAt: .now))
         XCTAssertEqual(try vault.reveal(entry.id, for: person), "saved")
         let result6 = try await vault.apply(plan, replacingConflicts: false)
-        XCTAssertEqual(result6, .init(added: 0, updated: 0))
+        var expected = VaultImportResult(added: 0, updated: 0)
+        expected.fileHasMore = true // The password that was kept out.
+        XCTAssertEqual(result6, expected)
         XCTAssertEqual(try vault.reveal(entry.id, for: person), "saved")
         XCTAssertTrue(try vault.details(entry.id, for: person).passwordChanges.isEmpty)
     }
@@ -696,7 +757,9 @@ private final class SlowWrites: VaultStorage {
         XCTAssertEqual(plan.conflicts.map(\.existing), [octo.id])
 
         let kept = try await vault.apply(plan, replacingConflicts: false)
-        XCTAssertEqual(kept, VaultImportResult(added: 2, updated: 0))
+        var expected = VaultImportResult(added: 2, updated: 0)
+        expected.fileHasMore = true // The password that was kept out.
+        XCTAssertEqual(kept, expected)
         let proof = VaultRequester.person(PresenceProof(verifiedAt: .now))
         XCTAssertEqual(try vault.reveal(octo.id, for: proof), "old")
         XCTAssertEqual(try vault.importPlan(for: file).new.count, 0, "importing again adds nothing")

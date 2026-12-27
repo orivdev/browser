@@ -156,7 +156,7 @@ enum PasswordImportText {
 
     /// Whether the export still holds something Oriv Passwords doesn't, so it isn't time to delete it.
     static func needsExport(_ result: VaultImportResult, of plan: VaultImportPlan, replacingConflicts: Bool) -> Bool {
-        result.leavesOut || !skippedLines(plan).isEmpty || (!replacingConflicts && !plan.conflicts.isEmpty)
+        result.leavesOut || result.fileHasMore || !skippedLines(plan).isEmpty || (!replacingConflicts && !plan.conflicts.isEmpty)
     }
     static func keepExport(_ file: URL) -> String {
         "\(file.lastPathComponent) still has what wasn’t imported. It isn’t encrypted, so delete it once you no longer need it."

@@ -245,6 +245,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         agentLog = []
         isLocked = true
         lockChanges += 1
+        arrivals.removeAll()
     }
 
     // MARK: Lists
@@ -321,6 +322,7 @@ extension VaultCredential: CustomStringConvertible, CustomDebugStringConvertible
         func insert(_ item: VaultItem) { names.withLock { $0.formUnion(Self.names(of: item)) } }
         func contains(_ item: VaultItem) -> Bool { names.withLock { names in Self.names(of: item).contains { names.contains($0) } } }
         func removeAll() { names.withLock { $0 = [] } }
+        var isEmpty: Bool { names.withLock { $0.isEmpty } }
     }
 
     /// Stops the import under way and those waiting. What is saved stays, and nothing is written after this.

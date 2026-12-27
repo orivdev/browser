@@ -343,6 +343,8 @@ public struct VaultImportResult: Sendable, Equatable {
     public internal(set) var changedSince: Set<UUID> = []
     /// Verification codes left out because the login already has a different one.
     public internal(set) var differentCodes = 0
+    /// The file has something the vault didn't hold when the import ended, whatever the reason. Its last copy may be there.
+    public internal(set) var fileHasMore = false
     public var leavesOut: Bool { !changedSince.isEmpty || differentCodes > 0 }
     public var newItems: Int { added - passkeys }
     public var total: Int { added + updated + codes }
@@ -457,12 +459,13 @@ public extension Vault {
             return try await save(plan, replacingConflicts: replacingConflicts, unlessStoppedSince: stops)
         }
         lastImport = task
-        defer { if lastImport == task { lastImport = nil } }
+        defer { if lastImport == task { lastImport = nil; arrivals.removeAll() } }
         return try await task.value
     }
 
     private func save(_ plan: VaultImportPlan, replacingConflicts: Bool, unlessStoppedSince stops: Int) async throws -> VaultImportResult {
         guard !isLocked, importStops == stops else { throw VaultError.locked }
+        defer { arrivals.removeAll() }
         var rest = plan
         enum Match: Hashable {
             case login(Set<String>, String, String, String)
@@ -565,6 +568,25 @@ public extension Vault {
             }
         } catch { throw VaultImportStopped(rest: rest, reason: error) }
         rest.savedEarlier.differentCodes = rest.differentCodes
+        rest.savedEarlier.fileHasMore = !holdsEverything(in: plan.file)
         return rest.savedEarlier
+    }
+
+    /// Compares the whole file with the vault once more. Sync, pages and people change logins after the review too,
+    /// and the review itself doesn't look at the notes of a login.
+    private func holdsEverything(in file: VaultImportFile) -> Bool {
+        struct Notes: Hashable { let site: String, username: String, text: String }
+        let saved = allItems.filter { !$0.isDeleted }, missing = importPlan(for: file, comparedWith: saved)
+        guard missing.new.isEmpty, missing.newCodes.isEmpty, missing.differentCodes == 0, missing.newPasskeys.isEmpty,
+              missing.conflicts.allSatisfy({ conflict in
+                  item(conflict.existing)?.passwordHistory.contains { $0.password == conflict.record.password } == true
+              }) else { return false }
+        func notes(_ sites: [String], _ username: String, _ text: String) -> [Notes] {
+            (sites.isEmpty ? [""] : sites).map { Notes(site: $0, username: username.folding(options: .caseInsensitive, locale: nil), text: text) }
+        }
+        let held = Set(saved.filter { $0.kind == .login && !$0.notes.isEmpty }.flatMap { notes($0.sites, $0.username, $0.notes) })
+        return file.records.allSatisfy { record in
+            record.kind != .login || record.notes.isEmpty || notes(record.sites, record.username, record.notes).contains(where: held.contains)
+        }
     }
 }
