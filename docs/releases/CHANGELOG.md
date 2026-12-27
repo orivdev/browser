@@ -18,6 +18,7 @@ No new features. Oriv is much more careful with what you've typed, downloaded, i
 
 - **Closing a private window** on Mac asks first if you'd lose text you typed, or a download that's running, paused or not saved yet.
 - **A page that closes itself** no longer takes your private download with it. You can still continue one you paused, or that lost its connection, as long as private browsing is open.
+- **Closing your last private tab** asks first if a private download hasn't finished. Then it stops, and its unfinished file is deleted.
 
 **Oriv Passwords**
 
