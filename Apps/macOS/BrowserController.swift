@@ -374,13 +374,15 @@ final class BrowserController {
         downloads.makeHostWebView = { [weak self] store in self?.session.makeDownloadHost(for: store) }
         downloads.ended = { [weak self] in self?.session.releaseDownloadStores() }
         session.downloadNeedsStore = { [weak self] in self?.downloads.needsStore($0) == true }
+        session.hasPrivateDownloads = { [weak self] in self?.downloads.hasPrivateDownloads == true }
+        session.privateBrowsingEnded = { [weak self] in self?.downloads.endPrivate() }
         downloads.restore(dataStore: session.regularWebsiteDataStore)
         downloads.activityChanged = { [weak self] view in
             self?.session.livePages.first { $0.isInstantiated && $0.webView === view }?.updateInactiveScheduling()
         }
         session.handleDownload = { [weak self] download in
             // Left unclaimed, WebKit declines the download itself.
-            guard let self, self.session.isRunning(self.session.downloadOrigin) else { return }
+            guard let self, self.session.isRunning(self.session.downloadOrigin), self.session.takesDownload(from: self.session.downloadOrigin) else { return }
             self.downloads.begin(download, from: self.session.downloadOrigin)
         }
         session.extensions?.openPage = { [weak session] item, url, configuration in

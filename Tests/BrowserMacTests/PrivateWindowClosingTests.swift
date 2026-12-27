@@ -264,4 +264,118 @@ import XCTest
         profiles.endPrivateWindow(id)
         XCTAssertNil(context.session.makeDownloadHost(for: store)); XCTAssertFalse(FileManager.default.fileExists(atPath: last.path))
     }
+
+    /// A regular window's controller, where private tabs sit beside regular ones.
+    private func regular(_ profiles: BrowserProfiles, saving folder: URL) -> BrowserController {
+        let context = profiles.controller
+        context.askBeforeClosing = { [unowned self] in questions.append($0); return answer }
+        context.downloads.chooseDestination = { _ in folder.appendingPathComponent("\(UUID().uuidString).bin") }
+        context.downloads.autoResumeDelay = { _ in .seconds(600) }
+        return context
+    }
+    private func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    func testClosingTheLastPrivateTabStopsADownloadGoingOnWithoutItsPage() async throws {
+        let folder = try temporaryFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let context = regular(profiles, saving: folder), session = context.session, downloads = context.downloads
+        for isRunning in [true, false] {
+            let other = session.addTab(isPrivate: true, load: false), source = session.addTab(isPrivate: true, load: false)
+            let item = try await begin("large-download", in: source, of: context) { $0.isPaused }.0
+            let partial = try XCTUnwrap(item.temporaryURL), received = item.bytesReceived
+            downloads.resume(item)
+            weak let host = item.host
+            weak let store = item.dataStore
+            XCTAssertNotNil(host); XCTAssertNotNil(store)
+            if isRunning { try await eventually("it goes on without its page", timeout: 15) { item.bytesReceived > received } }
+            else { XCTAssertNil(item.download, "WebKit hasn't handed it over yet") }
+
+            session.closeTab(other.id)
+            XCTAssertFalse(session.tabs.contains(where: \.isPrivate))
+            try await eventually("the download stops") { item.isFinished && !item.isCancelling }
+            XCTAssertEqual(item.status, "Cancelled"); XCTAssertFalse(item.isPaused); XCTAssertFalse(item.canRetry)
+            XCTAssertNil(item.host)
+            try await eventually("its page and storage are let go") { host == nil && store == nil }
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(item.status, "Cancelled", "Nothing late brings it back")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        }
+
+        // Closed while a pause is on its way: nothing is kept to resume.
+        let last = session.addTab(isPrivate: true, load: false), count = downloads.items.count
+        last.webView.startDownload(using: URLRequest(url: URL(string: "http://127.0.0.1:8768/large-download")!)) { [weak last] in last?.onDownload?($0) }
+        try await eventually("the download begins", timeout: 15) { downloads.items.count > count && downloads.items[0].bytesReceived > 0 }
+        let item = downloads.items[0], partial = try XCTUnwrap(item.temporaryURL)
+        downloads.pause(item)
+        XCTAssertTrue(item.isCancelling)
+        session.closeTab(last.id)
+        try await eventually("the download stops") { item.isFinished }
+        XCTAssertEqual(item.status, "Cancelled"); XCTAssertFalse(item.isPaused); XCTAssertNil(item.resumeData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    func testClosingTheLastPrivateTabOfARegularWindowAsksAboutItsDownloads() throws {
+        let folder = try temporaryFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let context = regular(profiles, saving: folder), session = context.session
+        let first = session.addTab(isPrivate: true, load: false), last = session.addTab(isPrivate: true, load: false)
+        let item = download(in: context), ordinary = DownloadItem()
+        context.downloads.items.append(ordinary)
+        context.requestCloseTab(first.id)
+        XCTAssertTrue(questions.isEmpty, "Another private tab is open")
+        context.requestCloseTab(last.id)
+        XCTAssertEqual(questions.map(\.messageText), ["Close your last private tab?"])
+        XCTAssertEqual(questions.first?.informativeText, "Private downloads that haven’t finished will stop.")
+        XCTAssertTrue(session.tabs.contains { $0 === last }); XCTAssertFalse(item.isFinished)
+
+        // The page closes itself: an empty private tab stays in its place.
+        closeItself(last)
+        let left = try XCTUnwrap(session.tabs.first(where: \.isPrivate))
+        XCTAssertFalse(left === last); XCTAssertEqual(session.selectedTabID, left.id); XCTAssertFalse(item.isFinished)
+
+        answer = .alertSecondButtonReturn
+        context.requestCloseTab(left.id)
+        XCTAssertEqual(questions.count, 2)
+        XCTAssertFalse(session.tabs.contains(where: \.isPrivate))
+        XCTAssertEqual(item.status, "Cancelled"); XCTAssertTrue(item.isFinished)
+        XCTAssertFalse(ordinary.isFinished, "Only private downloads stop")
+        ordinary.isFinished = true
+
+        // A whole file that still needs a place to be saved stays, as before, and nobody is asked.
+        let whole = download(in: context), file = folder.appendingPathComponent("whole")
+        try Data("whole".utf8).write(to: file)
+        whole.isFinished = true; whole.needsSaveLocation = true; whole.temporaryURL = file
+        context.requestCloseTab(session.addTab(isPrivate: true, load: false).id)
+        XCTAssertEqual(questions.count, 2)
+        XCTAssertTrue(whole.needsSaveLocation); XCTAssertEqual(whole.temporaryURL, file)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testCancellingWhileAResumeStartsLetsItsStorageGo() async throws {
+        let folder = try temporaryFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let context = regular(profiles, saving: folder), session = context.session, downloads = context.downloads
+        session.addTab(isPrivate: true, load: false)
+        for ending in [downloads.cancel, { _ in downloads.shutdown() }] {
+            let source = session.addTab(isPrivate: true, load: false)
+            let item = try await begin("drop-resumable-download", in: source, of: context) { $0.autoResume != nil }.0
+            let partial = try XCTUnwrap(item.temporaryURL)
+            weak let store = item.dataStore
+            downloads.resume(item)
+            weak let host = item.host
+            XCTAssertNotNil(host); XCTAssertNotNil(store); XCTAssertNil(item.download, "WebKit hasn't handed it over yet")
+            ending(item)
+            XCTAssertNil(item.host); XCTAssertNil(item.sourceView)
+            XCTAssertTrue(item.isFinished); XCTAssertFalse(item.canResume); XCTAssertFalse(item.canRetry)
+            try await eventually("its page and storage are let go") { host == nil && store == nil }
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertTrue(item.isFinished, "Nothing late brings it back"); XCTAssertNil(item.download)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
+        }
+    }
 }
