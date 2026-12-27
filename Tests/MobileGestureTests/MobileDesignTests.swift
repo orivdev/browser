@@ -1121,7 +1121,7 @@ import XCTest
         try profiles.continuity.deleteProfile(gone.id)
         profiles.finishDeletedProfiles()
         assistant.isEditing = false
-        try await eventually("the link opens without its profile") { profiles.current.session.selectedTab?.url == link }
+        try await eventually("a notice says so") { profiles.current.notice?.message == OrivStrings.linkProfileGone }
         XCTAssertEqual(profiles.current.profileID, BrowserProfile.personalID)
         XCTAssertNil(profiles.externalPrivate)
 

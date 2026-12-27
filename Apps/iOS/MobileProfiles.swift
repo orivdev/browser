@@ -210,11 +210,13 @@ import BrowserEngine
     /// Where a link belongs is settled when it arrives, even if it has to wait.
     private func show(_ url: URL, isPrivate: Bool, profile id: UUID) {
         guard isPrivate else {
-            // That profile can be gone by now. The one in use then takes the link, but never a private group.
-            let isOpen = profiles.contains { $0.id == id && $0.archivedAt == nil } && !continuity.state.isProfileDeleted(id)
-            let target = isOpen ? id : lastRegularProfileID
-            if current.profileID != target, let profile = profiles.first(where: { $0.id == target }) { select(profile) }
-            guard current.profileID == target else { return }
+            if current.profileID != id, let profile = profiles.first(where: { $0.id == id }) { select(profile) }
+            // Archived or deleted by now. No other profile takes the link.
+            guard current.profileID == id, !continuity.state.isProfileDeleted(id) else {
+                current.sheet = nil
+                current.notice = OrivNotice(message: OrivStrings.linkProfileGone, tone: .danger)
+                return
+            }
             current.route(url); return
         }
         current.sheet = nil; current.background(leavingProfile: current.profileID != nil)
