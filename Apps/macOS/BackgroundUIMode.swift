@@ -218,6 +218,14 @@ import AppKit
         show(window)
     }
 
+    static func restoreBrowserWindow(_ window: NSWindow) {
+        if !isEnabled {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            if isOutsideAllScreens(window.frame) { window.center() }
+        } else if window.isMiniaturized { return }
+        show(window)
+    }
+
     static func showExternalPrivateWindow(_ window: NSWindow) {
         // Restoring a miniaturized window can itself bring it on-screen.
         if window.isMiniaturized {
