@@ -161,7 +161,7 @@ import XCTest
         XCTAssertEqual(secondWindow.session.tabs.count, 1)
         XCTAssertFalse(secondWindow.session.selectedTab?.websiteDataStore === store)
         XCTAssertTrue(regular.session.tabs.allSatisfy { !$0.isPrivate })
-        XCTAssertNil(profiles.externalPrivate)
+        XCTAssertTrue(firstWindow.session.tabs.allSatisfy { $0.privateLink == nil })
 
         profiles.endPrivateWindow(first)
         XCTAssertNil(profiles.privateWindows[first])

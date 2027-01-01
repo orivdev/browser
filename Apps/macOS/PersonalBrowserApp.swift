@@ -89,18 +89,6 @@ struct PersonalBrowserApp: App {
             CheckForUpdatesCommand()
         }
 
-        Window("Oriv — Private", id: "external-private") {
-            Group {
-                if let context = profiles.externalPrivate {
-                    privateWindow(context, externalProfiles: profiles, dismiss: { dismissWindow(id: "external-private") }) {
-                        if profiles.externalPrivate === context { profiles.endExternalPrivate() }
-                    }
-                }
-            }
-        }.defaultSize(width: 1100, height: 760).windowStyle(.hiddenTitleBar).windowToolbarStyle(.unified)
-        .handlesExternalEvents(matching: [])
-        .defaultLaunchBehavior(.suppressed).restorationBehavior(.disabled)
-
         WindowGroup("Oriv — Private", id: "private-browser", for: UUID.self) { $id in
             if let id, let context = profiles.privateWindows[id] {
                 privateWindow(context, dismiss: { dismissWindow(id: "private-browser", value: id) }) {
@@ -120,9 +108,9 @@ struct PersonalBrowserApp: App {
         }
     }
 
-    private func privateWindow(_ context: BrowserController, externalProfiles: BrowserProfiles? = nil,
+    private func privateWindow(_ context: BrowserController,
                                dismiss: @escaping () -> Void, endSession: @escaping () -> Void) -> some View {
-        BrowserWindow(controller: context, profiles: externalProfiles)
+        BrowserWindow(controller: context, sidebarProfiles: profiles)
             .frame(minWidth: 760, minHeight: 520)
             .browserAppearance(context.appearance)
             .background(PrivateWindowClosing(controller: context))
@@ -332,7 +320,7 @@ struct PersonalBrowserApp: App {
         var candidate: NSWindow?
         for window in windows {
             guard let id = window.identifier?.rawValue,
-                  id == "browser" || id == "external-private" || id.hasPrefix("private-browser") ||
+                  id == "browser" || id.hasPrefix("private-browser") ||
                   id == SmallWindow.identifier else { continue }
             if window.isVisible, !window.isMiniaturized, screens.contains(where: { $0.intersects(window.frame) }) {
                 return .standard

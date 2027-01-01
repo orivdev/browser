@@ -1028,6 +1028,26 @@ private struct SidebarSection {
         }
         add("Move Up", .moveUp)
         add("Move Down", .moveDown)
+        if tab.isPrivate, let controller, let profiles = configuration?.profiles {
+            let destinations = NSMenu()
+            let movable = ExternalLinkRouting.movableURL(tab.url) != nil
+            for profile in profiles.available {
+                let item = SidebarMenuItem(profile.name) { [weak profiles, weak controller, weak tab] in
+                    guard let profiles, let controller, let tab else { return }
+                    profiles.perform { try profiles.movePrivateTab(tab, from: controller, to: profile.id) }
+                }
+                item.allowed = movable
+                switch profile.displayIcon.kind {
+                case .symbol(let name): item.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+                case .emoji(let value): item.image = ProfileIcon.emojiImage(value, pointSize: 14)
+                }
+                destinations.addItem(item)
+            }
+            let parent = NSMenuItem(title: "Move to Profile", action: nil, keyEquivalent: "")
+            parent.submenu = destinations
+            parent.isEnabled = movable
+            menu.addItem(parent)
+        }
         if tab.url != nil {
             menu.addItem(.separator())
             add("Reload", .reload)
@@ -1792,6 +1812,9 @@ final class SidebarTabCollection: NSCollectionView {
 
     override func keyDown(with event: NSEvent) {
         updateFocusInput(for: event)
+        if event.keyCode == 36, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control,
+           let path = selectionIndexPaths.first, let row = item(at: path)?.view as? SidebarAccessibleRow,
+           row.accessibilityPerformShowMenu() { return }
         let modified = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
         if !modified {
             switch event.keyCode {
@@ -2194,6 +2217,10 @@ private final class SidebarAccessibleRow: SidebarReflowView {
     override func accessibilityValue() -> Any? { item?.pinPosition }
     override func isAccessibilitySelected() -> Bool { item?.isSelected == true }
     override func accessibilityPerformPress() -> Bool { item?.open?(); return item?.tab != nil }
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard let item, let tab = item.tab, let sidebar = (item.collectionView as? SidebarTabCollection)?.sidebar else { return false }
+        return sidebar.menu(for: tab).popUp(positioning: nil, at: NSPoint(x: bounds.midX, y: bounds.midY), in: self)
+    }
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard let item, let tab = item.tab else { return nil }
         var actions = tab.isPinned ? [] : [NSAccessibilityCustomAction(name: "Close Tab") { [weak item] in item?.command?(.close); return item != nil }]

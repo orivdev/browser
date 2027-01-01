@@ -31,14 +31,14 @@ import XCTest
         profiles.handleIncomingURL(link, sourceName: slack.name, sourceID: slack.id)
         XCTAssertEqual(profiles.active.id, work.id); XCTAssertEqual(shown, 1)
         XCTAssertEqual(profiles.controller.session.selectedTab?.url, link)
-        XCTAssertEqual(profiles.controller.session.selectedTab?.isPrivate, false); XCTAssertNil(profiles.externalPrivate)
+        XCTAssertEqual(profiles.controller.session.selectedTab?.isPrivate, false); XCTAssertNil(profiles.controller.session.selectedTab?.privateLink)
         XCTAssertEqual(profiles.loadedController(home.id)?.session.tabs.compactMap(\.url), [])
         // Another app, or another part of the site, isn't covered.
         profiles.handleIncomingURL(link, sourceName: "Mail", sourceID: "com.example.mail")
-        XCTAssertEqual(profiles.externalPrivate?.session.tabs.compactMap(\.url), [link])
+        XCTAssertEqual(profiles.controller.session.tabs.filter(\.isPrivate).compactMap(\.url), [link])
         profiles.handleIncomingURL(url("https://example.com/other"), sourceName: slack.name, sourceID: slack.id)
-        XCTAssertEqual(profiles.externalPrivate?.session.tabs.count, 2)
-        XCTAssertEqual(profiles.controller.session.tabs.compactMap(\.url), [link])
+        XCTAssertEqual(profiles.controller.session.tabs.filter(\.isPrivate).count, 2)
+        XCTAssertEqual(profiles.controller.session.tabs.filter { !$0.isPrivate }.compactMap(\.url), [link])
     }
 
     func testARuleCanKeepASitePrivate() throws {
@@ -46,8 +46,8 @@ import XCTest
         profiles.openExternalLinksPrivately = false
         profiles.linkRules = [LinkRule(site: LinkSite("example.com"), destination: .privately)]
         profiles.handleIncomingURL(url("https://shop.example.com/a"))
-        XCTAssertEqual(profiles.externalPrivate?.session.tabs.map(\.isPrivate), [true])
-        XCTAssertEqual(profiles.controller.session.tabs.compactMap(\.url), [])
+        XCTAssertEqual(profiles.controller.session.tabs.map(\.isPrivate), [false, true])
+        XCTAssertEqual(profiles.controller.session.tabs.compactMap(\.url), [url("https://shop.example.com/a")])
     }
 
     func testASmallWindowUsesTheRulesProfileWithoutSwitching() async throws {
@@ -89,7 +89,7 @@ import XCTest
         profiles.linkRules = [LinkRule(source: slack, site: LinkSite("example.com"), destination: .profile(work.id))]
         func answer(_ text: String, _ source: LinkSource?) -> String? { LinkRulesGroup.answer(text, from: source, profiles: profiles) }
         XCTAssertEqual(answer("example.com/a", slack), "Opens in Work, because of “Chat links to example.com”.")
-        XCTAssertEqual(answer("https://example.com/a", nil), "No rule matches, so it opens in a private window.")
+        XCTAssertEqual(answer("https://example.com/a", nil), "No rule matches, so it opens in a private tab.")
         profiles.openExternalLinksPrivately = false
         XCTAssertEqual(answer("https://example.org", slack), "No rule matches, so it opens in \(profiles.active.name).")
         XCTAssertEqual(answer("mailto:a@example.com", nil), "This isn’t a web link."); XCTAssertNil(answer("  ", nil))

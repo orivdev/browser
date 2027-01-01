@@ -898,24 +898,21 @@ import WebKit
         let externalProfiles = BrowserProfiles(testing: true)
         let originalTabs = externalProfiles.controller.session.tabs.map(\.id)
         externalProfiles.handleIncomingURL(URL(string: "https://fixture.example/external")!, sourceName: "Example App")
-        if let external = externalProfiles.externalPrivate, let privateTab = external.session.selectedTab {
+        let external = externalProfiles.controller
+        if let privateTab = external.session.selectedTab, privateTab.privateLink != nil {
             let privateID = privateTab.id
             privateTab.webView.loadHTMLString(fixturePage(scheme: "https"), baseURL: URL(string: "https://fixture.example/external"))
             try? await Task.sleep(for: .milliseconds(800))
             await capture("mac-12-external-private", directory, size, key: activate, compositeWeb: privateTab.webView) {
                 BrowserWindow(controller: external, profiles: externalProfiles)
             }
-            var closedEmptyWindow = false
-            externalProfiles.closeExternalWindow = { closedEmptyWindow = true }
-            do { try externalProfiles.moveExternalTab() }
+            do { try externalProfiles.movePrivateTab(privateTab, from: external, to: externalProfiles.active.id) }
             catch { manifest.failures.append("external Move: \(error)") }
             let destination = externalProfiles.controller.session
-            if !external.session.tabs.isEmpty || external.session.selectedTabID != nil
-                || externalProfiles.externalPrivate != nil || !closedEmptyWindow
-                || destination.tabs.contains(where: { $0.id == privateID || $0.isPrivate })
+            if destination.tabs.contains(where: { $0.id == privateID || $0.isPrivate })
                 || !originalTabs.allSatisfy({ id in destination.tabs.contains { $0.id == id } })
                 || destination.tabs.count != originalTabs.count + 1 {
-                manifest.failures.append("external Move did not close the private tab/window or preserve destination tabs")
+                manifest.failures.append("external Move did not close the private tab or preserve destination tabs")
             }
             if let moved = destination.selectedTab {
                 moved.webView.loadHTMLString(fixturePage(scheme: "https"), baseURL: URL(string: "https://fixture.example/external"))
@@ -924,7 +921,7 @@ import WebKit
                     BrowserWindow(controller: externalProfiles.controller, profiles: externalProfiles)
                 }
             }
-        } else { manifest.failures.append("external route did not create its private context") }
+        } else { manifest.failures.append("external route did not create a private tab") }
         externalProfiles.shutdown()
 
         let compact = seededProfiles()
@@ -1540,7 +1537,7 @@ import WebKit
             manifest.failures.append("Private v3 standalone private window missing")
         }
 
-        // 2. External-private window: fresh context per scene so each WKWebView sizes cleanly to its window.
+        // 2. Private link tab: fresh context per scene so each WKWebView sizes cleanly to its window.
         let externalSpecs: [(String, CGSize, String?, Bool, Bool)] = [
             ("external-dark", size, "Slack", false, false),
             ("external-reduced", size, "Slack", true, false),
@@ -1554,7 +1551,8 @@ import WebKit
             let extProfiles = BrowserProfiles(testing: true)
             _ = try? extProfiles.create(name: "Work", color: .ocean, symbol: .work)
             extProfiles.handleIncomingURL(URL(string: "https://fixture.example/external")!, sourceName: sourceName)
-            if let external = extProfiles.externalPrivate, let privateTab = external.session.selectedTab {
+            let external = extProfiles.controller
+            if let privateTab = external.session.selectedTab, privateTab.privateLink != nil {
                 privateTab.webView.loadHTMLString(darkHTML, baseURL: URL(string: "https://fixture.example/external"))
                 try? await Task.sleep(for: .milliseconds(800))
                 await capture("mac-glass-private-v3-\(sceneName)", directory, sceneSize, key: false,
@@ -1565,7 +1563,7 @@ import WebKit
                         .environment(\.sidebarCaptureContrast, increased ? .increased : nil)
                 }
             } else {
-                manifest.failures.append("Private v3 external-private window missing for \(sceneName)")
+                manifest.failures.append("Private v3 private link tab missing for \(sceneName)")
             }
             extProfiles.shutdown()
         }
@@ -2015,7 +2013,8 @@ import WebKit
         }
         let profiles = BrowserProfiles(testing: true)
         profiles.handleIncomingURL(URL(string: "https://private.example/story")!, sourceName: "Example App")
-        if let controller = profiles.externalPrivate, let tab = controller.session.selectedTab {
+        let controller = profiles.controller
+        if let tab = controller.session.selectedTab {
             tab.webView.loadHTMLString(sidebarFixture(color: "#351553", light: false), baseURL: URL(string: "https://private.example/story"))
             try? await Task.sleep(for: .milliseconds(700))
             for rail in [false, true] {
@@ -2227,10 +2226,9 @@ import WebKit
                 continue
             }
             let profiles = BrowserProfiles(testing: true)
-            var controller = profiles.controller
+            let controller = profiles.controller
             if mode == "private" || mode == "menu-private" {
                 profiles.handleIncomingURL(URL(string: "https://docs.example.com/designing-calm-interfaces")!, sourceName: "Example App")
-                controller = profiles.externalPrivate!
             }
             let tab = controller.session.selectedTab!
             let isCompletionScene = mode == "focused-completion" || mode == "focused-completion-dark"

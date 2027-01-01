@@ -15,6 +15,8 @@ struct BrowserWindow: View {
     @Environment(\.chromeReduceTransparencyOverride) private var captureReduceTransparency
     @Bindable var controller: BrowserController
     var profiles: BrowserProfiles? = nil
+    // Standalone private windows only need profiles for the tab menu.
+    var sidebarProfiles: BrowserProfiles? = nil
     @State private var windowWidth: CGFloat = 1250
     @State private var sidebarClipWidth: CGFloat = MacBrowserLayout.sidebarWidth
     @State private var peekReturnFocus: NSResponder?
@@ -38,13 +40,12 @@ struct BrowserWindow: View {
     @FocusState private var findFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismissWindow) private var dismissWindow
 
     private var ui: BrowserProfileUI { controller.profileUI }
     private var pageChrome: PageChrome { ui.pageChrome }
     private var session: BrowserSession { controller.session }
     private var tab: BrowserTab? { session.selectedTab }
-    private var showsExternalPrivateBar: Bool { session.isExternalPrivate && profiles?.externalBannerVisible == true }
+    private var showsExternalPrivateBar: Bool { tab?.privateLink != nil }
     private var isPrivateWindow: Bool { session.isExternalPrivate || controller.profile == nil }
     private var isPrivateTab: Bool { tab?.isPrivate == true }
     private var v3Mode: OrivMacV3.AppearanceMode {
@@ -340,16 +341,12 @@ struct BrowserWindow: View {
         session.activateSelectedTab()
         syncAddress()
         if controller.addressFocusRequestAtProfileSwitch == nil,
-           tab?.url == nil, tab?.hasLoaded != true,
-           profiles?.externalPrivate == nil {
+           tab?.url == nil, tab?.hasLoaded != true {
             controller.focusAddress()
         }
         if !session.isExternalPrivate {
             profiles?.showPrivateWindow = { openWindow(id: "private-browser", value: $0) }
-            profiles?.showRegularWindow = { openWindow(id: "browser") }
-            profiles?.showExternalWindow = { openWindow(id: "external-private") }
-            profiles?.closeExternalWindow = { dismissWindow(id: "external-private") }
-            if profiles?.externalPrivate != nil { openWindow(id: "external-private") }
+            if !BackgroundUIMode.isEnabled { profiles?.showRegularWindow = { openWindow(id: "browser") } }
             profiles?.smallWindows.bringForward()
         }
     }
@@ -587,7 +584,6 @@ struct BrowserWindow: View {
             darkWindowControls: isPrivateWindow,
             initialContentFocus: tab?.url != nil || tab?.hasLoaded == true ? tab?.webView : nil,
             shouldApplyProfileSwitchFocus: profileSwitchFocus, profileEpoch: controller.sidebarDragID,
-            externalPresentationRequest: session.isExternalPrivate ? profiles?.externalPresentationRequest : nil,
             stateChanged: { fullscreen = $0; windowActive = $1 },
             contentWidthChanged: { controller.sidebar.resize(availableWidth: $0) }))
         .overlay { TabHoverCardOverlay(controller: controller, tabs: sidebarTabs) }
@@ -696,7 +692,7 @@ struct BrowserWindow: View {
     private var sidebarPanel: some View {
         VStack(spacing: 0) {
             sidebarHeader
-            BrowserSidebar(controller: controller, profiles: profiles, tabList: sidebarTabs,
+            BrowserSidebar(controller: controller, profiles: profiles ?? sidebarProfiles, tabList: sidebarTabs,
                            profileTrailingInset: fullscreen && !railHeader ? MacBrowserLayout.fullscreenProfileTrailingInset : 0)
                 .onPreferenceChange(SidebarKeyboardFocusKey.self) {
                     sidebarContainsKeyboardFocus = $0; controller.sidebar.focusInside = $0 || sidebarHeaderToggleFocused
@@ -1302,11 +1298,12 @@ struct BrowserWindow: View {
         let topInset = webpageFullscreen ? 0 : MacBrowserLayout.headerHeight
         return VStack(spacing: 0) {
                 VStack(spacing: .zero) {
-                    if showsExternalPrivateBar, let profiles {
-                        ExternalPrivateBar(sourceName: profiles.externalSourceName, profiles: profiles.available,
-                            selection: Binding(get: { profiles.externalMoveProfileID }, set: { profiles.externalMoveProfileID = $0 }),
-                            canMove: ExternalLinkRouting.movableURL(tab?.url) != nil,
-                            move: { profiles.perform { try profiles.moveExternalTab() } }, dismiss: { profiles.externalBannerVisible = false })
+                    if let tab, let link = tab.privateLink, let profiles {
+                        ExternalPrivateBar(sourceName: link.sourceName, profiles: profiles.available,
+                            selection: Binding(get: { tab.privateLink?.destination ?? link.destination }, set: { tab.privateLink?.destination = $0 }),
+                            canMove: ExternalLinkRouting.movableURL(tab.url) != nil,
+                            move: { profiles.perform { try profiles.movePrivateTab(tab, from: controller, to: link.destination) } },
+                            dismiss: { tab.privateLink = nil })
                             .transition(.opacity)
                     }
                     if showsCrashNotice, let profiles { CrashNotice(reports: profiles.crashReports) }

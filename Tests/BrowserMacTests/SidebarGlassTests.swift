@@ -102,15 +102,15 @@ import XCTest
         let privateWindow = try XCTUnwrap(profiles.privateWindows[privateID])
         profiles.openExternalLinksPrivately = true
         profiles.handleIncomingURL(try XCTUnwrap(URL(string: "https://example.test")))
-        let external = try XCTUnwrap(profiles.externalPrivate)
-        for context in [privateWindow, external] {
-            context.sidebarColor = .butter
-            XCTAssertEqual(context.sidebarColor, .graphite)
-            XCTAssertNil(context.sidebarProfileColor(in: profiles))
-            XCTAssertEqual(Theme.SidebarChromaticTokens.resolve(.butter, profile: context.sidebarProfileColor(in: profiles),
-                                                               dark: false, black: false),
-                           Theme.SidebarChromaticTokens.resolve(.graphite, profile: nil, dark: false, black: false))
-        }
+        XCTAssertEqual(profiles.controller.sidebarColor, .lavender)
+        XCTAssertTrue(profiles.controller.session.selectedTab?.isPrivate == true)
+        let context = privateWindow
+        context.sidebarColor = .butter
+        XCTAssertEqual(context.sidebarColor, .graphite)
+        XCTAssertNil(context.sidebarProfileColor(in: profiles))
+        XCTAssertEqual(Theme.SidebarChromaticTokens.resolve(.butter, profile: context.sidebarProfileColor(in: profiles),
+                                                           dark: false, black: false),
+                       Theme.SidebarChromaticTokens.resolve(.graphite, profile: nil, dark: false, black: false))
     }
 
     private func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }

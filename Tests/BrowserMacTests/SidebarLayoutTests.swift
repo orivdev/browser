@@ -78,13 +78,11 @@ import XCTest
         defer { privateWindow.close() }
         try await eventually("private footer") { self.marker("sidebarFooterGeometry", in: privateWindow) != nil }
         XCTAssertNil(marker("sidebarProfileDotsGeometry", in: privateWindow))
-        // The external scene supplies the same profile-less controller type
-        // together with the regular registry. Model that wiring without opening
-        // a second SwiftUI scene or delivering a real URL.
-        let externalWindow = makeWindow(privateController, profiles: profiles, key: false)
-        defer { externalWindow.close() }
-        try await eventually("external private footer") { self.marker("sidebarFooterGeometry", in: externalWindow) != nil }
-        XCTAssertNil(marker("sidebarProfileDotsGeometry", in: externalWindow))
+        // The private tab menu has destinations, but the private window still has no profile switcher.
+        let menuWindow = makeWindow(privateController, profiles: profiles, key: false)
+        defer { menuWindow.close() }
+        try await eventually("private footer with destinations") { self.marker("sidebarFooterGeometry", in: menuWindow) != nil }
+        XCTAssertNil(marker("sidebarProfileDotsGeometry", in: menuWindow))
     }
 
     private func waitForSidebar(_ window: NSWindow, rail: Bool, overlay: Bool = false,
@@ -1032,10 +1030,35 @@ import XCTest
         let button = try XCTUnwrap(window.standardWindowButton(.closeButton))
         XCTAssertEqual(window.contentView!.bounds.maxY - button.convert(button.bounds, to: nil).midY, MacBrowserLayout.lightsCenterY, accuracy: 1)
     }
-    func testExternalPrivateWindowUsesSameLayout() async throws {
+    func testPrivateTabMenuOffersAllAvailableProfilesAndMovesOnlyTheChosenTab() async throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        _ = try profiles.create(name: "Work", color: .ocean, symbol: .work)
+        let hidden = try profiles.create(name: "Hidden", color: .ocean, symbol: .work)
+        try profiles.archive(hidden.id)
+        let controller = profiles.controller, session = controller.session
+        let regular = try XCTUnwrap(session.selectedTab)
+        let blank = session.addTab(isPrivate: true, load: false)
+        let link = session.addTab(url: URL(string: "https://example.test/move"), isPrivate: true, load: false)
+        let window = makeWindow(controller, profiles: profiles); defer { window.close() }
+        try await waitForSidebar(window, rail: false)
+        let data = try XCTUnwrap(descendants(XCTUnwrap(window.contentView)).compactMap { ($0 as? SidebarTabCollection)?.sidebar }.first)
+        XCTAssertNil(data.menu(for: regular).item(withTitle: "Move to Profile"))
+        let disabled = try XCTUnwrap(data.menu(for: blank).item(withTitle: "Move to Profile"))
+        XCTAssertFalse(disabled.isEnabled)
+        let menu = try XCTUnwrap(data.menu(for: link).item(withTitle: "Move to Profile")?.submenu)
+        XCTAssertEqual(menu.items.map(\.title), profiles.available.map(\.name))
+        XCTAssertTrue(menu.items.allSatisfy { $0.image != nil })
+        menu.performActionForItem(at: 0)
+        XCTAssertEqual(session.selectedTab?.url?.path, "/move")
+        XCTAssertEqual(session.selectedTab?.isPrivate, false)
+        XCTAssertTrue(session.tabs.contains { $0 === blank })
+        XCTAssertFalse(session.tabs.contains { $0 === link })
+    }
+
+    func testPrivateLinkTabUsesSameLayout() async throws {
         let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
         profiles.handleIncomingURL(URL(string: "https://fixture.example/external")!, sourceName: "Example App")
-        let controller = try XCTUnwrap(profiles.externalPrivate)
+        let controller = profiles.controller
         let window = makeWindow(controller, profiles: profiles, width: 760); defer { window.close() }
         try await waitForSidebar(window, rail: true)
         try checkGeometry(window, collapsed: true)
