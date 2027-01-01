@@ -1,8 +1,40 @@
 import Foundation
+import WebKit
 import XCTest
 @testable import BrowserEngine
 
 @MainActor final class ExternalURLTabTests: XCTestCase {
+    func testPrivateLinksAlwaysStartIsolatedAndOnlyPopupsInheritTheirStore() throws {
+        let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(rules: [:]))
+        defer { session.shutdown() }
+        session.settings.privateTabIsolation.isEnabled = false
+        let start = try XCTUnwrap(session.selectedTab)
+        let url = URL(string: "https://example.test/private")!, profile = UUID()
+        let first = session.openPrivateLink(url, in: profile, sourceName: "Mail", load: false)
+        XCTAssertTrue(session.selectedTab === first)
+        XCTAssertNil(start.url)
+        let shared = session.addTab(isPrivate: true, load: false)
+        let second = session.openPrivateLink(url, in: profile, sourceName: "Chat", load: false)
+        let store = try XCTUnwrap(second.websiteDataStore)
+        XCTAssertFalse(store.isPersistent)
+        XCTAssertFalse(store === shared.websiteDataStore)
+        XCTAssertFalse(store === first.websiteDataStore)
+        XCTAssertEqual(first.privateLink?.sourceName, "Mail")
+        first.privateLink = nil
+        XCTAssertEqual(second.privateLink?.sourceName, "Chat")
+        XCTAssertEqual(second.privateLink?.destination, profile)
+        let popup = try XCTUnwrap(session.openPopup(from: second, url: nil, configuration: WKWebViewConfiguration()))
+        XCTAssertTrue(popup.configuration.websiteDataStore === store)
+        XCTAssertNil(session.selectedTab?.privateLink)
+        session.duplicateTab(second.id)
+        XCTAssertTrue(session.selectedTab?.websiteDataStore === shared.websiteDataStore)
+        XCTAssertNil(session.selectedTab?.privateLink)
+        XCTAssertTrue(session.addTab(isPrivate: true, load: false, from: second).websiteDataStore === shared.websiteDataStore)
+        XCTAssertEqual(session.snapshot().tabs.map(\.id), [start.id])
+        session.closeTab(second.id)
+        XCTAssertTrue(session.recentlyClosedTabs.isEmpty)
+    }
+
     func testOpenExternalURLReusesUntouchedInitialEmptyTab() throws {
         let session = BrowserSession(dataStore: .nonPersistent(), adBlocker: AdBlocker(rules: [:]))
         defer { session.shutdown() }

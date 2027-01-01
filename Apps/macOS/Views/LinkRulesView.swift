@@ -143,7 +143,7 @@ struct LinkRulesGroup: View {
               ExternalLinkRouting.accepts(url) else { return "This isn’t a web link." }
         let (destination, rule) = profiles.linkDestination(for: url, from: source?.id)
         let place: String = switch destination {
-        case .privately: "in a private window"
+        case .privately: "in a private tab"
         case .profile(let id): "in \(profiles.available.first { $0.id == id }?.name ?? profiles.active.name)"
         }
         if let rule { return "Opens \(place), because of “\(rule.summary)”." }
@@ -179,7 +179,7 @@ private struct LinkDestinationLabel: View {
             switch destination {
             case .privately:
                 Image(systemName: "eyeglasses").foregroundStyle(theme.private).accessibilityHidden(true)
-                Text("Private window")
+                Text("Private tab")
             case .profile(let id):
                 if let profile = profiles.first(where: { $0.id == id }) {
                     ProfileIconView(icon: profile.displayIcon)
@@ -228,7 +228,7 @@ struct LinkRuleEditor: View {
                     Picker("Open in", selection: $draft.destination) {
                         ForEach(profiles) { Text($0.name).tag(LinkDestination.profile($0.id)) }
                         Divider()
-                        Text("Private window").tag(LinkDestination.privately)
+                        Text("Private tab").tag(LinkDestination.privately)
                     }.labelsHidden().fixedSize()
                 }
             }

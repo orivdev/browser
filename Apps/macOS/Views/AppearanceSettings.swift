@@ -185,7 +185,7 @@ struct AppearanceSettings: View {
         return SettingsForm {
             if let profiles {
                 SettingsGroup("External links", scope: "All profiles on this Mac") {
-                    SettingRow(detail: "External links open signed out, separate from every profile. Move a page to a profile when you choose.") {
+                    SettingRow(detail: "Each link opens signed out in a new private tab in your current profile. You can move it to a regular tab.") {
                         Toggle(OrivStrings.openLinksPrivately, isOn: Binding(
                             get: { profiles.openExternalLinksPrivately },
                             set: { profiles.openExternalLinksPrivately = $0 }

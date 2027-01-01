@@ -359,18 +359,19 @@ import SwiftUI
         let id = profiles.createPrivateWindow()
         let context = try XCTUnwrap(profiles.privateWindows[id])
         profiles.handleIncomingURL(url)
-        let external = try XCTUnwrap(profiles.externalPrivate)
+        let link = try XCTUnwrap(source.selectedTab)
+        XCTAssertTrue(link.isPrivate)
+        XCTAssertFalse(source.adBlocker.isException(url, isPrivate: link.isPrivate))
+        XCTAssertFalse(link.webView.configuration.websiteDataStore.isPersistent)
         source.settings.searchEngine = .google
-        for copy in [context, external] {
-            XCTAssertEqual(copy.session.settings.searchEngine, .brave)
-            XCTAssertEqual(copy.session.adBlocker.mode, .strict)
-            XCTAssertTrue(copy.session.adBlocker.cookieBannersEnabled)
-            XCTAssertTrue(copy.session.adBlocker.regularExceptions.isEmpty)
-            XCTAssertTrue(copy.session.bookmarks.isEmpty)
-            XCTAssertTrue(copy.session.history.isEmpty)
-            XCTAssertFalse(copy.session.selectedTab!.webView.configuration.websiteDataStore.isPersistent)
-            XCTAssertEqual(copy.appearance, .light)
-        }
+        XCTAssertEqual(context.session.settings.searchEngine, .brave)
+        XCTAssertEqual(context.session.adBlocker.mode, .strict)
+        XCTAssertTrue(context.session.adBlocker.cookieBannersEnabled)
+        XCTAssertTrue(context.session.adBlocker.regularExceptions.isEmpty)
+        XCTAssertTrue(context.session.bookmarks.isEmpty)
+        XCTAssertTrue(context.session.history.isEmpty)
+        XCTAssertFalse(context.session.selectedTab!.webView.configuration.websiteDataStore.isPersistent)
+        XCTAssertEqual(context.appearance, .light)
     }
 
     func testBasicAuthenticationChallengesAgainInAnotherProfile() async throws {
@@ -493,7 +494,7 @@ import SwiftUI
         let original = profiles.controller.session.tabs.count
         let url = try XCTUnwrap(URL(string: "https://example.test/article"))
         profiles.handleIncomingURL(url)
-        let context = try XCTUnwrap(profiles.externalPrivate)
+        let context = profiles.controller
         let tab = try XCTUnwrap(context.session.selectedTab)
         tab.webView.loadHTMLString("<title>Example</title><textarea></textarea>", baseURL: url)
         try await eventually("private form loaded") { tab.title == "Example" && !tab.isLoading }
@@ -501,57 +502,81 @@ import SwiftUI
         try await eventually("private draft detected") { tab.hasEditedFields }
         var asked = 0
         context.askBeforeClosing = { _ in asked += 1; return .alertFirstButtonReturn }
-        try profiles.moveExternalTab()
+        try profiles.movePrivateTab(tab, from: context, to: profiles.active.id)
         XCTAssertEqual(asked, 1)
-        XCTAssertTrue(profiles.externalPrivate?.session.selectedTab === tab)
-        XCTAssertEqual(profiles.controller.session.tabs.count, original)
+        XCTAssertTrue(context.session.selectedTab === tab)
+        XCTAssertEqual(context.session.tabs.count, original + 1)
+        XCTAssertTrue(tab.hasEditedFields)
+        context.askBeforeClosing = { _ in context.session.selectTab(context.session.tabs[0].id); return .alertSecondButtonReturn }
+        try profiles.movePrivateTab(tab, from: context, to: profiles.active.id)
+        XCTAssertTrue(context.session.tabs.contains { $0 === tab })
+        XCTAssertEqual(context.session.tabs.count, original + 1)
     }
 
-    func testExternalLinksReuseProfilelessPrivateContextAndMoveCurrentURL() async throws {
+    func testExternalLinksStayInTheActiveProfileAndMoveOnlyTheCurrentURL() throws {
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }
         let personal = profiles.controller
         let originalPersonalTabs = personal.session.tabs.map(\.id)
         let work = try profiles.create(name: "Work", color: .ocean, symbol: .work)
         try profiles.select(work.id)
-        let workController = profiles.controller
+        let context = profiles.controller, session = context.session
+        let start = try XCTUnwrap(session.selectedTab)
         let bookmark = Bookmark(title: "Work only", url: URL(string: "https://example.test/saved")!)
-        workController.session.importBookmarks([bookmark])
-        var opened = 0, closed = 0, presentationRequests: [Int] = []
-        XCTAssertEqual(profiles.externalPresentationRequest, 0)
-        profiles.showExternalWindow = { opened += 1; presentationRequests.append(profiles.externalPresentationRequest) }
-        profiles.closeExternalWindow = { closed += 1 }
+        session.importBookmarks([bookmark])
+        var opened = 0
+        profiles.showRegularWindow = { opened += 1 }
+        context.focusAddress()
         profiles.handleIncomingURL(URL(string: "https://example.test/original")!, sourceName: "Test App")
-        let context = try XCTUnwrap(profiles.externalPrivate)
-        XCTAssertNil(context.profile)
-        XCTAssertTrue(context.session.tabs.allSatisfy(\.isPrivate))
-        XCTAssertEqual(profiles.externalMoveProfileID, work.id)
-        XCTAssertTrue(context.session.bookmarks.isEmpty); XCTAssertTrue(context.session.history.isEmpty)
-        let store = try XCTUnwrap(context.session.selectedTab).webView.configuration.websiteDataStore
-        XCTAssertFalse(store.isPersistent)
+        let first = try XCTUnwrap(session.selectedTab)
+        XCTAssertEqual(context.activeAddressFocusRequest, 0)
+        XCTAssertEqual(first.privateLink?.destination, work.id)
+        XCTAssertTrue(first.isPrivate)
+        XCTAssertFalse(context.canAsk)
+        XCTAssertNil(start.url)
+        XCTAssertNil(first.recordHistoryVisit)
         profiles.handleIncomingURL(URL(string: "https://example.test/second")!)
-        XCTAssertTrue(profiles.externalPrivate === context); XCTAssertEqual(context.session.tabs.count, 2); XCTAssertEqual(opened, 2)
-        XCTAssertEqual(presentationRequests, [1, 2], "Both first and subsequent URLs must request presentation before opening the scene")
-        XCTAssertFalse(context.session.selectedTab?.webView.configuration.websiteDataStore === store)
+        let second = try XCTUnwrap(session.selectedTab)
+        XCTAssertTrue(second.isPrivate)
+        XCTAssertEqual(session.tabs.map(\.id), [start.id, first.id, second.id])
+        XCTAssertEqual(opened, 2)
+        XCTAssertEqual(first.privateLink?.sourceName, "Test App")
+        XCTAssertNil(second.privateLink?.sourceName)
+        XCTAssertFalse(second.websiteDataStore === first.websiteDataStore)
+        XCTAssertEqual(session.snapshot().tabs.map(\.id), [start.id])
+        XCTAssertEqual(session.continuitySnapshot().tabs.map(\.id), [start.id])
+        XCTAssertFalse(session.canArchive(first))
+        XCTAssertNil(second.recordHistoryVisit)
+        XCTAssertFalse(second.webView.isInspectable)
+        XCTAssertEqual(session.otherTabIDs(first.id), [second.id])
         let current = URL(string: "https://example.test/after-navigation")!
-        context.session.setProfileActive(false)
-        context.session.selectedTab?.navigate(to: current)
-        profiles.externalMoveProfileID = BrowserProfile.personalID
-        let movedPrivateID = try XCTUnwrap(context.session.selectedTabID)
-        try profiles.moveExternalTab()
-        XCTAssertFalse(context.session.tabs.contains { $0.id == movedPrivateID })
-        XCTAssertEqual(personal.session.tabs.count, originalPersonalTabs.count + 1)
-        XCTAssertTrue(originalPersonalTabs.allSatisfy { id in personal.session.tabs.contains { $0.id == id } })
+        second.navigate(to: current)
+        second.privateLink?.destination = BrowserProfile.personalID
+        context.isExportingPage = true
+        XCTAssertThrowsError(try profiles.movePrivateTab(second, from: context, to: BrowserProfile.personalID))
+        XCTAssertTrue(session.selectedTab === second)
+        XCTAssertEqual(personal.session.tabs.map(\.id), originalPersonalTabs)
+        context.isExportingPage = false
+        try profiles.movePrivateTab(second, from: context, to: BrowserProfile.personalID)
+        XCTAssertTrue(profiles.controller === personal)
+        XCTAssertEqual(personal.session.tabs.dropLast().map(\.id), originalPersonalTabs)
         XCTAssertTrue(personal.session.tabs.allSatisfy { !$0.isPrivate })
-        XCTAssertTrue(profiles.controller === personal); XCTAssertEqual(personal.session.selectedTab?.url, current)
-        XCTAssertFalse(personal.session.selectedTab?.isPrivate ?? true)
-        XCTAssertEqual(context.session.tabs.count, 1)
-        profiles.externalMoveProfileID = work.id
-        try profiles.moveExternalTab()
-        XCTAssertNil(profiles.externalPrivate); XCTAssertEqual(closed, 1)
-        XCTAssertTrue(context.session.tabs.isEmpty); XCTAssertNil(context.session.selectedTabID)
-        XCTAssertEqual(workController.session.bookmarks, [bookmark]); XCTAssertTrue(workController.session.history.isEmpty)
+        XCTAssertEqual(personal.session.selectedTab?.url, current)
+        try XCTUnwrap(personal.session.selectedTab?.recordHistoryVisit)(HistoryEntry(title: "After move", url: current), true)
+        XCTAssertEqual(personal.session.history.map(\.url), [current])
+        XCTAssertEqual(session.tabs.map(\.id), [start.id, first.id])
+        XCTAssertEqual(session.bookmarks, [bookmark])
+        XCTAssertTrue(session.history.isEmpty)
+        XCTAssertTrue(session.recentlyClosedTabs.isEmpty)
+        try profiles.select(work.id)
+        first.privateLink = nil
+        try profiles.movePrivateTab(first, from: context, to: work.id)
+        XCTAssertEqual(session.tabs.count, 2)
+        XCTAssertEqual(session.selectedTab?.url?.path, "/original")
+        XCTAssertEqual(session.selectedTab?.isPrivate, false)
+        XCTAssertEqual(opened, 4)
     }
+
     func testExternalSettingOffPreservesRegularRouteAndBadSchemesNeverMove() throws {
         let profiles = BrowserProfiles(testing: true)
         defer { profiles.shutdown() }
@@ -561,8 +586,7 @@ import SwiftUI
         XCTAssertGreaterThan(profiles.controller.activeAddressFocusRequest, 0)
         let url = URL(string: "https://example.test/regular")!
         profiles.handleIncomingURL(url)
-        XCTAssertEqual(profiles.externalPresentationRequest, 0)
-        XCTAssertNil(profiles.externalPrivate)
+        XCTAssertNil(profiles.controller.session.selectedTab?.privateLink)
         XCTAssertEqual(profiles.controller.session.tabs.count, 1, "Launching or reopening with a URL must reuse the initial empty tab")
         XCTAssertEqual(profiles.controller.session.selectedTabID, initialID)
         XCTAssertEqual(profiles.controller.session.selectedTab?.url, url)
@@ -573,16 +597,15 @@ import SwiftUI
         XCTAssertGreaterThan(profiles.controller.activeAddressFocusRequest, 0, "Subsequent manual focus requests must still work")
         profiles.openExternalLinksPrivately = true
         profiles.handleIncomingURL(URL(string: "file:///tmp/synthetic")!)
-        XCTAssertEqual(profiles.externalPresentationRequest, 0)
-        XCTAssertNil(profiles.externalPrivate)
+        XCTAssertNil(profiles.controller.session.selectedTab?.privateLink)
         profiles.handleIncomingURL(URL(string: "https://example.test/private")!)
-        let context = try XCTUnwrap(profiles.externalPrivate)
-        context.session.addTab(load: false)
-        let count = profiles.controller.session.tabs.count
-        try profiles.moveExternalTab()
-        XCTAssertEqual(profiles.controller.session.tabs.count, count)
-        XCTAssertNotNil(profiles.externalPrivate)
-        XCTAssertTrue(context.session.snapshot().tabs.isEmpty)
+        let context = profiles.controller
+        let blank = context.session.addTab(isPrivate: true, load: false)
+        let file = context.session.addTab(url: URL(string: "file:///tmp/fixture"), isPrivate: true, load: false)
+        let count = context.session.tabs.count
+        for tab in [blank, file] { try profiles.movePrivateTab(tab, from: context, to: profiles.active.id) }
+        XCTAssertEqual(context.session.tabs.count, count)
+        XCTAssertEqual(context.session.snapshot().tabs.map(\.id), [initialID])
     }
 
 }

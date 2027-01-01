@@ -226,7 +226,7 @@ extension MobileWebDelegate: @preconcurrency UIEditMenuInteractionDelegate, UIGe
 }
 
 /// Pure native card until an explicit Load Preview action. No WKWebView is
-/// instantiated by a long press, including in private/external-private tabs.
+/// instantiated by a long press, including in private tabs.
 @MainActor final class MobileLinkPreview: UIViewController {
     private(set) var preview: BrowserTab?
     private let destination: URL

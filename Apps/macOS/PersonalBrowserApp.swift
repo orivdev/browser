@@ -40,9 +40,17 @@ struct PersonalBrowserApp: App {
                 initial.controller.session.prewarmWebKit()
             }
         }
+        #if DEBUG
+        if isTesting { Self.testProfiles = initial }
+        #endif
         _profiles = State(initialValue: initial)
         appDelegate.profiles = initial; appDelegate.controller = initial.controller
     }
+
+    #if DEBUG
+    // Observe delivery through SwiftUI's delegate while launch windows are suppressed.
+    static weak var testProfiles: BrowserProfiles?
+    #endif
 
     var body: some Scene {
         Window(AppIdentity.name, id: "browser") {
@@ -68,6 +76,9 @@ struct PersonalBrowserApp: App {
                     }.browserAppearance(appearance)
                 }
         }
+        // AppDelegate routes links. SwiftUI's default routing closes and reopens
+        // the receiving window, taking it out of full screen in the process.
+        .handlesExternalEvents(matching: [])
         .defaultLaunchBehavior(BackgroundUIMode.isEnabled ? .suppressed : .presented)
         .restorationBehavior(BackgroundUIMode.isEnabled ? .disabled : .automatic)
         .defaultSize(width: 1250, height: 820)
@@ -77,17 +88,6 @@ struct PersonalBrowserApp: App {
             BrowserCommands(regularController: controller, profiles: profiles)
             CheckForUpdatesCommand()
         }
-
-        Window("Oriv — Private", id: "external-private") {
-            Group {
-                if let context = profiles.externalPrivate {
-                    privateWindow(context, externalProfiles: profiles, dismiss: { dismissWindow(id: "external-private") }) {
-                        if profiles.externalPrivate === context { profiles.endExternalPrivate() }
-                    }
-                }
-            }
-        }.defaultSize(width: 1100, height: 760).windowStyle(.hiddenTitleBar).windowToolbarStyle(.unified)
-        .defaultLaunchBehavior(.suppressed).restorationBehavior(.disabled)
 
         WindowGroup("Oriv — Private", id: "private-browser", for: UUID.self) { $id in
             if let id, let context = profiles.privateWindows[id] {
@@ -99,6 +99,7 @@ struct PersonalBrowserApp: App {
         .defaultSize(width: 1100, height: 760)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified)
+        .handlesExternalEvents(matching: [])
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
 
@@ -107,9 +108,9 @@ struct PersonalBrowserApp: App {
         }
     }
 
-    private func privateWindow(_ context: BrowserController, externalProfiles: BrowserProfiles? = nil,
+    private func privateWindow(_ context: BrowserController,
                                dismiss: @escaping () -> Void, endSession: @escaping () -> Void) -> some View {
-        BrowserWindow(controller: context, profiles: externalProfiles)
+        BrowserWindow(controller: context, sidebarProfiles: profiles)
             .frame(minWidth: 760, minHeight: 520)
             .browserAppearance(context.appearance)
             .background(PrivateWindowClosing(controller: context))
@@ -242,14 +243,19 @@ struct PersonalBrowserApp: App {
     }
     /// Apple Passwords' "Export Data to Another App" launches or wakes Oriv with this activity.
     /// SwiftUI only hands activities to a window that's already open, so a cold launch or a
-    /// closed browser window would drop it: take it here instead.
+    /// closed browser window would drop it: take it here instead. So do pages handed off from iPhone.
     func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
         userActivityType == ASCredentialExchangeActivity
     }
     func application(_ application: NSApplication, continue userActivity: NSUserActivity,
                      restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
-        guard userActivity.activityType == ASCredentialExchangeActivity else { return false }
-        PasswordsExchange.shared.receive(userActivity)
+        if userActivity.activityType == ASCredentialExchangeActivity {
+            PasswordsExchange.shared.receive(userActivity)
+            return true
+        }
+        guard let profiles, userActivity.activityType == profiles.continuity.activityType,
+              let page = ContinuityPage(userInfo: userActivity.userInfo) else { return false }
+        profiles.receiveHandoff(page)
         return true
     }
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -297,7 +303,35 @@ struct PersonalBrowserApp: App {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { BackgroundUIMode.showBrowserWindow(sender.windows.first(where: { $0.identifier?.rawValue == "browser" })) }
-        return true
+        // AppKit counts auxiliary windows too, and a visible window may be off every display.
+        switch DockReopen.decide(windows: sender.windows, screens: NSScreen.screens.map(\.frame)) {
+        case .standard: return true
+        case .restore(let window):
+            BackgroundUIMode.restoreBrowserWindow(window)
+        case .openRegular:
+            guard !BackgroundUIMode.isEnabled else { return false }
+            guard let profiles, profiles.showRegularWindow != nil else { return true }
+            profiles.presentRegularWindow()
+        }
+        return false
+    }
+}
+
+@MainActor enum DockReopen: Equatable {
+    case standard, restore(NSWindow), openRegular
+
+    /// A closed window stays in AppKit's list without its page, so only its scene can open it again.
+    static func decide(windows: [NSWindow], screens: [NSRect]) -> DockReopen {
+        var candidate: NSWindow?
+        for window in windows {
+            guard let id = window.identifier?.rawValue,
+                  id == "browser" || id.hasPrefix("private-browser") ||
+                  id == SmallWindow.identifier else { continue }
+            if window.isVisible, !window.isMiniaturized, screens.contains(where: { $0.intersects(window.frame) }) {
+                return .standard
+            }
+            if window.isVisible || window.isMiniaturized, candidate == nil || id == "browser" { candidate = window }
+        }
+        return candidate.map(DockReopen.restore) ?? .openRegular
     }
 }

@@ -60,8 +60,8 @@ struct MobileBrowserView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var bookmarksAdded = 0
     private var tab: BrowserTab? { controller.session.selectedTab }
-    private var showsExternalPrivateBar: Bool { controller.session.isExternalPrivate && profiles.externalBannerVisible }
-    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? OrivStrings.externalPrivateTabs }
+    private var showsExternalPrivateBar: Bool { tab?.privateLink != nil }
+    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? BrowserProfile.personal.name }
 
     private var presentation: MobileTabPresentation { controller.tabPresentation }
     private var bottomOcclusion:CGFloat { max(windowInsets.bottom,keyboardOverlap) }
@@ -102,8 +102,7 @@ struct MobileBrowserView: View {
             AnyHashable(profiles.continuity.state.enabled),AnyHashable(profiles.continuity.canSendPage),AnyHashable(profiles.continuity.otherDevices.map(\.name)),AnyHashable(minimized),
             AnyHashable(pageChrome.isDark),AnyHashable(pageSystemScheme == .dark),AnyHashable(solidChrome),
             AnyHashable(reduceMotion),AnyHashable(String(describing:typeSize)),AnyHashable(controller.appearance.rawValue),
-            AnyHashable(showsExternalPrivateBar),AnyHashable(profiles.externalMoveProfileID),
-            AnyHashable(profiles.externalPrivate?.profileID),
+            AnyHashable(showsExternalPrivateBar),AnyHashable(tab?.privateLink?.destination),
             AnyHashable(profiles.profiles.map(\.id)),AnyHashable(profiles.profiles.map(\.name)),
             AnyHashable(profiles.profiles.map { $0.displayIcon.rawValue }),
             AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip),AnyHashable(tab?.itemPicker != nil),
@@ -262,7 +261,6 @@ struct MobileBrowserView: View {
                 let removedDuringTransition = gridOrigin != nil && old.contains { !ids.contains($0) }
                 let removedSnapshot = controller.gridMorph.tabID.map { !ids.contains($0) } ?? false
                 if removedDuringTransition || removedSnapshot { cancelTransition() }
-                profiles.finishExternalGroupIfEmpty()
             }
             .onChange(of: tab?.id) { _, _ in
                 if gestures.source != nil { cancelTransition() }
@@ -400,11 +398,13 @@ struct MobileBrowserView: View {
         VStack(spacing: OrivSpacing.small) {
             if let tab, let translator = tab.translator, translator.showsBar { PageTranslationBar(tab: tab, translator: translator) }
             if let tab, let summary = tab.summary { PageSummaryCard(tab: tab, summary: summary) }
-            if showsExternalPrivateBar {
-                ExternalPrivateBar(sourceName: nil, profiles: profiles.profiles.filter { $0.archivedAt == nil },
-                    selection: Binding(get: { profiles.externalMoveProfileID }, set: { profiles.externalMoveProfileID = $0 }),
-                    canMove: ExternalLinkRouting.movableURL(tab?.url) != nil,
-                    move: { profiles.moveExternalTab() }, dismiss: { profiles.externalBannerVisible = false })
+            if let tab, let link = tab.privateLink {
+                ExternalPrivateBar(sourceName: link.sourceName, profiles: profiles.profiles.filter { $0.archivedAt == nil },
+                    selection: Binding(get: { tab.privateLink?.destination ?? link.destination }, set: { tab.privateLink?.destination = $0 }),
+                    canMove: ExternalLinkRouting.movableURL(tab.url) != nil,
+                    move: {
+                        if let profile = profiles.profiles.first(where: { $0.id == link.destination }) { controller.move(tab, to: profile) }
+                    }, dismiss: { tab.privateLink = nil })
             }
             if minimized && !typeSize.isAccessibilitySize {
                 ZStack {

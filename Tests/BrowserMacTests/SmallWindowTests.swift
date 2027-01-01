@@ -57,7 +57,7 @@ import XCTest
         let session = profiles.controller.session, tabs = session.tabs.map(\.id)
         let item = try await open(profiles), window = try XCTUnwrap(item.window), page = item.tab.webView
         XCTAssertEqual(session.tabs.map(\.id), tabs, "It isn't a tab")
-        XCTAssertFalse(item.tab.isPrivate); XCTAssertNil(profiles.externalPrivate)
+        XCTAssertFalse(item.tab.isPrivate); XCTAssertNil(item.tab.privateLink)
         try await eventually("the Window menu names it") { window.title == "Linked page" }
         // The page fills the window below its header.
         let frame = page.convert(page.bounds, to: nil), content = try XCTUnwrap(window.contentView)

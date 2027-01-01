@@ -71,6 +71,31 @@ import XCTest
         XCTAssertFalse(other.isVisible)
     }
 
+    func testMovingLastPrivateWindowTabAsksOnceAndPresentsRegularDestination() throws {
+        let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
+        let (_, context) = try open(profiles)
+        let item = download(in: context)
+        let url = try XCTUnwrap(URL(string: "https://example.test/move"))
+        let first = try XCTUnwrap(context.session.selectedTabID)
+        let tab = context.session.addTab(url: url, load: false)
+        context.session.closeTab(first)
+        var shown = 0
+        profiles.showRegularWindow = { shown += 1 }
+        try profiles.movePrivateTab(tab, from: context, to: profiles.active.id)
+        XCTAssertTrue(context.session.selectedTab === tab)
+        XCTAssertEqual(shown, 0)
+        XCTAssertEqual(questions.map(\.informativeText), ["Private downloads will stop."])
+        answer = .alertSecondButtonReturn
+        try profiles.movePrivateTab(tab, from: context, to: profiles.active.id)
+        XCTAssertTrue(context.session.tabs.isEmpty)
+        XCTAssertTrue(context.confirmEndingSession())
+        XCTAssertEqual(questions.count, 2)
+        XCTAssertEqual(shown, 1)
+        XCTAssertEqual(profiles.controller.session.selectedTab?.url, url)
+        XCTAssertEqual(profiles.controller.session.selectedTab?.isPrivate, false)
+        item.isFinished = true
+    }
+
     func testClosingTheLastTabAsksAboutARunningDownloadOnce() throws {
         let profiles = BrowserProfiles(testing: true); defer { profiles.shutdown() }
         let (_, context) = try open(profiles)

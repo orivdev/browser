@@ -14,7 +14,14 @@ struct BrowserCommands: Commands {
     private var small: SmallWindow? { profiles?.smallWindows.key }
     private var front: BrowserTab? { small?.tab ?? controller.session.frontTab }
 
+    /// Menus exist before any window. A link that launches Oriv keeps SwiftUI from opening the main one.
+    private func offerMainWindow() {
+        guard !BackgroundUIMode.isEnabled, let profiles, profiles.showRegularWindow == nil else { return }
+        profiles.showRegularWindow = { [openWindow] in openWindow(id: "browser") }
+    }
+
     var body: some Commands {
+        let _ = offerMainWindow()
         CommandGroup(after: .help) {
             Button("Report a Crash…") {
                 openWindow(id: "browser")

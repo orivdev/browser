@@ -152,7 +152,7 @@ receipts include both native and JavaScript page widths and per-tab cache status
 
 Run `ORIV_BACKGROUND_UI=1 ORIV_GLASS_SCENE=sidebar-b ./scripts/capture-mac-visuals.sh --glass build/sidebar-b/after`
 for 18 real-window scenes: light/dark × 820/1280 pt × expanded/rail × 12/60 tabs,
-plus expanded/rail external-private windows. The pages are locally generated and
+plus expanded/rail views of a private link tab. The pages are locally generated and
 tinted; favicons are generated PNGs read through the production cache. All data
 is synthetic and isolated. Background output explicitly labels opaque layout
 fallbacks and page snapshots; it never establishes live Liquid Glass fidelity.

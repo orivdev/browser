@@ -54,7 +54,9 @@ Before acknowledging a request, the receiver atomically saves its request receip
 
 ## Links from other apps
 
-On both platforms, **Open Links from Other Apps Privately** defaults to on in Settings → Browsing (Mac: Settings → General → Browsing). Incoming HTTP(S) links open signed out in a profile-less, memory-only private context. Repeated links add tabs to one external-private Mac window or iPhone private tab group. At creation they copy the active profile’s blocker mode, search engine, privacy-layer switches and appearance. They use independent website data and never enter continuity. Links clicked inside Oriv retain their existing behavior. Turning the setting off restores opening external links as new regular tabs in the last regular profile.
+**Open links from other apps privately** is on by default. Find it in Settings → General → External links on Mac or Settings → Browsing on iPhone. Each web link opens in a new private tab in the profile you're using. You start signed out, even if other private tabs share sign-ins. Private tabs stay out of History, saved sessions and sync. Turn the setting off to open incoming links as regular pages.
+
+The **Opened privately** bar belongs to that tab. On Mac it names the sending app when macOS identifies it. **Keep Private** hides just that bar. **Move to [Profile]** opens the current web address in a new regular tab and closes the private tab. The picker starts with the tab's own profile. See [moving private tabs](profiles.md#moving-private-tabs).
 
 On the Mac, **Open links from other apps in a small window** (off by default, Settings → General → External links) shows each link in a compact window of its own instead:
 
@@ -67,15 +69,11 @@ On the Mac, **Open links from other apps in a small window** (off by default, Se
 
 **Link rules** in Settings → General choose where links from other apps open, before the settings above apply.
 
-- A rule names an app, a site, or both, and opens those links in a profile or a private window. Rules are tried from top to bottom, and the first match is used. A rule whose profile is archived or deleted is skipped.
+- A rule names an app, a site, or both, and opens those links in a chosen profile or a private tab in the current profile. Rules are tried from top to bottom, and the first match is used. A rule whose profile is archived or deleted is skipped.
 - A site covers its subdomains and everything under its path: `github.com/acme` covers `github.com/acme/app` but not `github.com/acme-labs`. The address that was clicked decides, so a link through a redirecting address is matched by that address, not by where it ends up.
 - macOS says which app sent a link. When it can't, rules that name an app don't match, and rules about sites still do.
 - A rule that opens a profile brings that profile to the front. With small windows on, the link opens in a small window of that profile, and the main window stays where it is.
 - Rules stay on this Mac. They aren't synced.
-
-The private banner says “Opened privately”, adding a source app name only when the active Mac URL Apple event reliably identifies its sender. iPhone does not infer a source application. Its profile picker starts at the last regular profile. **Move to [Profile]** opens the selected private tab's current HTTP(S) URL as a new regular tab in that profile, focuses it, then closes the private tab (and an empty external-private Mac window). Only the URL crosses this boundary: the destination uses its own sign-ins, with no private cookies, form data or session state copied. Non-HTTP(S) pages have no Move action. **Keep Private** dismisses the banner and leaves the page private. The iPhone page menu can return to the last regular profile or reopen a retained external-private group.
-
-The banner uses native pickers and buttons, semantic theme tokens and solid surfaces, respects the app's Reduce Motion/Transparency settings, and provides keyboard/VoiceOver labels and 44-point iPhone controls.
 
 ## Merge, storage and account boundaries
 
@@ -112,7 +110,7 @@ CloudKit schema deployment is separate from local compilation and signing. Contr
 
 ## Verification boundaries
 
-Synthetic push tests cover subscription save/reuse/recreation, account/reset/error invalidation, silent configuration, burst/follow-up coalescing, bounded exactly-once completion, missing registration/entitlements and 30-second/5-minute health transitions. Other package and native tests cover a 5,002-record no-change cycle (one fetch/account check and zero captures, writes, applies or pushes), dirty-key upload/retry, writer ordering, once-per-launch backups, notification invalidation during fetch, pending delivery after profile restoration, immediate send, request validation/targeting/expiry, durable receipt replay, profile matching, unknown-kind tolerance, external-private routing/isolation/Move, convergence, joining-device defaults, offline deletion/Undo, history erasure and retention, tab order/ownership, profile name collisions, account binding, corrupt/future data and Handoff validation. Coordinator fixtures use an in-memory transport to check opt-in, private-tab exclusion, two-device merge, account-switch rejection, failures, journal recovery and preservation of local tabs/private overrides. These tests do not establish real CloudKit delivery or physical Handoff discovery.
+Synthetic push tests cover subscription save/reuse/recreation, account/reset/error invalidation, silent configuration, burst/follow-up coalescing, bounded exactly-once completion, missing registration/entitlements and 30-second/5-minute health transitions. Other package and native tests cover a 5,002-record no-change cycle (one fetch/account check and zero captures, writes, applies or pushes), dirty-key upload/retry, writer ordering, once-per-launch backups, notification invalidation during fetch, pending delivery after profile restoration, immediate send, request validation/targeting/expiry, durable receipt replay, profile matching, unknown-kind tolerance, private link routing, isolation and moves, convergence, joining-device defaults, offline deletion/Undo, history erasure and retention, tab order/ownership, profile name collisions, account binding, corrupt/future data and Handoff validation. Coordinator fixtures use an in-memory transport to check opt-in, private-tab exclusion, two-device merge, account-switch rejection, failures, journal recovery and preservation of local tabs/private overrides. These tests do not establish real CloudKit delivery or physical Handoff discovery.
 
 Debug Simulator builds accept repeated `--oriv-external-url` launch arguments to exercise the same external-link router and private banner without changing the Simulator default browser. This checks routing and UI, separately from OS default-browser delivery.
 

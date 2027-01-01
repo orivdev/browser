@@ -101,7 +101,10 @@ forgetting a site clear the list.
 
 Each **New Private Window** opens a separate window with its own sidebar and private
 tabs. Use ⌘T there to open another private tab. Closing the window discards its
-tabs and their browsing data. External private links keep their own window.
+tabs and their browsing data. Links from other apps open privately by default in
+a new tab in your current profile. With a sidebar row focused, press Control-Return
+to open its menu. Choose **Move to Profile** on a private tab to open its address
+in a regular tab, including in the current profile.
 
 Find in Page works as in Safari and Chrome. Matches are highlighted as you type, and the
 bar shows which one is current ("3 of 12"). Reopening it shows the last search again with

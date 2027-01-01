@@ -2,6 +2,17 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.8 (2027-01-01)
+
+Links from other apps now open in the window you're already using.
+
+- **Links from other apps** open as a private tab in your current profile, on Mac and iPhone. The separate private window on Mac, which could disappear until you reopened Oriv, is gone, and so is the separate tab group on iPhone. You still start signed out, and each link gets its own temporary cookies.
+- **Opened privately.** The bar at the top belongs to that one tab. **Keep Private** hides it. **Move to…** opens the page as a normal tab in the profile you pick.
+- **Move any private tab to a profile.** On Mac, right-click a private tab in the sidebar and choose **Move to Profile**. On iPhone, use the same item in the tab's menu, where you can also move it to another profile and keep it private. Oriv opens the address again with that profile's sign-ins, and asks first if you'd lose text you typed or a private download.
+- **On Mac,** a link from another app no longer closes and reopens Oriv's window, or takes it out of full screen. Clicking Oriv in the Dock always brings back a window.
+- **On Mac,** a page handed off from your iPhone opens even when Oriv isn't running or its window is closed.
+- **On Mac,** Control-Return opens the menu of the selected tab in the sidebar.
+
 ## 1.7.7 (2026-12-27)
 
 No new features. Oriv is much more careful with what you've typed, downloaded, imported and saved.

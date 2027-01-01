@@ -92,7 +92,6 @@ struct BrowserWindowChrome: NSViewRepresentable {
     var initialContentFocus: NSView? = nil
     var shouldApplyProfileSwitchFocus: (() -> Bool)? = nil
     var profileEpoch: UUID? = nil
-    var externalPresentationRequest: Int? = nil
     var stateChanged: (Bool, Bool) -> Void
     var contentWidthChanged: (CGFloat) -> Void = { _ in }
 
@@ -110,7 +109,6 @@ struct BrowserWindowChrome: NSViewRepresentable {
         windowContext.sidebarWidth = sidebarWidth
         view.windowContext = windowContext
         view.profileEpoch = profileEpoch
-        view.externalPresentationRequest = externalPresentationRequest
         view.configure()
     }
     static func dismantleNSView(_ view: WindowChromeView, coordinator: ()) { view.detach() }
@@ -135,8 +133,6 @@ struct BrowserWindowChrome: NSViewRepresentable {
         private var widthTask: Task<Void, Never>?
         private var lastContentWidth: CGFloat?
         var windowContext: MacBrowserWindowContext?
-        var externalPresentationRequest: Int?
-        private let externalPresenter = ExternalPrivateWindowPresenter()
         private var observers: [NSObjectProtocol] = []
         private var lastState: [Bool] = []
         private var configuring = false
@@ -204,7 +200,6 @@ struct BrowserWindowChrome: NSViewRepresentable {
         }
         func detach() {
             widthTask?.cancel(); widthTask = nil; lastContentWidth = nil
-            externalPresenter.cancel()
             observers.forEach(notificationCenter.removeObserver)
             observers.removeAll()
             observedWindow?.setAccessibilityChildrenInNavigationOrder(nil)
@@ -237,7 +232,6 @@ struct BrowserWindowChrome: NSViewRepresentable {
                     window.makeFirstResponder(target)
                 }
             }
-            if let externalPresentationRequest { externalPresenter.request(externalPresentationRequest, in: window) }
             configuring = true
             defer { configuring = false }
             // Each setter posts KVO that NSHostingView handles synchronously. Writing

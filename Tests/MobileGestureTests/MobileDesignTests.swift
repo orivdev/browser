@@ -101,7 +101,7 @@ import XCTest
         _ = try await element("renameProfile", in: host)
         _ = try await element("archiveProfile", in: host)
         _ = try await element("deleteProfile", in: host)
-        XCTAssertEqual(profiles.lastRegularProfileID, BrowserProfile.personalID, "Its button must not switch to the profile")
+        XCTAssertEqual(profiles.current.profileID, BrowserProfile.personalID, "Its button must not switch to the profile")
 
         try await press("deleteProfile", in: host)
         let ask = try await question(over: host)
@@ -1041,7 +1041,7 @@ import XCTest
     /// A page can arrive while something is being written, such as one opened on the Mac for this iPhone. It waits.
     func testAPageFromOutsideWaitsForThePasswordEditor() async throws {
         let profiles = MobileProfiles(forceEphemeral: true), personal = profiles.current, assistant = try await unlockedAssistant()
-        defer { profiles.externalPrivate?.shutdown(); personal.shutdown(); profiles.continuity.shutdown(); unmount?(); unmount = nil }
+        defer { personal.shutdown(); profiles.continuity.shutdown(); unmount?(); unmount = nil }
         personal.passwordAssistant = assistant
         profiles.continuity.setForeground(true)
         profiles.openExternalLinksPrivately = false
@@ -1070,7 +1070,8 @@ import XCTest
                 let front = profiles.current.session.selectedTab
                 return front !== tab && front?.url == (way == "Open on iPhone" ? sent.url : link)
             }
-            XCTAssertEqual(profiles.current === personal, way != "a private link")
+            XCTAssertTrue(profiles.current === personal)
+            XCTAssertEqual(session.selectedTab?.isPrivate, way == "a private link")
             try await eventually("nothing covers it") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
             XCTAssertNil(personal.sheet)
         }
@@ -1100,7 +1101,7 @@ import XCTest
     /// The setting, the profile in use or the profiles themselves can change before a waiting link opens.
     func testAWaitingLinkKeepsItsProfileAndPrivacy() async throws {
         let profiles = MobileProfiles(forceEphemeral: true), assistant = MobilePasswordAssistant.shared, link = try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one"))
-        defer { assistant.isEditing = false; profiles.externalPrivate?.shutdown(); profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
+        defer { assistant.isEditing = false; profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
         func arrive(privately: Bool) {
             profiles.openExternalLinksPrivately = privately
             profiles.current.sheet = .settings
@@ -1125,12 +1126,12 @@ import XCTest
         XCTAssertEqual(profiles.current.profileID, BrowserProfile.personalID)
         XCTAssertNil(profiles.current.sheet, "Nothing covers it")
         XCTAssertFalse(profiles.openControllers.contains { $0.profileID != work.id && $0.session.tabs.contains { $0.url == link } }, "No other profile takes the link")
-        XCTAssertNil(profiles.externalPrivate)
+        XCTAssertNil(profiles.current.session.selectedTab?.privateLink)
 
         arrive(privately: true)
         assistant.isEditing = false
-        try await eventually("the link opens privately") { profiles.externalPrivate?.session.selectedTab?.url == link }
-        XCTAssertTrue(profiles.current === profiles.externalPrivate)
+        try await eventually("the link opens privately") { profiles.current.session.selectedTab?.url == link && profiles.current.session.selectedTab?.isPrivate == true }
+        XCTAssertEqual(profiles.current.profileID, BrowserProfile.personalID)
     }
 
     func testASetupLinkBelongsToThePageItIsOn() async throws {
@@ -1345,8 +1346,7 @@ import XCTest
         }
     }
 
-    /// Closing the last page a link opened privately leaves that group for the profile used before.
-    func testTheLastPrivateLinkReturnsToTheProfileUsedBefore() async throws {
+    func testClosingPrivateLinkKeepsTheProfileAndUnsentText() async throws {
         for part in ["password", "edited preview"] { try await leaveTheLastPrivateLink(with: part) }
     }
     private func leaveTheLastPrivateLink(with part: String) async throws {
@@ -1356,20 +1356,34 @@ import XCTest
         defer { personal.shutdown(); work.shutdown(); profiles.continuity.shutdown(); unmount?(); unmount = nil }
         profiles.openExternalLinksPrivately = true
         profiles.route(try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one")))
-        let external = profiles.current
-        XCTAssertNil(external.profileID)
-        work.passwordAssistant = assistant; external.passwordAssistant = assistant
-        let host = try show(ProfileRoot(profiles: profiles)), tab = try XCTUnwrap(external.session.selectedTab)
+        XCTAssertTrue(profiles.current === work)
+        work.passwordAssistant = assistant
+        let host = try show(ProfileRoot(profiles: profiles)), tab = try XCTUnwrap(work.session.selectedTab)
         try await waitForFixtureCondition("the link has opened", timeout: 40) { !tab.isLoading && tab.hasRenderedContent && AccessibilityTree.isStill(host) }
-        if part == "password" { _ = try await editPassword(from: tab, with: assistant, over: host) }
-        else { try await write(in: try await openLinkPreview(from: tab, over: host)) }
-        closeItself(tab)
-        try await eventually("Work is on screen") { profiles.current === work && profiles.externalPrivate == nil }
+        if part == "password" {
+            let field = try await editPassword(from: tab, with: assistant, over: host)
+            closeItself(tab)
+            try await stays("The draft") { field.window != nil && field.text == "Harbour draft" }
+            XCTAssertNil(assistant.picker)
+            try await discardDraft(in: host)
+            try await eventually("the editor has gone") { field.window == nil && AccessibilityTree.isStill(host) }
+            AccessibilityTree.popToRoot(of: try XCTUnwrap(AccessibilityTree.presented(over: host).first))
+            try await press("sheetDone", in: host)
+        } else {
+            let preview = try await openLinkPreview(from: tab, over: host)
+            try await write(in: preview)
+            closeItself(tab)
+            try await stays("The preview") { !AccessibilityTree.presented(over: host).isEmpty }
+            let text = try await XCTUnwrap(preview.preview).webView.evaluateJavaScript("document.querySelector('textarea').value") as? String
+            XCTAssertEqual(text, "A half-written reply")
+            try await press("linkPreviewDone", in: host)
+        }
+        XCTAssertTrue(profiles.current === work && !work.session.tabs.contains { $0 === tab })
         try await eventually("nothing is left open") { AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }
         XCTAssertFalse(work.session.tabs.isEmpty)
         XCTAssertNil(work.sheet); XCTAssertNil(assistant.picker)
         guard part == "password" else { return }
-        // The editor lost with that group doesn't keep the next list open.
+        // The previous editor doesn't keep the next list open.
         let next = try await page("closing.example", in: work.session, isPrivate: false)
         assistant.picker = .init(tabID: next.id, origin: try XCTUnwrap(next.url))
         try await eventually("the list is open") { work.sheet == .passwords && !AccessibilityTree.presented(over: host).isEmpty && AccessibilityTree.isStill(host) }

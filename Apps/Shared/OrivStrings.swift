@@ -103,7 +103,6 @@ enum OrivStrings {
     static let downloadingAFile = "Downloading a file…"
     static let downloadedAFile = "Downloaded a file"
     static let privateBrowsing = "Private browsing"
-    static let externalPrivateTabs = "Private tabs from other apps"
 
     // MARK: Passwords
 

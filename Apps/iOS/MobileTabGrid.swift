@@ -329,9 +329,7 @@ struct MobileTabGrid: UIViewControllerRepresentable {
             ]
             items = [UIMenu(options: .displayInline, children: [items.removeFirst()]), UIMenu(options: .displayInline, children: items)]
             var destinationsGroup: [UIMenuElement] = []
-            destinationsGroup.append(UIMenu(title: "Move to Profile", image: UIImage(systemName: "person.crop.circle"), children: profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }.map { profile in
-                UIAction(title: profile.name, image: profile.displayIcon.uiImage(), attributes: tab.url == nil ? .disabled : []) { _ in controller.move(tab, to: profile) }
-            }))
+            destinationsGroup.append(MobileMoveTabMenu(controller: controller, profiles: profiles, tab: tab).menu)
             destinationsGroup.append(MobileSendDestinations(url: tab.url, title: tab.title, isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
                 .menu(controller: controller, profiles: profiles))
             items.append(UIMenu(options: .displayInline, children: destinationsGroup))

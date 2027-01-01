@@ -16,14 +16,16 @@ import Observation
     var showManager = false
     var pendingSelection: UUID?
     private(set) var privateWindows: [UUID: BrowserController] = [:]
-    private(set) var externalPrivate: BrowserController?
-    private(set) var externalPresentationRequest = 0
-    var externalSourceName: String?
-    var externalBannerVisible = true
-    var externalMoveProfileID = BrowserProfile.personalID
-    @ObservationIgnored var showRegularWindow: (() -> Void)?
-    @ObservationIgnored var showExternalWindow: (() -> Void)?
-    @ObservationIgnored var closeExternalWindow: (() -> Void)?
+    /// Opens the main window's scene. A link or a handed-off page can launch Oriv before SwiftUI offers this.
+    @ObservationIgnored var showRegularWindow: (() -> Void)? {
+        didSet {
+            guard showRegularWindow != nil, awaitsRegularWindow else { return }
+            awaitsRegularWindow = false
+            DispatchQueue.main.async { [weak self] in self?.presentRegularWindow() }
+        }
+    }
+    @ObservationIgnored private var awaitsRegularWindow = false
+    @ObservationIgnored private var handoff: Task<Void, Never>?
     @ObservationIgnored private let linkDefaults: UserDefaults?
     var openExternalLinksPrivately: Bool {
         didSet { linkDefaults?.set(openExternalLinksPrivately, forKey: ExternalLinkRouting.defaultsKey) }
@@ -81,7 +83,7 @@ import Observation
     var available: [BrowserProfile] { registry.profiles.filter { $0.archivedAt == nil && !continuity.state.isProfileDeleted($0.id) } }
     var archived: [BrowserProfile] { registry.profiles.filter { $0.archivedAt != nil && !continuity.state.isProfileDeleted($0.id) } }
     var allControllers: [BrowserController] {
-        Array(controllers.values) + Array(privateWindows.values) + (externalPrivate.map { [$0] } ?? [])
+        Array(controllers.values) + Array(privateWindows.values)
             + smallWindows.privateControllers.filter { small in !privateWindows.values.contains { $0 === small } }
     }
 
@@ -450,6 +452,7 @@ import Observation
     }
     func shutdown() {
         sweepsArchive = false
+        handoff?.cancel()
         flushSelection()
         continuity.shutdown()
         smallWindows.closeAll()
@@ -470,7 +473,23 @@ import Observation
                 if registry.profiles.first(where: { $0.id == page.profile.id })?.archivedAt != nil { throw BrowserProfileOperationError.unavailable("Restore this profile before opening its tabs.") }
                 try select(page.profile.id)
                 controller.session.addTab(url: page.url)
-                BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))
+                presentRegularWindow()
+            }
+        }
+    }
+    /// A page handed off from another device. At a cold launch it waits, at most a minute, until sync has
+    /// verified the account; opening it later would be a surprise.
+    func receiveHandoff(_ page: ContinuityPage, ready: (@MainActor () -> Bool)? = nil, waits: (@MainActor () -> Bool)? = nil) {
+        let ready = ready ?? { [continuity] in continuity.canHandoff }
+        let waits = waits ?? { [continuity] in continuity.awaitsHandoffAccount }
+        handoff?.cancel()
+        presentRegularWindow()
+        if ready() { openContinuityPage(page); return }
+        handoff = Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(60)
+            while waits(), ContinuousClock.now < deadline {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                if ready() { self?.openContinuityPage(page); return }
             }
         }
     }
@@ -495,7 +514,7 @@ import Observation
         return id
     }
     func presentRegularWindow() {
-        showRegularWindow?()
+        if let showRegularWindow { showRegularWindow() } else { awaitsRegularWindow = true }
         if !testing { BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" })) }
     }
 
@@ -544,37 +563,27 @@ import Observation
             smallWindows.show(url, in: privateController(), isPrivateSession: true, sourceName: sourceName)
             return
         }
-        if externalPrivate == nil {
-            let context = privateController()
-            // The private-only session starts with an empty private tab. Replace it on first arrival.
-            let initial = context.session.selectedTabID
-            context.session.addTab(url: url, isPrivate: true)
-            if let initial { context.session.closeTab(initial) }
-            externalPrivate = context
-            context.session.onContinuityChange = nil
-        } else { externalPrivate?.session.addTab(url: url, isPrivate: true) }
-        externalSourceName = sourceName
-        externalMoveProfileID = active.id
-        externalBannerVisible = true
-        externalPresentationRequest += 1
-        showExternalWindow?()
+        controller.dismissAddressFocus()
+        controller.session.openPrivateLink(url, in: active.id, sourceName: sourceName)
+        presentRegularWindow()
     }
-    func moveExternalTab() throws {
-        guard let context = externalPrivate, let tab = context.session.selectedTab,
-              let url = ExternalLinkRouting.movableURL(tab.url) else { return }
-        // Moving copies only the URL. Closing the original can discard an unsent form.
-        let destination = externalMoveProfileID
-        guard context.confirmClosingTab(tab.id),
-              externalPrivate === context, context.session.selectedTab === tab, tab.url == url else { return }
+
+    /// Closing can run a modal loop. Check both ends again before switching or opening anything.
+    func movePrivateTab(_ tab: BrowserTab, from source: BrowserController, to destination: UUID) throws {
+        guard tab.isPrivate, let url = ExternalLinkRouting.movableURL(tab.url),
+              let profile = available.first(where: { $0.id == destination }) else { return }
+        let current = controller, selection = source.session.selectedTabID, revision = tab.documentRevision
+        func valid() -> Bool {
+            controller === current && (source === current || privateWindows.values.contains { $0 === source })
+                && source.session.selectedTabID == selection && source.session.tabs.contains { $0 === tab }
+                && tab.url == url && tab.documentRevision == revision && available.contains(profile)
+        }
+        guard valid(), source.confirmClosingTab(tab.id), valid() else { return }
         try select(destination)
+        controller.dismissAddressFocus()
         controller.session.addTab(url: url)
-        showRegularWindow?()
-        BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))
-        context.session.closeTab(tab.id)
-        if context.session.tabs.isEmpty { closeExternalWindow?(); endExternalPrivate() }
-    }
-    func endExternalPrivate() {
-        externalPrivate?.shutdown(); externalPrivate = nil
+        source.session.closeTab(tab.id)
+        presentRegularWindow()
     }
 }
 

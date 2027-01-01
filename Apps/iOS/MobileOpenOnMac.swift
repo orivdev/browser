@@ -10,7 +10,7 @@ enum MobileSendDestinations {
     case unavailable(String)
 
     @MainActor init(url: URL?, title: String, isPrivate: Bool, controller: MobileController, profiles: MobileProfiles?) {
-        if isPrivate || controller.session.isExternalPrivate { self = .unavailable("Not available in private browsing"); return }
+        if isPrivate { self = .unavailable("Not available in private browsing"); return }
         guard let profiles else { self = .unavailable(Self.notReady); return }
         let sync = profiles.continuity
         guard let profile = profiles.profiles.first(where: { $0.id == controller.profileID }),

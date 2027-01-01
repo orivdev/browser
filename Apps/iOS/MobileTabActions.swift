@@ -18,7 +18,7 @@ extension MobileController {
         session.closeTabs(ids, keeping: kept)
         ids.forEach(tabPresentation.remove)
     }
-    func close(_ ids: [UUID], keeping kept: UUID? = nil, confirmAll: Bool = false, ifStillValid: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
+    func close(_ ids: [UUID], keeping kept: UUID? = nil, confirmAll: Bool = false, beforeClosing: (() -> Bool)? = nil, completion: (() -> Void)? = nil,
                animation: ((@escaping () -> Void) -> Void)? = nil, cancelled: (() -> Void)? = nil) {
         let open = Set(session.tabs.map(\.id))
         var seen = Set<UUID>()
@@ -31,11 +31,11 @@ extension MobileController {
             leavingTabs.formUnion(closing)
             let finish = { [weak self] in
                 self?.leavingTabs.subtract(closing)
-                guard let self, ifStillValid?() != false else { cancelled?(); return }
+                guard let self else { cancelled?(); return }
                 // While the question was open, the tab that stays can have closed itself, and others been pinned.
                 let others = kept.map { Set(self.session.otherTabIDs($0)) }
                 let ids = ids.filter { others?.contains($0) != false }
-                guard !ids.isEmpty else { cancelled?(); return }
+                guard !ids.isEmpty, beforeClosing?() != false else { cancelled?(); return }
                 finishClosing(ids, keeping: kept)
                 completion?()
             }
@@ -115,15 +115,20 @@ extension MobileController {
             finish()
         }
     }
-    func move(_ tab: BrowserTab, to profile: BrowserProfile) {
-        guard let profiles, profiles.canMove(tab, from: self, to: profile) else { return }
-        let url = tab.url
-        close([tab.id], ifStillValid: { [weak self, weak profiles] in
-            guard let self, let profiles else { return false }
-            return tab.url == url && profiles.canMove(tab, from: self, to: profile)
-        }, completion: { [weak self,weak profiles] in
-            guard let self else { return }
-            profiles?.move(tab,from:self,to:profile)
+    func move(_ tab: BrowserTab, to profile: BrowserProfile, keepPrivate: Bool = false) {
+        guard let profiles, let url = tab.url,
+              let profile = profiles.profiles.first(where: { $0.id == profile.id }),
+              profiles.canMove(tab, from: self, to: profile, keepPrivate: keepPrivate) else { return }
+        let selection = session.selectedTabID, revision = tab.documentRevision
+        close([tab.id], beforeClosing: { [weak self, weak profiles] in
+            guard let self, let profiles, tab.url == url, tab.documentRevision == revision,
+                  session.selectedTabID == selection,
+                  profiles.canMove(tab, from: self, to: profile, keepPrivate: keepPrivate) else { return false }
+            if profileID != profile.id { profiles.select(profile) }
+            guard profiles.current.profileID == profile.id else { return false }
+            sheet = nil
+            profiles.current.session.addTab(url: url, isPrivate: tab.isPrivate && keepPrivate)
+            return true
         })
     }
 }
@@ -132,14 +137,41 @@ struct MobileMoveTabMenu: View {
     let controller: MobileController
     let profiles: MobileProfiles
     let tab: BrowserTab
+
+    private var others: [BrowserProfile] { available.filter { $0.id != controller.profileID } }
+    private var available: [BrowserProfile] { profiles.profiles.filter { $0.archivedAt == nil } }
+    private var destinations: [BrowserProfile] { tab.isPrivate ? available : others }
+    private var canMove: Bool { ExternalLinkRouting.movableURL(tab.url) != nil && !destinations.isEmpty }
+    private var keepTitle: String { "Keep Private in…" }
+
     var body: some View {
         Menu("Move to Profile", systemImage: "person.crop.circle") {
-            ForEach(profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }) { profile in
-                Button { controller.move(tab, to: profile) } label: {
-                    Label { Text(profile.name) } icon: { profile.displayIcon.image(pointSize: 17) }
+            buttons(destinations)
+            if tab.isPrivate && !others.isEmpty {
+                Section(keepTitle) { buttons(others, keepPrivate: true) }
+            }
+        }.disabled(!canMove)
+    }
+    private func buttons(_ choices: [BrowserProfile], keepPrivate: Bool = false) -> some View {
+        ForEach(choices) { profile in
+            Button { controller.move(tab, to: profile, keepPrivate: keepPrivate) } label: {
+                Label { Text(profile.name) } icon: { profile.displayIcon.image(pointSize: 17) }
+            }
+        }
+    }
+    var menu: UIMenu {
+        func actions(_ choices: [BrowserProfile], keepPrivate: Bool = false) -> [UIMenuElement] {
+            choices.map { profile in
+                UIAction(title: profile.name, image: profile.displayIcon.uiImage(), attributes: canMove ? [] : .disabled) { _ in
+                    controller.move(tab, to: profile, keepPrivate: keepPrivate)
                 }
             }
-        }.disabled(tab.url == nil || !profiles.profiles.contains { $0.archivedAt == nil && $0.id != controller.profileID })
+        }
+        var children = actions(destinations)
+        if tab.isPrivate && !others.isEmpty {
+            children.append(UIMenu(title: keepTitle, options: .displayInline, children: actions(others, keepPrivate: true)))
+        }
+        return UIMenu(title: "Move to Profile", image: UIImage(systemName: "person.crop.circle"), children: children)
     }
 }
 
@@ -330,9 +362,7 @@ struct MobileAddressMenuSource: UIViewRepresentable {
         ])]
         var sharing: [UIMenuElement] = [item("Share", "square.and.arrow.up", disabled: tab?.url == nil) { if let url = tab?.url { controller.share([URLCleaner.clean(url)], of: tab?.id) } }]
         if let tab {
-            sharing.append(UIMenu(title: "Move to Profile", image: UIImage(systemName: "person.crop.circle"), children: profiles.profiles.filter { $0.archivedAt == nil && $0.id != controller.profileID }.map { profile in
-                item(profile.name, image: profile.displayIcon.uiImage(), disabled: tab.url == nil) { controller.move(tab, to: profile) }
-            }))
+            sharing.append(MobileMoveTabMenu(controller: controller, profiles: profiles, tab: tab).menu)
             sharing.append(MobileSendDestinations(url: tab.url, title: tab.title, isPrivate: tab.isPrivate, controller: controller, profiles: profiles)
                 .menu(controller: controller, profiles: profiles))
             groups.append(group(sharing))

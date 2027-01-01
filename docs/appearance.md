@@ -56,8 +56,8 @@ Sky’s for any color; a unit test sweeps every 15° of hue. Oriv saves the look
 profile on this Mac, and it doesn't sync. Profiles from before 0.30.15 take their style
 and see-through from the old Mac-wide **Glass opacity** (Solid → Flat, High → 0%,
 Balanced → 20%). An unset or unrecognized color uses Graphite. Standalone private windows
-and private windows opened by external links use their own private chrome. A private
-tab inside a profile uses that profile’s look and keeps its glasses and private labels.
+use their own private chrome. Private tabs in a profile, including links from other
+apps, keep the profile’s look and show glasses and private labels.
 Black, Reduce Transparency and Increase Contrast always use an opaque window; Black
 also keeps the near-black sidebar and disables the look controls. A note under the Appearance picker says so, and the dimmed controls keep
 the saved look.

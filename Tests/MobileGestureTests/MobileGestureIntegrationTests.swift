@@ -119,27 +119,54 @@ import WebKit
         XCTAssertEqual(later.actionHandler?(later), true)
         XCTAssertEqual(c.session.orderedTabs.map(\.id), [second.id, first.id])
     }
-    func testMovingLastExternalPrivateTabDisposesGroupAndPreservesPrivacy() throws {
+    func testPrivateLinksStayInProfileAndCanMoveAsRegularOrPrivateTabs() throws {
         let savedProfiles = UserDefaults.standard.data(forKey: "OrivMobileProfiles")
         let savedSelection = UserDefaults.standard.string(forKey: "BrowserProfileID")
         let profiles = MobileProfiles()
-        defer { profiles.current.session.shutdown(); profiles.continuity.shutdown() }
+        defer { profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
         XCTAssertTrue(profiles.openExternalLinksPrivately)
         let url = URL(string: "http://127.0.0.1:8768/gestures")!
+        let source = profiles.current
+        let start = try XCTUnwrap(source.session.selectedTab)
+        source.session.settings.privateTabIsolation.isEnabled = false
         profiles.route(url)
-        let source = try XCTUnwrap(profiles.externalPrivate)
+        XCTAssertTrue(profiles.current === source)
         let tab = try XCTUnwrap(source.session.selectedTab)
+        XCTAssertEqual(tab.privateLink?.destination, BrowserProfile.personalID)
+        XCTAssertTrue(tab.isPrivate)
+        XCTAssertNil(start.url)
         let originalStore = tab.webView.configuration.websiteDataStore
-        // One private tab without typed text closes without asking.
+        let manual = source.session.addTab(isPrivate: true, load: false)
+        XCTAssertFalse(manual.webView.configuration.websiteDataStore === originalStore)
+        profiles.route(url)
+        let another = try XCTUnwrap(source.session.selectedTab)
+        XCTAssertFalse(another.webView.configuration.websiteDataStore === originalStore)
+        another.privateLink = nil
+        XCTAssertNotNil(tab.privateLink)
         XCTAssertFalse(source.closeNeedsConfirmation([tab.id]))
-        source.session.closeTab(tab.id)
-        profiles.move(tab, from: source, to: .personal)
-        XCTAssertNil(profiles.externalPrivate)
-        XCTAssertTrue(source.session.tabs.isEmpty)
+        source.move(tab, to: .personal)
+        XCTAssertFalse(source.session.tabs.contains { $0 === tab })
+        let regular = try XCTUnwrap(source.session.selectedTab)
+        XCTAssertFalse(regular.isPrivate)
+        XCTAssertEqual(regular.url, url)
+        XCTAssertFalse(regular.webView.configuration.websiteDataStore === originalStore)
+        XCTAssertEqual(source.session.snapshot().tabs.map(\.id), [start.id, regular.id])
+        let work = BrowserProfile(name: "Work")
+        profiles.select(work); profiles.select(.personal)
+        let choices = MobileMoveTabMenu(controller: source, profiles: profiles, tab: another).menu.children
+        XCTAssertEqual(choices.prefix(2).map(\.title), [BrowserProfile.personal.name, work.name])
+        let keep = try XCTUnwrap(choices.last as? UIMenu)
+        XCTAssertEqual(keep.title, "Keep Private in…")
+        XCTAssertEqual(keep.children.map(\.title), [work.name])
+        let privateStore = another.webView.configuration.websiteDataStore
+        source.move(another, to: work, keepPrivate: true)
+        XCTAssertEqual(profiles.current.profileID, work.id)
         let moved = try XCTUnwrap(profiles.current.session.selectedTab)
         XCTAssertTrue(moved.isPrivate); XCTAssertEqual(moved.url, url)
-        XCTAssertFalse(moved.webView.configuration.websiteDataStore === originalStore)
+        XCTAssertNil(moved.privateLink)
+        XCTAssertFalse(moved.webView.configuration.websiteDataStore === privateStore)
         XCTAssertFalse(profiles.current.session.snapshot().tabs.contains { $0.id == moved.id })
+        XCTAssertTrue(source.session.recentlyClosedTabs.isEmpty)
         XCTAssertEqual(UserDefaults.standard.data(forKey: "OrivMobileProfiles"), savedProfiles)
         XCTAssertEqual(UserDefaults.standard.string(forKey: "BrowserProfileID"), savedSelection)
     }
@@ -564,7 +591,7 @@ extension MobileGestureIntegrationTests {
         XCTAssertEqual(original.session.tabs.filter(\.isInstantiated).map(\.id), [selected])
     }
 
-    func testExternalPrivateInheritsPreferencesAtCreationAndCanDeleteInactiveProfile() async throws {
+    func testPrivateLinkUsesProfilePreferencesAndCanDeleteInactiveProfile() async throws {
         let profiles = MobileProfiles(forceEphemeral: true)
         let personal = profiles.current
         let work = BrowserProfile(name: "Work")
@@ -576,8 +603,10 @@ extension MobileGestureIntegrationTests {
         source.appearance = .light
         profiles.route(URL(string: "http://127.0.0.1:8768/one")!)
         let context = profiles.current
-        defer { personal.shutdown(); source.shutdown(); context.shutdown() }
-        XCTAssertNil(context.profileID)
+        defer { personal.shutdown(); profiles.continuity.shutdown() }
+        XCTAssertTrue(context === source)
+        XCTAssertEqual(context.profileID, work.id)
+        XCTAssertEqual(context.session.selectedTab?.privateLink?.destination, work.id)
         XCTAssertEqual(context.session.settings.searchEngine, .brave)
         XCTAssertEqual(context.session.adBlocker.mode, .off)
         XCTAssertFalse(context.session.settings.privacy.isEnabled(.linkCleaning))

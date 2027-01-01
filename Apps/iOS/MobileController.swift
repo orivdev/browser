@@ -7,7 +7,7 @@ import WebKit
 @MainActor @Observable final class MobileController {
     let session: BrowserSession
     let downloads: MobileDownloads
-    let profileID: UUID?
+    let profileID: UUID
     @ObservationIgnored private let profileDefaults: UserDefaults?
     var appearance: BrowserAppearance { didSet { profileDefaults?.set(appearance.rawValue, forKey: "browserAppearance") } }
     var sheet: MobileSheet? {
@@ -84,15 +84,15 @@ import WebKit
     @ObservationIgnored private var bookmarkMigration: Task<Void, Never>?
     @ObservationIgnored private var delegates: [UUID: MobileWebDelegate] = [:]
 
-    init(profile: BrowserProfile? = .personal, privateTabIsolation: PrivateTabIsolation? = nil, forceEphemeral: Bool = false, inheriting source: MobileController? = nil) {
+    init(profile: BrowserProfile = .personal, privateTabIsolation: PrivateTabIsolation? = nil, forceEphemeral: Bool = false) {
         #if DEBUG && targetEnvironment(simulator)
         let liveCapture = ChromeVisualFixture.liveURL != nil
         #else
         let liveCapture = false
         #endif
         let testing = forceEphemeral || SessionFactory.isTesting || ChromeVisualFixture.mode != nil || liveCapture
-        profileID = profile?.id
-        downloads = MobileDownloads(stagingDirectory: SessionFactory.downloadStagingDirectory(for: profile?.id))
+        profileID = profile.id
+        downloads = MobileDownloads(stagingDirectory: SessionFactory.downloadStagingDirectory(for: profile.id))
         let factory = SessionFactory(profile: profile, testing: testing, bundleID: Bundle.main.bundleIdentifier ?? "OrivMobile",
                                      privateTabIsolation: privateTabIsolation)
         let defaults = factory.defaults
@@ -175,10 +175,6 @@ import WebKit
             })
             MobileWebDelegate.presenter?.present(alert, animated: true)
             self?.appQuestion = MobilePageCover(tab: tab.id, controller: alert)
-        }
-        if profile == nil, let source {
-            appearance = source.appearance
-            session.inheritPrivatePreferences(from: source.session)
         }
         followDownloads()
         if !testing { warmProtection() }
