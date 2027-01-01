@@ -12,6 +12,12 @@ import UIKit
 public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public let id: UUID
     public let isPrivate: Bool
+    /// Only the live tab owns this notice. Keeping the page private clears it.
+    public struct PrivateLink {
+        public var sourceName: String?
+        public var destination: UUID
+    }
+    public var privateLink: PrivateLink?
     public private(set) var documentRevision = 0
     /// What the document on screen was loaded with, and from where. Kept here rather than by the
     /// screen that shows it, which comes and goes.

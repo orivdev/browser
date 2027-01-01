@@ -550,6 +550,15 @@ public final class BrowserSession {
         insertTab(url: url, isPrivate: isPrivate, configuration: configuration, dataStore: nil, select: select, load: load, opener: opener)
     }
 
+    /// Links from other apps never join a shared private store, even when isolation is off.
+    @discardableResult public func openPrivateLink(_ url: URL, in profile: UUID, sourceName: String? = nil,
+                                                    load: Bool = true) -> BrowserTab {
+        let tab = insertTab(url: url, isPrivate: true, configuration: nil, dataStore: .nonPersistent(),
+                            select: true, load: load)
+        tab.privateLink = .init(sourceName: sourceName, destination: profile)
+        return tab
+    }
+
     /// Use WebKit's related configuration and the opener's store, including
     /// when the preference changed after the opener was created.
     public func openPopup(from opener: BrowserTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
