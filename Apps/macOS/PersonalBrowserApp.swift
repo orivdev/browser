@@ -243,14 +243,19 @@ struct PersonalBrowserApp: App {
     }
     /// Apple Passwords' "Export Data to Another App" launches or wakes Oriv with this activity.
     /// SwiftUI only hands activities to a window that's already open, so a cold launch or a
-    /// closed browser window would drop it: take it here instead.
+    /// closed browser window would drop it: take it here instead. So do pages handed off from iPhone.
     func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
         userActivityType == ASCredentialExchangeActivity
     }
     func application(_ application: NSApplication, continue userActivity: NSUserActivity,
                      restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
-        guard userActivity.activityType == ASCredentialExchangeActivity else { return false }
-        PasswordsExchange.shared.receive(userActivity)
+        if userActivity.activityType == ASCredentialExchangeActivity {
+            PasswordsExchange.shared.receive(userActivity)
+            return true
+        }
+        guard let profiles, userActivity.activityType == profiles.continuity.activityType,
+              let page = ContinuityPage(userInfo: userActivity.userInfo) else { return false }
+        profiles.receiveHandoff(page)
         return true
     }
     func applicationDidBecomeActive(_ notification: Notification) {

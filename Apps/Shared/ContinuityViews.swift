@@ -326,8 +326,10 @@ struct BrowserHandoff: ViewModifier {
     let open: (ContinuityPage) -> Void
     @Environment(\.scenePhase) private var phase
     @State private var publisher = HandoffPublisher()
+    #if os(iOS)
     /// A page handed off before sync finished verifying the account, as at a cold launch.
     @State private var pendingIncoming: (page: ContinuityPage, received: Date)?
+    #endif
     private var page: ContinuityPage? {
         guard phase == .active, continuity.canHandoff, let tab = session.selectedTab else { return nil }
         return ContinuityPage(url: tab.url, title: tab.title, profile: profile, isPrivate: tab.isPrivate)
@@ -335,6 +337,8 @@ struct BrowserHandoff: ViewModifier {
     func body(content: Content) -> some View {
         content.onChange(of: page, initial: true) { _, value in publisher.update(value, type: continuity.activityType) }
             .onDisappear { publisher.update(nil, type: continuity.activityType) }
+            // On Mac the app delegate takes the page, so it needs no open window.
+            #if os(iOS)
             .onContinueUserActivity(continuity.activityType) { activity in
                 guard let page = ContinuityPage(userInfo: activity.userInfo) else { return }
                 if continuity.canHandoff { open(page) }
@@ -346,6 +350,7 @@ struct BrowserHandoff: ViewModifier {
                 // Opening a page long after the tap would be a surprise.
                 if pending.received.timeIntervalSinceNow > -60 { open(pending.page) }
             }
+            #endif
     }
 }
 

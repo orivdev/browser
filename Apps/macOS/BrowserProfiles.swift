@@ -16,7 +16,16 @@ import Observation
     var showManager = false
     var pendingSelection: UUID?
     private(set) var privateWindows: [UUID: BrowserController] = [:]
-    @ObservationIgnored var showRegularWindow: (() -> Void)?
+    /// Opens the main window's scene. A link or a handed-off page can launch Oriv before SwiftUI offers this.
+    @ObservationIgnored var showRegularWindow: (() -> Void)? {
+        didSet {
+            guard showRegularWindow != nil, awaitsRegularWindow else { return }
+            awaitsRegularWindow = false
+            DispatchQueue.main.async { [weak self] in self?.presentRegularWindow() }
+        }
+    }
+    @ObservationIgnored private var awaitsRegularWindow = false
+    @ObservationIgnored private var handoff: Task<Void, Never>?
     @ObservationIgnored private let linkDefaults: UserDefaults?
     var openExternalLinksPrivately: Bool {
         didSet { linkDefaults?.set(openExternalLinksPrivately, forKey: ExternalLinkRouting.defaultsKey) }
@@ -443,6 +452,7 @@ import Observation
     }
     func shutdown() {
         sweepsArchive = false
+        handoff?.cancel()
         flushSelection()
         continuity.shutdown()
         smallWindows.closeAll()
@@ -463,7 +473,23 @@ import Observation
                 if registry.profiles.first(where: { $0.id == page.profile.id })?.archivedAt != nil { throw BrowserProfileOperationError.unavailable("Restore this profile before opening its tabs.") }
                 try select(page.profile.id)
                 controller.session.addTab(url: page.url)
-                BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" }))
+                presentRegularWindow()
+            }
+        }
+    }
+    /// A page handed off from another device. At a cold launch it waits, at most a minute, until sync has
+    /// verified the account; opening it later would be a surprise.
+    func receiveHandoff(_ page: ContinuityPage, ready: (@MainActor () -> Bool)? = nil, waits: (@MainActor () -> Bool)? = nil) {
+        let ready = ready ?? { [continuity] in continuity.canHandoff }
+        let waits = waits ?? { [continuity] in continuity.awaitsHandoffAccount }
+        handoff?.cancel()
+        presentRegularWindow()
+        if ready() { openContinuityPage(page); return }
+        handoff = Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(60)
+            while waits(), ContinuousClock.now < deadline {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                if ready() { self?.openContinuityPage(page); return }
             }
         }
     }
@@ -488,7 +514,7 @@ import Observation
         return id
     }
     func presentRegularWindow() {
-        showRegularWindow?()
+        if let showRegularWindow { showRegularWindow() } else { awaitsRegularWindow = true }
         if !testing { BackgroundUIMode.showBrowserWindow(NSApp.windows.first(where: { $0.identifier?.rawValue == "browser" })) }
     }
 

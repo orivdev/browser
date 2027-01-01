@@ -10,6 +10,7 @@ Links from other apps now open in the window you're already using.
 - **Opened privately.** The bar at the top belongs to that one tab. **Keep Private** hides it. **Move to…** opens the page as a normal tab in the profile you pick.
 - **Move any private tab to a profile.** On Mac, right-click a private tab in the sidebar and choose **Move to Profile**. On iPhone, use the same item in the tab's menu, where you can also move it to another profile and keep it private. Oriv opens the address again with that profile's sign-ins, and asks first if you'd lose text you typed or a private download.
 - **On Mac,** a link from another app no longer closes and reopens Oriv's window, or takes it out of full screen. Clicking Oriv in the Dock always brings back a window.
+- **On Mac,** a page handed off from your iPhone opens even when Oriv isn't running or its window is closed.
 - **On Mac,** Control-Return opens the menu of the selected tab in the sidebar.
 
 ## 1.7.7 (2026-12-27)

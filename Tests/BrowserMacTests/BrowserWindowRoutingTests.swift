@@ -1,4 +1,5 @@
 import AppKit
+import BrowserCore
 import XCTest
 @testable import PersonalBrowser
 
@@ -62,6 +63,46 @@ import XCTest
         XCTAssertEqual(window.restoreCalls, restores)
         XCTAssertTrue(BackgroundUIMode.isOutsideAllScreens(window.frame))
         XCTAssertFalse(NSApp.isActive)
+    }
+
+    func testALinkThatLaunchesOrivOpensTheMainWindowOnceSwiftUICan() async throws {
+        let profiles = BrowserProfiles(testing: true)
+        defer { profiles.shutdown() }
+        profiles.handleIncomingURL(try XCTUnwrap(URL(string: "https://example.test/first")))
+        var opened = 0
+        profiles.showRegularWindow = { opened += 1 }
+        try await eventually("the window opens") { opened == 1 }
+        profiles.showRegularWindow = { opened += 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(opened, 1, "Only a launch has to wait for it")
+    }
+
+    func testAHandedOffPageOpensWithoutAWindowAndWaitsForTheAccount() async throws {
+        let profiles = BrowserProfiles(testing: true)
+        defer { profiles.shutdown() }
+        var windows = 0
+        profiles.showRegularWindow = { windows += 1 }
+        let session = profiles.controller.session
+        func page(_ name: String) throws -> ContinuityPage {
+            try XCTUnwrap(ContinuityPage(url: URL(string: "https://example.test/\(name)"), title: name, profile: .personal, isPrivate: false))
+        }
+        func open() -> [String] { session.tabs.compactMap { $0.url?.lastPathComponent } }
+        profiles.receiveHandoff(try page("now"), ready: { true }, waits: { false })
+        XCTAssertGreaterThan(windows, 0)
+        try await eventually("the page opens") { open() == ["now"] }
+        profiles.receiveHandoff(try page("off"), ready: { false }, waits: { false })
+        var ready = false
+        profiles.receiveHandoff(try page("later"), ready: { ready }, waits: { !ready })
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(open(), ["now"])
+        ready = true
+        try await eventually("the page that waited opens") { open() == ["now", "later"] }
+        let activity = NSUserActivity(activityType: profiles.continuity.activityType)
+        activity.userInfo = try page("delegate").userInfo
+        let delegate = AppDelegate()
+        delegate.profiles = profiles
+        XCTAssertTrue(delegate.application(NSApp, continue: activity, restorationHandler: { _ in }))
+        XCTAssertEqual(open(), ["now", "later"], "Handoff is off in this profile set")
     }
 
     func testLinkRequestsMainWindowWithoutSwiftUIOpeningSuppressedScene() throws {
