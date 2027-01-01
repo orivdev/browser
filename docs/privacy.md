@@ -2,7 +2,7 @@
 
 Oriv uses the same privacy engine on Mac and iPhone. Settings → Privacy applies to the selected profile, including its private tabs. Existing users retain their saved Off/Balanced/Strict blocker choice. New settings default to link cleaning on, HTTPS upgrades on, native Global Privacy Control on where available, YouTube filtering on, and cookie-banner handling set to Reject. A saved cookie-banner Off or Hide choice is preserved.
 
-Open **Site Privacy** from the page menu. Each layer shows its effective setting, the blocker mode, and the bundled list version. Turn off one layer for the current exact hostname, or choose **Turn Off Protections for This Site**. Changes offer a reload; until you choose it, the page and what you typed stay as they are. Reset Site Protections removes overrides. Off in profile settings takes priority over a site's switch. Scheme/port changes share an exception, while subdomains have separate exceptions. Private exceptions remain memory-only and are erased with the last private tab. The external-private context remains profile-less.
+Open **Site Privacy** from the page menu. Each layer shows its effective setting, the blocker mode, and the bundled list version. Turn off one layer for the current exact hostname, or choose **Turn Off Protections for This Site**. Changes offer a reload; until you choose it, the page and what you typed stay as they are. Reset Site Protections removes overrides. Off in profile settings takes priority over a site's switch. Scheme/port changes share an exception, while subdomains have separate exceptions. Private exceptions remain memory-only and are erased with the last private tab.
 
 ## Crash reports
 
@@ -18,9 +18,11 @@ The sheet shows a report made on your Mac. It can include the Oriv and macOS ver
 
 ## Private tab isolation
 
-**Isolate each private tab** is on by default on Mac and iPhone and applies to tabs opened after a setting change. The device-local setting applies to every profile and to external private browsing. New private tabs, duplicates and links explicitly opened in another tab by Oriv start with fresh, non-persistent cookies, local storage, IndexedDB, caches and service worker state.
+**Isolate each private tab** is on by default on Mac and iPhone and applies to tabs opened after a setting change. The setting applies to every profile on this device. New private tabs, duplicates and links explicitly opened in another tab by Oriv start with fresh, non-persistent cookies, local storage, IndexedDB, caches and service worker state.
 
 WebKit-created windows, including sign-in popups and site links that request a new window, use their opener’s store to preserve login and opener behavior. The store lasts until the last tab in that group closes. Turn isolation off to let newly opened private tabs share one ephemeral store within their session. Closing the last tab using that store discards it. Private tabs stay out of saved sessions and Reopen Closed Tab.
+
+A [link opened privately from another app](browser-continuity.md#links-from-other-apps) always starts with its own temporary store, even with isolation off. Its popups use that store. Duplicating the tab or choosing to open a link in a new private tab follows the usual isolation setting. On iPhone, Oriv covers private pages in the app switcher.
 
 Content blockers still apply in each tab. Oriv’s favicon requests use their own cookieless transport. Private icons stay in the session’s in-memory favicon cache. Explicitly saved downloads can remain on disk. More isolated tabs can increase WebKit memory use because they keep separate website state.
 
@@ -47,7 +49,7 @@ Reject runs the bundled runtime in an isolated world in the main document and on
 
 ## Previews
 
-Long-pressing a link on iPhone shows its title, domain and full cleaned URL in a native card. It creates no destination WebView or load. **Load Preview** explicitly creates a media-suspended tab using the source tab's existing data store and protections, with no history or continuity callbacks. This applies to regular, private and external-private tabs. Opening the link remains a separate action.
+Long-pressing a link on iPhone shows its title, domain and full cleaned URL in a native card. It creates no destination WebView or load. **Load Preview** explicitly creates a media-suspended tab using the source tab's existing data store and protections, with no history or continuity callbacks. This applies to regular and private tabs. Opening the link remains a separate action.
 
 ## HTTPS and GPC
 
