@@ -46,11 +46,11 @@ import AppKit
 
     func cancel() {
         generation += 1
+        // A request still waiting may be made again; one already shown may not.
+        if pending { lastRequest = nil; window = nil }
         pending = false
         retryUntil = nil
         retried = false
-        lastRequest = nil
-        window = nil
         observers.forEach(center.removeObserver)
         observers.removeAll()
     }
@@ -58,6 +58,9 @@ import AppKit
     private func receive(_ name: Notification.Name, from source: NSWindow?) {
         guard let source, let window else { return }
         if name == NSWindow.willCloseNotification, source === window {
+            // SwiftUI can update the view once more after closing. The same request must not show the
+            // empty window again: nobody sees it, but the Dock still counts it as open.
+            pending = false
             cancel()
         } else if name == NSWindow.didEndSheetNotification, pending {
             // AppKit posts this before detaching the sheet from its parent.

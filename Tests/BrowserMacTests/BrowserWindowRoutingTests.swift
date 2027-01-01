@@ -29,7 +29,8 @@ import XCTest
         }
         window.identifier = .init("browser")
         window.orderOut(nil)
-        XCTAssertEqual(DockReopen.decide(windows: [window], screens: screens), .restore(window))
+        XCTAssertEqual(DockReopen.decide(windows: [window], screens: screens), .openRegular, "Its scene opens a closed window")
+        BackgroundUIMode.show(window)
         XCTAssertFalse(AppDelegate().applicationShouldHandleReopen(NSApp, hasVisibleWindows: true))
         XCTAssertTrue(window.isVisible)
     }

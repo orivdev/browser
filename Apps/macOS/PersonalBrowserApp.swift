@@ -317,8 +317,8 @@ struct PersonalBrowserApp: App {
             BackgroundUIMode.restoreBrowserWindow(window)
         case .openRegular:
             guard !BackgroundUIMode.isEnabled else { return false }
-            guard let open = profiles?.showRegularWindow else { return true }
-            open()
+            guard let profiles, profiles.showRegularWindow != nil else { return true }
+            profiles.presentRegularWindow()
         }
         return false
     }
@@ -327,6 +327,7 @@ struct PersonalBrowserApp: App {
 @MainActor enum DockReopen: Equatable {
     case standard, restore(NSWindow), openRegular
 
+    /// A closed window stays in AppKit's list without its page, so only its scene can open it again.
     static func decide(windows: [NSWindow], screens: [NSRect]) -> DockReopen {
         var candidate: NSWindow?
         for window in windows {
@@ -336,7 +337,7 @@ struct PersonalBrowserApp: App {
             if window.isVisible, !window.isMiniaturized, screens.contains(where: { $0.intersects(window.frame) }) {
                 return .standard
             }
-            if candidate == nil || id == "browser" { candidate = window }
+            if window.isVisible || window.isMiniaturized, candidate == nil || id == "browser" { candidate = window }
         }
         return candidate.map(DockReopen.restore) ?? .openRegular
     }

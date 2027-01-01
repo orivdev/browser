@@ -107,6 +107,33 @@ import XCTest
         XCTAssertEqual(shown, 1)
     }
 
+    func testAClosedWindowIsNotShownAgainByALateUpdate() async {
+        let center = NotificationCenter(), window = makeWindow()
+        var shown = 0
+        let presenter = ExternalPrivateWindowPresenter(center: center, present: { _ in shown += 1 })
+        defer { presenter.cancel(); window.close() }
+        presenter.request(1, in: window)
+        await nextMainTurn()
+        XCTAssertEqual(shown, 1)
+        center.post(name: NSWindow.willCloseNotification, object: window)
+        presenter.request(1, in: window)
+        await nextMainTurn()
+        XCTAssertEqual(shown, 1, "Only a new link opens a closed window")
+        presenter.request(2, in: window)
+        await nextMainTurn()
+        XCTAssertEqual(shown, 2)
+        presenter.request(3, in: window)
+        presenter.cancel()
+        presenter.request(3, in: window)
+        await nextMainTurn()
+        XCTAssertEqual(shown, 3, "A request that was never shown can be made again")
+        presenter.request(4, in: window)
+        center.post(name: NSWindow.willCloseNotification, object: window)
+        presenter.request(4, in: window)
+        await nextMainTurn()
+        XCTAssertEqual(shown, 3, "Closing also ends a request still waiting")
+    }
+
     func testColdRequestSurvivesSceneAttachmentAndWarmRequestShowsExistingWindowInBackground() async throws {
         try XCTSkipUnless(BackgroundUIMode.isEnabled, "Background-only presentation policy regression")
         let profiles = BrowserProfiles(testing: true)
