@@ -424,7 +424,7 @@ import os
             else { recovery[id]?.source = nil }
         }
     }
-    /// The profile or private group is going, and nothing could resume what it leaves.
+    /// The profile is going, and nothing could resume what it leaves.
     func shutdown() { recovery.keys.forEach(cancel) }
     private func stop(_ id: UUID, status: String) {
         // A Cancel tap may have left the progress row just as WebKit finished.

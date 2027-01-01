@@ -11,10 +11,6 @@ import BrowserEngine
     private var storedProfiles: [BrowserProfile]
     var profiles: [BrowserProfile] { storedProfiles.filter { !continuity.state.isProfileDeleted($0.id) } }
     @ObservationIgnored private var deleting: Set<UUID> = []
-    private(set) var externalPrivate: MobileController?
-    private(set) var lastRegularProfileID: UUID
-    var externalBannerVisible = true
-    var externalMoveProfileID = BrowserProfile.personalID
     var openExternalLinksPrivately: Bool {
         didSet { if !isEphemeral { UserDefaults.standard.set(openExternalLinksPrivately, forKey: ExternalLinkRouting.defaultsKey) } }
     }
@@ -66,9 +62,8 @@ import BrowserEngine
             )
         }
         let initialProfile = known.first { $0.id == selected && $0.archivedAt == nil && !replica.isProfileDeleted($0.id) } ?? .personal
-        lastRegularProfileID = initialProfile.id
         current = MobileController(profile: initialProfile, privateTabIsolation: privateTabIsolation, forceEphemeral: forceEphemeral)
-        controllers[current.profileID!] = current
+        controllers[current.profileID] = current
         current.profiles = self
         if !canEditProfiles { current.fail("open your profiles", ProfileError.invalidRegistry) }
         continuity.configure(profiles: { [weak self] in self?.profiles.filter { $0.archivedAt == nil } ?? [] }, source: { [weak self] profile in
@@ -78,7 +73,7 @@ import BrowserEngine
             guard let self else { return }
             guard self.canEditProfiles else { throw ProfileError.invalidRegistry }
             self.finishDeletedProfiles()
-            let registry = ProfileRegistry(profiles: self.storedProfiles, activeID: self.lastRegularProfileID)
+            let registry = ProfileRegistry(profiles: self.storedProfiles, activeID: self.current.profileID)
             let updated = try registry.importingContinuity(incoming).profiles
             if updated != self.storedProfiles { self.storedProfiles = updated; self.persist() }
         })
@@ -95,7 +90,7 @@ import BrowserEngine
     }
     /// Profiles another device deleted.
     func finishDeletedProfiles() {
-        if continuity.state.isProfileDeleted(lastRegularProfileID) { select(.personal) }
+        if continuity.state.isProfileDeleted(current.profileID) { select(.personal) }
         for profile in storedProfiles where continuity.state.isProfileDeleted(profile.id) {
             controllers.removeValue(forKey: profile.id)?.shutdown()
             Task { [weak self] in
@@ -107,7 +102,7 @@ import BrowserEngine
     }
 
     func delete(_ profile: BrowserProfile) async throws {
-        guard !profile.isPersonal, profile.id != lastRegularProfileID,
+        guard !profile.isPersonal, profile.id != current.profileID,
               storedProfiles.contains(where: { $0.id == profile.id }) else { throw ProfileError.protectedProfile }
         guard (controllers[profile.id]?.downloads.activeCount ?? 0) == 0 else {
             throw MobileProfileError.activeDownloads
@@ -142,7 +137,7 @@ import BrowserEngine
             guard !continuity.state.isProfileDeleted(page.profile.id) else { throw ProfileError.missing }
             if !profiles.contains(where: { $0.id == page.profile.id }) {
                 guard canEditProfiles else { throw ProfileError.invalidRegistry }
-                var registry = ProfileRegistry(); registry.profiles = storedProfiles; registry.activeID = lastRegularProfileID
+                var registry = ProfileRegistry(); registry.profiles = storedProfiles; registry.activeID = current.profileID
                 storedProfiles = try registry.importingContinuity([page.profile]).profiles; persist()
             }
             guard let profile = profiles.first(where: { $0.id == page.profile.id }), profile.archivedAt == nil else { throw ProfileError.protectedProfile }
@@ -156,7 +151,6 @@ import BrowserEngine
         if !profiles.contains(where: { $0.id == profile.id }) { storedProfiles.append(profile) }
         let next = obtain(profile)
         controllers[profile.id] = next; current = next
-        lastRegularProfileID = profile.id
         if canEditProfiles { registryDefaults?.set(profile.id.uuidString, forKey: "BrowserProfileID") }
         persist()
         current.foreground()
@@ -175,7 +169,7 @@ import BrowserEngine
         }
     }
     func archive(_ id: UUID) throws {
-        guard id != lastRegularProfileID, id != BrowserProfile.personalID else { throw ProfileError.protectedProfile }
+        guard id != current.profileID, id != BrowserProfile.personalID else { throw ProfileError.protectedProfile }
         guard !continuity.state.isProfileDeleted(id),
               let index = storedProfiles.firstIndex(where: { $0.id == id && $0.archivedAt == nil }) else { throw ProfileError.missing }
         if let loaded = controllers[id],
@@ -199,78 +193,36 @@ import BrowserEngine
         continuity.profilesChanged()
     }
     /// Every profile open in this run, for changes that reach all of their tabs.
-    var openControllers: [MobileController] { Array(controllers.values) + (externalPrivate.map { [$0] } ?? []) }
+    var openControllers: [MobileController] { Array(controllers.values) }
     func foreground() { current.foreground(); continuity.setForeground(true) }
-    func background() { controllers.values.forEach { $0.background() }; externalPrivate?.background(); continuity.setForeground(false) }
+    func background() { controllers.values.forEach { $0.background() }; continuity.setForeground(false) }
     func route(_ url: URL) {
         guard ExternalLinkRouting.accepts(url) else { return }
-        let isPrivate = openExternalLinksPrivately, profile = lastRegularProfileID
+        let isPrivate = openExternalLinksPrivately, profile = current.profileID
         showFromOutside { [weak self] in self?.show(url, isPrivate: isPrivate, profile: profile) }
     }
     /// Where a link belongs is settled when it arrives, even if it has to wait.
     private func show(_ url: URL, isPrivate: Bool, profile id: UUID) {
-        guard isPrivate else {
-            if current.profileID != id, let profile = profiles.first(where: { $0.id == id }) { select(profile) }
-            // Archived or deleted by now. No other profile takes the link.
-            guard current.profileID == id, !continuity.state.isProfileDeleted(id) else {
-                current.sheet = nil
-                current.notice = OrivNotice(message: OrivStrings.linkProfileGone, tone: .danger)
-                return
-            }
-            current.route(url); return
+        if current.profileID != id, let profile = profiles.first(where: { $0.id == id }) { select(profile) }
+        // Archived or deleted by now. No other profile takes the link.
+        guard current.profileID == id, !continuity.state.isProfileDeleted(id) else {
+            current.sheet = nil
+            current.notice = OrivNotice(message: OrivStrings.linkProfileGone, tone: .danger)
+            return
         }
-        current.sheet = nil; current.background(leavingProfile: current.profileID != nil)
-        if externalPrivate == nil {
-            let context = MobileController(profile: nil, privateTabIsolation: privateTabIsolation,
-                                           forceEphemeral: isEphemeral, inheriting: controllers[lastRegularProfileID])
-            let initial = context.session.selectedTabID
-            context.session.addTab(url: url, isPrivate: true, load: false)
-            if let initial { context.session.closeTab(initial) }
-            externalPrivate = context
-        } else { externalPrivate?.session.addTab(url: url, isPrivate: true, load: false) }
-        current = externalPrivate!; current.foreground()
-        externalMoveProfileID = lastRegularProfileID; externalBannerVisible = true
-    }
-    func showExternalPrivate() {
-        guard let externalPrivate else { return }
-        current.sheet = nil; current.background(leavingProfile: current !== externalPrivate); current = externalPrivate; current.foreground()
-    }
-    func moveExternalTab() {
-        guard let context = externalPrivate, let tab = context.session.selectedTab,
-              let url = ExternalLinkRouting.movableURL(tab.url),
-              let profile = profiles.first(where: { $0.id == externalMoveProfileID && $0.archivedAt == nil }) else { return }
-        context.close([tab.id], ifStillValid: { [weak self, weak context] in
-            guard let self, let context else { return false }
-            return tab.url == url && self.canMove(tab, from: context, to: profile)
-        }, completion: { [weak self,weak context] in
-            guard let self, self.profiles.contains(where: { $0.id == profile.id && $0.archivedAt == nil }) else { return }
-            self.select(profile); self.current.session.addTab(url:url)
-            if context?.session.tabs.isEmpty == true { context?.shutdown(); self.externalPrivate = nil }
-        })
-    }
-    // A profile can disappear while a menu or a private close confirmation is open.
-    func canMove(_ tab: BrowserTab, from source: MobileController, to profile: BrowserProfile) -> Bool {
-        current === source && source.profileID != profile.id && source.session.tabs.contains { $0 === tab }
-            && ExternalLinkRouting.movableURL(tab.url) != nil
-            && profiles.contains { $0.id == profile.id && $0.archivedAt == nil }
+        if isPrivate {
+            current.sheet = nil
+            current.session.openPrivateLink(url, in: id)
+        } else { current.route(url) }
     }
 
-    /// Only the address moves. Private source closure must already be confirmed.
-    /// Cookies, history and private data stores stay with their profile.
-    func move(_ tab: BrowserTab, from source: MobileController, to profile: BrowserProfile) {
-        guard source.profileID != profile.id, profile.archivedAt == nil,
-              !continuity.state.isProfileDeleted(profile.id),
-              (!tab.isPrivate || !source.session.tabs.contains { $0.id == tab.id }),
-              let url = tab.url, ExternalLinkRouting.movableURL(url) != nil else { return }
-        let target = obtain(profile)
-        target.session.addTab(url: url, isPrivate: tab.isPrivate, load: false)
-        source.session.closeTab(tab.id)
-        if source === externalPrivate, source.session.tabs.isEmpty {
-            source.shutdown(); externalPrivate = nil
-        }
-        source.sheet = nil
-        select(profile)
+    func canMove(_ tab: BrowserTab, from source: MobileController, to profile: BrowserProfile, keepPrivate: Bool) -> Bool {
+        current === source && !isWriting && source.session.isProfileActive && !source.leavingTabs.contains(tab.id)
+            && (source.profileID != profile.id || (tab.isPrivate && !keepPrivate))
+            && source.session.tabs.contains { $0 === tab } && ExternalLinkRouting.movableURL(tab.url) != nil
+            && profile.archivedAt == nil && profiles.contains(profile) && (canEditProfiles || profile.isPersonal)
     }
+
     func open(_ url: URL, in profile: BrowserProfile, isPrivate: Bool) {
         guard ExternalLinkRouting.movableURL(url) != nil, profile.archivedAt == nil,
               !continuity.state.isProfileDeleted(profile.id) else { return }
@@ -278,11 +230,6 @@ import BrowserEngine
         let target = obtain(profile)
         target.session.addTab(url: url, isPrivate: isPrivate, load: false)
         select(profile)
-    }
-    func finishExternalGroupIfEmpty() {
-        guard let context = externalPrivate, context.session.tabs.isEmpty else { return }
-        if let profile = profiles.first(where: { $0.id == lastRegularProfileID }) { select(profile) }
-        context.shutdown(); externalPrivate = nil
     }
 }
 

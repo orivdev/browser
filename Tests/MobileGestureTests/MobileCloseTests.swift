@@ -81,6 +81,65 @@ import WebKit
         XCTAssertEqual(source.session.selectedTab?.url, plain.url)
     }
 
+    func testMovingAPrivateTabRechecksThePageAndProfileAfterAsking() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.openControllers.forEach { $0.shutdown() }; profiles.continuity.shutdown() }
+        let work = BrowserProfile(name: "Work")
+        profiles.select(work)
+        let target = profiles.current
+        profiles.select(.personal)
+        let source = profiles.current
+        let tab = source.session.openPrivateLink(page, in: BrowserProfile.personalID, load: false)
+        let detach = try mountWebFixture(tab); defer { detach() }
+        try await edit(tab)
+        source.move(tab, to: .personal)
+        try answer(source, close: false)
+        XCTAssertTrue(source.session.selectedTab === tab)
+        XCTAssertNotNil(tab.privateLink)
+        XCTAssertTrue(tab.hasEditedFields)
+        try await waitForFixtureCondition("the question is gone", timeout: 5) { MobileWebDelegate.presenter?.presentingViewController == nil }
+        source.move(tab, to: work)
+        try profiles.archive(work.id)
+        try answer(source, close: true)
+        XCTAssertTrue(profiles.current === source && source.session.selectedTab === tab)
+        XCTAssertTrue(tab.hasEditedFields)
+        XCTAssertFalse(target.session.tabs.contains { $0.url == self.page })
+        try await waitForFixtureCondition("the question is gone", timeout: 5) { MobileWebDelegate.presenter?.presentingViewController == nil }
+        source.move(tab, to: .personal)
+        try answer(source, close: true)
+        XCTAssertEqual(source.session.tabs.count, 2)
+        XCTAssertEqual(source.session.selectedTab?.isPrivate, false)
+        XCTAssertEqual(source.session.selectedTab?.url, page)
+        XCTAssertTrue(source.session.recentlyClosedTabs.isEmpty)
+    }
+
+    func testMoveWaitsForPrivateDownloadConfirmationAndRejectsAChangedAddress() async throws {
+        let profiles = MobileProfiles(forceEphemeral: true)
+        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
+        let source = profiles.current, session = source.session
+        let tab = session.openPrivateLink(page, in: source.profileID, load: false)
+        var ended = 0
+        session.hasPrivateDownloads = { true }
+        session.privateBrowsingEnded = { ended += 1 }
+        for attempt in 0..<3 {
+            try await waitForFixtureCondition("no question is open", timeout: 5) { !(MobileWebDelegate.presenter is UIAlertController) }
+            source.move(tab, to: .personal)
+            let alert = try XCTUnwrap(source.closeConfirmation)
+            XCTAssertEqual(alert.title, "Close your last private tab?")
+            XCTAssertEqual(session.tabs.count, 2)
+            XCTAssertTrue(session.selectedTab === tab)
+            XCTAssertEqual(ended, 0)
+            if attempt == 1 { tab.navigate(to: URL(string: "http://127.0.0.1:8768/two")!) }
+            source.resolveTabClose(confirm: attempt != 0)
+            alert.dismiss(animated: false)
+        }
+        XCTAssertEqual(ended, 1)
+        XCTAssertEqual(session.tabs.count, 2)
+        XCTAssertEqual(session.selectedTab?.url?.path, "/two")
+        XCTAssertEqual(session.selectedTab?.isPrivate, false)
+        XCTAssertTrue(session.recentlyClosedTabs.isEmpty)
+    }
+
     func testAPageThatClosesItselfIsNotQuestioned() async throws {
         let c = MobileController(forceEphemeral: true); defer { c.shutdown() }
         let tab = try XCTUnwrap(c.session.selectedTab)

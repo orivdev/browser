@@ -249,5 +249,5 @@ private struct MobileProfileRemoval: ViewModifier {
 
 extension MobileProfiles {
     /// Personal always stays, and so does the profile in use.
-    func canRemove(_ profile: BrowserProfile) -> Bool { !profile.isPersonal && profile.id != lastRegularProfileID }
+    func canRemove(_ profile: BrowserProfile) -> Bool { !profile.isPersonal && profile.id != current.profileID }
 }

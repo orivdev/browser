@@ -384,29 +384,19 @@ struct MobileTabsView: View {
                 }
             }
         }
-        if profiles.externalPrivate != nil {
-            Button(OrivStrings.externalPrivateTabs, systemImage: controller.profileID == nil ? "checkmark" : "eyeglasses") {
-                guard controller.profileID != nil else { return }
-                controller.sheet = nil
-                profiles.showExternalPrivate()
-                profiles.current.sheet = .tabs
-            }
-        }
         Divider()
         Button("Manage Profiles…", systemImage: "person.crop.circle") { controller.sheet = .profiles }
     }
 
     private var profilePicker: some View {
-        let profile = profiles.profiles.first { $0.id == controller.profileID }
-        let name = profile?.name ?? OrivStrings.externalPrivateTabs
+        let profile = profiles.profiles.first { $0.id == controller.profileID } ?? .personal
+        let name = profile.name
         return Menu {
             profileChoices
         } label: {
             HStack(spacing: OrivSpacing.xs) {
-                Group {
-                    if let profile { ProfileIconView(icon: profile.displayIcon) } else { Image(systemName: "eyeglasses") }
-                }
-                    .foregroundStyle(theme.profileInk(profile?.color))
+                ProfileIconView(icon: profile.displayIcon)
+                    .foregroundStyle(theme.profileInk(profile.color))
                 Text(name).font(OrivType.detail.weight(.semibold))
                     .lineLimit(1)
                 Image(systemName: "chevron.down").font(OrivType.caption)

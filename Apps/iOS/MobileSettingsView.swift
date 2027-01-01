@@ -9,7 +9,7 @@ struct MobileSettingsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let profiles: MobileProfiles
     @State private var showsCredits = false
-    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? OrivStrings.privateBrowsing }
+    private var profileName: String { profiles.profiles.first { $0.id == controller.profileID }?.name ?? BrowserProfile.personal.name }
     var body: some View {
         @Bindable var settings = controller.session.settings
         Form {
@@ -18,7 +18,7 @@ struct MobileSettingsView: View {
                     settingsDestination("Profile", symbol: "person.crop.circle", detail: profileName)
                 }
                 NavigationLink { ContinuitySettingsView(continuity: profiles.continuity).modifier(MobileSheetDone()) } label: { rowLabel(OrivStrings.sync, "laptopcomputer.and.iphone", theme) }
-                NavigationLink { MobileAppearanceSettings(appearance: $controller.appearance, profileName: controller.profileID == nil ? nil : profileName) } label: {
+                NavigationLink { MobileAppearanceSettings(appearance: $controller.appearance, profileName: profileName) } label: {
                     settingsDestination("Appearance", symbol: "circle.lefthalf.filled", detail: controller.appearance.displayName)
                 }.accessibilityIdentifier("appearanceSettings")
             }.listRowBackground(theme.surfaceRaised)
@@ -27,7 +27,7 @@ struct MobileSettingsView: View {
                 Toggle(OrivStrings.openLinksPrivately, isOn: Binding(get: { profiles.openExternalLinksPrivately }, set: { profiles.openExternalLinksPrivately = $0 })).tint(theme.accent)
                 Toggle("Restore tabs when Oriv starts", isOn: $settings.restoreTabs).tint(theme.accent)
             } header: { Text("Browsing") } footer: {
-                Text("Suggestions stay on this device; searches are sent only when you submit them. Private tabs are never restored.")
+                Text("Suggestions stay on this device. Searches are sent only when you submit them. Links opened privately start signed out in a new private tab in your current profile. Private tabs are never restored.")
             }.listRowBackground(theme.surfaceRaised)
             Section {
                 if let error = controller.session.adBlocker.preparationError { OrivErrorLabel(error) }
@@ -157,11 +157,11 @@ struct MobileAppearanceSettings: View {
     @Environment(\.browserTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var appearance: BrowserAppearance
-    let profileName: String?
+    let profileName: String
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: OrivSpacing.larger) {
-                Text(profileName.map { "For the \($0) profile." } ?? "For this private session.").font(OrivType.body).foregroundStyle(theme.textSecondary)
+                Text("For the \(profileName) profile.").font(OrivType.body).foregroundStyle(theme.textSecondary)
                 LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 155), spacing: OrivSpacing.large)], spacing: OrivSpacing.large) {
                     ForEach(BrowserAppearance.allCases) { choice in
                         Button { appearance = choice } label: {

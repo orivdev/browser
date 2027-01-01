@@ -249,7 +249,7 @@ import WebKit
         try await mode(false)
         profiles.route(URL(string: "http://127.0.0.1:9/external-link")!)
         try await Task.sleep(for: .milliseconds(1500))
-        if let external = profiles.externalPrivate, let tab = external.session.selectedTab {
+        if let tab = profiles.current.session.selectedTab, tab.privateLink != nil {
             tab.stop(); tab.dismissError()
             tab.webView.loadHTMLString(ChromeVisualFixture.html(dark: false, card: 1), baseURL: URL(string: "https://docs.example/from-another-app"))
             try await Task.sleep(for: .milliseconds(1500))
