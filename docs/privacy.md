@@ -22,7 +22,7 @@ The sheet shows a report made on your Mac. It can include the Oriv and macOS ver
 
 WebKit-created windows, including sign-in popups and site links that request a new window, use their opener’s store to preserve login and opener behavior. The store lasts until the last tab in that group closes. Turn isolation off to let newly opened private tabs share one ephemeral store within their session. Closing the last tab using that store discards it. Private tabs stay out of saved sessions and Reopen Closed Tab.
 
-A [link opened privately from another app](browser-continuity.md#links-from-other-apps) always starts with its own temporary store, even with isolation off. Its popups use that store. Duplicating the tab or choosing to open a link in a new private tab follows the usual isolation setting. On iPhone, Oriv covers private pages in the app switcher.
+A [link opened privately from another app](browser-continuity.md#links-from-other-apps) always starts with its own temporary store, even with isolation off. Its popups use that store. Duplicating the tab or choosing to open a link in a new private tab follows the usual isolation setting.
 
 Content blockers still apply in each tab. Oriv’s favicon requests use their own cookieless transport. Private icons stay in the session’s in-memory favicon cache. Explicitly saved downloads can remain on disk. More isolated tabs can increase WebKit memory use because they keep separate website state.
 

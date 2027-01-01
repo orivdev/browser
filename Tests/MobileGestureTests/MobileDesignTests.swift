@@ -1163,30 +1163,6 @@ import XCTest
         XCTAssertTrue(answers.isEmpty)
     }
 
-    func testAppSwitcherCoversPrivateLinksAndGridUntilReturning() throws {
-        let profiles = MobileProfiles(forceEphemeral: true)
-        defer { profiles.current.shutdown(); profiles.continuity.shutdown() }
-        let delegate = MobileAppDelegate()
-        delegate.profiles = profiles
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
-        let page = UIView()
-        window.addSubview(page)
-        let session = profiles.current.session, start = try XCTUnwrap(session.selectedTabID)
-        delegate.coverPrivateTabs(in: window)
-        XCTAssertTrue(window.subviews.last === page)
-        profiles.route(try XCTUnwrap(URL(string: "http://127.0.0.1:8768/one")))
-        for grid in [false, true] {
-            if grid { session.selectTab(start); profiles.current.sheet = .tabs }
-            delegate.coverPrivateTabs(in: window)
-            let cover = try XCTUnwrap(window.subviews.last)
-            XCTAssertFalse(cover === page)
-            XCTAssertEqual(cover.frame, window.bounds)
-            XCTAssertEqual(cover.backgroundColor?.cgColor.alpha, 1)
-            delegate.uncoverPrivateTabs()
-            XCTAssertTrue(window.subviews.last === page)
-        }
-    }
-
     /// The app switcher keeps the last picture of the screen. The key can't be shown twice, so it's there again after.
     func testTheRecoveryKeyIsCoveredWhileOrivIsntInFront() async throws {
         func settled(_ window: UIWindow) async throws -> Data {

@@ -77,12 +77,6 @@ import BrowserCore
             }
             .modifier(MobilePasswordsLifecycle(profiles: profiles))
             .task { await BrowserUpgradeCleanup.retireOldAlerts() }
-            .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { note in
-                if let window = (note.object as? UIWindowScene)?.keyWindow { appDelegate.coverPrivateTabs(in: window) }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
-                appDelegate.uncoverPrivateTabs()
-            }
             // A verification code setup link goes to Oriv Passwords, not to a tab.
             .onOpenURL { if !PasswordsCodeSetup.shared.receive($0) { profiles.route($0) } }
             .onChange(of: phase) { _, value in value == .active ? profiles.foreground() : profiles.background() }
@@ -92,22 +86,6 @@ import BrowserCore
 /// Connected before scene creation so a silent background launch can fetch without a view appearing.
 @MainActor final class MobileAppDelegate: NSObject, UIApplicationDelegate {
     weak var profiles: MobileProfiles?
-    private weak var privateCover: UIView?
-
-    // Cover the whole window, including any sheet over the page, before iOS takes its picture.
-    func coverPrivateTabs(in window: UIWindow) {
-        guard let current = profiles?.current, current.session.selectedTab?.isPrivate == true
-                || (current.sheet == .tabs && current.session.tabs.contains(where: \.isPrivate)) else { return }
-        let cover = privateCover ?? UIView()
-        cover.frame = window.bounds
-        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        cover.backgroundColor = .systemBackground
-        cover.isUserInteractionEnabled = false
-        window.addSubview(cover)
-        privateCover = cover
-    }
-    func uncoverPrivateTabs() { privateCover?.removeFromSuperview() }
-
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         #if DEBUG
         if SyncTimingProbe.requested { return true }
