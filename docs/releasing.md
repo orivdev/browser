@@ -32,8 +32,8 @@ Oriv for Mac ships as a notarized DMG on GitHub Releases. Sparkle updates instal
    - signs the DMG for Sparkle and adds it to `site/appcast.xml` in the website repo, [orivdev/oriv.dev](https://github.com/orivdev/oriv.dev). It expects a checkout at `../oriv.dev`; set `ORIV_SITE_DIR` to use another.
 
    `--verify-only` stops after the checks, without notarizing or touching the feed, to test a build.
-3. To publish, run step 2 with `--publish`: after the DMG it also tags `v<version>`, pushes the tag and creates the GitHub **prerelease** with the DMG and its `.sha256`, using that version's changelog section as notes. Or do that by hand.
-4. In orivdev/oriv.dev, commit `site/appcast.xml` and point the **Download DMG** link in `site/index.html` at the new DMG. GitHub's `/releases/latest` skips prereleases, so the link names the version. Merge to `main`, and that repo's Pages workflow publishes the feed, at which point installed copies see the update.
+3. To publish, run step 2 with `--publish`: after the DMG it also tags `v<version>`, pushes the tag and creates the GitHub release with the DMG and its `.sha256`, using that version's changelog section as notes. Or do that by hand.
+4. In orivdev/oriv.dev, commit `site/appcast.xml` and point the **Download DMG** link in `site/index.html` at the new DMG. The link names the version, so it never points at a file that isn't published yet. Merge to `main`, and that repo's Pages workflow publishes the feed, at which point installed copies see the update.
 
 Publish the GitHub release before the appcast reaches oriv.dev, so the DMG link works when Sparkle first sees it.
 
@@ -71,7 +71,7 @@ Use a `CURRENT_PROJECT_VERSION` higher than any build already uploaded. Commit, 
 ORIV_DEVELOPMENT_TEAM=<team> ORIV_ASC_ISSUER_ID=<issuer> scripts/release-iphone.sh
 ```
 
-The script archives the ContinuityRelease build, then checks the bundle ID, build number, iPhone-only device family, privacy manifest, the default-browser privacy rules and that no private WebKit names are inside. It then uploads to App Store Connect. The build appears in TestFlight after Apple processes it. External testers and a public link need Beta App Review once per version. The App Store page's text, answers and checklist are in [app-store/listing.md](app-store/listing.md).
+The script archives the ContinuityRelease build, then checks the bundle ID, build number, iPhone-only device family, the privacy manifests of the app and its AutoFill extension, the default-browser privacy rules and that no private WebKit names are inside. It then uploads to App Store Connect. The build appears in TestFlight after Apple processes it. External testers and a public link need Beta App Review once per version. The App Store page's text, answers and checklist are in [app-store/listing.md](app-store/listing.md).
 
 ## Disk space
 

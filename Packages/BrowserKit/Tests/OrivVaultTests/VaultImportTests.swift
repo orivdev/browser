@@ -44,14 +44,17 @@ private final class HeldWrites: VaultStorage {
     func letGo() { goOn.signal() }
 }
 
-/// Every write takes a moment, and says when it begins.
+/// Every write takes a moment and says when it begins. The second one is under way until the import is
+/// stopped, so a busy machine can't be past it before the test looks.
 private final class SlowWrites: VaultStorage {
     private let items = MemoryVaultStorage()
     let started = Mutex(0)
     func loadAll() throws -> [SealedItem] { try items.loadAll() }
     func remove(id: UUID) throws { try items.remove(id: id) }
     func save(_ item: SealedItem) throws {
-        started.withLock { $0 += 1 }
+        let number = started.withLock { $0 += 1; return $0 }
+        let end = ContinuousClock.now + .seconds(10)
+        while number == 2, !Task.isCancelled, .now < end { Thread.sleep(forTimeInterval: 0.001) }
         Thread.sleep(forTimeInterval: 0.02)
         try items.save(item)
     }

@@ -37,6 +37,8 @@ public final class PageTranslator {
 
     public private(set) var state = State.checking
     public private(set) var source: Locale.Language?
+    /// Some of the text couldn't be translated and is still in the page's own language.
+    public private(set) var isPartial = false
     public let target: Locale.Language
     /// The person can put the controls away and go on reading.
     public var showsBar: Bool
@@ -175,6 +177,8 @@ public final class PageTranslator {
             let blocks = batch.compactMap { block in
                 (block["id"] as? Int).flatMap { id in (block["parts"] as? [String]).map { TranslationBlock(id: id, parts: $0) } }
             }
+            let missing = next?["missing"] as? Bool ?? false
+            if isPartial != missing { isPartial = missing }
             guard !blocks.isEmpty else {
                 if failures > 0, !worked { state = .failed(Self.stopped); return }
                 if state != .translated { state = .translated }
@@ -410,7 +414,10 @@ public final class PageTranslator {
             ids = find();
         }
         state.queue = state.queue.filter(q => !ids.includes(q));
-        return { blocks: ids.map(id => ({ id, parts: state.blocks.get(id).nodes.map(n => n.data.replace(/\s+/g, ' ')) })) };
+        // Asked for before, and still on the page in its own language.
+        const waiting = new Set([...state.queue, ...ids]);
+        const missing = [...state.blocks.values()].some(b => !b.before && !waiting.has(b.id));
+        return { missing, blocks: ids.map(id => ({ id, parts: state.blocks.get(id).nodes.map(n => n.data.replace(/\s+/g, ' ')) })) };
     }
 
     const apply = ({ id, runs }) => {

@@ -190,6 +190,7 @@ import WebKit
         guard navigationAction.targetFrame == nil, navigationAction.request.url?.scheme?.lowercased() != "data",
               let session, session.isRunning(tab), let tab, tab.webViewIfLoaded === webView else { return nil }
         tab.notePerson(navigationAction)
+        if tab.handleAppLink(navigationAction) { return nil }
         // WebKit loads the original request, preserving POST bodies and opener semantics.
         return session.openPopup(from: tab, url: navigationAction.request.url, configuration: configuration)
     }

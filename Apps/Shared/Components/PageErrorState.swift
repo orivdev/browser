@@ -1,3 +1,4 @@
+import BrowserEngine
 import SwiftUI
 
 struct PageErrorState: View {
@@ -13,7 +14,7 @@ struct PageErrorState: View {
         } description: {
             if let host { Text(host).font(OrivType.caption).foregroundStyle(theme.textSecondary) }
             Text(message).foregroundStyle(theme.textSecondary)
-            Text(OrivStrings.pageErrorRecovery).foregroundStyle(theme.textSecondary)
+            if message != BrowserTab.opensAppMessage { Text(OrivStrings.pageErrorRecovery).foregroundStyle(theme.textSecondary) }
         } actions: {
             Button(OrivStrings.tryAgain, action: retry).orivButton(.primary)
         }

@@ -12,13 +12,15 @@
 	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
-		<!-- Profile preferences and browser settings stored for this app only. -->
+		<!-- Profile preferences and browser settings stored for this app only (CA92.1), and whether
+		     Oriv Passwords is on, shared with its AutoFill extension in their app group (1C8F.1). -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
+				<string>1C8F.1</string>
 			</array>
 		</dict>
 		<!-- Elapsed time between in-app events: gestures, animation timing, reload limits. -->

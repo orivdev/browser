@@ -36,7 +36,7 @@ import XCTest
     private static func many(_ text: String, _ count: Int) -> String { String(repeating: text, count: count) }
     private static let page = """
         <nav>Home News Sport</nav><main><h1>The ferry is back</h1><p>\(many(ferry, 6))</p><h2>Bread</h2><p>\(many(bakery, 3))<b>\(many(bakery, 3))</b></p>
-        <h2>School</h2><p id=last>\(many(school, 6))</p><form>SECRET form</form><p hidden>SECRET hidden</p></main><footer>SECRET footer</footer>
+        <h2>School</h2><p id=last>\(many(school, 6))</p><form>SECRET form</form><p hidden>SECRET hidden</p><article><aside><p>SECRET note</p></aside></article></main><footer>SECRET footer</footer>
         """
     /// Answers with the first sentence of the part it was given.
     private nonisolated static func firstSentence(_ prompt: String) -> String {
@@ -80,6 +80,20 @@ import XCTest
         try await finished(wrong)
         XCTAssertTrue(wrong.points.isEmpty)
         XCTAssertEqual(wrong.state, .failed("Oriv couldn’t make a reliable summary of this page."))
+    }
+
+    func testAPartLeftOutIsSaidToBeMissing() async throws {
+        let view = try await open(Self.page)
+        let summary = PageSummary(webView: view, title: "x", target: english, model: model { _, prompt in
+            prompt.contains("bakery") && !prompt.contains("morning ferry") ? "The bakery sold 4,321 loaves." : Self.firstSentence(prompt)
+        })
+        try await finished(summary)
+        XCTAssertEqual(summary.state, .done)
+        XCTAssertEqual(summary.points.map { $0.text.prefix(10) }, ["The mornin", "Pupils fro"])
+        XCTAssertEqual(summary.progress.read, 3)
+        XCTAssertTrue(summary.isPartial, "A part without a reliable point isn't covered")
+        summary.retry()
+        XCTAssertFalse(summary.isPartial)
     }
 
     func testWhatIsSaidWhenThereIsNoSummary() async throws {

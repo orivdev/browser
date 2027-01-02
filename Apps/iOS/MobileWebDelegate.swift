@@ -113,6 +113,7 @@ import os
         // Window creation can reach the UI delegate before navigation policy.
         guard navigationAction.targetFrame == nil, navigationAction.request.url?.scheme?.lowercased() != "data",
               let session, session.isProfileActive, let tab else { return nil }
+        if tab.handleAppLink(navigationAction) { return nil }
         return session.openPopup(from: tab, url: navigationAction.request.url, configuration: configuration)
     }
     func webViewDidClose(_ webView: WKWebView) { if let tab { controller?.closeByPage(tab) } }

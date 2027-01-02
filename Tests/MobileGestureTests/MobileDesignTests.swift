@@ -138,8 +138,9 @@ import XCTest
         XCTAssertEqual(deleted.value, 0, "Nothing goes before the answer")
     }
 
-    /// Opens Codes over the list, deletes its one login there and answers the question.
-    private func deleteFromCodes(_ passwords: OrivPasswords) async throws -> (entry: VaultEntry, host: UIViewController) {
+    /// Opens Codes over the list, deletes its one login there and answers the question. `deleted` is just before.
+    private func deleteFromCodes(_ passwords: OrivPasswords) async throws
+        -> (entry: VaultEntry, host: UIViewController, deleted: ContinuousClock.Instant) {
         passwords.isEnabled = true
         try await eventually("the vault opens") { passwords.isReady }
         _ = await passwords.unlockWindow()
@@ -154,24 +155,40 @@ import XCTest
         AccessibilityTree.scrollToEnd(in: host.view.window)
         try await press("passwordsDeleteButton", in: host)
         let ask = try await question(over: host)
+        let deleted = ContinuousClock.now
         try AccessibilityTree.choose("Delete", in: ask)
         try await eventually("it's gone from the list") { !passwords.vault.entries.contains { $0.id == entry.id } }
-        return (entry, host)
+        return (entry, host, deleted)
     }
 
     /// Codes and Security are pushed over the list, so its own Undo is out of sight there.
+    /// The offer keeps to its six seconds even while a busy simulator freezes the app. Only when that time
+    /// is over does this delete once more. An offer that is missing before then fails.
     func testDeletingFromCodesOffersUndoOnThatScreen() async throws {
-        let passwords = OrivPasswords(.testing(presence: AlwaysPresent()))
-        let (entry, host) = try await deleteFromCodes(passwords)
-        _ = try await element("passwordsCodesAdd", in: host)
-        try await press("undoRemoval", in: host)
-        try await eventually("it's back") { passwords.vault.entries.contains { $0.id == entry.id } }
-        _ = try await element("passwordsCode-\(entry.id.uuidString)", in: host)
+        for _ in 1...3 {
+            let passwords = OrivPasswords(.testing(presence: AlwaysPresent()))
+            let (entry, host, deleted) = try await deleteFromCodes(passwords)
+            _ = try await element("passwordsCodesAdd", in: host)
+            var isPressed = false
+            try await eventually("undoRemoval answers a press") {
+                if let button = AccessibilityTree.first("undoRemoval", in: host.view.window) {
+                    guard AccessibilityTree.isStill(host) else { return false }
+                    isPressed = AccessibilityTree.press(button, in: host.view.window)
+                    return isPressed
+                }
+                return deleted.duration(to: .now) > OrivNoticeLifetime.undo
+            }
+            guard isPressed else { unmount?(); unmount = nil; continue }
+            try await eventually("it's back") { passwords.vault.entries.contains { $0.id == entry.id } }
+            _ = try await element("passwordsCode-\(entry.id.uuidString)", in: host)
+            return
+        }
+        XCTFail("The offer's time ran out before it could be pressed, three times")
     }
 
     func testAPasswordUndoLeavesWhenAnotherDeviceDeletesItAgain() async throws {
         let passwords = OrivPasswords(.testing(presence: AlwaysPresent()))
-        let (entry, host) = try await deleteFromCodes(passwords)
+        let (entry, host, _) = try await deleteFromCodes(passwords)
         // On the list itself, where every version offers it. It starts its six seconds there.
         let shown = ContinuousClock.now
         AccessibilityTree.popToRoot(of: host)
@@ -1201,7 +1218,7 @@ import XCTest
         let other = session.addTab(isPrivate: true, select: false, load: false), tab = session.addTab(isPrivate: true, select: true, load: false)
         session.handleExternalURL?(try XCTUnwrap(URL(string: "oriv-fixture://open")), tab)
         let alert = try await question(over: host)
-        XCTAssertEqual(alert.title, "Open another app?")
+        XCTAssertEqual(alert.title, "Open in another app?")
         session.closeTab(other.id)
         try await stays("The question", for: .milliseconds(300)) { AccessibilityTree.presented(over: host).last === alert }
         session.closeTab(tab.id)

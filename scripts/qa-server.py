@@ -321,6 +321,29 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Location', '/quality')
             self.end_headers()
             return
+        if path == '/app-return':
+            # A sign-in that ends by going back to the app that started it.
+            self.send_response(302)
+            self.send_header('Location', 'example-app://signed-in?code=1')
+            self.end_headers()
+            return
+        if path == '/app-links':
+            # Links to another app. "run" is what the page does by itself, without a click.
+            run = parse_qs(urlsplit(self.path).query).get('run', [''])[0]
+            script = {
+                'once': "setTimeout(() => location.href = 'example-app://script', 50)",
+                'loop': "setInterval(() => location.href = 'example-app://loop', 150)",
+                'reload': "location.href = 'example-app://reload'; setTimeout(() => location.reload(), 300)",
+                'refused': "location.href = 'file:///etc/hosts'; setTimeout(() => location.href = 'smb://example.test/share', 50)",
+            }.get(run, '')
+            frame = '<iframe src="/app-links?run=once"></iframe>' if run == 'frame' else ''
+            self.page('App links', '<a id="link" href="example-app://link">Open</a>'
+                      '<a id="blank" target="_blank" href="example-app://blank">Open</a>'
+                      '<a id="mail" href="mailto:ana@example.test">Write</a>'
+                      '<button id="button" onclick="location.href = \'example-app://button\'">Open</button>'
+                      '<button id="window" onclick="window.open(\'example-app://window\')">Open</button>'
+                      f'{frame}<script>{script}</script>')
+            return
         if path == '/history-error':
             body = b'<!doctype html><title>Missing history fixture</title>'
             self.send_response(404)

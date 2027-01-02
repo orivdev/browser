@@ -2,6 +2,32 @@
 
 Oriv's public beta ran from 0.30.0 to 0.30.48, and 1.0 followed it. Every version up to 0.29.0 was a private development build, made while Oriv was being built and tested by its developer, and none of them was distributed publicly. They are recorded here so the history is complete. For 0.5.0 onward, each date is the date of the commit that set that version. Versions 0.2.0 to 0.4.0 predate this repository's git history (0.5.0 is its first commit), so their dates come from their release notes.
 
+## 1.7.9 (2027-01-02)
+
+Oriv asks before it opens a link that might work only once, and several ways to lose data or a call are fixed.
+
+**Links**
+
+- **Links from other apps.** A link that may sign you in or work only once, such as a password reset or an invitation, asks where to open: a private tab or one of your profiles. Nothing loads until you choose. Plain links still open at once as a private tab. Oriv decides this on your device, from the address alone. On Mac, a link rule settles it for an app or a site.
+- **Links to other apps** work. A page can ask to open another app, such as your mail app or the app you're signing in to. Oriv names the site and asks you first.
+- **Links with a name in front of the site** (`name@example.com`) open instead of being ignored. The name is left out.
+
+**Tabs, history and bookmarks**
+
+- **A damaged history file** no longer stops Oriv from saving your tabs and bookmarks. The damaged file is set aside, history starts again, and Oriv tells you.
+- **A dropped connection** no longer removes the page from Earlier Tabs.
+- **Importing bookmarks** on Mac says they were imported only once they're saved, names the profile they went to, and can be undone. Larger files work too.
+
+**iPhone**
+
+- **Calls and videos on websites** keep going when you open Control Centre or Notification Centre.
+- **Private tabs** are hidden in the app switcher.
+
+**Reading**
+
+- **Read Page Text** keeps paragraphs that it used to leave out on some pages, and says so when a page has no clear main article.
+- **Summaries and translation** tell you when a part of the page couldn't be read or translated.
+
 ## 1.7.8 (2027-01-01)
 
 Links from other apps now open in the window you're already using.

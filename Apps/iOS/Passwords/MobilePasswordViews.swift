@@ -216,14 +216,15 @@ struct MobilePasswordSavePrompt: View {
     }
 }
 
-/// Covers secrets in the app switcher while Oriv isn't in front.
+/// Covers secrets and private pages in the app switcher while Oriv isn't in front.
 struct MobilePasswordsVeil: View {
     @Environment(\.browserTheme) private var theme
+    var symbol = "lock.fill"
 
     var body: some View {
         ZStack {
             theme.surface.ignoresSafeArea()
-            Image(systemName: "lock.fill").font(OrivType.windowTitle).foregroundStyle(theme.textSecondary)
+            Image(systemName: symbol).font(OrivType.windowTitle).foregroundStyle(theme.textSecondary)
         }
         .accessibilityHidden(true)
     }

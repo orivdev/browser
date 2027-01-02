@@ -27,6 +27,58 @@ import SQLite3
         }
     }
 
+    @Test func onlyADamagedDatabaseIsReportedAsDamaged() throws {
+        try withDatabase { _, url, db in
+            func isDamaged() -> Bool {
+                do { _ = try VisitHistoryStore(fileURL: url); return false }
+                catch VisitHistoryError.damaged { return true }
+                catch { return false }
+            }
+            #expect(!isDamaged())
+            try #require(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
+            #expect(throws: VisitHistoryError.unavailable) { try VisitHistoryStore(fileURL: url) }
+            try #require(sqlite3_exec(db, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+            #expect(throws: VisitHistoryError.unavailable) { try VisitHistoryStore(fileURL: url) }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try #require(sqlite3_exec(db, "PRAGMA user_version = 99", nil, nil, nil) == SQLITE_OK)
+            #expect(throws: VisitHistoryError.newerVersion) { try VisitHistoryStore(fileURL: url) }
+            try Data(repeating: 0, count: 8_192).write(to: url)
+            #expect(isDamaged())
+        }
+    }
+
+    @Test func damagedDatabasesMoveWithTheirJournalsAndTheNewestTwoStay() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("history.sqlite")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let other = root.appendingPathComponent("history-damaged-notes.txt")
+        try Data("mine".utf8).write(to: other)
+        #expect(try VisitHistoryStore(fileURL: url).lostHistoryThrough == nil)
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        // The last two happen in the same second.
+        for (number, time) in [date, date + 60, date + 60].enumerated() {
+            for suffix in ["", "-journal", "-wal", "-shm"] { try Data("\(number)\(suffix)".utf8).write(to: root.appendingPathComponent("history.sqlite" + suffix)) }
+            try VisitHistoryStore.setAside(url, at: time)
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+        #expect(names == ["00", "01"].flatMap { second in
+            ["", "-journal", "-shm", "-wal"].map { "history-damaged-2027-01-15T0801\(second)Z.sqlite\($0)" }
+        } + ["history-damaged-notes.txt"])
+        #expect(try String(contentsOf: root.appendingPathComponent(names[1]), encoding: .utf8) == "1-journal")
+
+        let start = Date.now, store = try VisitHistoryStore(fileURL: url)
+        #expect(store.replacesDamagedFile)
+        let lost = try #require(store.lostHistoryThrough)
+        #expect(lost >= start - 1 && lost <= .now)
+        let reopened = try VisitHistoryStore(fileURL: url)
+        #expect(!reopened.replacesDamagedFile)
+        #expect(reopened.lostHistoryThrough == lost)
+        try reopened.eraseDamagedCopies()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["history-damaged-notes.txt", "history.sqlite"])
+    }
+
     @Test func conflictingDeletionIDsDoNotSilentlyDropACutoff() throws {
         try withDatabase { store, _, db in
             let id = UUID().uuidString

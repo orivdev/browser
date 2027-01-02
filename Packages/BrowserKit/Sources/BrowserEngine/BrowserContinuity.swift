@@ -273,7 +273,7 @@ import Observation
     }
 
     private func detachSource(_ id: UUID) {
-        if !state.isProfileDeleted(id), (try? captureErasures(id)) != nil, readErasures.contains(id) {
+        if !state.isProfileDeleted(id), (try? captureErasures(id)) != nil, readErasures.contains(id), sources[id]?.session.hasLostHistory != true {
             state.settledProfiles = (state.settledProfiles ?? []).union([id]); otherChanges += 1
         }
         readErasures.remove(id)
@@ -377,16 +377,18 @@ import Observation
         for profile in profiles { do { try capture(profile) } catch { failure = failure ?? error } }
         if let failure { throw failure }
     }
-    /// Until a profile has been read, nobody knows which of its visits it erased.
+    /// Until a profile has been read, nobody knows which of its visits it erased. After its list of them was
+    /// lost, nobody ever will, so older visits that weren't sent yet stay here.
     private var recordsToSend: [ContinuityRecord] {
         let known = readErasures.union(state.settledProfiles ?? [])
         return state.dirtyRecords.filter {
-            if case .history(let profile, _) = $0.payload { known.contains(profile) } else { true }
+            guard case .history(let profile, let visit) = $0.payload else { return true }
+            return known.contains(profile) && sources[profile]?.session.mayHaveErased(visit) != true
         }
     }
     private func capture(_ profile: BrowserProfile, readPreferences: Bool = true) throws {
         guard let source = sources[profile.id] else { return }
-        guard source.session.canPersist else { throw ContinuityError.invalidData }
+        guard source.session.canSync else { throw ContinuityError.invalidData }
         try captureErasures(profile.id)
         let snapshot = source.session.continuitySnapshot()
         let preferences = readPreferences ? source.preferences() : (capturedPreferences[profile.id] ?? source.preferences())
@@ -413,7 +415,7 @@ import Observation
     private func captureErasures(_ id: UUID) throws {
         guard let session = sources[id]?.session else { return }
         readErasures.remove(id)
-        guard session.canPersist else { throw ContinuityError.invalidData }
+        guard session.canSync else { throw ContinuityError.invalidData }
         try state.captureSiteHistoryDeletions(profile: id, deletions: session.siteHistoryDeletions)
         let erased = session.historyDeletions.filter { recordedErasures[id]?.contains($0.key) != true }
         guard !erased.isEmpty else { readErasures.insert(id); return }
@@ -639,7 +641,7 @@ import Observation
         for profile in getProfiles() {
             if sources[profile.id] == nil, let source = try obtainSource(profile) { sources[profile.id] = source }
             guard let source = sources[profile.id] else { continue }
-            guard source.session.canPersist else { throw ContinuityError.invalidData }
+            guard source.session.canSync else { throw ContinuityError.invalidData }
             try captureErasures(profile.id)
             if isReplay { try captureEdits(profile, from: source, journal: journal) }
             let changes = state.historyChanges(for: profile.id)

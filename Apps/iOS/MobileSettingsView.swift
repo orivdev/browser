@@ -27,7 +27,7 @@ struct MobileSettingsView: View {
                 Toggle(OrivStrings.openLinksPrivately, isOn: Binding(get: { profiles.openExternalLinksPrivately }, set: { profiles.openExternalLinksPrivately = $0 })).tint(theme.accent)
                 Toggle("Restore tabs when Oriv starts", isOn: $settings.restoreTabs).tint(theme.accent)
             } header: { Text("Browsing") } footer: {
-                Text("Suggestions stay on this device. Searches are sent only when you submit them. Links opened privately start signed out in a new private tab in your current profile. Private tabs are never restored.")
+                Text("Suggestions stay on this device. Searches are sent only when you submit them. Links opened privately start signed out in a new private tab in your current profile, and a link that may sign you in or work only once asks first. Private tabs are never restored.")
             }.listRowBackground(theme.surfaceRaised)
             Section {
                 if let error = controller.session.adBlocker.preparationError { OrivErrorLabel(error) }

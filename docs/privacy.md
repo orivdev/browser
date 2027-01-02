@@ -24,7 +24,21 @@ WebKit-created windows, including sign-in popups and site links that request a n
 
 A [link opened privately from another app](browser-continuity.md#links-from-other-apps) always starts with its own temporary store, even with isolation off. Its popups use that store. Duplicating the tab or choosing to open a link in a new private tab follows the usual isolation setting.
 
+On iPhone, Oriv covers private pages and the private tab grid whenever it isn’t in front, so the app switcher doesn’t show them. The cover is also there while Control Centre, Notification Centre or a system question is open, and goes when you return. Regular pages aren’t covered.
+
+A link that may sign you in or work only once asks where to open before anything loads. Oriv decides that on your device from the address alone. It makes no request for it, and waiting links are kept only in memory: never in History, saved sessions, sync, logs or crash reports.
+
 Content blockers still apply in each tab. Oriv’s favicon requests use their own cookieless transport. Private icons stay in the session’s in-memory favicon cache. Explicitly saved downloads can remain on disk. More isolated tabs can increase WebKit memory use because they keep separate website state.
+
+## Links to other apps
+
+A page can ask to open another app, such as a mail app or the app a sign-in belongs to. Oriv asks **Open in another app?**, names the site, and on Mac names the app. Nothing opens until you agree, and there is no setting to always allow a site. In a private tab, the question adds that the other app will know about the link.
+
+- A page may ask after you click or tap, or once as it loads a page you opened, so a sign-in can return to its app. After that it can't ask again until you click.
+- Tabs in the background, pages an agent opened, and frames you haven't clicked in never ask.
+- Links that would open a file, run a script or connect to a server never leave the page. On Mac, neither do links that macOS would open with an app such as Terminal, Finder, Script Editor or Shortcuts.
+- If an address leads straight to an app, the tab says so. **Try Again** asks once more.
+- If no app can open the link, Oriv says so.
 
 ## Clean links
 
@@ -53,7 +67,7 @@ Long-pressing a link on iPhone shows its title, domain and full cleaned URL in a
 
 ## HTTPS and GPC
 
-Eligible public HTTP GET navigations use WebKit's `preferredHTTPSNavigationPolicy = .userMediatedFallbackToHTTP`. WebKit provides its first warning when the upgrade fails. If the user requests its HTTP fallback, Oriv cancels that unencrypted request and shows its native **This site doesn't support a secure connection** interstitial with **Continue to HTTP / Go Back**. The extra confirmation is deliberate: the public API has no callback for replacing WebKit's own warning. Continuing records an exact-host HTTPS exception in this profile (memory-only in private). It never grants a server-trust challenge or bypasses a certificate failure.
+Eligible public HTTP GET navigations use WebKit's `preferredHTTPSNavigationPolicy = .errorOnFailure`. If the secure connection fails, WebKit returns an error and never falls back to HTTP by itself. Oriv then shows its native **This site doesn't support a secure connection** page with **Continue to HTTP / Go Back**. Continuing records an exact-host HTTPS exception in this profile (memory-only in private). It never grants a server-trust challenge or bypasses a certificate failure.
 
 Localhost, single-label intranet names, `.local`, loopback, link-local, RFC1918/ULA addresses, carrier-grade NAT and known captive-connectivity endpoints are exempt. Other captive portals can use the explicit per-site HTTPS switch. HTTPS upgrades do not promise encrypted subresources or anonymity.
 
@@ -131,7 +145,15 @@ Pictures and PDFs of a page are made on your device, and nothing is saved until 
 
 The first time a profile's tabs are saved on a new day, Oriv keeps the regular tabs the day before ended with: their titles, addresses and pinned state. It keeps the newest seven days that had tabs, one owner-only file for each, in the profile's own folder on the device. They aren't synced, and private tabs are never included.
 
-Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address.
+Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address. A page that stops loading halfway loses only its unfinished visit.
+
+## Damaged history
+
+If a profile's history file is damaged, Oriv moves it aside in the same folder (`history-damaged-`, the date and time, `.sqlite`), starts an empty one and says so once. Tabs and bookmarks are kept. The newest two such copies stay on the device and are never synced. Clearing history, for any period, or forgetting a site deletes them.
+
+Which visits had been erased can't be known after that. So with sync on, visits from before the damage don't come back to that profile on that device, and ones not sent yet aren't sent. Other devices keep their history.
+
+A file that only can't be opened for now, because it's in use, the disk is full or there's no permission, is left as it is. Oriv goes on saving tabs and bookmarks, but not visits, and that profile doesn't sync until the file opens again.
 
 ## Maintained rules and licences
 

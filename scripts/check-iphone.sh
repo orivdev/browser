@@ -51,6 +51,7 @@ trap cleanup EXIT
 # Browser integration, model tests and functional UIKit cases that do not
 # require frame-timing or gesture/rendering acceptance.
 suites=(
+  AppLinkTests
   BrowserEngineeringTests
   BrowserExperienceTests
   ContinuityIntegrationTests
@@ -66,6 +67,8 @@ suites=(
   MobilePageToolsTests
   MobileSuggestionTests
   MobileGridCardTests
+  MobileLeavingTests
+  MobileLinkQuestionTests
   MobileDownloadRecoveryTests
   MobilePasswordsTests
   TabGestureTests

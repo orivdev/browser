@@ -103,7 +103,7 @@ import XCTest
         _ = try await tab.webView.evaluateJavaScript("document.links[0].click(); 0")
         try await eventually("Oriv asks") { window.attachedSheet != nil }
         let words = views(try XCTUnwrap(window.attachedSheet?.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }
-        XCTAssertTrue(words.contains("Open another application?"), "\(words)")
+        XCTAssertTrue(words.contains(ExternalAppText.title), "\(words)")
         controller.session.closeTab(other.id)
         XCTAssertNotNil(window.attachedSheet, "Another tab has nothing to do with it")
         controller.session.closeTab(tab.id)

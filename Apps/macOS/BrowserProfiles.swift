@@ -57,6 +57,14 @@ import Observation
     var linkRules: [LinkRule] {
         didSet { LinkRules.save(linkRules, to: linkDefaults) }
     }
+    /// Links that ask where to open, and the window they ask in.
+    @ObservationIgnored private(set) lazy var linkQuestions = LinkQuestions { [weak self] question in
+        guard let self else { return nil }
+        return await LinkQuestionSheet.ask(question, profiles: available, current: active, in: linkQuestionWindow())
+    } open: { [weak self] question, answer in self?.open(question, answer) }
+    @ObservationIgnored lazy var linkQuestionWindow: @MainActor () -> NSWindow? = { [testing] in
+        testing ? nil : NSApp.windows.first { $0.identifier?.rawValue == "browser" }
+    }
     @ObservationIgnored var showPrivateWindow: ((UUID) -> Void)?
     /// Whether Shift-clicking a link shows it over the page, for every profile on this Mac.
     var previewsLinks: Bool {
@@ -452,6 +460,7 @@ import Observation
     }
     func shutdown() {
         sweepsArchive = false
+        linkQuestions.stop()
         handoff?.cancel()
         flushSelection()
         continuity.shutdown()
@@ -532,11 +541,39 @@ import Observation
         }
         return (openExternalLinksPrivately ? .privately : .profile(active.id), nil)
     }
+    /// Whether a link is asked about first. A rule is already an answer.
+    func asksWhereToOpen(_ url: URL, from sourceID: String?) -> Bool {
+        let (destination, rule) = linkDestination(for: url, from: sourceID)
+        return rule == nil && destination == .privately && SignInLink.isLikely(url)
+    }
     func handleIncomingURL(_ url: URL, sourceName: String? = nil, sourceID: String? = nil) {
-        guard ExternalLinkRouting.accepts(url) else { return }
+        guard let url = ExternalLinkRouting.address(of: url) else {
+            guard ExternalLinkRouting.isWebLink(url) else { return }
+            controller.confirm(OrivNotice(message: OrivStrings.linkAddressProblem, tone: .danger))
+            presentRegularWindow()
+            return
+        }
+        if asksWhereToOpen(url, from: sourceID) {
+            linkQuestions.add(LinkQuestion(url: url, sourceName: sourceName))
+            presentRegularWindow()
+            return
+        }
         switch linkDestination(for: url, from: sourceID).destination {
         case .privately: openIncomingPrivately(url, sourceName: sourceName)
         case .profile(let id): openIncoming(url, in: id, sourceName: sourceName)
+        }
+    }
+    private func open(_ question: LinkQuestion, _ answer: LinkQuestions.Answer) {
+        switch answer {
+        case .cancelled: break
+        case .privately: openIncomingPrivately(question.url, sourceName: question.sourceName)
+        case .profile(let id):
+            // Archived or deleted while the question was open. No other profile takes the link.
+            guard available.contains(where: { $0.id == id }) else {
+                controller.confirm(OrivNotice(message: OrivStrings.linkProfileGone, tone: .danger))
+                return
+            }
+            openIncoming(question.url, in: id, sourceName: question.sourceName)
         }
     }
     private func openIncoming(_ url: URL, in id: UUID, sourceName: String?) {

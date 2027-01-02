@@ -10,6 +10,11 @@ struct BrowserCommands: Commands {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
+    /// A private window keeps no bookmarks, so the current profile takes what's imported from there.
+    static func bookmarkImporter(front: BrowserController, regular: BrowserController) -> BrowserController {
+        front.session.isExternalPrivate ? regular : front
+    }
+
     /// The small window in front, if one is. Page commands act on its page.
     private var small: SmallWindow? { profiles?.smallWindows.key }
     private var front: BrowserTab? { small?.tab ?? controller.session.frontTab }
@@ -55,7 +60,11 @@ struct BrowserCommands: Commands {
                 .disabled(front?.url == nil)
         }
         CommandGroup(after: .undoRedo) {
-            Button("Undo Remove Bookmark") { controller.session.undoBookmarkRemoval() }.disabled(!controller.session.canUndoBookmarkRemoval)
+            if controller.session.canUndoBookmarkImport {
+                Button("Undo Import Bookmarks") { controller.undoBookmarkImport() }
+            } else {
+                Button("Undo Remove Bookmark") { controller.session.undoBookmarkRemoval() }.disabled(!controller.session.canUndoBookmarkRemoval)
+            }
         }
         CommandGroup(replacing: .printItem) {
             Button("Print…") { controller.printPage(front) }.keyboardShortcut("p")
@@ -176,7 +185,10 @@ struct BrowserCommands: Commands {
                 .disabled(controller.session.isExternalPrivate)
             Button(OrivStrings.otherDevices) { controller.library = .devices }
             Divider()
-            Button("Import Bookmarks…") { controller.importBookmarks() }
+            Button("Import Bookmarks…") {
+                openWindow(id: "browser")
+                Self.bookmarkImporter(front: controller, regular: regularController).importBookmarks()
+            }
             Button("Export Bookmarks…") { controller.exportBookmarks() }.disabled(controller.savedBookmarks.isEmpty)
             Divider()
             Button(OrivStrings.openPasswords) { PasswordsWindowPresenter.shared.show() }

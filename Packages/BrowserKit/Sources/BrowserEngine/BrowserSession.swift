@@ -3,6 +3,17 @@ import Foundation
 import Observation
 import WebKit
 
+/// Why no bookmarks were imported.
+public enum BookmarkImportError: LocalizedError {
+    case savingPaused, notSaved(String)
+    public var errorDescription: String? {
+        switch self {
+        case .savingPaused: "Oriv can’t save bookmarks here right now, so nothing was added."
+        case .notSaved(let reason): "The bookmarks couldn’t be saved, so nothing was added. \(reason)"
+        }
+    }
+}
+
 @MainActor @Observable
 public final class BrowserSession {
     public let isExternalPrivate: Bool
@@ -78,10 +89,17 @@ public final class BrowserSession {
     public var selectedTab: BrowserTab? { tabs.first { $0.id == selectedTabID } }
     public var canReopenTab: Bool { !recentlyClosed.isEmpty }
     public var canUndoBookmarkRemoval: Bool { removedBookmark != nil }
+    public var canUndoBookmarkImport: Bool { importedBookmarks != nil }
     /// The removal to offer Undo for on screen, new for each one. Undo itself outlasts the offer: the Mac's
     /// Edit menu still has it.
     public private(set) var bookmarkUndoOffer: UUID?
-    private var removedBookmark: (bookmark: Bookmark, index: Int)?
+    private var removedBookmark: (bookmark: Bookmark, index: Int)? {
+        if case .removed(let bookmark, let index) = bookmarkChange { (bookmark, index) } else { nil }
+    }
+    private var importedBookmarks: Set<UUID>? { if case .imported(let ids) = bookmarkChange { ids } else { nil } }
+    /// The last one only: a later removal or import takes its place.
+    private enum BookmarkChange { case removed(Bookmark, index: Int), imported(Set<UUID>) }
+    private var bookmarkChange: BookmarkChange?
     /// Which tab each tab was opened from, for placing the next one. Memory only.
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
     /// The selected tab was reached straight from the page that opened it, so closing it goes back there.
@@ -244,15 +262,21 @@ public final class BrowserSession {
                     if !tabs.contains(where: { $0.id == selectedTabID }) { selectedTabID = tabs.first?.id }
                 }
                 let fileURL = (store as? SessionFileStore)?.fileURL.deletingLastPathComponent().appendingPathComponent("history.sqlite")
-                let historyStore = try VisitHistoryStore(fileURL: fileURL)
-                self.historyStore = historyStore
-                siteHistoryDeletions = try historyStore.siteHistoryDeletions()
-                historyDeletions = try historyStore.historyDeletions()
-                try historyStore.migrate((result?.snapshot?.history ?? []).filter { historyAllows($0.url) })
-                sharedHistory = try historyStore.sharedHistory().map { var entry = $0; entry.typedCount = 0; return entry }
-                if result?.recoveredFromBackup == true { persistenceNotice = "Your last valid session was recovered from a backup." }
+                var notices = result?.recoveredFromBackup == true ? ["Your last valid session was recovered from a backup."] : []
+                do { try openHistory(at: fileURL, importing: result?.snapshot?.history ?? []) }
+                catch {
+                    // A newer app's files stay as they are, and history that's still in the session would be lost by saving it.
+                    if case VisitHistoryError.newerVersion = error { throw error }
+                    guard result?.snapshot?.history.isEmpty != false else { throw error }
+                    historyStore = nil
+                    notices.append(Self.historyUnavailable)
+                }
+                if historyStore?.replacesDamagedFile == true {
+                    notices.append("Your browsing history was damaged, so it had to start again. Your tabs and bookmarks are safe.")
+                }
+                if !notices.isEmpty { persistenceNotice = notices.joined(separator: " ") }
                 // Also scrub a legacy backup left after an interrupted migration.
-                let legacyBackup = (store as? SessionFileStore).map {
+                let legacyBackup = historyStore != nil && (store as? SessionFileStore).map {
                     FileManager.default.fileExists(atPath: $0.backupURL.path)
                         && ((try? SessionFileStore(fileURL: $0.backupURL).load().snapshot?.history.isEmpty) == false)
                 } ?? false
@@ -301,6 +325,33 @@ public final class BrowserSession {
         }
         #endif
     }
+
+    private static let historyUnavailable = "Oriv couldn’t open your browsing history. Until you quit Oriv and open it again, new visits aren’t saved and history can’t be erased. Your tabs and bookmarks are still saved."
+
+    /// Reads all that a session needs of its history. A damaged file is set aside and a new one takes its place.
+    private func openHistory(at fileURL: URL?, importing entries: [HistoryEntry]) throws {
+        do { try readHistory(at: fileURL, importing: entries) }
+        catch VisitHistoryError.damaged {
+            guard let fileURL else { throw VisitHistoryError.damaged }
+            try VisitHistoryStore.setAside(fileURL)
+            try readHistory(at: fileURL, importing: entries)
+        }
+    }
+    private func readHistory(at fileURL: URL?, importing entries: [HistoryEntry]) throws {
+        let store = try VisitHistoryStore(fileURL: fileURL)
+        let siteDeletions = try store.siteHistoryDeletions(), deletions = try store.historyDeletions()
+        try store.migrate(entries.filter { historyAllows($0.url) })
+        sharedHistory = try store.sharedHistory().map { var entry = $0; entry.typedCount = 0; return entry }
+        siteHistoryDeletions = siteDeletions; historyDeletions = deletions
+        historyStore = store
+    }
+
+    /// Whether sync can take part: without the history database it can't tell what was erased.
+    var canSync: Bool { canPersist && historyStore != nil }
+    /// A damaged database took the list of erased visits with it, so a visit from before that may be one of
+    /// them. Sync neither brings it back here nor sends it.
+    func mayHaveErased(_ visit: HistoryEntry) -> Bool { historyStore?.lostHistoryThrough.map { visit.visitedAt <= $0 } ?? false }
+    var hasLostHistory: Bool { historyStore?.lostHistoryThrough != nil }
 
     /// An open page in the same section of the site whose icon links can be read now.
     private func iconPage(for url: URL, isPrivate: Bool, whileLoading: Bool) -> WKWebView? {
@@ -574,8 +625,10 @@ public final class BrowserSession {
         // related-page configuration, with independent Oriv scheduling and settings.
         configuration.preferences = WKPreferences()
         #endif
-        return insertTab(url: url, isPrivate: opener.isPrivate, configuration: configuration,
-                         dataStore: dataStore, select: true, load: false, opener: opener).webView
+        let tab = insertTab(url: url, isPrivate: opener.isPrivate, configuration: configuration,
+                            dataStore: dataStore, select: true, load: false, opener: opener)
+        tab.takeAppQuestion(from: opener)
+        return tab.webView
     }
 
     private func insertTab(url: URL?, isPrivate: Bool, configuration: WKWebViewConfiguration?,
@@ -588,7 +641,7 @@ public final class BrowserSession {
             returnToOpener = opener.map { (tab.id, $0.id) }
             selectedTabID = tab.id; didSelectTab?(tab)
         }
-        if load && select { tab.activate() }
+        if load && select { tab.personActed(); tab.activate() }
         scheduleSave()
         return tab
     }
@@ -852,6 +905,7 @@ public final class BrowserSession {
         let tab = makeTab(record: TabRecord(title: url.host ?? "Preview", url: url), isPrivate: opener.isPrivate)
         linkPreview = LinkPreview(tab: tab, opener: opener.id)
         updateTabSelection()
+        tab.personActed()
         tab.activate()
         return tab
     }
@@ -904,6 +958,7 @@ public final class BrowserSession {
         let tab = makeTab(record: TabRecord(title: url.host ?? "Page", url: url), isPrivate: isPrivate)
         windowPages.append(tab)
         tab.setProfileActive(true); tab.setSelected(true)
+        tab.personActed()
         tab.activate()
         return tab
     }
@@ -1347,9 +1402,32 @@ public final class BrowserSession {
         bookmarks.append(contentsOf: incoming); saveNow(); return incoming.count
     }
 
+    /// Adds the new ones and returns how many, once they're on disk, with one Undo for all of them.
+    /// If they can't be saved, none are added.
+    public func importAndSaveBookmarks(_ entries: [Bookmark]) throws -> Int {
+        guard !isExternalPrivate, !isShutDown, canPersist else { throw BookmarkImportError.savingPaused }
+        let known = Set(bookmarks.map(\.id))
+        guard importBookmarks(entries) > 0 else { return 0 }
+        let added = Set(bookmarks.map(\.id)).subtracting(known)
+        do { try writer?.confirmLatest() }
+        catch {
+            bookmarks.removeAll { added.contains($0.id) }
+            saveNow()
+            throw BookmarkImportError.notSaved(error.localizedDescription)
+        }
+        completeWrites()
+        bookmarkChange = .imported(added); endBookmarkUndoOffer()
+        return added.count
+    }
+    public func undoBookmarkImport() {
+        guard let imported = importedBookmarks else { return }
+        bookmarkChange = nil
+        bookmarks.removeAll { imported.contains($0.id) }; saveNow()
+    }
+
     public func removeBookmark(_ id: UUID) {
         guard let index = bookmarks.firstIndex(where: { $0.id == id }) else { return }
-        removedBookmark = (bookmarks.remove(at: index), index)
+        bookmarkChange = .removed(bookmarks.remove(at: index), index: index)
         bookmarkUndoOffer = UUID()
         saveNow()
     }
@@ -1359,12 +1437,16 @@ public final class BrowserSession {
         guard !bookmarks.contains(where: { $0.id == removed.bookmark.id || $0.url == removed.bookmark.url }) else { return }
         bookmarks.insert(removed.bookmark, at: min(removed.index, bookmarks.count)); saveNow()
     }
-    public func dismissBookmarkUndo() { removedBookmark = nil; endBookmarkUndoOffer() }
+    public func dismissBookmarkUndo() { if removedBookmark != nil { bookmarkChange = nil }; endBookmarkUndoOffer() }
     public func endBookmarkUndoOffer() { bookmarkUndoOffer = nil }
     public func clearHistory(since date: Date = .distantPast) {
-        guard let historyStore else { return }
+        guard let historyStore else {
+            if !isExternalPrivate, canPersist { persistenceNotice = Self.historyUnavailable }
+            return
+        }
         do {
             try historyStore.clear(since: date)
+            eraseDamagedHistory()
             readHistoryDeletions()
             let index = suggestionIndex
             Task(priority: .utility) { await index.refreshHistory(from: historyStore) }
@@ -1380,20 +1462,26 @@ public final class BrowserSession {
             saveNow(discardPrevious: true)
         } catch { persistenceNotice = error.localizedDescription }
     }
-    public func removeHistory(_ id: UUID) {
+    public func removeHistory(_ id: UUID) { removeVisit(id, isErased: true) }
+    /// An erased page also leaves the copies kept elsewhere. A visit that never finished leaves only the list.
+    private func removeVisit(_ id: UUID, isErased: Bool) {
         do {
             if let historyStore {
                 let url = try historyStore.remove(id)
                 historyDeletions[id] = .visit
-                if let url { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
+                if isErased, let url { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
             }
             refreshSharedHistory()
             historyRevision += 1; historyRemovals += 1
             onContinuityHistoryRemoved?(id)
-            saveNow(discardPrevious: true)
+            saveNow(discardPrevious: isErased)
         } catch { persistenceNotice = error.localizedDescription }
     }
 
+    private func eraseDamagedHistory() {
+        do { try historyStore?.eraseDamagedCopies() }
+        catch { persistenceNotice = "An older copy of your browsing history could not be erased: \(error.localizedDescription)" }
+    }
     private func readHistoryDeletions() {
         // If this can't be read now, it's read at the next launch.
         if let deletions = try? historyStore?.historyDeletions() { historyDeletions = deletions }
@@ -1423,6 +1511,7 @@ public final class BrowserSession {
         defer { forgettingSite = nil }
 
         siteHistoryDeletions = try historyStore.forget(site)
+        eraseDamagedHistory()
         readHistoryDeletions()
         refreshSharedHistory()
         historyRevision += 1; historyRemovals += 1
@@ -1674,7 +1763,7 @@ public final class BrowserSession {
         guard canPersist, let historyStore else { throw ContinuityError.invalidData }
         // Data bookmarks are local documents and are outside the continuity URL policy.
         let bookmarks = bookmarks + self.bookmarks.filter { AddressResolver.isDataURL($0.url) }
-        let history = history.filter { historyAllows($0.url) }
+        let history = history.filter { historyAllows($0.url) && !mayHaveErased($0) }
         let removedIDs = removedIDs.subtracting(appliedHistoryRemovals)
         let clearRanges = Set(clearRanges).subtracting(appliedHistoryClears)
         let siteDeletions = siteDeletions.subtracting(appliedSiteHistoryDeletions)
@@ -1768,7 +1857,7 @@ public final class BrowserSession {
             }
             tab.discardHistoryVisit = { [weak self, weak tab] id in
                 if let self, self.isPreview(tab) { self.previewVisits.removeAll { $0.entry.id == id }; return }
-                self?.removeHistory(id)
+                self?.removeVisit(id, isErased: false)
             }
             var titledVisit: UUID?
             tab.correctHistoryTitle = { [weak self, weak tab] id, url, title in

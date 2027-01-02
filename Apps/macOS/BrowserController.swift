@@ -280,7 +280,9 @@ final class BrowserController {
     /// Why the address just entered can't open, shown under the address field until it's edited.
     var addressProblem: AddressProblem?
     var browserError: BrowserActionError?
-    var browserNotice: String?
+    var browserNotice: String? { didSet { noticeOffersImportUndo = false } }
+    /// The notice tells of a bookmark import, so it has Undo while that can still be undone.
+    var noticeOffersImportUndo = false
     /// A short confirmation over the page, such as “Link copied”.
     var pageNotice: OrivNotice?
     /// The same for pages in small windows, by tab.
@@ -395,9 +397,19 @@ final class BrowserController {
         session.handleExternalURL = { [weak self] url, tab in
             guard let self, self.session.isProfileActive || !self.session.windowPages.isEmpty else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: tab.url) { return }
-            let alert = Self.question(url, "Open another application?")
             guard let view = tab.webViewIfLoaded else { return }
-            adapters[tab.id]?.present(alert, on: view) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
+            guard let app = appForLink(url) else {
+                confirm(OrivNotice(message: ExternalAppText.nothingOpensIt, tone: .danger), on: tab)
+                return
+            }
+            guard !Self.runsFilesOrScripts(app) else { return }
+            let alert = Self.appQuestion(url, app: app, on: tab)
+            // A page can lead to an app while the person is typing, so Return doesn't answer at once.
+            alert.buttons[0].isEnabled = false
+            Task { try? await Task.sleep(for: .milliseconds(800)); alert.buttons[0].isEnabled = true }
+            adapters[tab.id]?.present(alert, on: view) { [weak self] in
+                if $0 == .alertFirstButtonReturn { self?.openLinkInApp(url, app) }
+            }
         }
     }
 
@@ -413,6 +425,31 @@ final class BrowserController {
     }
     func copyLink(_ url: URL, original: Bool = false, on page: BrowserTab? = nil) {
         if PrivacyPasteboard.copy(url, original: original) { confirm(OrivNotice(message: OrivStrings.linkCopied), on: page) }
+    }
+
+    /// The app macOS opens a link with, and opening it there. Tests answer for themselves.
+    @ObservationIgnored var appForLink: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    @ObservationIgnored var openLinkInApp: (URL, URL) -> Void = { url, app in
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+    /// Apps that open files, run commands or show other apps' scripts, whatever a link's scheme is called. A page's
+    /// link never reaches them, nor Oriv itself.
+    static func runsFilesOrScripts(_ app: URL) -> Bool {
+        guard let id = Bundle(url: app)?.bundleIdentifier?.lowercased() else { return true }
+        return id == Bundle.main.bundleIdentifier?.lowercased() || [
+            "com.apple.finder", "com.apple.terminal", "com.googlecode.iterm2", "com.apple.scripteditor2",
+            "com.apple.automator", "com.apple.shortcuts", "com.apple.helpviewer", "com.apple.installer",
+        ].contains(id)
+    }
+    static func appQuestion(_ url: URL, app: URL, on tab: BrowserTab) -> NSAlert {
+        let name = FileManager.default.displayName(atPath: app.path)
+        let app = name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+        let alert = NSAlert()
+        alert.messageText = ExternalAppText.title
+        alert.informativeText = ExternalAppText.question(url, from: tab.appLinkSite ?? tab.url, app: app, isPrivate: tab.isPrivate)
+        alert.addButton(withTitle: "Open \(app)")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        return alert
     }
 
     private static func question(_ url: URL, _ question: String) -> NSAlert {
