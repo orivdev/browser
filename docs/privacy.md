@@ -133,6 +133,14 @@ The first time a profile's tabs are saved on a new day, Oriv keeps the regular t
 
 Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address.
 
+## Damaged history
+
+If a profile's history file is damaged, Oriv moves it aside in the same folder (`history-damaged-`, the date and time, `.sqlite`), starts an empty one and says so once. Tabs and bookmarks are kept. The newest two such copies stay on the device and are never synced. Clearing history, for any period, or forgetting a site deletes them.
+
+Which visits had been erased can't be known after that. So with sync on, visits from before the damage don't come back to that profile on that device, and ones not sent yet aren't sent. Other devices keep their history.
+
+A file that only can't be opened for now, because it's in use, the disk is full or there's no permission, is left as it is. Oriv goes on saving tabs and bookmarks, but not visits, and that profile doesn't sync until the file opens again.
+
 ## Maintained rules and licences
 
 See [ad-blocking.md](ad-blocking.md) and the bundled `Resources/Privacy/manifest.json` for exact rule counts, bytes, upstream commits and source digests. Updates arrive only with Oriv releases; the app never subscribes or phones home. Settings → Privacy → Acknowledgements includes attribution and full licences for EasyList (CC BY-SA 3.0) and Autoconsent (MPL-2.0).

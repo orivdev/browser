@@ -60,7 +60,8 @@ import WebKit
         XCTAssertEqual(browser.bookmarks, snapshot.bookmarks)
         XCTAssertNotNil(browser.persistenceNotice)
         browser.shutdown()
-        XCTAssertEqual(try Data(contentsOf: history), damaged)
+        let copy = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: root.path).first { $0.hasPrefix("history-damaged-") })
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(copy)), damaged)
         XCTAssertEqual(try store.load().snapshot, snapshot.sanitized())
     }
 

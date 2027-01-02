@@ -8,6 +8,19 @@ public enum HistoryDeletion: Equatable, Sendable {
     case range(ClosedRange<Date>)
 }
 
+/// Why the history database couldn't be used.
+public enum VisitHistoryError: LocalizedError {
+    /// SQLite says the file is corrupt, or no database at all. Trying again won't help.
+    case damaged
+    /// A newer version of the app made it.
+    case newerVersion
+    /// Anything else, most of which passes: a locked file, a full disk, no permission.
+    case unavailable
+
+    init(code: Int32) { self = [SQLITE_CORRUPT, SQLITE_NOTADB].contains(code & 0xFF) ? .damaged : .unavailable }
+    public var errorDescription: String? { "The browsing history database could not be read or saved." }
+}
+
 /// A single SQLite connection protected by a lock. The session writes and pages
 /// on the main actor; the suggestion actor reads and consumes its own change set.
 public final class VisitHistoryStore: @unchecked Sendable {
@@ -18,6 +31,11 @@ public final class VisitHistoryStore: @unchecked Sendable {
     private let suggestionReaderLock = NSLock()
     private let db: OpaquePointer
     private let limit: Int
+    private let fileURL: URL?
+    /// When this database took the place of a damaged one. Nobody knows which older visits had been erased.
+    public private(set) var lostHistoryThrough: Date?
+    /// Whether it took that place just now.
+    public private(set) var replacesDamagedFile = false
     private var suggestionChanges: Set<URL> = []
     private var suggestionsSeeded = false
     private static let suggestionDeltaLimit = 256
@@ -38,6 +56,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
     public init(fileURL: URL? = nil, limit: Int = maximumVisits) throws {
         self.limit = max(1, limit)
         trimSlack = self.limit / 1_000
+        self.fileURL = fileURL
         if let fileURL {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
@@ -45,13 +64,16 @@ public final class VisitHistoryStore: @unchecked Sendable {
         let result = sqlite3_open(fileURL?.path ?? ":memory:", &connection)
         guard result == SQLITE_OK, let connection else {
             sqlite3_close(connection)
-            throw Failure()
+            throw VisitHistoryError(code: result)
         }
         db = connection
         try run("PRAGMA secure_delete = ON")
         let version = try query("PRAGMA user_version") { sqlite3_column_int($0, 0) }.first
-        guard version == 0 || version == 1 else { throw Failure() }
+        guard version == 0 || version == 1 else { throw VisitHistoryError.newerVersion }
         if version == 0 {
+            // Noted together with the tables, so a crash can't leave a new database that doesn't know.
+            // No other database has that table.
+            replacesDamagedFile = try fileURL.map { try !Self.damagedCopies(beside: $0).isEmpty } ?? false
             try run("""
             BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS visits (
@@ -64,6 +86,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS history_url ON visits(url, date DESC, id);
             CREATE INDEX IF NOT EXISTS history_shared ON visits(date DESC, id) WHERE shared = 1;
             CREATE TABLE IF NOT EXISTS migration (id INTEGER PRIMARY KEY);
+            \(replacesDamagedFile ? "CREATE TABLE lost_history AS SELECT \(Date.now.timeIntervalSinceReferenceDate) AS through;" : "")
             PRAGMA user_version = 1;
             COMMIT;
             """)
@@ -76,12 +99,57 @@ public final class VisitHistoryStore: @unchecked Sendable {
             """)
         // A removed visit's identifier, or the range that was cleared. Never an address or a title.
         try run("CREATE TABLE IF NOT EXISTS history_deletions (id TEXT PRIMARY KEY NOT NULL, since REAL, through REAL)")
+        if try !query("SELECT 1 FROM sqlite_master WHERE name = 'lost_history'", row: { _ in }).isEmpty {
+            lostHistoryThrough = try query("SELECT through FROM lost_history") {
+                Date(timeIntervalSinceReferenceDate: sqlite3_column_double($0, 0))
+            }.first
+        }
         if let fileURL {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         }
     }
 
     deinit { sqlite3_close(db) }
+
+    // MARK: Damaged files
+
+    /// Moves a damaged database out of the way, under the time it happened, and keeps the newest two.
+    /// Only for `VisitHistoryError.damaged`, and after every store on that file has gone.
+    public static func setAside(_ fileURL: URL, at date: Date = .now) throws {
+        let files = FileManager.default, folder = fileURL.deletingLastPathComponent()
+        let taken = Set(try damagedCopies(beside: fileURL).keys)
+        let style = Date.ISO8601FormatStyle(timeSeparator: .omitted).year().month().day().time(includingFractionalSeconds: false).timeZone(separator: .omitted)
+        var date = date, name: String
+        repeat {
+            name = "history-damaged-\(date.formatted(style)).sqlite"
+            date += 1
+        } while taken.contains(name)
+        // The database goes last. A journal left behind would be played back into the new one.
+        for suffix in ["-journal", "-wal", "-shm", ""] {
+            let file = folder.appendingPathComponent(fileURL.lastPathComponent + suffix)
+            guard files.fileExists(atPath: file.path) else { continue }
+            try files.moveItem(at: file, to: folder.appendingPathComponent(name + suffix))
+        }
+        for (_, old) in try damagedCopies(beside: fileURL).sorted(by: { $0.key < $1.key }).dropLast(2) {
+            for file in old { try? files.removeItem(at: file) }
+        }
+    }
+
+    /// The files of each database set aside, by its name. Names sort by time.
+    private static func damagedCopies(beside fileURL: URL) throws -> [String: [URL]] {
+        let folder = fileURL.deletingLastPathComponent()
+        let copies = try FileManager.default.contentsOfDirectory(atPath: folder.path).compactMap { name in
+            name.wholeMatch(of: /(history-damaged-\d{4}-\d{2}-\d{2}T\d{6}Z\.sqlite)(-journal|-wal|-shm)?/)
+                .map { (String($0.1), folder.appendingPathComponent(name)) }
+        }
+        return Dictionary(grouping: copies, by: \.0).mapValues { $0.map(\.1) }
+    }
+
+    /// They hold addresses, so they go when the person erases history.
+    public func eraseDamagedCopies() throws {
+        guard let fileURL else { return }
+        for file in try Self.damagedCopies(beside: fileURL).values.joined() { try FileManager.default.removeItem(at: file) }
+    }
 
     public func migrate(_ entries: [HistoryEntry]) throws {
         // An already-migrated profile can launch without a write transaction
@@ -174,14 +242,14 @@ public final class VisitHistoryStore: @unchecked Sendable {
     public func historyDeletions() throws -> [UUID: HistoryDeletion] {
         let rows = try lock.withLock {
             try query("SELECT id, since, through FROM history_deletions") { row -> (UUID, HistoryDeletion) in
-                guard let id = UUID(uuidString: string(row, 0)) else { throw Failure() }
+                guard let id = UUID(uuidString: string(row, 0)) else { throw VisitHistoryError.unavailable }
                 guard sqlite3_column_type(row, 1) != SQLITE_NULL else { return (id, .visit) }
                 let since = sqlite3_column_double(row, 1), through = sqlite3_column_double(row, 2)
-                guard since <= through else { throw Failure() }
+                guard since <= through else { throw VisitHistoryError.unavailable }
                 return (id, .range(Date(timeIntervalSinceReferenceDate: since)...Date(timeIntervalSinceReferenceDate: through)))
             }
         }
-        return try Dictionary(rows, uniquingKeysWith: { _, _ in throw Failure() })
+        return try Dictionary(rows, uniquingKeysWith: { _, _ in throw VisitHistoryError.unavailable })
     }
 
     /// Sync has these in its own file now.
@@ -214,10 +282,10 @@ public final class VisitHistoryStore: @unchecked Sendable {
 
     private func readSiteHistoryDeletions() throws -> [UUID: SiteHistoryDeletion] {
         let rows = try query("SELECT domain, id, through FROM site_history_deletions") { row in
-            guard let site = BrowserSite(host: string(row, 0)), let id = UUID(uuidString: string(row, 1)) else { throw Failure() }
+            guard let site = BrowserSite(host: string(row, 0)), let id = UUID(uuidString: string(row, 1)) else { throw VisitHistoryError.unavailable }
             return (id, SiteHistoryDeletion(site: site, through: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(row, 2))))
         }
-        return try Dictionary(rows, uniquingKeysWith: { _, _ in throw Failure() })
+        return try Dictionary(rows, uniquingKeysWith: { _, _ in throw VisitHistoryError.unavailable })
     }
 
     private func deleteSiteVisits(_ cutoffs: [BrowserSite: Date]) throws -> [URL] {
@@ -326,7 +394,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
                 changed.insert(entry.url)
             }
             for id in removedIDs { changed.formUnion(try delete(where: "id = ?", [.text(id.uuidString)])) }
-            let previousByID = try Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, _ in throw Failure() })
+            let previousByID = try Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, _ in throw VisitHistoryError.unavailable })
             for entry in entries where entry != previousByID[entry.id] && AddressResolver.isWebURL(entry.url) {
                 if !localCutoffs.isEmpty, let site = BrowserSite(url: entry.url),
                    let through = localCutoffs[site], entry.visitedAt <= through { continue }
@@ -530,7 +598,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
     }
 
     private func readSuggestionVisit(_ statement: OpaquePointer) throws -> SuggestionVisit {
-        guard let id = UUID(uuidString: string(statement, 0)) else { throw Failure() }
+        guard let id = UUID(uuidString: string(statement, 0)) else { throw VisitHistoryError.unavailable }
         return SuggestionVisit(id: id, address: string(statement, 1), title: string(statement, 2),
                                visitedAt: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(statement, 3)),
                                visitCount: min(1_000_000, max(1, Int(sqlite3_column_int64(statement, 4)))),
@@ -538,14 +606,14 @@ public final class VisitHistoryStore: @unchecked Sendable {
     }
 
     private func readEntry(_ statement: OpaquePointer) throws -> HistoryEntry {
-        guard let id = UUID(uuidString: string(statement, 0)), let url = URL(string: string(statement, 1)) else { throw Failure() }
+        guard let id = UUID(uuidString: string(statement, 0)), let url = URL(string: string(statement, 1)) else { throw VisitHistoryError.unavailable }
         return HistoryEntry(id: id, title: string(statement, 2), url: url,
                             visitedAt: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(statement, 3)),
                             visitCount: Int(sqlite3_column_int64(statement, 4)), typedCount: Int(sqlite3_column_int64(statement, 5)))
     }
 
     private func readURL(_ statement: OpaquePointer) throws -> URL {
-        guard let url = URL(string: string(statement, 0)) else { throw Failure() }
+        guard let url = URL(string: string(statement, 0)) else { throw VisitHistoryError.unavailable }
         return url
     }
 
@@ -555,15 +623,14 @@ public final class VisitHistoryStore: @unchecked Sendable {
     }
 
     private enum Binding { case text(String), int(Int), real(Double) }
-    private struct Failure: LocalizedError {
-        var errorDescription: String? { "The browsing history database could not be read or saved." }
-    }
+    /// What a statement that didn't work says about the file.
+    private var failure: VisitHistoryError { VisitHistoryError(code: sqlite3_errcode(db)) }
 
     private func run(_ sql: String) throws {
         #if DEBUG
         statementCount += 1
         #endif
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure() }
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw failure }
     }
 
     private func execute(_ sql: String, _ values: [Binding]) throws {
@@ -576,7 +643,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
         #endif
         var prepared: OpaquePointer?
         defer { sqlite3_finalize(prepared) }
-        guard sqlite3_prepare_v2(db, sql, -1, &prepared, nil) == SQLITE_OK, let prepared else { throw Failure() }
+        guard sqlite3_prepare_v2(db, sql, -1, &prepared, nil) == SQLITE_OK, let prepared else { throw failure }
         for (index, value) in values.enumerated() {
             let slot = Int32(index + 1)
             let result: Int32
@@ -588,7 +655,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
             case .int(let value): result = sqlite3_bind_int64(prepared, slot, Int64(value))
             case .real(let value): result = sqlite3_bind_double(prepared, slot, value)
             }
-            guard result == SQLITE_OK else { throw Failure() }
+            guard result == SQLITE_OK else { throw VisitHistoryError.unavailable }
         }
         var rows: [T] = []
         var status = sqlite3_step(prepared)
@@ -596,7 +663,7 @@ public final class VisitHistoryStore: @unchecked Sendable {
             rows.append(try row(prepared))
             status = sqlite3_step(prepared)
         }
-        guard status == SQLITE_DONE else { throw Failure() }
+        guard status == SQLITE_DONE else { throw failure }
         #if DEBUG
         rowsRead += rows.count
         #endif
