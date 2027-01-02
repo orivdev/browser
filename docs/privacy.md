@@ -131,7 +131,7 @@ Pictures and PDFs of a page are made on your device, and nothing is saved until 
 
 The first time a profile's tabs are saved on a new day, Oriv keeps the regular tabs the day before ended with: their titles, addresses and pinned state. It keeps the newest seven days that had tabs, one owner-only file for each, in the profile's own folder on the device. They aren't synced, and private tabs are never included.
 
-Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address.
+Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address. A page that stops loading halfway loses only its unfinished visit.
 
 ## Damaged history
 

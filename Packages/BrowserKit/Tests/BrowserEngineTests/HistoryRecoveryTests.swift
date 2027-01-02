@@ -1,11 +1,12 @@
 #if os(macOS)
 import AppKit
 import BrowserCore
+import Network
 import SQLite3
 import XCTest
 @testable import BrowserEngine
 
-/// A history file that can't be read takes nothing else with it.
+/// A history file that can't be read, and a visit that never finished, take nothing else with them.
 @MainActor final class HistoryRecoveryTests: XCTestCase {
     private var folder: URL!
     private var history: URL { folder.appendingPathComponent("history.sqlite") }
@@ -153,6 +154,74 @@ import XCTest
             XCTAssertEqual(try copies(), [])
             close(second)
         }
+    }
+
+    // MARK: Unfinished visits
+
+    /// Sends the start of a page and then closes the connection, as when Wi-Fi drops.
+    private func droppingServer() async throws -> (listener: NWListener, url: URL) {
+        let listener = try NWListener(using: .tcp, on: .any)
+        let drops = Drops()
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
+                let isWhole = data.map { String(decoding: $0, as: UTF8.self).contains("GET /whole") } ?? false
+                let body = "<!doctype html><title>Daily</title><p>" + String(repeating: "word ", count: 2_000)
+                let length = isWhole ? body.utf8.count : 1_000_000
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data((head + body).utf8), completion: .contentProcessed { _ in
+                    guard !isWhole else { return connection.cancel() }
+                    drops.hold(connection)
+                })
+            }
+        }
+        listener.start(queue: .global())
+        for _ in 0..<500 where listener.port == nil || listener.port == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        drop = { drops.drop() }
+        return (listener, try XCTUnwrap(URL(string: "http://127.0.0.1:\(XCTUnwrap(listener.port).rawValue)/daily")))
+    }
+    private var drop: () -> Void = {}
+    private final class Drops: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: [NWConnection] = []
+        func hold(_ connection: NWConnection) { lock.withLock { held.append(connection) } }
+        func drop() { for connection in lock.withLock({ held }) { connection.forceCancel() } }
+    }
+    private func eventually(_ what: String, _ done: () -> Bool) async throws {
+        for _ in 0..<1_500 { if done() { return }; try await Task.sleep(for: .milliseconds(10)) }
+        XCTFail("Timed out: \(what)")
+    }
+
+    func testADroppedConnectionRemovesOnlyItsOwnVisit() async throws {
+        let server = try await droppingServer(); defer { server.listener.cancel() }
+        // Yesterday ended with this page open, which also makes it one of the earlier tabs.
+        try store.save(BrowserSnapshot(tabs: [TabRecord(title: "Daily", url: server.url)]))
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now)!
+        try FileManager.default.setAttributes([.modificationDate: yesterday], ofItemAtPath: store.fileURL.path)
+        let s = session()
+        s.setProfileActive(true)
+        let old = HistoryEntry(title: "Daily", url: server.url, visitedAt: yesterday)
+        try XCTUnwrap(s.selectedTab?.recordHistoryVisit)(old, true)
+        // Makes the session's spare copy.
+        s.importBookmarks([Bookmark(title: "Saved", url: url("saved"))]); s.flushPersistence()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.backupURL.path))
+
+        let tab = try XCTUnwrap(s.selectedTab)
+        tab.navigate(to: server.url)
+        try await eventually("the visit is recorded") { s.history.count == 2 }
+        drop()
+        try await eventually("the page fails") { s.history.count == 1 }
+        XCTAssertEqual(s.history.map(\.id), [old.id], "The earlier visit stays")
+        s.flushPersistence()
+        let days = await s.earlierTabs()
+        XCTAssertEqual(days.map { $0.tabs.compactMap(\.url) }, [[server.url]], "Nobody asked to erase it from Earlier Tabs")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.backupURL.path), "The spare copy stays")
+
+        // A person's own deletion still erases it everywhere.
+        s.removeHistory(old.id)
+        let left = await s.earlierTabs()
+        XCTAssertEqual(left, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.backupURL.path))
     }
 }
 #endif

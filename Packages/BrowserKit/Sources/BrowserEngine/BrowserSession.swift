@@ -1417,17 +1417,19 @@ public final class BrowserSession {
             saveNow(discardPrevious: true)
         } catch { persistenceNotice = error.localizedDescription }
     }
-    public func removeHistory(_ id: UUID) {
+    public func removeHistory(_ id: UUID) { removeVisit(id, isErased: true) }
+    /// An erased page also leaves the copies kept elsewhere. A visit that never finished leaves only the list.
+    private func removeVisit(_ id: UUID, isErased: Bool) {
         do {
             if let historyStore {
                 let url = try historyStore.remove(id)
                 historyDeletions[id] = .visit
-                if let url { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
+                if isErased, let url { eraseEarlierTabs { try $0.removeTabs { $0.pageAddress == url.pageAddress } } }
             }
             refreshSharedHistory()
             historyRevision += 1; historyRemovals += 1
             onContinuityHistoryRemoved?(id)
-            saveNow(discardPrevious: true)
+            saveNow(discardPrevious: isErased)
         } catch { persistenceNotice = error.localizedDescription }
     }
 
@@ -1810,7 +1812,7 @@ public final class BrowserSession {
             }
             tab.discardHistoryVisit = { [weak self, weak tab] id in
                 if let self, self.isPreview(tab) { self.previewVisits.removeAll { $0.entry.id == id }; return }
-                self?.removeHistory(id)
+                self?.removeVisit(id, isErased: false)
             }
             var titledVisit: UUID?
             tab.correctHistoryTitle = { [weak self, weak tab] id, url, title in
