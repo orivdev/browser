@@ -82,6 +82,20 @@ import XCTest
         XCTAssertEqual(wrong.state, .failed("Oriv couldn’t make a reliable summary of this page."))
     }
 
+    func testAPartLeftOutIsSaidToBeMissing() async throws {
+        let view = try await open(Self.page)
+        let summary = PageSummary(webView: view, title: "x", target: english, model: model { _, prompt in
+            prompt.contains("bakery") && !prompt.contains("morning ferry") ? "The bakery sold 4,321 loaves." : Self.firstSentence(prompt)
+        })
+        try await finished(summary)
+        XCTAssertEqual(summary.state, .done)
+        XCTAssertEqual(summary.points.map { $0.text.prefix(10) }, ["The mornin", "Pupils fro"])
+        XCTAssertEqual(summary.progress.read, 3)
+        XCTAssertTrue(summary.isPartial, "A part without a reliable point isn't covered")
+        summary.retry()
+        XCTAssertFalse(summary.isPartial)
+    }
+
     func testWhatIsSaidWhenThereIsNoSummary() async throws {
         let view = try await open(Self.page), short = try await open("<main><p>Nothing much here.</p></main>")
         func state(_ view: WKWebView, _ model: SummaryModel) async throws -> PageSummary.State {

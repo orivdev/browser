@@ -137,6 +137,9 @@ public final class PageSummary {
                 if let point = try await point(for: part, language: language, sameLanguage: sameLanguage) {
                     guard !Task.isCancelled else { return }
                     if !points.contains(where: { SummaryText.isRepeat(point.text, of: $0.text) }) { points.append(point) }
+                } else {
+                    // Nothing the model wrote about this part held up.
+                    isPartial = true
                 }
             } catch {
                 guard !Task.isCancelled else { return }
