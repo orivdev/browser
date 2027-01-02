@@ -119,6 +119,18 @@ import XCTest
             try await eventually("translated") { tab.translator?.state == .translated }
             try await Task.sleep(for: .milliseconds(700))
             try await attach("translate-done-\(suffix)", window: window, tab: tab)
+            XCTAssertNil(tab.translator.flatMap(PageTranslationBar.note))
+            tab.makeTranslate = { _, _ in
+                { try $0.map { block in
+                    guard !block.parts[0].hasPrefix("Il part") else { throw CancellationError() }
+                    return [TranslatedRun(part: 0, text: Self.words[block.parts[0]] ?? block.parts[0].uppercased())]
+                } }
+            }
+            tab.translatePage()
+            try await eventually("all but one translated") { tab.translator?.state == .translated && tab.translator?.isPartial == true }
+            XCTAssertEqual(tab.translator.flatMap(PageTranslationBar.note), "Some text couldn’t be translated.")
+            try await Task.sleep(for: .milliseconds(700))
+            try await attach("translate-partial-\(suffix)", window: window, tab: tab)
         }
     }
 

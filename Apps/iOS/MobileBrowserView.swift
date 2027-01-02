@@ -106,7 +106,7 @@ struct MobileBrowserView: View {
             AnyHashable(profiles.profiles.map(\.id)),AnyHashable(profiles.profiles.map(\.name)),
             AnyHashable(profiles.profiles.map { $0.displayIcon.rawValue }),
             AnyHashable(profiles.profiles.map { $0.archivedAt != nil }),AnyHashable(showsPasswordStrip),AnyHashable(tab?.itemPicker != nil),
-            AnyHashable(tab?.foreignLanguage),AnyHashable(tab?.translator?.showsBar),AnyHashable(String(describing:tab?.translator?.state)),
+            AnyHashable(tab?.foreignLanguage),AnyHashable(tab?.translator?.showsBar),AnyHashable(String(describing:tab?.translator?.state)),AnyHashable(tab?.translator?.isPartial),
             AnyHashable(tab?.summary.map(ObjectIdentifier.init)),AnyHashable(String(describing:tab?.summary?.state)),AnyHashable(tab?.summary?.progress.read),AnyHashable(tab?.summary?.points.count)]
     }
     var body: some View {

@@ -31,6 +31,11 @@ struct PageTranslationBar: View {
         }
     }
     private var title: String { Self.title(translator.state, from: translator.source) }
+    /// Said under the title once the page is translated, like the summary's note about what it doesn't cover.
+    static func note(_ translator: PageTranslator) -> String? {
+        translator.state == .translated && translator.isPartial ? "Some text couldn’t be translated." : nil
+    }
+    private var note: String? { Self.note(translator) }
     private var isBusy: Bool { [.checking, .downloading, .translating].contains(translator.state) }
 
     var body: some View {
@@ -47,6 +52,9 @@ struct PageTranslationBar: View {
             }
             .onChange(of: title) { _, title in
                 if announced.insert(title).inserted { AccessibilityNotification.Announcement(title).post() }
+            }
+            .onChange(of: note) { _, note in
+                if let note, announced.insert(note).inserted { AccessibilityNotification.Announcement(note).post() }
             }
     }
 
@@ -105,7 +113,11 @@ struct PageTranslationBar: View {
     private var content: some View {
         PageToolBar(mode: mode, close: closing) {
             symbol.frame(width: OrivSpacing.large)
-            Text(title).font(OrivType.body).foregroundStyle(theme.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: .zero) {
+                Text(title).font(OrivType.body).foregroundStyle(theme.text).lineLimit(2)
+                if let note { Text(note).font(OrivType.caption).foregroundStyle(theme.textSecondary) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: OrivSpacing.small)
             language.fixedSize()
             action.fixedSize()
@@ -118,7 +130,7 @@ struct PageTranslationBar: View {
     }
     #else
     private var content: some View {
-        PageOverlayCard(title: title, symbol: "translate", busy: isBusy, close: closing) {
+        PageOverlayCard(title: title, subtitle: note, symbol: "translate", busy: isBusy, close: closing) {
             HStack(spacing: OrivSpacing.small) {
                 language.orivButton(.secondary)
                 Spacer(minLength: .zero)

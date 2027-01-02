@@ -133,6 +133,19 @@ import BrowserCore
         try shoot("translated-away", window)
         tab.showOriginalPage()
         try await wait("original") { try await heading() == "Le bateau revient au vieux port" }
+        tab.makeTranslate = { _, _ in
+            { try $0.map { block in
+                guard block.parts[0].hasPrefix("Le") else { throw CancellationError() }
+                return [TranslatedRun(part: 0, text: "The ferry returns to the old harbour")]
+            } }
+        }
+        tab.translatePage()
+        try await wait("translated in part") { tab.translator?.state == .translated && tab.translator?.isPartial == true }
+        XCTAssertEqual(tab.translator.flatMap(PageTranslationBar.note), "Some text couldn’t be translated.")
+        try await Task.sleep(for: .milliseconds(800))
+        try shoot("translated-partly", window)
+        tab.showOriginalPage()
+        try await wait("original again") { try await heading() == "Le bateau revient au vieux port" }
     }
 
     func testAPictureIsNamedAfterItsPage() {

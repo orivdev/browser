@@ -37,6 +37,8 @@ public final class PageTranslator {
 
     public private(set) var state = State.checking
     public private(set) var source: Locale.Language?
+    /// Some of the text couldn't be translated and is still in the page's own language.
+    public private(set) var isPartial = false
     public let target: Locale.Language
     /// The person can put the controls away and go on reading.
     public var showsBar: Bool
@@ -202,6 +204,7 @@ public final class PageTranslator {
             let done = blocks.compactMap { block -> [String: Any]? in
                 known[block.parts].map { ["id": block.id, "runs": $0.map { ["part": $0.part, "text": $0.text] as [String: Any] }] }
             }
+            if done.count < blocks.count { isPartial = true }
             if !done.isEmpty {
                 do { _ = try await Self.call("apply", ["done": done], in: webView) }
                 catch {
