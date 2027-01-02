@@ -86,6 +86,11 @@ import BrowserCore
 /// Connected before scene creation so a silent background launch can fetch without a view appearing.
 @MainActor final class MobileAppDelegate: NSObject, UIApplicationDelegate {
     weak var profiles: MobileProfiles?
+    private let privateCover = MobilePrivateCover()
+    override init() {
+        super.init()
+        privateCover.controller = { [weak self] in self?.profiles?.current }
+    }
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         #if DEBUG
         if SyncTimingProbe.requested { return true }
@@ -116,4 +121,41 @@ import BrowserCore
             }
         }
     }
+}
+
+/// Covers private tabs while Oriv isn't in front, before iOS takes its picture for the app switcher.
+@MainActor private final class MobilePrivateCover: NSObject {
+    var controller: () -> MobileController? = { nil }
+    private var window: UIWindow?
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(cover), name: UIScene.willDeactivateNotification, object: nil)
+        // A private link can open on the way back, and Oriv can be left again before it's in front.
+        center.addObserver(self, selector: #selector(cover), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(uncover), name: UIScene.didActivateNotification, object: nil)
+    }
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func cover(_ note: Notification) {
+        guard window == nil, let scene = note.object as? UIWindowScene,
+              let controller = controller(), controller.showsPrivatePages else { return }
+        let veil = UIHostingController(rootView: MobilePasswordsVeil(symbol: "eyeglasses").browserAppearance(controller.appearance))
+        veil.view.backgroundColor = UIColor(controller.appearance.theme.surface)
+        // A window of its own, so sheets, full-screen video and the keyboard are under it too. It never becomes key.
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = UIWindow.Level(.greatestFiniteMagnitude)
+        window.overrideUserInterfaceStyle = switch controller.appearance.colorScheme {
+        case .dark: .dark
+        case .light: .light
+        default: .unspecified
+        }
+        window.isUserInteractionEnabled = false
+        window.rootViewController = veil
+        window.isHidden = false
+        window.layoutIfNeeded()
+        self.window = window
+    }
+    @objc private func uncover() { window?.isHidden = true; window = nil }
 }

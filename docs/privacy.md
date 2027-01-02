@@ -24,6 +24,8 @@ WebKit-created windows, including sign-in popups and site links that request a n
 
 A [link opened privately from another app](browser-continuity.md#links-from-other-apps) always starts with its own temporary store, even with isolation off. Its popups use that store. Duplicating the tab or choosing to open a link in a new private tab follows the usual isolation setting.
 
+On iPhone, Oriv covers private pages and the private tab grid whenever it isn’t in front, so the app switcher doesn’t show them. The cover is also there while Control Centre, Notification Centre or a system question is open, and goes when you return. Regular pages aren’t covered.
+
 Content blockers still apply in each tab. Oriv’s favicon requests use their own cookieless transport. Private icons stay in the session’s in-memory favicon cache. Explicitly saved downloads can remain on disk. More isolated tabs can increase WebKit memory use because they keep separate website state.
 
 ## Clean links

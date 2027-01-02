@@ -318,6 +318,13 @@ import WebKit
         guard AddressResolver.isWebURL(url) else { return }
         session.addTab(url: url); sheet = nil
     }
+    /// The tab grid is on its private tabs.
+    @ObservationIgnored var gridShowsPrivate = false
+    /// A private tab's page, card or title is on screen, also behind a sheet or beside what opened over it.
+    var showsPrivatePages: Bool {
+        let about = [session.selectedTabID, sheetTab, pageCover?.openTab, appQuestion?.openTab]
+        return session.tabs.contains { $0.isPrivate && (about.contains($0.id) || (sheet == .tabs && gridShowsPrivate)) }
+    }
     private func discardTransitions() {
         tabSwipe.cancel()
         gridMorph.cancel(to: sheet == .tabs ? 1 : 0)
@@ -362,6 +369,8 @@ enum MobileSheet: String, Identifiable {
 @MainActor struct MobilePageCover {
     let tab: UUID
     weak var controller: UIViewController?
+    /// Nil once the person has closed it.
+    var openTab: UUID? { controller?.presentingViewController == nil ? nil : tab }
     /// The person has typed something in it.
     var isEdited: () -> Bool = { false }
     var closed: () -> Void = {}
