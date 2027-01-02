@@ -375,6 +375,10 @@ import XCTest
         try await wait("the others are translated") { odd.state == .translated }
         let ends: [Bool]? = try await js("[...document.querySelectorAll('p')].map(p => p.textContent === p.textContent.toUpperCase())", view)
         XCTAssertEqual(ends, [true, true, false, true, true])
+        XCTAssertTrue(odd.isPartial, "The one that stayed in French is mentioned")
+        let fine = translator(try await open("<p>\(Self.sentence)</p><pre>Le code reste</pre><p>12</p>")) { Self.capitals($0) }
+        try await wait("all of it is translated") { fine.state == .translated }
+        XCTAssertFalse(fine.isPartial, "Code and figures aren't meant to be translated")
     }
 
     func testLanguageComesFromTheTextAndThenFromThePage() {

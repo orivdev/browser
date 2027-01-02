@@ -137,6 +137,9 @@ public final class PageSummary {
                 if let point = try await point(for: part, language: language, sameLanguage: sameLanguage) {
                     guard !Task.isCancelled else { return }
                     if !points.contains(where: { SummaryText.isRepeat(point.text, of: $0.text) }) { points.append(point) }
+                } else {
+                    // Nothing the model wrote about this part held up.
+                    isPartial = true
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -204,44 +207,10 @@ public final class PageSummary {
     // MARK: The page
 
     /// The page's visible text, a paragraph at a time. The elements stay behind so a point can lead back to one.
-    static let readScript = #"""
-    const excluded = 'script,style,noscript,template,input,textarea,select,button,form,[contenteditable]:not([contenteditable="false"]),[hidden],[aria-hidden="true"],iframe,nav,aside,footer,svg,canvas,[role="navigation"],[role="dialog"],[role="alertdialog"]';
-    const articles = [...document.querySelectorAll('article')].map(e => [e, e.textContent.length]);
-    const longest = articles.reduce((a, b) => b[1] > a[1] ? b : a, [null, 0]);
-    // A page with many short articles is a list, and its first item isn't the page.
-    const root = longest[1] > 1200 && longest[1] > articles.reduce((sum, a) => sum + a[1], 0) / 2 ? longest[0]
-        : document.querySelector('main') || document.body;
-    if (!root) return {passages: [], partial: false};
-    const styles = new Map();
-    const style = element => {
-        let known = styles.get(element);
-        if (!known) { const s = getComputedStyle(element); known = [s.display, s.visibility]; styles.set(element, known); }
-        return known;
-    };
-    const blockOf = element => {
-        while (element !== root && element.parentElement && /^(inline|contents|ruby)/.test(style(element)[0])) element = element.parentElement;
-        return element;
-    };
-    let found = [], visited = 0, partial = false, block = null, text = '';
-    const finish = () => {
-        const line = text.replace(/\s+/g, ' ').trim();
-        text = '';
-        if (line.length > 1) found.push([block, line]);
-    };
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-        if (++visited > 18000) { partial = true; break; }
-        const parent = node.parentElement;
-        if (!parent || !node.data.trim() && !text || parent.closest(excluded)) continue;
-        if (style(parent)[1] === 'hidden' || !parent.getClientRects().length) continue;
-        const own = blockOf(parent);
-        if (own !== block) { if (block) finish(); block = own; }
-        // Words on either side of a line break or a button-like piece aren't one word.
-        if (node.previousSibling?.nodeName === 'BR' || style(parent)[0] !== 'inline') text += ' ';
-        text += node.data;
-    }
-    if (block) finish();
+    static let readScript = PageText.script + #"""
+    const text = collectText();
+    let found = text.found.map(([element, words]) => [element, words.replace(/\s+/g, ' ').trim()]).filter(([, line]) => line.length > 1);
+    let partial = text.partial;
     // Beside enough written paragraphs, lists and tables are mostly sources, links and figures.
     const size = lines => lines.reduce((sum, [, line]) => sum + line.length, 0);
     const written = found.filter(([element]) => /^(P|H[1-6]|BLOCKQUOTE)$/.test(element.tagName));

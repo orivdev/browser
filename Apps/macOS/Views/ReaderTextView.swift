@@ -12,6 +12,10 @@ struct ReaderTextView: View {
                 VStack(alignment: .leading, spacing: OrivSpacing.larger) {
                     Text(capture.title).font(.system(size: size * 1.5, weight: .bold)).textSelection(.enabled)
                     Text(capture.url.host ?? "").font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                    if !capture.hasMainText {
+                        Text("Oriv couldn’t find one main article on this page, so this is all the text it could read.")
+                            .font(OrivType.detail).foregroundStyle(theme.textSecondary)
+                    }
                     Text(capture.text).font(.system(size: size)).lineSpacing(OrivSpacing.small).textSelection(.enabled)
                     Divider()
                     Text(capture.explanation + " This reading view is temporary and stays on your Mac.").font(OrivType.caption).foregroundStyle(theme.textSecondary)
