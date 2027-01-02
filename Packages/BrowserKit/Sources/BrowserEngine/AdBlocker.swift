@@ -682,7 +682,7 @@ public final class AdBlocker {
         let host = installation.host
         let isPrivate = installation.isPrivate
         var youtubeSource: String?
-        if let host, YouTubeProtection.hosts.contains(host), mode != .off, !isException(host: host, isPrivate: isPrivate),
+        if let host, YouTubeProtection.isAvailable, YouTubeProtection.hosts.contains(host), mode != .off, !isException(host: host, isPrivate: isPrivate),
            let privacy, privacy.isEnabled(.youtubeAds, forHost: host, isPrivate: isPrivate) {
             let disabled = YouTubeProtection.hosts.filter { host in
                 let frameURL = URL(string: "https://" + host)

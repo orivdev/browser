@@ -167,8 +167,8 @@ The source code is public: https://github.com/orivdev/browser
 
 ## Before submitting
 
-- [ ] Use 1.7.9 (118) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
+- [ ] Use 1.7.9 (119) or later, which has every fix since 1.0 and leaves YouTube's ads alone. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
 - [ ] oriv.dev/support/ no longer says the iPhone app is coming soon.
 - [ ] Under **Version Release**, choose **Manually release this version** to pick the day.
 
-One risk to know about: Oriv also hides ads on YouTube, and Apple sometimes questions features that change another company's service. Other browsers on the App Store do the same. If the reviewer objects, it can be turned off in the iPhone app without affecting the rest.
+Oriv for iPhone doesn't hide YouTube's ads, because Apple sometimes questions features that change another company's service. Only Oriv for Mac does.

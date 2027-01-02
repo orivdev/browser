@@ -22,6 +22,7 @@ Oriv asks before it opens a link that might work only once, and several ways to 
 
 - **Calls and videos on websites** keep going when you open Control Centre or Notification Centre.
 - **Private tabs** are hidden in the app switcher.
+- **YouTube ads** are no longer hidden on iPhone, from build 119. Blocking on other sites stays the same, and so does Oriv for Mac.
 
 **Reading**
 

@@ -39,7 +39,7 @@ struct PrivacySettingsControls: View {
                 set: { session.settings.privateTabIsolation.isEnabled = $0 }
             ))
         }
-        ForEach(PrivacyLayer.allCases.filter { $0 != .cookieBanners && (Self.showsYouTube || $0 != .youtubeAds) }) { layer in
+        ForEach(PrivacyLayer.allCases.filter { $0 != .cookieBanners && $0 != .youtubeAds }) { layer in
             let unavailable = layer == .globalPrivacyControl && !BrowserPrivacy.supportsGPC
             let detail = if unavailable {
                 OrivStrings.globalPrivacyControlUnavailable
@@ -52,12 +52,6 @@ struct PrivacySettingsControls: View {
                 Toggle(layer.title, isOn: Binding(get: { session.settings.privacy.isEnabled(layer) }, set: { session.settings.privacy.setEnabled($0, layer) }))
                     .disabled(unavailable)
             }
-        }
-        if Self.showsYouTube {
-            Toggle("Skip ads that still start", isOn: Binding(
-                get: { session.settings.privacy.skipYouTubeAds },
-                set: { session.settings.privacy.skipYouTubeAds = $0 }
-            )).disabled(!session.settings.privacy.isEnabled(.youtubeAds) || session.adBlocker.mode == .off)
         }
         SettingRow(detail: "Reject uses known opt-out controls and hides banners when no supported opt-out succeeds.") {
             Picker("Cookie banners", selection: Binding(
@@ -91,13 +85,6 @@ extension PrivacySettingsControls {
         guard let url = URL(string: "https://" + host) else { return }
         for layer in PrivacyLayer.allCases { session.settings.privacy.setException(false, layer, for: url, isPrivate: false) }
     }
-
-    /// The Mac shows the YouTube controls with ad blocking, which they depend on.
-    #if os(macOS)
-    static let showsYouTube = false
-    #else
-    static let showsYouTube = true
-    #endif
 }
 
 /// The built-in list of streaming services where blocking is off by default.
@@ -121,7 +108,7 @@ struct ListedSitesToggle: View {
 }
 
 #if os(macOS)
-/// YouTube ad controls, shown in Settings with ad blocking because they need it on.
+/// YouTube ad controls, shown in Settings with ad blocking because they need it on. iPhone has none of this.
 struct YouTubeAdControls: View {
     let session: BrowserSession
     private var privacy: BrowserPrivacy { session.settings.privacy }
