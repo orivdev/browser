@@ -574,8 +574,10 @@ public final class BrowserSession {
         // related-page configuration, with independent Oriv scheduling and settings.
         configuration.preferences = WKPreferences()
         #endif
-        return insertTab(url: url, isPrivate: opener.isPrivate, configuration: configuration,
-                         dataStore: dataStore, select: true, load: false, opener: opener).webView
+        let tab = insertTab(url: url, isPrivate: opener.isPrivate, configuration: configuration,
+                            dataStore: dataStore, select: true, load: false, opener: opener)
+        tab.takeAppQuestion(from: opener)
+        return tab.webView
     }
 
     private func insertTab(url: URL?, isPrivate: Bool, configuration: WKWebViewConfiguration?,
@@ -588,7 +590,7 @@ public final class BrowserSession {
             returnToOpener = opener.map { (tab.id, $0.id) }
             selectedTabID = tab.id; didSelectTab?(tab)
         }
-        if load && select { tab.activate() }
+        if load && select { tab.personActed(); tab.activate() }
         scheduleSave()
         return tab
     }
@@ -852,6 +854,7 @@ public final class BrowserSession {
         let tab = makeTab(record: TabRecord(title: url.host ?? "Preview", url: url), isPrivate: opener.isPrivate)
         linkPreview = LinkPreview(tab: tab, opener: opener.id)
         updateTabSelection()
+        tab.personActed()
         tab.activate()
         return tab
     }
@@ -904,6 +907,7 @@ public final class BrowserSession {
         let tab = makeTab(record: TabRecord(title: url.host ?? "Page", url: url), isPrivate: isPrivate)
         windowPages.append(tab)
         tab.setProfileActive(true); tab.setSelected(true)
+        tab.personActed()
         tab.activate()
         return tab
     }

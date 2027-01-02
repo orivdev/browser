@@ -1,3 +1,4 @@
+import BrowserCore
 import CoreGraphics
 import ImageIO
 import Observation
@@ -212,5 +213,27 @@ enum ExternalAppText {
         // The link holds the secret behind the codes.
         OneTimeCodeCollection.recognizes(url.absoluteString)
             ? "This website wants to set up verification codes in your authenticator app." : url.absoluteString
+    }
+
+    static let title = "Open in another app?"
+    #if os(macOS)
+    static let nothingOpensIt = "No app on this Mac can open this link"
+    #else
+    static let nothingOpensIt = "No app on this iPhone can open this link"
+    #endif
+
+    /// What a page's link to another app asks: who wants it, and which app opens when that's known. The address is
+    /// shown only where it is a person's, because an app's own links can hold a sign-in.
+    static func question(_ url: URL, from page: URL?, app: String?, isPrivate: Bool) -> String {
+        if ExternalAppLink.setsUpCodes(url) { return detail(url) }
+        let site = page.flatMap(URLDisplay.linkText).map { $0.prefix + $0.host } ?? "This page"
+        let scheme = url.scheme?.lowercased() ?? ""
+        let target: String = switch scheme {
+        case "mailto", "tel", "sms", "facetime", "facetime-audio":
+            (app.map { "use \($0)" } ?? "use another app") + (URLDisplay.linkText(url).map { ": \($0.full)" } ?? "")
+        default: app.map { "open \($0)" } ?? "open a “\(scheme.prefix(40))” link in another app"
+        }
+        let note = isPrivate ? "\n\nThis tab is private, but \(app ?? "the other app") will know about the link." : ""
+        return "\(site) wants to \(target)." + note
     }
 }

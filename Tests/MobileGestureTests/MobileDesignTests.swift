@@ -1201,7 +1201,7 @@ import XCTest
         let other = session.addTab(isPrivate: true, select: false, load: false), tab = session.addTab(isPrivate: true, select: true, load: false)
         session.handleExternalURL?(try XCTUnwrap(URL(string: "oriv-fixture://open")), tab)
         let alert = try await question(over: host)
-        XCTAssertEqual(alert.title, "Open another app?")
+        XCTAssertEqual(alert.title, "Open in another app?")
         session.closeTab(other.id)
         try await stays("The question", for: .milliseconds(300)) { AccessibilityTree.presented(over: host).last === alert }
         session.closeTab(tab.id)
