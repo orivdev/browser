@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import BrowserCore
 import BrowserEngine
 
@@ -197,9 +198,53 @@ import BrowserEngine
     func foreground() { current.foreground(); continuity.setForeground(true) }
     func background() { controllers.values.forEach { $0.background() }; continuity.setForeground(false) }
     func route(_ url: URL) {
-        guard ExternalLinkRouting.accepts(url) else { return }
+        guard let url = ExternalLinkRouting.address(of: url) else {
+            guard ExternalLinkRouting.isWebLink(url) else { return }
+            showFromOutside { [weak self] in
+                self?.current.sheet = nil
+                self?.current.notice = OrivNotice(message: OrivStrings.linkAddressProblem, tone: .danger)
+            }
+            return
+        }
+        if openExternalLinksPrivately, SignInLink.isLikely(url) { linkQuestions.add(LinkQuestion(url: url)); return }
         let isPrivate = openExternalLinksPrivately, profile = current.profileID
         showFromOutside { [weak self] in self?.show(url, isPrivate: isPrivate, profile: profile) }
+    }
+    /// Links that ask where to open.
+    @ObservationIgnored private(set) lazy var linkQuestions = LinkQuestions { [weak self] in await self?.ask($0) } open: { [weak self] question, answer in
+        guard let self else { return }
+        switch answer {
+        case .cancelled: break
+        case .privately: show(question.url, isPrivate: true, profile: current.profileID)
+        case .profile(let id): show(question.url, isPrivate: false, profile: id)
+        }
+    }
+    private func ask(_ question: LinkQuestion) async -> LinkQuestions.Answer? {
+        // Like a link that opens at once, it waits for what is being written and closes any other sheet.
+        guard !isWriting else { return nil }
+        if current.sheet != nil { current.sheet = nil }
+        guard let presenter = MobileWebDelegate.idlePresenter else { return nil }
+        let alert = UIAlertController(title: question.title, message: question.detail, preferredStyle: .alert)
+        let others = profiles.filter { $0.archivedAt == nil && $0.id != current.profileID }
+        let name = profiles.first { $0.id == current.profileID }?.name ?? BrowserProfile.personal.name
+        var answer: LinkQuestions.Answer?
+        func add(_ title: String, _ style: UIAlertAction.Style = .default, _ choice: LinkQuestions.Answer) -> UIAlertAction {
+            let action = UIAlertAction(title: title, style: style) { _ in answer = choice }
+            alert.addAction(action)
+            return action
+        }
+        alert.preferredAction = add("Open in \(name)", .default, .profile(current.profileID))
+        _ = add(OrivStrings.privateTab, .default, .privately)
+        for profile in others { _ = add("Open in \(profile.name)", .default, .profile(profile.id)) }
+        _ = add("Cancel", .cancel, .cancelled)
+        presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
+        // UIKit can take an alert away without an answer, and then the question comes back.
+        while answer == nil, alert.presentingViewController != nil {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { alert.dismiss(animated: false); return nil }
+        }
+        // An action can run just after its alert has gone.
+        for _ in 0..<10 where answer == nil || alert.presentingViewController != nil { try? await Task.sleep(for: .milliseconds(50)) }
+        return answer
     }
     /// Where a link belongs is settled when it arrives, even if it has to wait.
     private func show(_ url: URL, isPrivate: Bool, profile id: UUID) {

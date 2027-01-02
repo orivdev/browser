@@ -147,6 +147,7 @@ struct LinkRulesGroup: View {
         case .profile(let id): "in \(profiles.available.first { $0.id == id }?.name ?? profiles.active.name)"
         }
         if let rule { return "Opens \(place), because of “\(rule.summary)”." }
+        if profiles.asksWhereToOpen(url, from: source?.id) { return "No rule matches, and it may sign you in or work only once, so Oriv asks first." }
         return "No rule matches, so it opens \(place)."
     }
 }

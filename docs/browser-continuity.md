@@ -54,7 +54,19 @@ Before acknowledging a request, the receiver atomically saves its request receip
 
 ## Links from other apps
 
-**Open links from other apps privately** is on by default. Find it in Settings → General → External links on Mac or Settings → Browsing on iPhone. Each web link opens in a new private tab in the profile you're using. You start signed out, even if other private tabs share sign-ins. Private tabs stay out of History, saved sessions and sync. Turn the setting off to open incoming links as regular pages.
+**Open links from other apps privately** is on by default. Find it in Settings → General → External links on Mac or Settings → Browsing on iPhone. Each web link opens in a new private tab in the profile you're using. You start signed out, even if other private tabs share sign-ins. Private tabs stay out of History, saved sessions and sync. Turn the setting off to open incoming links as regular pages in that profile, without a question.
+
+**A link that may sign you in or work only once asks first**, because opening it while signed out can use it up. Nothing loads until you choose:
+
+- **Open in [Profile]** opens a regular tab. Your current profile is the default, and you can choose another.
+- **Private Tab** opens it like any other link.
+- **Cancel** opens nothing.
+
+The question names the site, never the whole address, and on Mac the sending app when macOS identifies it. On Mac it's a sheet on the main window: Return opens the link in the profile shown, ⌘1 to ⌘9 choose a profile, ⌘P is **Private Tab** and Esc cancels. Several links ask one after another. The same link asks once while its question is open. Quitting drops the questions that are left.
+
+Oriv decides this on your device from the address alone (`BrowserCore/SignInLink.swift`). It asks when a parameter is named or looks like a code, token, signature, invitation or email address, when the path names a sign-in or similar step, when the path holds a long random part, and for a short list of document and meeting services that usually need your account. It can be wrong both ways: a plain link may ask, and a one-time link with an ordinary address opens privately at once. To settle it for an app or a site on Mac, add a link rule.
+
+A user name or password in front of the site (`name@example.com`) is left out of the address. A link whose address still isn't valid isn't opened, and Oriv says so.
 
 The **Opened privately** bar belongs to that tab. On Mac it names the sending app when macOS identifies it. **Keep Private** hides just that bar. **Move to [Profile]** opens the current web address in a new regular tab and closes the private tab. The picker starts with the tab's own profile. See [moving private tabs](profiles.md#moving-private-tabs).
 
@@ -63,6 +75,7 @@ On the Mac, **Open links from other apps in a small window** (off by default, Se
 - **Private links on:** each small window has its own memory-only session. Links it opens in a new tab get small windows sharing that session, which ends when the last of them closes. ⌘O moves the live page and its session to a full private window.
 - **Private links off:** the page runs in the profile that was active, with its sign-ins, and is recorded in History. ⌘O moves the live page into that profile's tabs, coming back to the profile if another is on screen.
 - The header's profile menu opens the address again in a chosen profile. No cookies or form state are copied.
+- A link that asks first asks in the main window. Its small window then follows your answer.
 - Small windows aren't tabs: they're never saved, synced or restored. Closing one that holds unsent text asks first.
 
 ### Link rules (Mac)
@@ -72,6 +85,7 @@ On the Mac, **Open links from other apps in a small window** (off by default, Se
 - A rule names an app, a site, or both, and opens those links in a chosen profile or a private tab in the current profile. Rules are tried from top to bottom, and the first match is used. A rule whose profile is archived or deleted is skipped.
 - A site covers its subdomains and everything under its path: `github.com/acme` covers `github.com/acme/app` but not `github.com/acme-labs`. The address that was clicked decides, so a link through a redirecting address is matched by that address, not by where it ends up.
 - macOS says which app sent a link. When it can't, rules that name an app don't match, and rules about sites still do.
+- A link that matches a rule never asks where to open. Pages from Handoff, the `oriv` command and agents, and links you click inside Oriv, don't ask either.
 - A rule that opens a profile brings that profile to the front. With small windows on, the link opens in a small window of that profile, and the main window stays where it is.
 - Rules stay on this Mac. They aren't synced.
 
