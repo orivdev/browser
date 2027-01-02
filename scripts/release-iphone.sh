@@ -51,7 +51,9 @@ info="$app/Info.plist"
 [[ "$(plutil -extract CFBundleIdentifier raw "$info")" == "com.santhoshbalaji.oriv.ios" ]] || { echo "Unexpected bundle ID." >&2; exit 1; }
 [[ "$(plutil -extract CFBundleVersion raw "$info")" == "$build" ]] || { echo "Built version doesn't match project.yml." >&2; exit 1; }
 [[ "$(plutil -extract UIDeviceFamily json -o - "$info")" == "[1]" ]] || { echo "The app isn't iPhone-only." >&2; exit 1; }
-[[ -f "$app/PrivacyInfo.xcprivacy" ]] || { echo "The privacy manifest is missing." >&2; exit 1; }
+for bundle in "$app" "$app/PlugIns/OrivAutoFill.appex"; do
+  [[ -f "$bundle/PrivacyInfo.xcprivacy" ]] || { echo "${bundle##*/} has no privacy manifest." >&2; exit 1; }
+done
 for forbidden in NSPhotoLibraryUsageDescription NSLocationAlwaysUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription \
                  NSHomeKitUsageDescription NSBluetoothAlwaysUsageDescription NSHealthShareUsageDescription NSHealthUpdateUsageDescription; do
   if plutil -extract "$forbidden" raw "$info" >/dev/null 2>&1; then

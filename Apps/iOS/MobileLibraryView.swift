@@ -302,6 +302,7 @@ struct MobileTabsView: View {
                 .searchable(text: $query, isPresented: $searching, placement: .toolbar, prompt: OrivStrings.searchTabs)
                 .toolbar(removing: .search)
                 .onAppear { privateMode = controller.session.selectedTab?.isPrivate == true }
+                .onChange(of:privateMode, initial: true) { _, value in controller.gridShowsPrivate = value }
                 .onChange(of:presented) { _, visible in if visible { privateMode = controller.session.selectedTab?.isPrivate == true } }
                 .onChange(of:controller.session.selectedTab?.isPrivate) { _, value in if !presented { privateMode = value == true } }
                 .toolbar(visible ? .visible : .hidden, for: .navigationBar, .bottomBar)
