@@ -120,7 +120,7 @@ Use synthetic pages and dedicated test accounts when validating signed builds on
 2. Disconnect a device, edit both, clear history on one, reconnect and relaunch; confirm convergence and absence of deleted URL payloads.
 3. Exercise account sign-out/switch, quota exhaustion, rate limiting, interrupted batches, encrypted-key reset and zone removal. Confirm visible failure with local data retained and no cross-account upload.
 4. Verify Handoff withdrawal for private pages, disabled sync, backgrounding and account errors; measure foreground cost with a representative library.
-5. Verify Development/Production separation, warm/cold Handoff, upgrade/data preservation and rollback before considering a production installation. The production release hold remains in place until the implementation-plan gates pass.
+5. Verify Development/Production separation, warm/cold Handoff, upgrade/data preservation and rollback before considering a production installation.
 
 ## Seamless continuity requirement and remaining implementation
 

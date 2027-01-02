@@ -1,6 +1,6 @@
 # Browser architecture
 
-`BrowserCore` contains URL/search interpretation, browser/profile records, JSON persistence and one read-only legacy bookmark adapter. It has no UI dependency. `BrowserEngine` depends only on BrowserCore and system frameworks; it owns WebKit configuration, tab/session lifetimes, site settings, content blocking and transient reader extraction. No AI, EventKit or productivity package remains in the build. Optional CloudKit browser continuity uses an explicit metadata allowlist.
+`BrowserCore` contains URL/search interpretation, browser/profile records, JSON persistence and one read-only legacy bookmark adapter. It has no UI dependency. `BrowserEngine` depends only on BrowserCore and system frameworks; it owns WebKit configuration, tab/session lifetimes, site settings, content blocking and transient reader extraction. The package has no third-party dependencies. Translation and summaries use Apple's on-device models, and the optional Mac assistant lives in the Mac app. Optional CloudKit browser continuity uses an explicit metadata allowlist.
 
 The Mac and iPhone apps provide their own native browsing UI, website dialogs, file selection and download handling. Mac supplies keyboard commands, printing and export. iPhone supplies Browse, Bookmarks, Settings and the standard page share sheet. There is no separate Share extension. The optional browser continuity transport is shared by both apps; dedicated signing configurations enable its iCloud capability.
 

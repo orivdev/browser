@@ -1,6 +1,10 @@
 # Oriv
 
-A native Mac and iPhone browser built with SwiftUI and Apple's system WebKit. The current milestone is a privacy-first, performance-optimized browser with verified web compatibility.
+A native Mac and iPhone browser built with SwiftUI and Apple's system WebKit. No account, no analytics and no Oriv server.
+
+**[Download for Mac](https://oriv.dev/)** (macOS 26 or later, Apple silicon and Intel) · [Releases and checksums](https://github.com/orivdev/browser/releases) · [Changelog](docs/releases/CHANGELOG.md) · [Features](https://oriv.dev/features/) · [Help](https://oriv.dev/support/)
+
+The iPhone app (iOS 26 or later) is in a TestFlight beta without a public invitation.
 
 Open source under the [MIT license](LICENSE). See [contributing](CONTRIBUTING.md) and [dependencies and asset provenance](THIRD_PARTY_NOTICES.md).
 
@@ -8,17 +12,25 @@ Open source under the [MIT license](LICENSE). See [contributing](CONTRIBUTING.md
 
 Oriv is developed and maintained by [Santhosh Balaji S](https://github.com/santhoshbalaji), currently the sole maintainer.
 
-## Browser scope
+## What it does
 
-- Regular and private tabs, Mac private windows, browsing profiles, pinned tabs, session recovery and local history.
-- Local bookmarks and HTML bookmark import/export on Mac.
-- Address/search input with selectable search engine, inline host completion and ranked local suggestions.
-- WebKit content blocking, per-site exceptions, site permissions and browsing-data controls.
-- Native website dialogs, authentication, file uploads and downloads.
-- Find, zoom, Mac reading view, print, PDF/webarchive/picture export and system Password AutoFill support.
-- Native iPhone Browse, Bookmarks and Settings, with separate local profiles and page sharing.
+On Mac and iPhone:
 
-Workspace, AI/chat, dashboards, application/diet tracking, source monitoring, reminders, Calendar links, Workspace cloud sync and the Workspace Share extension have been removed from the active application and package targets. Existing saved databases, documents and credentials are retained on disk. A read-only upgrade imports active saved web links into browser bookmarks; the old database is never migrated or edited. See [upgrade behavior](docs/architecture.md#upgrade-and-data-preservation).
+- Profiles with their own tabs, sign-ins, bookmarks and history, and private tabs with separate website data.
+- Ad and tracker blocking built on WebKit content rules, per-site controls and HTTPS-first browsing. See [ad blocking](docs/ad-blocking.md) and [privacy](docs/privacy.md).
+- Ranked local address suggestions, Find in Page, zoom, downloads, session recovery and Earlier Tabs.
+- [Oriv Passwords](docs/oriv-passwords.md), an optional encrypted password manager, alongside Apple Passwords.
+- Page translation and summaries with Apple's on-device models.
+- Optional sync through your own iCloud account. See [continuity](docs/browser-continuity.md).
+
+On Mac only:
+
+- Split view, small windows, link rules, reading view, HTML bookmark import and export, and page printing and export.
+- A short, fixed list of [extensions](docs/extensions.md).
+- An optional [assistant](docs/assistant-panel.md) that answers on the Mac or, with your own API key, through Claude or GPT. Off by default.
+- The [`oriv` command](docs/command-line.md), and [page reading for AI agents](docs/ai-agents.md) that you allow site by site. Off by default.
+
+Older versions had notes, reminders, dashboards and a chat workspace. They were removed. Their saved databases and documents stay on disk, and active saved links are imported into bookmarks once. See [upgrade behavior](docs/architecture.md#upgrade-and-data-preservation).
 
 ## Run locally
 
@@ -48,9 +60,9 @@ Browser continuity supports optional iCloud bookmarks, history, profile metadata
 
 This runs the scope checks, shared tests, native Mac fixtures, signature/entitlement checks and whitespace validation. Media tests need an unobscured foreground window; a skipped test is not a pass. [Browser quality and remaining priorities](docs/browser-quality.md) distinguishes implementation, local test evidence and release gates. See [manual testing](docs/testing.md), [architecture](docs/architecture.md), [profiles](docs/profiles.md), [ad blocking](docs/ad-blocking.md) and [media compatibility](docs/media-compatibility.md).
 
-## Release status
+## More
 
-The browser-only changes target 0.6.0 (6). The production release hold remains until the [implementation and acceptance gates](docs/browser-implementation-plan.md) pass. The historical [0.5.0 release record](docs/releases/0.5.0.md) describes that earlier artifact, including features since removed from development.
+How versions are built and published: [releasing](docs/releasing.md).
 
 Keyboard: [Mac and address-editor shortcuts](docs/keyboard-shortcuts.md).
 

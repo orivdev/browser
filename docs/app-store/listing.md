@@ -157,7 +157,7 @@ MICROPHONE AND LOCATION
 Used only when a website asks and the person allows it.
 
 PAGE SUMMARIES
-Page menu > Summarize Page appears only where Apple Intelligence is on. It uses Apple's on-device model, and the page's text isn't sent anywhere.
+Page menu > Summarize Page appears on iPhones that support Apple Intelligence. If Apple Intelligence is off, it says so. It uses Apple's on-device model, and the page's text isn't sent anywhere.
 
 The source code is public: https://github.com/orivdev/browser
 ```

@@ -32,8 +32,8 @@ Oriv for Mac ships as a notarized DMG on GitHub Releases. Sparkle updates instal
    - signs the DMG for Sparkle and adds it to `site/appcast.xml` in the website repo, [orivdev/oriv.dev](https://github.com/orivdev/oriv.dev). It expects a checkout at `../oriv.dev`; set `ORIV_SITE_DIR` to use another.
 
    `--verify-only` stops after the checks, without notarizing or touching the feed, to test a build.
-3. To publish, run step 2 with `--publish`: after the DMG it also tags `v<version>`, pushes the tag and creates the GitHub **prerelease** with the DMG and its `.sha256`, using that version's changelog section as notes. Or do that by hand.
-4. In orivdev/oriv.dev, commit `site/appcast.xml` and point the **Download DMG** link in `site/index.html` at the new DMG. GitHub's `/releases/latest` skips prereleases, so the link names the version. Merge to `main`, and that repo's Pages workflow publishes the feed, at which point installed copies see the update.
+3. To publish, run step 2 with `--publish`: after the DMG it also tags `v<version>`, pushes the tag and creates the GitHub release with the DMG and its `.sha256`, using that version's changelog section as notes. Or do that by hand.
+4. In orivdev/oriv.dev, commit `site/appcast.xml` and point the **Download DMG** link in `site/index.html` at the new DMG. The link names the version, so it never points at a file that isn't published yet. Merge to `main`, and that repo's Pages workflow publishes the feed, at which point installed copies see the update.
 
 Publish the GitHub release before the appcast reaches oriv.dev, so the DMG link works when Sparkle first sees it.
 

@@ -53,7 +53,7 @@ Long-pressing a link on iPhone shows its title, domain and full cleaned URL in a
 
 ## HTTPS and GPC
 
-Eligible public HTTP GET navigations use WebKit's `preferredHTTPSNavigationPolicy = .userMediatedFallbackToHTTP`. WebKit provides its first warning when the upgrade fails. If the user requests its HTTP fallback, Oriv cancels that unencrypted request and shows its native **This site doesn't support a secure connection** interstitial with **Continue to HTTP / Go Back**. The extra confirmation is deliberate: the public API has no callback for replacing WebKit's own warning. Continuing records an exact-host HTTPS exception in this profile (memory-only in private). It never grants a server-trust challenge or bypasses a certificate failure.
+Eligible public HTTP GET navigations use WebKit's `preferredHTTPSNavigationPolicy = .errorOnFailure`. If the secure connection fails, WebKit returns an error and never falls back to HTTP by itself. Oriv then shows its native **This site doesn't support a secure connection** page with **Continue to HTTP / Go Back**. Continuing records an exact-host HTTPS exception in this profile (memory-only in private). It never grants a server-trust challenge or bypasses a certificate failure.
 
 Localhost, single-label intranet names, `.local`, loopback, link-local, RFC1918/ULA addresses, carrier-grade NAT and known captive-connectivity endpoints are exempt. Other captive portals can use the explicit per-site HTTPS switch. HTTPS upgrades do not promise encrypted subresources or anonymity.
 
