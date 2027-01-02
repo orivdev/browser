@@ -44,22 +44,20 @@ private final class HeldWrites: VaultStorage {
     func letGo() { goOn.signal() }
 }
 
-/// Every write takes a moment and says when it begins. The second one is under way until the test lets it go on,
-/// so a busy machine can't be past it before the test looks.
+/// Every write takes a moment and says when it begins. The second one is under way until the import is
+/// stopped, so a busy machine can't be past it before the test looks.
 private final class SlowWrites: VaultStorage {
     private let items = MemoryVaultStorage()
-    private let goOn = DispatchSemaphore(value: 0)
     let started = Mutex(0)
     func loadAll() throws -> [SealedItem] { try items.loadAll() }
     func remove(id: UUID) throws { try items.remove(id: id) }
     func save(_ item: SealedItem) throws {
         let number = started.withLock { $0 += 1; return $0 }
-        if number == 2 { _ = goOn.wait(timeout: .now() + 10) }
+        let end = ContinuousClock.now + .seconds(10)
+        while number == 2, !Task.isCancelled, .now < end { Thread.sleep(forTimeInterval: 0.001) }
         Thread.sleep(forTimeInterval: 0.02)
         try items.save(item)
     }
-    /// Stopping waits for the write under way and holds the main thread, so this comes from elsewhere.
-    func letGoSoon() { DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { self.goOn.signal() } }
 }
 
 @MainActor final class VaultImportTests: XCTestCase {
@@ -200,7 +198,6 @@ private final class SlowWrites: VaultStorage {
             try vault.unlock(with: .generate())
             let importing = Task { try await vault.apply(vault.importPlan(for: read(Self.fiveLogins)), replacingConflicts: false) }
             try await eventually("the second write starts") { storage.started.withLock { $0 } == 2 }
-            storage.letGoSoon()
             if locks { vault.lock() } else { vault.stopImports() }
             let written = try storage.loadAll().count
             XCTAssertEqual(written, 2, "The write under way is waited for")
