@@ -11,6 +11,7 @@ import WebKit
     init(owner: MobileWebDelegate) { self.owner = owner }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
+        if body["kind"] as? String == "tap" { owner?.tab?.personTapped(); return }
         owner?.touchedLinkTitle = String((body["title"] as? String ?? "Link").prefix(500))
         owner?.touchedImageURL = (body["image"] as? String).flatMap(URL.init(string:))
         owner?.touchedImageLinkURL = (body["link"] as? String).flatMap(URL.init(string:)).flatMap { AddressResolver.isWebURL($0) ? $0 : nil }
@@ -28,6 +29,9 @@ import WebKit
       if (window.orivImageContextInstalled) return;
       window.orivImageContextInstalled = true;
       let point = {x:0, y:0};
+      window.addEventListener('click', e => {
+        if (e.isTrusted) window.webkit.messageHandlers.orivContext.postMessage({kind:'tap'});
+      }, true);
       document.addEventListener('touchstart', e => {
         if (!e.isTrusted) return;
         if (e.touches.length !== 1) {

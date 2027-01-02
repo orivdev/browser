@@ -40,6 +40,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// Asks sites for their desktop layout, as iPhone Safari's Request Desktop Website does.
     public private(set) var prefersDesktopSite = false
     private static let refusedAddressMessage = "Oriv couldn't open this address."
+    private static let opensAppMessage = "This address opens another app."
     @ObservationIgnored private var requestedNavigation: (navigation: WKNavigation, url: URL)?
     @ObservationIgnored private var failedAddress: URL?
     public private(set) var hasLoaded = false
@@ -181,9 +182,20 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     @ObservationIgnored public var onWebViewDiscarded: (() -> Void)?
     @ObservationIgnored public var onWebViewCreated: ((WKWebView) -> Void)?
     @ObservationIgnored public var onDownload: ((WKDownload) -> Void)?
-    /// Links a click may hand to another app, or to Oriv Passwords for verification codes.
-    static let externalSchemes: Set<String> = ["mailto", "tel", "otpauth", "otpauth-migration"]
+    /// A link for another app, or for Oriv Passwords when it sets up verification codes.
     @ObservationIgnored public var onExternalURL: ((URL) -> Void)?
+    /// Whether the page may still ask to open another app. What the person does allows one question: loading a
+    /// page, so a sign-in can return to its app, or a click. Asking uses it up, and a page can't renew it itself.
+    @ObservationIgnored private var mayAskForApp = false
+    /// The site whose page last asked to open another app.
+    @ObservationIgnored public private(set) var appLinkSite: URL?
+    /// The last address this tab was let through to, which can be one that redirects to an app.
+    @ObservationIgnored private var lastAllowedAddress: URL?
+    #if os(iOS)
+    @ObservationIgnored private var lastTap: TimeInterval?
+    /// The person tapped the page. iOS doesn't tell a tapped link from one the page's own script clicked.
+    public func personTapped() { lastTap = recoveryClock(); personActed() }
+    #endif
     @ObservationIgnored public var onOpenLink: ((URL, Bool) -> Void)?
     /// Shows a Shift-clicked link over this page. Returns false to let WebKit handle the click.
     @ObservationIgnored public var onPreviewLink: ((URL) -> Bool)?
@@ -542,7 +554,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         recoverContentProcessIfPossible()
         guard !hasLoaded, let url else { return }
         if skipHistoryOnActivation { loadAddress(url, typed: false, recordHistory: false) }
-        else { navigate(to: url) }
+        else {
+            // A tab that comes back by itself, as at launch, isn't the person asking for its page.
+            let mayAsk = mayAskForApp
+            navigate(to: url)
+            mayAskForApp = mayAsk
+        }
     }
 
     /// Reclaim only an unattached, idle GET page. Forms, private tabs, media,
@@ -742,6 +759,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     public func navigate(to destination: URL, typed: Bool = false) {
         guard AddressResolver.isWebURL(destination) else { return }
         let destination = settings?.privacy.cleanedNavigationURL(destination, isPrivate: isPrivate) ?? URLCleaner.clean(destination)
+        mayAskForApp = true
         loadAddress(destination, typed: typed)
     }
 
@@ -1332,6 +1350,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // oriv:raw-metric A usual window, for a page that isn't on screen yet.
         if webView.superview == nil, webView.frame.isEmpty { webView.frame = CGRect(x: 0, y: 0, width: 1280, height: 860) }
         navigate(to: url)
+        mayAskForApp = false
         agentLead = .loading
     }
     /// In a tab the agent opened, unless the person is using it, nothing may download, open another
@@ -1403,9 +1422,55 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// its links and scripts work as in any tab, and the agent can't load another page in it. Until a page the
     /// agent asked for arrives, what they did was on the page before it.
     public func personActed() {
+        mayAskForApp = true
         #if os(macOS)
         if isSelected, agentLeads, !(agentLead == .loading && isLoading) { agentLead = .none }
         #endif
+    }
+    /// The click that opened a window also counts in it, instead of on the page it came from.
+    func takeAppQuestion(from opener: BrowserTab) {
+        mayAskForApp = opener.mayAskForApp
+        opener.mayAskForApp = false
+    }
+    /// Whether to ask about a link for another app. A page in a frame needs a click for it.
+    private func asksForApp(_ action: WKNavigationAction, _ url: URL) -> Bool {
+        guard isSelected, isProfileActive else { return false }
+        #if os(macOS)
+        guard !agentLeads, !refusesForAgent else { return false }
+        let clicked = Self.isByPerson(action)
+        #else
+        let clicked = action.navigationType == .linkActivated
+            && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+                // The page's own script can have used up the tap's question before its link arrives.
+                || (mayAskForApp && lastTap.map { recoveryClock() - $0 < 2 } == true))
+        #endif
+        // Setting up verification codes opens Oriv Passwords, so it always takes a click.
+        if ExternalAppLink.setsUpCodes(url) { return action.navigationType == .linkActivated }
+        guard clicked || (mayAskForApp && action.sourceFrame.isMainFrame && action.targetFrame?.isMainFrame != false) else { return false }
+        mayAskForApp = false
+        return true
+    }
+    /// Asks about a link for another app if the page may. A page can also open such a link as a new window, which
+    /// would only stay empty. Returns false for any other address.
+    public func handleAppLink(_ action: WKNavigationAction) -> Bool {
+        guard let url = action.request.url, ExternalAppLink.mayOpen(url), let webView = backingWebView else { return false }
+        let site = site(asking: action, in: webView)
+        guard asksForApp(action, url) else { return true }
+        appLinkSite = site
+        onExternalURL?(url)
+        return true
+    }
+    /// The site behind a link for another app: the page or frame it's on, or the address whose answer was a
+    /// redirect to the app.
+    private func site(asking action: WKNavigationAction, in webView: WKWebView) -> URL? {
+        // WebKit already names the app's address as the page's only when a server redirected there.
+        if webView.url == action.request.url { return lastAllowedAddress ?? url }
+        let origin = action.sourceFrame.securityOrigin
+        guard !origin.host.isEmpty else { return lastAllowedAddress ?? url }
+        var parts = URLComponents()
+        parts.scheme = origin.protocol; parts.host = origin.host
+        if origin.port > 0 { parts.port = origin.port }
+        return parts.url
     }
     public func setProfileActive(_ active: Bool) {
         #if os(macOS)
@@ -1794,7 +1859,8 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         // earlier HTTPS origin in the address bar after the document has changed.
         // During a refused load WebKit can report the initial blank document.
         // Keep the address that the user can retry.
-        if failedAddress == nil, let current = view.url,
+        // A redirect to another app's link isn't a page either.
+        if failedAddress == nil, let current = view.url, !ExternalAppLink.mayOpen(current),
            requestedNavigation == nil || current.absoluteString != "about:blank" { url = current }
         if let currentTitle = view.title, !currentTitle.isEmpty { title = Self.pageTitle(currentTitle) }
         // WebKit may still report a provisional load while the failed page is shown.
@@ -2105,6 +2171,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }
 
     func recordAllowedMainFrameNavigation(_ request: URLRequest) {
+        lastAllowedAddress = request.url
         pendingNavigationMethod = request.httpMethod?.uppercased() ?? "GET"
         pendingNavigationHasBody = request.httpBody != nil || request.httpBodyStream != nil
         pendingProtections = protections(for: request.url).map { (url: request.url, protections: $0) }
@@ -2279,10 +2346,12 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
                 }
             }
         } else {
+            let redirected = mainFrame && webView.url == url, started = requestedNavigation?.url ?? lastAllowedAddress
             if mainFrame { requestedNavigation = nil }
             decisionHandler(.cancel)
-            if navigationAction.navigationType == .linkActivated, Self.externalSchemes.contains(scheme) {
-                onExternalURL?(url)
+            // With no page to stay on, the tab says why it's empty. Trying again asks again.
+            if handleAppLink(navigationAction), redirected, webView.backForwardList.currentItem == nil {
+                showNavigationError(Self.opensAppMessage, destination: started)
             }
         }
     }

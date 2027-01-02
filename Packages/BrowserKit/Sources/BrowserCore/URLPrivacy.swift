@@ -9,6 +9,8 @@ public enum URLCleaner {
         "gbraid", "wbraid", "twclid", "ttclid", "li_fat_id", "mkt_tok", "vero_id", "vero_conv",
         "_gl", "srsltid", "igsh", "oly_enc_id", "oly_anon_id", "irclickid", "ysclid", "_openstat", "rb_clickid", "s_cid"
     ]
+    /// A campaign or click tag, which says nothing about the page. `name` is lowercase.
+    static func isTracking(_ name: String) -> Bool { trackingKeys.contains(name) || name.hasPrefix("utm_") }
     private static let sensitiveKeys: Set<String> = [
         "signature", "sig", "token", "access_token", "id_token", "refresh_token", "auth", "authorization",
         "code", "state", "samlrequest", "samlresponse", "relaystate", "redirect_uri", "redirect_url",
@@ -32,7 +34,7 @@ public enum URLCleaner {
         guard !keys.contains(where: { sensitiveKeys.contains($0) || $0.hasPrefix("x-amz-") || $0.hasPrefix("x-goog-") || $0.hasSuffix("signature") || $0.hasSuffix("_token") }) else { return url }
         let host = url.host?.lowercased() ?? ""
         let kept = zip(parts, keys).filter { _, key in
-            if trackingKeys.contains(key) || key.hasPrefix("utm_") { return false }
+            if isTracking(key) { return false }
             // Only YouTube's sharing marker: `si` is meaningful on many other sites.
             if key == "si", ["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].contains(host) { return false }
             return true

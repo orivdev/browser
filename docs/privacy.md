@@ -26,7 +26,19 @@ A [link opened privately from another app](browser-continuity.md#links-from-othe
 
 On iPhone, Oriv covers private pages and the private tab grid whenever it isn’t in front, so the app switcher doesn’t show them. The cover is also there while Control Centre, Notification Centre or a system question is open, and goes when you return. Regular pages aren’t covered.
 
+A link that may sign you in or work only once asks where to open before anything loads. Oriv decides that on your device from the address alone. It makes no request for it, and waiting links are kept only in memory: never in History, saved sessions, sync, logs or crash reports.
+
 Content blockers still apply in each tab. Oriv’s favicon requests use their own cookieless transport. Private icons stay in the session’s in-memory favicon cache. Explicitly saved downloads can remain on disk. More isolated tabs can increase WebKit memory use because they keep separate website state.
+
+## Links to other apps
+
+A page can ask to open another app, such as a mail app or the app a sign-in belongs to. Oriv asks **Open in another app?**, names the site, and on Mac names the app. Nothing opens until you agree, and there is no setting to always allow a site. In a private tab, the question adds that the other app will know about the link.
+
+- A page may ask after you click or tap, or once as it loads a page you opened, so a sign-in can return to its app. After that it can't ask again until you click.
+- Tabs in the background, pages an agent opened, and frames you haven't clicked in never ask.
+- Links that would open a file, run a script or connect to a server never leave the page. On Mac, neither do links that macOS would open with an app such as Terminal, Finder, Script Editor or Shortcuts.
+- If an address leads straight to an app, the tab says so. **Try Again** asks once more.
+- If no app can open the link, Oriv says so.
 
 ## Clean links
 

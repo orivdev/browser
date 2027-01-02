@@ -83,6 +83,10 @@ import WebKit
     @ObservationIgnored private var lastUsed: [UUID:Double] = [:]
     @ObservationIgnored private var bookmarkMigration: Task<Void, Never>?
     @ObservationIgnored private var delegates: [UUID: MobileWebDelegate] = [:]
+    /// Opens a link in its app and says whether there was one. Tests answer for themselves.
+    @ObservationIgnored var openLinkInApp: (URL, @escaping @MainActor (Bool) -> Void) -> Void = { url, done in
+        UIApplication.shared.open(url) { opened in Task { @MainActor in done(opened) } }
+    }
 
     init(profile: BrowserProfile = .personal, privateTabIsolation: PrivateTabIsolation? = nil, forceEphemeral: Bool = false) {
         #if DEBUG && targetEnvironment(simulator)
@@ -167,17 +171,37 @@ import WebKit
             guard self?.session.isProfileActive == true else { return }
             if OrivPasswords.shared.isEnabled, PasswordsCodeSetup.shared.receive(url, page: tab.url) { return }
             guard self?.appQuestion?.controller?.presentingViewController == nil else { return }
-            let alert = UIAlertController(title: "Open another app?", message: ExternalAppText.detail(url), preferredStyle: .alert)
+            let detail = ExternalAppText.question(url, from: tab.appLinkSite ?? tab.url, app: nil, isPrivate: tab.isPrivate)
+            let alert = UIAlertController(title: ExternalAppText.title, message: detail, preferredStyle: .alert)
+            let page = OrivNotice.Page(id: tab.id, isPrivate: tab.isPrivate)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            alert.addAction(UIAlertAction(title: "Open", style: .default) { [weak self, id = tab.id] _ in
-                guard self?.session.isProfileActive == true, self?.isOpen(id) == true else { return }
-                UIApplication.shared.open(url)
+            alert.addAction(UIAlertAction(title: "Open", style: .default) { [weak self] _ in
+                guard self?.session.isProfileActive == true, self?.isOpen(page.id) == true else { return }
+                self?.openLinkInApp(url) { [weak self] opened in
+                    if !opened { self?.notice = OrivNotice(message: ExternalAppText.nothingOpensIt, tone: .danger, page: page) }
+                }
             })
-            MobileWebDelegate.presenter?.present(alert, animated: true)
-            self?.appQuestion = MobilePageCover(tab: tab.id, controller: alert)
+            self?.askAboutApp(alert, on: tab.id)
         }
         followDownloads()
         if !testing { warmProtection() }
+    }
+    /// A sheet that is still closing isn't a reason to lose the question: a page opened from it can lead straight
+    /// to an app. Anything that stays open is.
+    private func askAboutApp(_ alert: UIAlertController, on tab: UUID) {
+        if let presenter = MobileWebDelegate.idlePresenter {
+            presenter.present(alert, animated: true)
+            appQuestion = MobilePageCover(tab: tab, controller: alert)
+            return
+        }
+        Task { [weak self] in
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, session.isProfileActive, session.selectedTabID == tab,
+                      appQuestion?.controller?.presentingViewController == nil else { return }
+                if MobileWebDelegate.idlePresenter != nil { askAboutApp(alert, on: tab); return }
+            }
+        }
     }
     /// A download from a page. It says so there once the file has a name.
     func begin(_ download: WKDownload, from tab: BrowserTab? = nil) {
