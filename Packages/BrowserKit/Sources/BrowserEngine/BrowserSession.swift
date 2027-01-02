@@ -3,6 +3,17 @@ import Foundation
 import Observation
 import WebKit
 
+/// Why no bookmarks were imported.
+public enum BookmarkImportError: LocalizedError {
+    case savingPaused, notSaved(String)
+    public var errorDescription: String? {
+        switch self {
+        case .savingPaused: "Oriv can’t save bookmarks here right now, so nothing was added."
+        case .notSaved(let reason): "The bookmarks couldn’t be saved, so nothing was added. \(reason)"
+        }
+    }
+}
+
 @MainActor @Observable
 public final class BrowserSession {
     public let isExternalPrivate: Bool
@@ -78,10 +89,17 @@ public final class BrowserSession {
     public var selectedTab: BrowserTab? { tabs.first { $0.id == selectedTabID } }
     public var canReopenTab: Bool { !recentlyClosed.isEmpty }
     public var canUndoBookmarkRemoval: Bool { removedBookmark != nil }
+    public var canUndoBookmarkImport: Bool { importedBookmarks != nil }
     /// The removal to offer Undo for on screen, new for each one. Undo itself outlasts the offer: the Mac's
     /// Edit menu still has it.
     public private(set) var bookmarkUndoOffer: UUID?
-    private var removedBookmark: (bookmark: Bookmark, index: Int)?
+    private var removedBookmark: (bookmark: Bookmark, index: Int)? {
+        if case .removed(let bookmark, let index) = bookmarkChange { (bookmark, index) } else { nil }
+    }
+    private var importedBookmarks: Set<UUID>? { if case .imported(let ids) = bookmarkChange { ids } else { nil } }
+    /// The last one only: a later removal or import takes its place.
+    private enum BookmarkChange { case removed(Bookmark, index: Int), imported(Set<UUID>) }
+    private var bookmarkChange: BookmarkChange?
     /// Which tab each tab was opened from, for placing the next one. Memory only.
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
     /// The selected tab was reached straight from the page that opened it, so closing it goes back there.
@@ -1380,9 +1398,32 @@ public final class BrowserSession {
         bookmarks.append(contentsOf: incoming); saveNow(); return incoming.count
     }
 
+    /// Adds the new ones and returns how many, once they're on disk, with one Undo for all of them.
+    /// If they can't be saved, none are added.
+    public func importAndSaveBookmarks(_ entries: [Bookmark]) throws -> Int {
+        guard !isExternalPrivate, !isShutDown, canPersist else { throw BookmarkImportError.savingPaused }
+        let known = Set(bookmarks.map(\.id))
+        guard importBookmarks(entries) > 0 else { return 0 }
+        let added = Set(bookmarks.map(\.id)).subtracting(known)
+        do { try writer?.confirmLatest() }
+        catch {
+            bookmarks.removeAll { added.contains($0.id) }
+            saveNow()
+            throw BookmarkImportError.notSaved(error.localizedDescription)
+        }
+        completeWrites()
+        bookmarkChange = .imported(added); endBookmarkUndoOffer()
+        return added.count
+    }
+    public func undoBookmarkImport() {
+        guard let imported = importedBookmarks else { return }
+        bookmarkChange = nil
+        bookmarks.removeAll { imported.contains($0.id) }; saveNow()
+    }
+
     public func removeBookmark(_ id: UUID) {
         guard let index = bookmarks.firstIndex(where: { $0.id == id }) else { return }
-        removedBookmark = (bookmarks.remove(at: index), index)
+        bookmarkChange = .removed(bookmarks.remove(at: index), index: index)
         bookmarkUndoOffer = UUID()
         saveNow()
     }
@@ -1392,7 +1433,7 @@ public final class BrowserSession {
         guard !bookmarks.contains(where: { $0.id == removed.bookmark.id || $0.url == removed.bookmark.url }) else { return }
         bookmarks.insert(removed.bookmark, at: min(removed.index, bookmarks.count)); saveNow()
     }
-    public func dismissBookmarkUndo() { removedBookmark = nil; endBookmarkUndoOffer() }
+    public func dismissBookmarkUndo() { if removedBookmark != nil { bookmarkChange = nil }; endBookmarkUndoOffer() }
     public func endBookmarkUndoOffer() { bookmarkUndoOffer = nil }
     public func clearHistory(since date: Date = .distantPast) {
         guard let historyStore else {

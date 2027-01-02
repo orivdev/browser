@@ -39,7 +39,7 @@ struct BrowserQualityTests {
         #expect(parsed.skipped == 4)
         #expect(parsed.bookmarks.first?.title == "A & B 🌐")
         #expect(parsed.bookmarks.first?.url.absoluteString == "https://example.com/?a=1&b=2")
-        #expect(throws: BookmarkTransferError.self) { try BookmarkTransfer.parse(Data(repeating: 65, count: 5_000_001)) }
+        #expect(throws: BookmarkTransferError.self) { try BookmarkTransfer.parse(Data(repeating: 65, count: 50_000_001)) }
     }
     @Test func exportedBookmarksRoundTripWithoutActiveMarkup() throws {
         let item = Bookmark(title: #"<script>alert("x")</script> & 🌐"#, url: URL(string: "https://example.com/?q=%22x%22&a=1")!)

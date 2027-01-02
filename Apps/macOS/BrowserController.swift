@@ -280,7 +280,9 @@ final class BrowserController {
     /// Why the address just entered can't open, shown under the address field until it's edited.
     var addressProblem: AddressProblem?
     var browserError: BrowserActionError?
-    var browserNotice: String?
+    var browserNotice: String? { didSet { noticeOffersImportUndo = false } }
+    /// The notice tells of a bookmark import, so it has Undo while that can still be undone.
+    var noticeOffersImportUndo = false
     /// A short confirmation over the page, such as “Link copied”.
     var pageNotice: OrivNotice?
     /// The same for pages in small windows, by tab.

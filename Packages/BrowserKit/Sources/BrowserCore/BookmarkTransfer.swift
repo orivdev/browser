@@ -4,7 +4,7 @@ public enum BookmarkTransferError: LocalizedError {
     case tooLarge, invalidEncoding, tooMany
     public var errorDescription: String? {
         switch self {
-        case .tooLarge: "Choose a bookmark HTML file smaller than 5 MB."
+        case .tooLarge: "Choose a bookmark HTML file smaller than 50 MB."
         case .invalidEncoding: "This file is not readable UTF-8 bookmark HTML."
         case .tooMany: "Import at most 5,000 bookmarks in one file."
         }
@@ -17,7 +17,8 @@ public enum BookmarkTransfer {
         public let bookmarks: [Bookmark]
         public let skipped: Int
     }
-    private static let maximumSize = 5_000_000, maximumCount = 5_000
+    /// Most of a large export is site icons. Reading 50 MB takes about a second and under 200 MB of memory.
+    private static let maximumSize = 50_000_000, maximumCount = 5_000
 
     /// Reads a file away from the main actor. A file that grows meanwhile is still held to the limit.
     @concurrent public nonisolated static func read(from url: URL) async throws -> Import {

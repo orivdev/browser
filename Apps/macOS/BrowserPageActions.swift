@@ -21,19 +21,28 @@ extension BrowserController {
     func importBookmarks(from url: URL, asks: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }) async {
         let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
+            // Private windows have nowhere to keep them, and a profile whose saving is paused would lose them.
+            guard !session.isExternalPrivate, session.canPersist else { throw BookmarkImportError.savingPaused }
             let parsed = try await BookmarkTransfer.read(from: url)
             // The person can leave this profile meanwhile, and archive it.
             let left = BrowserActionError(title: "Couldn’t import bookmarks", message: "You left this profile before the import finished, so nothing was added.")
             guard session.isProfileActive else { browserError = left; return }
-            let alert = NSAlert(); alert.messageText = "Import \(parsed.bookmarks.count) bookmark link\(parsed.bookmarks.count == 1 ? "" : "s")?"
-            alert.informativeText = "Links will be added to Bookmarks. Existing links are skipped. Folders, passwords, history and website data are not imported. \(parsed.skipped) invalid or duplicate entries were skipped."
+            let name = profile?.name ?? "this profile"
+            let alert = NSAlert(); alert.messageText = "Import \(parsed.bookmarks.count) bookmark link\(parsed.bookmarks.count == 1 ? "" : "s") into \(name)?"
+            alert.informativeText = "Links will be added to this profile’s bookmarks. Existing links are skipped. Folders, passwords, history and website data are not imported. \(parsed.skipped) invalid or duplicate entries were skipped."
             alert.addButton(withTitle: "Import"); alert.addButton(withTitle: "Cancel")
             guard !parsed.bookmarks.isEmpty else { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: "The file had no HTTP or HTTPS bookmark links."); return }
             guard asks(alert) else { return }
             guard session.isProfileActive else { browserError = left; return }
-            let count = self.session.importBookmarks(parsed.bookmarks)
-            browserNotice = "Imported \(count) new bookmark link\(count == 1 ? "" : "s"). Bookmarks you already had were kept."
+            let count = try session.importAndSaveBookmarks(parsed.bookmarks)
+            guard count > 0 else { browserNotice = "You already had all of these bookmarks in \(name)."; return }
+            browserNotice = "Imported \(count) new bookmark link\(count == 1 ? "" : "s") into \(name). Bookmarks you already had were kept."
+            noticeOffersImportUndo = true
         } catch { browserError = BrowserActionError(title: "Couldn’t import bookmarks", message: error.localizedDescription) }
+    }
+    func undoBookmarkImport() {
+        if noticeOffersImportUndo { browserNotice = nil }
+        session.undoBookmarkImport()
     }
     func exportBookmarks() {
         let data = BookmarkTransfer.export(savedBookmarks)

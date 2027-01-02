@@ -181,6 +181,99 @@ import SwiftUI
         XCTAssertNotNil(profiles.controller.browserNotice)
     }
 
+    private func bookmarkFile(in root: URL, _ names: String...) throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("bookmarks.html")
+        try Data(("<DL><p>" + names.map { "<DT><A HREF=\"https://example.com/\($0)\">\($0)</A>" }.joined() + "</DL>").utf8).write(to: file)
+        return file
+    }
+
+    /// A private window forgets everything when it closes, so it can't claim to have imported anything.
+    func testAPrivateWindowNeverSaysItImportedBookmarks() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try bookmarkFile(in: root, "a", "b")
+        let profiles = BrowserProfiles(rootDirectory: root, testing: true)
+        defer { profiles.shutdown() }
+        let id = profiles.createPrivateWindow()
+        let window = try XCTUnwrap(profiles.privateWindows[id])
+        await window.importBookmarks(from: file) { _ in true }
+        XCTAssertNil(window.browserNotice)
+        XCTAssertNotNil(window.browserError)
+        XCTAssertEqual(window.session.bookmarks, [])
+
+        // So the menu imports into the profile behind it, and the question says which one.
+        let importer = BrowserCommands.bookmarkImporter(front: window, regular: profiles.controller)
+        XCTAssertTrue(importer === profiles.controller)
+        let work = BrowserController(testing: true); defer { work.shutdown() }
+        XCTAssertTrue(BrowserCommands.bookmarkImporter(front: work, regular: profiles.controller) === work)
+        var question = ""
+        await importer.importBookmarks(from: file) { question = $0.messageText; return true }
+        XCTAssertEqual(question, "Import 2 bookmark links into Personal?")
+        XCTAssertEqual(importer.session.bookmarks.map(\.title), ["a", "b"])
+        XCTAssertEqual(importer.browserNotice?.contains("into Personal"), true)
+        // It's on disk by the time Oriv says so.
+        let saved = try SessionFileStore(fileURL: root.appendingPathComponent("session.json")).load().snapshot
+        XCTAssertEqual(saved?.bookmarks.map(\.title), ["a", "b"])
+    }
+
+    func testOneUndoTakesBackAWholeBookmarkImport() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try bookmarkFile(in: root, "a", "b", "mine")
+        let profiles = BrowserProfiles(rootDirectory: root, testing: true)
+        defer { profiles.shutdown() }
+        let controller = profiles.controller, session = controller.session
+        let mine = Bookmark(title: "Mine", url: URL(string: "https://example.com/mine")!)
+        session.importBookmarks([mine])
+        XCTAssertFalse(session.canUndoBookmarkImport)
+        await controller.importBookmarks(from: file) { _ in true }
+        XCTAssertEqual(session.bookmarks.count, 3)
+        XCTAssertTrue(session.canUndoBookmarkImport); XCTAssertTrue(controller.noticeOffersImportUndo)
+        let later = Bookmark(title: "Later", url: URL(string: "https://example.com/later")!)
+        session.importBookmarks([later])
+        controller.undoBookmarkImport()
+        XCTAssertEqual(session.bookmarks, [mine, later], "Only what was imported goes")
+        XCTAssertFalse(session.canUndoBookmarkImport); XCTAssertNil(controller.browserNotice)
+        session.flushPersistence()
+        XCTAssertEqual(try SessionFileStore(fileURL: root.appendingPathComponent("session.json")).load().snapshot?.bookmarks.count, 2)
+
+        // Nothing new needs no Undo, and another notice never gets the import's.
+        await controller.importBookmarks(from: file) { _ in true }
+        controller.browserNotice = "Something else"
+        XCTAssertFalse(controller.noticeOffersImportUndo)
+        XCTAssertTrue(session.canUndoBookmarkImport, "The Edit menu still has it")
+        session.removeBookmark(mine.id)
+        XCTAssertFalse(session.canUndoBookmarkImport, "A later removal takes its place")
+        XCTAssertTrue(session.canUndoBookmarkRemoval)
+        await controller.importBookmarks(from: try bookmarkFile(in: root, "a")) { _ in true }
+        XCTAssertFalse(controller.noticeOffersImportUndo)
+        XCTAssertTrue(session.canUndoBookmarkRemoval, "Importing nothing new leaves it alone")
+    }
+
+    func testBookmarksThatCannotBeSavedAreNotReportedAsImported() async throws {
+        for isPaused in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let file = try bookmarkFile(in: root, "a", "b"), saved = root.appendingPathComponent("session.json")
+            if isPaused { try Data("damaged".utf8).write(to: saved) }
+            let profiles = BrowserProfiles(rootDirectory: root, testing: true)
+            defer { profiles.shutdown() }
+            let controller = profiles.controller, session = controller.session
+            XCTAssertEqual(session.canPersist, !isPaused)
+            if !isPaused {
+                session.importBookmarks([Bookmark(title: "Mine", url: URL(string: "https://example.com/mine")!)])
+                session.flushPersistence()
+                try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: saved.path)
+            }
+            defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: saved.path) }
+            await controller.importBookmarks(from: file) { _ in true }
+            XCTAssertNil(controller.browserNotice, "paused: \(isPaused)")
+            XCTAssertNotNil(controller.browserError, "paused: \(isPaused)")
+            XCTAssertEqual(session.bookmarks.map(\.title), isPaused ? [] : ["Mine"], "What was there stays, and nothing else")
+        }
+    }
+
     func testProfilePersistenceMigrationAndRecoverableArchive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
