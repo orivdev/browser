@@ -9,14 +9,24 @@ import Foundation
 public enum SignInLink {
     public static func isLikely(_ url: URL) -> Bool {
         guard AddressResolver.isWebURL(url), let host = url.host?.lowercased() else { return false }
-        // A known wrapper's own address says nothing. Oriv opens what's inside.
-        if let destination = RedirectUnwrapper.destination(for: url) { return isLikely(destination) }
+        // A known wrapper's own address says nothing. What it leads to does.
+        if let destination = destination(inside: url) { return isLikely(destination) }
         let path = url.path(percentEncoded: true)
         return isSignedInService(host, path: path.lowercased())
             || host.split(separator: ".").dropLast(2).contains { signInHosts.contains(String($0)) }
-            || pathAsks(path)
+            || pathAsks(path, host: host)
             || queryAsks(url.query(percentEncoded: true) ?? "", host: host)
             || fragmentAsks(url.fragment(percentEncoded: true) ?? "", host: host)
+    }
+
+    /// Where a known wrapper leads. Outlook puts one around every link in a message.
+    public static func destination(inside url: URL) -> URL? {
+        if let destination = RedirectUnwrapper.destination(for: url) { return destination }
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased().hasSuffix(".safelinks.protection.outlook.com") == true,
+              let values = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter({ $0.name == "url" }), values.count == 1,
+              let target = values[0].value.flatMap({ URL(string: $0, encodingInvalidCharacters: false) }), AddressResolver.isWebURL(target),
+              target.host?.lowercased().hasSuffix(".safelinks.protection.outlook.com") != true else { return nil }
+        return destination(inside: target) ?? target
     }
 
     // MARK: Services
@@ -66,16 +76,26 @@ public enum SignInLink {
     /// A last part after one of these is a subject, as in /wiki/Password or /docs/oauth.
     private static let subjects: Set<String> = [
         "wiki", "tag", "tags", "tagged", "topic", "topics", "category", "categories", "blog", "docs", "documentation",
-        "article", "articles", "news", "dictionary", "definition",
+        "article", "articles", "news", "dictionary", "definition", "package", "packages",
     ]
+    /// Everything below one of these is about its subject too: /docs/auth/web/start, or a branch's name in a repository.
+    private static let references: Set<String> = ["docs", "documentation", "help", "wiki", "tree", "blob"]
     /// What follows one of these is the public number of something to read, watch or buy, however long.
     private static let publicItems: Set<String> = [
         "article", "articles", "content", "story", "stories", "news", "post", "posts", "status", "p", "product", "products", "dp", "item",
         "watch", "video", "videos", "embed", "track", "album", "playlist", "artist", "episode", "show", "channel", "photo", "photos",
+        "clip", "shorts", "live", "read", "commit", "commits", "tree", "blob",
     ]
+    /// Mail click counters use these too, with codes longer than any song or post has.
+    private static let ambiguousItems: Set<String> = ["p", "track"]
+    /// Short links in front of a code, which can be shorter here than elsewhere.
+    private static let linkParts: Set<String> = ["l", "e", "m", "link", "links"]
+    /// Sites where the code is the public number of a story or a snippet.
+    private static let publicHosts: Set<String> = ["apple.news", "gist.github.com"]
 
-    private static func pathAsks(_ path: String) -> Bool {
+    private static func pathAsks(_ path: String, host: String) -> Bool {
         let parts = path.split(separator: "/").map(String.init)
+        let isReference = ["docs.", "developer.", "developers."].contains(where: host.hasPrefix)
         for (index, raw) in parts.enumerated() {
             let pieces = raw.split(separator: ";").map(String.init)
             // Some older sites keep the session here: /cart;jsessionid=…
@@ -83,11 +103,15 @@ public enum SignInLink {
             let part = pieces.first.map(decoded) ?? ""
             let parent = index > 0 ? parts[index - 1].lowercased() : ""
             let isLast = index == parts.count - 1
-            if isSignInWords(part), !(isLast && subjects.contains(parent)) { return true }
+            let isSubject = index > 0 && (isReference || parts[..<index].contains { references.contains($0.lowercased()) })
+                || isLast && subjects.contains(parent)
+            if isSignInWords(part), !isSubject { return true }
             if !part.hasPrefix("@"), isEmail(part) { return true }
             // Map pages keep their place in one long part.
-            guard !publicItems.contains(parent), !part.hasPrefix("data=!"), !isTitle(part) else { continue }
-            if looksRandom(part, atLeast: 20) { return true }
+            guard !part.hasPrefix("data=!"), !isTitle(part), !publicHosts.contains(host) else { continue }
+            if ambiguousItems.contains(parent) { if UUID(uuidString: part) == nil, looksRandom(part, atLeast: 24) { return true } else { continue } }
+            if publicItems.contains(parent) { continue }
+            if looksRandom(part, atLeast: linkParts.contains(parent) ? 16 : 20) { return true }
         }
         return false
     }
@@ -120,7 +144,7 @@ public enum SignInLink {
         "email", "mail", "recipient", "otp", "oob", "auth", "authorization", "oauth", "sso", "saml", "samlrequest", "samlresponse", "relaystate",
         "jwt", "nonce", "secret", "password", "passcode", "pwd", "credential", "hmac", "magic", "login", "signin",
         "verify", "verification", "confirm", "confirmation", "activate", "activation", "reset", "unsubscribe",
-        "callback", "redirect", "return", "returnto", "returnurl", "expires", "expiry",
+        "callback", "return", "returnto", "returnurl", "expires", "expiry",
     ]
     /// Names that hold where to go next, when their value is an address.
     private static let returnNames: Set<String> = ["next", "continue", "dest", "destination", "goto", "to", "back", "target", "service", "url", "uri", "u"]
@@ -128,7 +152,10 @@ public enum SignInLink {
     private static let harmless: Set<String> = [
         "q", "query", "search", "search_query", "keyword", "keywords", "term", "text", "title", "list", "pp",
         // Search result pages and shops add these for themselves.
-        "ei", "ved", "sxsrf", "gs_lcrp", "gs_lp", "sca_esv", "iflsig", "usg", "cvid", "content-id", "click_key", "trackingid", "lipi",
+        "ei", "ved", "sxsrf", "gs_lcrp", "gs_lp", "sca_esv", "iflsig", "usg", "cvid", "content-id", "click_key", "trackingid", "lipi", "sei",
+        "g_ep", "tfs", "tfu", "place-id", "dib", "dib_tag", "linkid", "itmmeta", "algo_pvid", "label", "unique_share_id", "share_id", "context",
+        // Newsletters and app links add these.
+        "_bhlid", "_kx", "cid", "_branch_referrer", "unlocked_article_code",
     ]
     private static let harmlessPrefixes = ["pf_rd_", "pd_rd_"]
     /// Sharing markers that mean something else on other sites.
@@ -171,9 +198,12 @@ public enum SignInLink {
         // Some sites keep their whole address here: #/reset/…?token=…
         if fragment.hasPrefix("/") || fragment.hasPrefix("!/") {
             let parts = fragment.split(separator: "?", maxSplits: 1)
-            return pathAsks(String(parts[0])) || (parts.count > 1 && queryAsks(String(parts[1]), host: host))
+            return pathAsks(String(parts[0]), host: "") || (parts.count > 1 && queryAsks(String(parts[1]), host: host))
         }
-        return fragment.contains("=") ? queryAsks(fragment, host: host) : looksRandom(decoded(fragment), atLeast: 16)
+        if fragment.contains("=") { return queryAsks(fragment, host: host) }
+        // A number made only of digits and a to f is a place in a page, as in a list of changes.
+        let text = decoded(fragment)
+        return looksRandom(text, atLeast: 16) && mixesCase(text.utf8.filter(isLetterOrDigit))
     }
 
     // MARK: Text

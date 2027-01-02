@@ -2,9 +2,9 @@
 /// scripts, in one go, so the page can't change halfway, and it changes nothing in the page.
 enum PageText {
     /// `collectText()` gives the blocks of the main text in order, each as `[element, text]`. Words in links and
-    /// emphasis stay in their paragraph. Line breaks are newlines, and only preformatted text keeps its own spaces.
+    /// emphasis stay in their paragraph. A note beside the text of an article, such as a warning, is part of it. Line breaks are newlines, and only preformatted text keeps its own spaces.
     static let script = #"""
-    const excluded = 'script,style,noscript,template,input,textarea,select,button,form,[contenteditable]:not([contenteditable="false"]),[hidden],[aria-hidden="true"],iframe,nav,aside,footer,header:not(main header,article header),svg,canvas,rt,rp,[role="navigation"],[role="dialog"],[role="alertdialog"]';
+    const excluded = 'script,style,noscript,template,input,textarea,select,button,form,[contenteditable]:not([contenteditable="false"]),[hidden],[aria-hidden="true"],iframe,nav,aside:not(article aside),footer,header:not(main header,article header),svg,canvas,rt,rp,[role="navigation"],[role="dialog"],[role="alertdialog"]';
     const styles = new Map();
     const style = element => {
         let known = styles.get(element);

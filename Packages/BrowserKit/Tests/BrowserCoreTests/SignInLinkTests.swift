@@ -38,10 +38,27 @@ struct SignInLinkTests {
         "https://example.com/p?next=2", "https://code.example.com/acme/app/pull/128#issuecomment-2561234567",
         "https://code.example.com/acme/app/commit/3f2a9b1c4d5e", "https://example.com/page#section-2", "https://example.com/page#t=120",
         "https://example.com/page#:~:text=enter%20your%20token=abc", "https://www.npmjs.com/package/react@18.2.0",
+        "https://code.example.com/acme/app/commit/3f2a9b1c4d5e6f708192a3b4c5d6e7f83f2a9b1c", "https://code.example.com/acme/app/tree/feature/oauth-login",
+        "https://code.example.com/acme/app/blob/3f2a9b1c4d5e6f708192a3b4c5d6e7f83f2a9b1c/README.md#L10-L20",
+        "https://code.example.com/acme/app/pull/128/files#diff-3f2a9b1c4d5e6f708192a3b4c5d6e7f83f2a9b1c4d5e6f708192a3b4c5d6e7f8",
+        "https://gist.github.com/ana/3f2a9b1c4d5e6f708192a3b4c5d6e7f8", "https://www.npmjs.com/package/oauth",
+        // Help and documentation about signing in.
+        "https://docs.example.com/en/authentication/keys", "https://example.com/docs/auth/web/start", "https://docs.example.com/payments/checkout",
+        "https://developers.example.com/identity/sign-in/web", "https://support.example.com/help/reset-your-password",
+        // What shops, maps, news and newsletters add for themselves.
+        "https://www.google.com/maps/place/Pier/?g_ep=EgoyMDI2MTIzMC4wIKXMDSoASAFQAw%3D%3D", "https://www.google.com/travel/flights/search?tfs=CBwQAhoeEgoyMDI3LTAxLTE1agcIARIDTUFBcgcIARIDREVM",
+        "https://maps.apple.com/place?place-id=I3F2A9B1C4D5E6F70", "https://www.google.com/search?q=ferry&sei=Zk3dZ9aLEoWFhbIPr5yX4Ao",
+        "https://shop.example.com/dp/B0ABC12345?dib=eyJ2IjoiMSJ9.Ab3dEf6hIj9kLm2nOp5qRs&dib_tag=se", "https://shop.example.com/dp/B0ABC12345?linkId=3f2a9b1c4d5e6f708192a3b4c5d6e7f8",
+        "https://stay.example.com/rooms/123?unique_share_id=7c9e6679-7425-40de-944b-e07fc1f90ae7", "https://social.example.com/r/ferries/comments/1a2b3c?share_id=Ab3dEf6hIj9kLm2nOp5q",
+        "https://apple.news/AGq7s1L5aQGSZ8sJKRzzXEg", "https://news.google.com/read/CBMiAb3dEf6hIj9kLm2nOp5qRsTu4Vw",
+        "https://news.example.com/2026/12/30/ferry.html?unlocked_article_code=1.Ab3d.Ef6hIj9kLm2nOp5q",
+        "https://letters.example.com/p/the-ferry-is-back?r=3f2a9&triedRedirect=true", "https://letters.example.com/p/ferry?_bhlid=3f2a9b1c4d5e6f708192a3b4c5d6e7f83f2a9b1c",
+        "https://www.youtube.com/clip/UgkxAb3dEf6hIj9kLm2nOp5qRsTu4VwXyZ01",
         // Services, outside their documents and meetings.
         "https://zoom.us/pricing", "https://www.dropbox.com/features", "https://www.figma.com/community",
         // What a known wrapper leads to decides.
         "https://www.google.com/url?q=https%3A%2F%2Fnews.example.com%2Fstory&sa=D",
+        "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fnews.example.com%2Fstory&data=05%7C02%7Cana%40example.com%7C3f2a9b1c4d5e6f708192&reserved=0",
     ])
     func opensPrivatelyAtOnce(_ address: String) throws {
         #expect(!SignInLink.isLikely(try #require(URL(string: address))))
@@ -59,6 +76,9 @@ struct SignInLinkTests {
         "https://example.com/join/team-blue", "https://example.com/unsubscribe", "https://example.com/blog/verify/8241",
         "https://app.example.com/l/Ab3dEf6hIj9kLm2nOp5qRs8t", "https://example.com/s/7c9e6679-7425-40de-944b-e07fc1f90ae7",
         "https://example.com/go/hbGciOiJIUzI1NiJ9.zdWIiOiI3In0.Ab3-xY9_kLmN8pQr2sT5",
+        "https://click.example.com/track/Ab3dEf6hIj9kLm2nOp5qRs8tUv1w", "https://example.com/p/Ab3dEf6hIj9kLm2nOp5qRs8tUv",
+        "https://app.example.com/l/Ab3dEf6hIj9kLm2n", "https://docs.example.com/login", "https://developer.example.com/account",
+        "https://support.example.com/auth/v3/signin", "https://example.com/start?redirect=home",
         // Names of parameters.
         "https://example.com/?code=482913", "https://example.com/start?access_token=abc", "https://example.com/start?inviteCode=blue",
         "https://example.com/start?oobCode=abc", "https://example.com/start?email=ana", "https://example.com/start?ticket=ST-12",
@@ -81,9 +101,20 @@ struct SignInLinkTests {
         "https://www.figma.com/design/1/Plan", "https://acme.atlassian.net/browse/APP-12",
         // A known wrapper around one.
         "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fverify%3Ftoken%3Dabc&sa=D",
+        "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.com%2Fverify%3Ftoken%3Dabc&data=05&reserved=0",
+        "https://eur01.safelinks.protection.outlook.com/?url=javascript%3Aalert(1)&data=Ab3dEf6hIj9kLm2nOp5qRs",
     ])
     func asksFirst(_ address: String) throws {
         #expect(SignInLink.isLikely(try #require(URL(string: address))))
+    }
+
+    @Test func aWrapperLeadsToOneSite() throws {
+        func inside(_ text: String) throws -> String? { SignInLink.destination(inside: try #require(URL(string: text)))?.absoluteString }
+        let wrapper = "https://eur01.safelinks.protection.outlook.com/?data=05&url="
+        #expect(try inside(wrapper + "https%3A%2F%2Fexample.com%2Fa%3Fb%3Dc") == "https://example.com/a?b=c")
+        #expect(try inside(wrapper + "https%3A%2F%2Fexample.com%2F&url=https%3A%2F%2Fother.example%2F") == nil)
+        #expect(try inside("https://safelinks.protection.outlook.com.example/?url=https%3A%2F%2Fexample.com") == nil)
+        #expect(try inside("https://example.com/?url=https%3A%2F%2Fother.example") == nil)
     }
 
     @Test func aUserNameInFrontOfTheSiteIsLeftOut() throws {

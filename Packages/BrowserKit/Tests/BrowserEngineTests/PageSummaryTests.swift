@@ -36,7 +36,7 @@ import XCTest
     private static func many(_ text: String, _ count: Int) -> String { String(repeating: text, count: count) }
     private static let page = """
         <nav>Home News Sport</nav><main><h1>The ferry is back</h1><p>\(many(ferry, 6))</p><h2>Bread</h2><p>\(many(bakery, 3))<b>\(many(bakery, 3))</b></p>
-        <h2>School</h2><p id=last>\(many(school, 6))</p><form>SECRET form</form><p hidden>SECRET hidden</p></main><footer>SECRET footer</footer>
+        <h2>School</h2><p id=last>\(many(school, 6))</p><form>SECRET form</form><p hidden>SECRET hidden</p><article><aside><p>SECRET note</p></aside></article></main><footer>SECRET footer</footer>
         """
     /// Answers with the first sentence of the part it was given.
     private nonisolated static func firstSentence(_ prompt: String) -> String {

@@ -40,7 +40,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     /// Asks sites for their desktop layout, as iPhone Safari's Request Desktop Website does.
     public private(set) var prefersDesktopSite = false
     private static let refusedAddressMessage = "Oriv couldn't open this address."
-    private static let opensAppMessage = "This address opens another app."
+    public static let opensAppMessage = "This address opens another app instead of a page. Try again to be asked once more."
     @ObservationIgnored private var requestedNavigation: (navigation: WKNavigation, url: URL)?
     @ObservationIgnored private var failedAddress: URL?
     public private(set) var hasLoaded = false
@@ -1439,13 +1439,13 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         guard !agentLeads, !refusesForAgent else { return false }
         let clicked = Self.isByPerson(action)
         #else
-        let clicked = action.navigationType == .linkActivated
-            && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-                // The page's own script can have used up the tap's question before its link arrives.
-                || (mayAskForApp && lastTap.map { recoveryClock() - $0 < 2 } == true))
+        // The page's own script can have used up the tap's question before its link arrives. VoiceOver and Switch
+        // Control can take longer, but don't let a page ask again and again either.
+        let clicked = action.navigationType == .linkActivated && mayAskForApp
+            && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning || lastTap.map { recoveryClock() - $0 < 2 } == true)
         #endif
         // Setting up verification codes opens Oriv Passwords, so it always takes a click.
-        if ExternalAppLink.setsUpCodes(url) { return action.navigationType == .linkActivated }
+        if ExternalAppLink.setsUpCodes(url), !clicked || action.navigationType != .linkActivated { return false }
         guard clicked || (mayAskForApp && action.sourceFrame.isMainFrame && action.targetFrame?.isMainFrame != false) else { return false }
         mayAskForApp = false
         return true

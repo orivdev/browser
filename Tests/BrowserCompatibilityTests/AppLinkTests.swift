@@ -82,7 +82,7 @@ import XCTest
         XCTAssertEqual(tab.appLinkSite?.host, "127.0.0.1")
         try await waitForFixtureCondition("loading ends", timeout: 10) { !tab.isLoading }
         // There's no page to go back to, so the tab says why it's empty, and trying again asks again.
-        XCTAssertEqual(tab.errorMessage, "This address opens another app.")
+        XCTAssertEqual(tab.errorMessage, BrowserTab.opensAppMessage)
         XCTAssertEqual(tab.url, address)
         tab.reload()
         try await arrives(Array(repeating: "example-app://signed-in?code=1", count: 2))
@@ -126,6 +126,19 @@ import XCTest
         XCTAssertTrue(session.selectedTab === front)
         XCTAssertFalse(hidden.isLoading)
     }
+    #if os(iOS)
+    func testAScriptsClickOnACodeSetupLinkNeedsATap() async throws {
+        let tab = try await open("/app-links"), link = "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP"
+        let click = "{ const a = document.createElement('a'); a.href = '\(link)'; document.body.append(a); a.click(); } 0"
+        _ = try await tab.webView.evaluateJavaScript(click)
+        try await nothingMore()
+        tab.personTapped()
+        _ = try await tab.webView.evaluateJavaScript(click)
+        try await arrives([link])
+        _ = try await tab.webView.evaluateJavaScript(click)
+        try await nothingMore([link])
+    }
+    #endif
     #if os(macOS)
     func testAnAgentsPageNeverAsks() async throws {
         let tab = session.addTab(load: false)

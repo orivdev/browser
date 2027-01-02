@@ -209,7 +209,7 @@ public final class PageSummary {
     /// The page's visible text, a paragraph at a time. The elements stay behind so a point can lead back to one.
     static let readScript = PageText.script + #"""
     const text = collectText();
-    let found = text.found.map(([element, words]) => [element, words.replace(/\s+/g, ' ').trim()]).filter(([, line]) => line.length > 1);
+    let found = text.found.map(([element, words]) => [element, words.replace(/\s+/g, ' ').trim()]).filter(([element, line]) => line.length > 1 && !element.closest('aside'));
     let partial = text.partial;
     // Beside enough written paragraphs, lists and tables are mostly sources, links and figures.
     const size = lines => lines.reduce((sum, [, line]) => sum + line.length, 0);

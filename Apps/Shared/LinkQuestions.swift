@@ -9,7 +9,7 @@ struct LinkQuestion: Equatable {
 
     /// Only the site: the rest of the address can hold the sign-in itself.
     private var site: String {
-        URLDisplay.linkText(url).map { $0.prefix + $0.host } ?? "this site"
+        URLDisplay.linkText(SignInLink.destination(inside: url) ?? url).map { $0.prefix + $0.host } ?? "this site"
     }
     var title: String { "Where should the link to \(site) open?" }
     var detail: String {

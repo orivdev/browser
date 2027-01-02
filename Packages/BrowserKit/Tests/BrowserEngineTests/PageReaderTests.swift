@@ -149,6 +149,14 @@ import XCTest
         XCTAssertTrue(unmarked.hasMainText)
     }
 
+    func testANoteInsideTheArticleStays() async throws {
+        let page = try await read("""
+            <aside>Most read</aside><article><h1>The ferry is back</h1><p>\(Self.many(Self.ferry, 14))</p>
+            <aside role=note><p>Warning: the pier is icy.</p></aside><p>\(Self.bakery)</p></article>
+            """)
+        XCTAssertTrue(page.text.contains("Warning: the pier is icy.")); XCTAssertFalse(page.text.contains("Most read"))
+    }
+
     func testAPagedArticleIsReadAsFarAsItIsLoaded() async throws {
         let tab = try await open("""
             <link rel=next href=/page?2><article><h1>The long crossing</h1><p>\(Self.many(Self.ferry, 20))</p>
