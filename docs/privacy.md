@@ -131,7 +131,15 @@ Pictures and PDFs of a page are made on your device, and nothing is saved until 
 
 The first time a profile's tabs are saved on a new day, Oriv keeps the regular tabs the day before ended with: their titles, addresses and pinned state. It keeps the newest seven days that had tabs, one owner-only file for each, in the profile's own folder on the device. They aren't synced, and private tabs are never included.
 
-Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address.
+Clearing history, for any period, deletes all of them. Forgetting a site removes that site's pages from every day, and removing one visit from History removes that address. A page that stops loading halfway loses only its unfinished visit.
+
+## Damaged history
+
+If a profile's history file is damaged, Oriv moves it aside in the same folder (`history-damaged-`, the date and time, `.sqlite`), starts an empty one and says so once. Tabs and bookmarks are kept. The newest two such copies stay on the device and are never synced. Clearing history, for any period, or forgetting a site deletes them.
+
+Which visits had been erased can't be known after that. So with sync on, visits from before the damage don't come back to that profile on that device, and ones not sent yet aren't sent. Other devices keep their history.
+
+A file that only can't be opened for now, because it's in use, the disk is full or there's no permission, is left as it is. Oriv goes on saving tabs and bookmarks, but not visits, and that profile doesn't sync until the file opens again.
 
 ## Maintained rules and licences
 

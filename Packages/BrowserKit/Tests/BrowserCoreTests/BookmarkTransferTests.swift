@@ -58,12 +58,20 @@ import Testing
         #expect(title == (piece == "&amp;" ? String(repeating: "&", count: 500) : piece == "<b>" ? "x" : String(repeating: "<", count: 500)))
     }
 
+    /// Firefox and Chrome put each site's icon in the file.
+    @Test(.timeLimit(.minutes(1))) func anExportWithIconsIsRead() throws {
+        let icon = String(repeating: "QUJDREVG", count: 1_000)
+        let html = (0..<1_500).map { "<DT><A HREF=\"https://example.com/\($0)\" ICON=\"data:image/png;base64,\(icon)\">Page \($0)</A>" }.joined(separator: "\n")
+        #expect(html.utf8.count > 10_000_000)
+        #expect(try BookmarkTransfer.parse(Data(html.utf8)).bookmarks.count == 1_500)
+    }
+
     @Test func aFileOverTheLimitIsRefused() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         try Data("<a href='https://example.com/'>One</a>".utf8).write(to: url)
         #expect(try await BookmarkTransfer.read(from: url).bookmarks.map(\.title) == ["One"])
-        try Data(repeating: 65, count: 5_000_001).write(to: url)
+        try Data(repeating: 65, count: 50_000_001).write(to: url)
         await #expect(throws: BookmarkTransferError.tooLarge) { try await BookmarkTransfer.read(from: url) }
     }
 }

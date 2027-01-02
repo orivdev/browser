@@ -192,6 +192,34 @@ import XCTest
         XCTAssertTrue(controller.session.canUndoBookmarkRemoval)
     }
 
+    func testTheImportNoticeHasUndoOnlyWhileItCanBeUndone() async throws {
+        let controller = BrowserController(testing: true); defer { controller.shutdown() }
+        let window = makeWindow(controller); defer { window.close() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).html")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("<A HREF=\"https://example.test/atlas\">Atlas</A>".utf8).write(to: file)
+        /// The notice's own dismiss button isn't an AppKit one, so Undo is the only one there can be.
+        func undoButton() -> NSButton? {
+            guard let banner = marker("browserNoticeBanner", in: window), let root = window.contentView else { return nil }
+            let frame = banner.convert(banner.bounds, to: nil)
+            return descendants(root).compactMap { $0 as? NSButton }.first {
+                let button = $0.convert($0.bounds, to: nil)
+                return !button.isEmpty && frame.contains(NSPoint(x: button.midX, y: button.midY))
+            }
+        }
+        await controller.importBookmarks(from: file) { _ in true }
+        try await eventually("Undo is offered") { undoButton() != nil }
+        controller.browserNotice = "Something else"
+        try await eventually("another notice has no Undo") { self.marker("browserNoticeBanner", in: window) != nil && undoButton() == nil }
+
+        controller.undoBookmarkImport()
+        await controller.importBookmarks(from: file) { _ in true }
+        try await eventually("Undo is offered again") { undoButton() != nil }
+        try XCTUnwrap(undoButton()).performClick(nil)
+        XCTAssertEqual(controller.session.bookmarks, [])
+        try await eventually("the notice goes") { self.marker("browserNoticeBanner", in: window) == nil }
+    }
+
     /// The banner on screen can still be the old one just after a second bookmark is removed.
     func testAnOldBookmarkOfferNeitherUndoesNorEndsANewerOne() async throws {
         let controller = BrowserController(testing: true); defer { controller.shutdown() }

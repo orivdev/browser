@@ -1310,7 +1310,12 @@ struct BrowserWindow: View {
                     if showsBookmarkUndo { BookmarkUndoBanner(session: session) }
                     if let notice = profiles?.continuity.notice { ContinuityNotice(text: notice) }
                     if let notice = controller.browserNotice {
-                        OrivBanner(notice, tone: .success, dismiss: { controller.browserNotice = nil })
+                        OrivBanner(message: notice, tone: .success, dismiss: { controller.browserNotice = nil }) {
+                            if controller.noticeOffersImportUndo, session.canUndoBookmarkImport {
+                                Button(OrivStrings.undo) { controller.undoBookmarkImport() }.orivButton(.link)
+                            }
+                        }
+                        .browserGeometryMarker("browserNoticeBanner")
                     }
                     if let notice = session.persistenceNotice {
                         OrivBanner(notice, tone: .warning, symbol: "externaldrive.badge.exclamationmark",

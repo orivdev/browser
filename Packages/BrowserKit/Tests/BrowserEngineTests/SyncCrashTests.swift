@@ -432,6 +432,56 @@ import XCTest
         }
     }
 
+    /// The database that listed what was erased is damaged before sync has heard of it. Neither this device's
+    /// own unsent visit nor the one iCloud still has may come back, and the other devices keep theirs.
+    func testErasedHistoryStaysErasedWhenItsListIsDamaged() async throws {
+        for archives in [false, true] {
+            let label = archives ? "archived" : "open"
+            let root = URL.temporaryDirectory.appendingPathComponent("SyncCrashTests-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let cloud = CrashCloud(), work = BrowserProfile(name: "Work"), first = ProfilePair(root, work, cloud)
+            try await first.join()
+            func entry(_ name: String) -> HistoryEntry { HistoryEntry(title: name, url: URL(string: "https://example.test/\(name)")!) }
+            func key(_ visit: HistoryEntry) -> String { ContinuityRecord.historyKey(work.id, visit.id) }
+            let sent = entry("sent"), unsent = entry("unsent")
+            first.work.selectedTab?.recordHistoryVisit?(sent, true)
+            for _ in 0..<2 { await first.sync.syncNow() }
+            XCTAssertTrue(cloud.isAlive(key(sent)), label)
+            first.work.selectedTab?.recordHistoryVisit?(unsent, true)
+            for session in [first.personal, first.work] { session.saveNow(); session.flushPersistence() }
+            first.sync.flushPersistence()
+            first.replica.failing = .always
+            first.work.removeHistory(unsent.id); first.work.removeHistory(sent.id)
+            first.finish()
+            try Data("damaged".utf8).write(to: root.appendingPathComponent("work/history.sqlite"))
+
+            let second = ProfilePair(root, work, cloud)
+            XCTAssertTrue(second.work.canPersist, label)
+            second.sync.refreshLocal()
+            if archives { second.isWorkArchived = true; second.sync.profilesChanged() }
+            for _ in 0..<3 { await second.sync.syncNow() }
+            second.isWorkArchived = false
+            second.sync.profilesChanged()
+            for _ in 0..<3 { await second.sync.syncNow() }
+            XCTAssertEqual(second.work.history, [], label)
+            XCTAssertFalse(cloud.received.contains { $0.id == key(unsent) && $0.payload != nil }, "\(label): it was sent")
+            XCTAssertTrue(cloud.isAlive(key(sent)), "\(label): a lost list mustn't erase other devices' history")
+            // What's visited from now on is shared as before.
+            let next = entry("next")
+            second.work.selectedTab?.recordHistoryVisit?(next, true)
+            for _ in 0..<2 { await second.sync.syncNow() }
+            XCTAssertTrue(cloud.isAlive(key(next)), label)
+            for session in [second.personal, second.work] { session.saveNow(); session.flushPersistence() }
+            second.sync.flushPersistence(); second.finish()
+
+            let third = ProfilePair(root, work, cloud)
+            for _ in 0..<3 { await third.sync.syncNow() }
+            XCTAssertEqual(third.work.history.map(\.id), [next.id], "\(label): nor at a later launch")
+            XCTAssertFalse(cloud.received.contains { $0.id == key(unsent) && $0.payload != nil }, label)
+            third.finish()
+        }
+    }
+
     /// Archived, a profile isn't read at the next launch either. Whether its erased visits are known has to be remembered.
     func testAnArchivedProfilesHistoryIsSentOnlyIfItsErasuresWereRead() async throws {
         for isDamaged in [true, false] {
