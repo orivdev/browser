@@ -66,6 +66,7 @@ suites=(
   MobilePageToolsTests
   MobileSuggestionTests
   MobileGridCardTests
+  MobileLeavingTests
   MobileDownloadRecoveryTests
   MobilePasswordsTests
   TabGestureTests

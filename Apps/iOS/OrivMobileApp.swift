@@ -79,7 +79,7 @@ import BrowserCore
             .task { await BrowserUpgradeCleanup.retireOldAlerts() }
             // A verification code setup link goes to Oriv Passwords, not to a tab.
             .onOpenURL { if !PasswordsCodeSetup.shared.receive($0) { profiles.route($0) } }
-            .onChange(of: phase) { _, value in value == .active ? profiles.foreground() : profiles.background() }
+            .onChange(of: phase) { _, phase in profiles.phaseChanged(to: phase) }
     }
 }
 

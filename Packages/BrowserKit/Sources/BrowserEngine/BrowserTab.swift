@@ -99,6 +99,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
     }()
     #endif
     public private(set) var mediaSuspended = false
+    @ObservationIgnored private weak var viewWithSuspendedMedia: WKWebView?
     /// Mac sidebar metadata, updated by media events without a row polling loop.
     public private(set) var isPlayingAudio = false
     #if os(macOS)
@@ -496,7 +497,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         WebContentProcesses.shared.track(self)
         onWebViewCreated?(view)
         applySiteSettings()
-        view.setAllMediaPlaybackSuspended(mediaSuspended || !isProfileActive, completionHandler: nil)
+        updateMediaSuspension()
         if let state = savedInteractionState {
             savedInteractionState = nil; hasLoaded = true; isRestoringWebView = true
             // Only a committed GET can enter the saved-state path. WebKit may
@@ -1091,7 +1092,15 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
             if (selection && texts.some(text => fold(selection.toString()) === fold(text))) selection.removeAllRanges();
             """, arguments: ["texts": texts], in: nil, in: .defaultClient) { _ in }
     }
-    public func toggleMediaSuspension() { mediaSuspended.toggle(); backingWebView?.setAllMediaPlaybackSuspended(mediaSuspended || !isProfileActive, completionHandler: nil) }
+    public func toggleMediaSuspension() { mediaSuspended.toggle(); updateMediaSuspension() }
+    /// WebKit counts suspensions, and media goes on only once each has been ended. So it's told about changes only.
+    private func updateMediaSuspension() {
+        guard let view = backingWebView else { return }
+        let suspends = mediaSuspended || !isProfileActive
+        guard suspends != (viewWithSuspendedMedia === view) else { return }
+        viewWithSuspendedMedia = suspends ? view : nil
+        view.setAllMediaPlaybackSuspended(suspends, completionHandler: nil)
+    }
     #if os(macOS)
     private static let tabAudioScriptPrefix = "// Oriv tab audio\n"
 
@@ -1404,7 +1413,7 @@ public final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate {
         #endif
         isProfileActive = active
         if !active { stopCapture() }
-        backingWebView?.setAllMediaPlaybackSuspended(mediaSuspended || !active, completionHandler: nil)
+        updateMediaSuspension()
         if active { recoverContentProcessIfPossible(); notifyDocumentReady() }
     }
     func setSelected(_ selected: Bool) {

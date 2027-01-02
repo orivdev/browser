@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import BrowserCore
 import BrowserEngine
 
@@ -194,6 +195,15 @@ import BrowserEngine
     }
     /// Every profile open in this run, for changes that reach all of their tabs.
     var openControllers: [MobileController] { Array(controllers.values) }
+    /// Control Centre, Notification Centre and system questions only make Oriv inactive, so a call or a video goes on.
+    func phaseChanged(to phase: ScenePhase) {
+        switch phase {
+        case .active: foreground()
+        case .background: background()
+        // The app switcher starts here too, and Oriv can be closed from it.
+        default: openControllers.forEach { $0.session.saveNow() }
+        }
+    }
     func foreground() { current.foreground(); continuity.setForeground(true) }
     func background() { controllers.values.forEach { $0.background() }; continuity.setForeground(false) }
     func route(_ url: URL) {
