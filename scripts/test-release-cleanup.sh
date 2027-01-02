@@ -41,8 +41,8 @@ xcodebuild() {
     echo "${UPLOAD_SAYS:-EXPORT SUCCEEDED}"
   else
     archive=build/release-iphone/1.2.3-9/Oriv.xcarchive
-    mkdir -p build/iPhoneReleaseDerivedData "$archive"/{dSYMs,Products/Applications/Oriv.app}
-    touch "$archive/Products/Applications/Oriv.app/PrivacyInfo.xcprivacy"
+    mkdir -p build/iPhoneReleaseDerivedData "$archive"/{dSYMs,Products/Applications/Oriv.app/PlugIns/OrivAutoFill.appex}
+    touch "$archive"/Products/Applications/Oriv.app/{,PlugIns/OrivAutoFill.appex/}PrivacyInfo.xcprivacy
   fi
 }
 export -f git codesign strings plutil xcodebuild

@@ -71,7 +71,7 @@ Use a `CURRENT_PROJECT_VERSION` higher than any build already uploaded. Commit, 
 ORIV_DEVELOPMENT_TEAM=<team> ORIV_ASC_ISSUER_ID=<issuer> scripts/release-iphone.sh
 ```
 
-The script archives the ContinuityRelease build, then checks the bundle ID, build number, iPhone-only device family, privacy manifest, the default-browser privacy rules and that no private WebKit names are inside. It then uploads to App Store Connect. The build appears in TestFlight after Apple processes it. External testers and a public link need Beta App Review once per version. The App Store page's text, answers and checklist are in [app-store/listing.md](app-store/listing.md).
+The script archives the ContinuityRelease build, then checks the bundle ID, build number, iPhone-only device family, the privacy manifests of the app and its AutoFill extension, the default-browser privacy rules and that no private WebKit names are inside. It then uploads to App Store Connect. The build appears in TestFlight after Apple processes it. External testers and a public link need Beta App Review once per version. The App Store page's text, answers and checklist are in [app-store/listing.md](app-store/listing.md).
 
 ## Disk space
 

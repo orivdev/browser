@@ -160,6 +160,7 @@
 		610CA0C561C5C9C0F991AA78 /* SettingRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DE378E0D33F3FF1E1368B7E /* SettingRow.swift */; };
 		615A3935B7F734D15C9634B7 /* MobileTabGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49034B6881539C2265F47BA9 /* MobileTabGrid.swift */; };
 		617FCE6871E058CAF5532834 /* SiteIconEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 101CF2E483212346CD1771CE /* SiteIconEnvironment.swift */; };
+		621393E8D42A2D98622E1BB2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 29F900E92239CEDAD9E49C62 /* PrivacyInfo.xcprivacy */; };
 		62DE18B65A49AD33A98FDF72 /* PrivacyPasteboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29AA6D131FF5B99423853908 /* PrivacyPasteboard.swift */; };
 		62E33A973652457E49CE9F02 /* DeveloperToolsIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3F6CDD9EEC575C87B6BB024 /* DeveloperToolsIntegrationTests.swift */; };
 		63D57FC20E4FAF4DCCC2E69A /* MobilePageSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6412628DA428ACE79256DEFC /* MobilePageSource.swift */; };
@@ -348,6 +349,7 @@
 		D40FBC6840C83E04C1E6BE70 /* PasswordsCodeSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905B958B739DD7727E92D465 /* PasswordsCodeSetup.swift */; };
 		D42D927E27704B0C116DE7E4 /* OrivVault in Frameworks */ = {isa = PBXBuildFile; productRef = 3B812F5AA35A9968A7758CEB /* OrivVault */; };
 		D48EBFE0C3B5EA6C9D42C6EE /* SidebarPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAFA8D2D76B5827E97C95E69 /* SidebarPresentation.swift */; };
+		D496CCB13098E7C10594B1AD /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 29F900E92239CEDAD9E49C62 /* PrivacyInfo.xcprivacy */; };
 		D4FCCDBE0F0E505E157F87EB /* SinglePageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F5A64F3A4C681DE93064E0D /* SinglePageView.swift */; };
 		D65F271BB7765222453667AD /* ToolbarButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0936AE44C7CC73129D40196 /* ToolbarButton.swift */; };
 		D74183334BE5FF371448ACD5 /* AutoFillViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2F44411BEF0F336D17722E /* AutoFillViews.swift */; };
@@ -562,6 +564,7 @@
 		2916BFF9F5765BBDBBAEEBEA /* TabGestureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabGestureTests.swift; sourceTree = "<group>"; };
 		29AA6D131FF5B99423853908 /* PrivacyPasteboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyPasteboard.swift; sourceTree = "<group>"; };
 		29E274561C1D064003D57163 /* BarButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarButton.swift; sourceTree = "<group>"; };
+		29F900E92239CEDAD9E49C62 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2AC0D7D9F9731320383B05A9 /* SectionHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectionHeader.swift; sourceTree = "<group>"; };
 		2B43BAC72F9229736623F8D6 /* AssistantPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantPanel.swift; sourceTree = "<group>"; };
 		2B580B217F14BCBD3EB221E6 /* BrowserWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWindow.swift; sourceTree = "<group>"; };
@@ -925,6 +928,7 @@
 				5589522BA0EF458A903D7365 /* AutoFillPalette.swift */,
 				DA2F44411BEF0F336D17722E /* AutoFillViews.swift */,
 				F568D4E5D1699E0EB357C8EF /* CredentialProviderViewController.swift */,
+				29F900E92239CEDAD9E49C62 /* PrivacyInfo.xcprivacy */,
 			);
 			path = AutoFill;
 			sourceTree = "<group>";
@@ -1471,6 +1475,7 @@
 			buildConfigurationList = 8C49B301BD1F476C5995B7EB /* Build configuration list for PBXNativeTarget "OrivAutoFillMobile" */;
 			buildPhases = (
 				B9323F4964B8AF31EF20FBDF /* Sources */,
+				ABDCA0B594161DA08189223A /* Resources */,
 				90F9BD229B548A5A1CE32D56 /* Frameworks */,
 			);
 			buildRules = (
@@ -1637,6 +1642,7 @@
 			buildConfigurationList = 4A69082723F757D5933C81CC /* Build configuration list for PBXNativeTarget "OrivAutoFillMac" */;
 			buildPhases = (
 				C443352F9E77E26F9225C121 /* Sources */,
+				6392244D2932D0A4FD9F8F5C /* Resources */,
 				61EE18D50D8A7A15663FAE86 /* Frameworks */,
 			);
 			buildRules = (
@@ -1792,6 +1798,22 @@
 				BDDCB00F0FFC7AC1F9781F9D /* Assets.xcassets in Resources */,
 				B9B79DB0746DA5201E8F6FB8 /* PrivacyInfo.xcprivacy in Resources */,
 				1D93592B01B1DC1D1B222B91 /* THIRD_PARTY_NOTICES.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6392244D2932D0A4FD9F8F5C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				621393E8D42A2D98622E1BB2 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ABDCA0B594161DA08189223A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D496CCB13098E7C10594B1AD /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
