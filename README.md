@@ -6,7 +6,7 @@ A native Mac and iPhone browser built with SwiftUI and Apple's system WebKit. No
 
 The iPhone app (iOS 26 or later) is in a TestFlight beta without a public invitation.
 
-Open source under the [MIT license](LICENSE). See [contributing](CONTRIBUTING.md) and [dependencies and asset provenance](THIRD_PARTY_NOTICES.md).
+Open source under the [MIT license](LICENSE). See [contributing](CONTRIBUTING.md), [reporting a security problem](SECURITY.md) and [dependencies and asset provenance](THIRD_PARTY_NOTICES.md).
 
 ## Maintainer
 
