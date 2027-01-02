@@ -164,7 +164,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/PersonalBrowser.entitlements
         ENABLE_HARDENED_RUNTIME: true
         MARKETING_VERSION: '1.7.9'
-        CURRENT_PROJECT_VERSION: '118'
+        CURRENT_PROJECT_VERSION: '119'
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: local.personalbrowser.qa
@@ -257,7 +257,7 @@ targets:
         # iPhone only for the public beta.
         TARGETED_DEVICE_FAMILY: '1'
         MARKETING_VERSION: '1.7.9'
-        CURRENT_PROJECT_VERSION: '118'
+        CURRENT_PROJECT_VERSION: '119'
         INFOPLIST_KEY_CFBundleDisplayName: Oriv-Dev
       configs:
         BrowserDevelopment:
@@ -431,7 +431,7 @@ targets:
         CODE_SIGN_IDENTITY: Apple Development
         TARGETED_DEVICE_FAMILY: '1'
         MARKETING_VERSION: '1.7.9'
-        CURRENT_PROJECT_VERSION: '118'
+        CURRENT_PROJECT_VERSION: '119'
         SKIP_INSTALL: true
       configs:
         ContinuityDevelopment:
@@ -486,7 +486,7 @@ targets:
         PRODUCT_NAME: OrivAutoFill
         ENABLE_HARDENED_RUNTIME: true
         MARKETING_VERSION: '1.7.9'
-        CURRENT_PROJECT_VERSION: '118'
+        CURRENT_PROJECT_VERSION: '119'
         SKIP_INSTALL: true
       configs:
         # Debug builds are ad hoc and unsandboxed, so macOS never offers their extension.

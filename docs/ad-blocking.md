@@ -42,9 +42,11 @@ The maintained network subset excludes top-level document blocking. The MIT-lice
 
 ## YouTube
 
-**Block YouTube Ads** is on by default and can be switched off for the profile or current YouTube hostname. The ad blocker's **Off** mode and the site's general ad-block exception also disable it. Reload after switching it off if YouTube shows an ad-block warning or playback fails. **Skip ads that still start** is a separate, default-off option that clicks YouTube's skip button when it is available.
+On Mac, **Block YouTube Ads** is on by default and can be switched off for the profile or current YouTube hostname. The ad blocker's **Off** mode and the site's general ad-block exception also disable it. Reload after switching it off if YouTube shows an ad-block warning or playback fails. **Skip ads that still start** is a separate, default-off option that clicks YouTube's skip button when it is available.
 
 Oriv's original MIT script runs at document start on the desktop, mobile, Music and privacy-enhanced YouTube hosts, including eligible frames in those tabs. Ordinary websites receive no YouTube script, including pages that embed a YouTube player. The script removes known ad fields from inline data and from JSON/text reads of selected first-party player and feed responses. It also hides known masthead, search, feed and Shorts ad elements. It leaves outbound requests, response streams and media transport intact. New player formats, integrity checks and ad-block enforcement can still cause ads or playback issues. Ads stitched server-side into the video stream cannot be removed. Updates ship with Oriv.
+
+Oriv for iPhone doesn't change YouTube's ads. It installs no YouTube script and shows no YouTube switches.
 
 ## Verification
 

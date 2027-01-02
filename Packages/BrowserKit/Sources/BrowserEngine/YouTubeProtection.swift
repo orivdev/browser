@@ -2,6 +2,13 @@ import Foundation
 import WebKit
 
 @MainActor public enum YouTubeProtection {
+    /// Left out on iPhone, where Apple reviews the app: it can question features that change another
+    /// company's service.
+    #if os(macOS)
+    public static let isAvailable = true
+    #else
+    public static let isAvailable = false
+    #endif
     static let hosts: Set<String> = [
         "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
         "youtube-nocookie.com", "www.youtube-nocookie.com"
@@ -11,7 +18,7 @@ import WebKit
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
     public static func supports(_ url: URL?) -> Bool {
-        AdBlocker.host(for: url).map(hosts.contains) ?? false
+        isAvailable && AdBlocker.host(for: url).map(hosts.contains) ?? false
     }
 
     static func source(disabledHosts: Set<String>, skipAds: Bool) -> String? {

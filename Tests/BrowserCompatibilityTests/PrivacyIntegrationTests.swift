@@ -115,6 +115,16 @@ import UIKit
             blocker.applyPrepared(to: controller, url: url, isPrivate: privateTab)
             return controller.userScripts.first { $0.source.hasPrefix("// Oriv YouTube policy") }
         }
+        #if os(iOS)
+        // iPhone leaves YouTube alone, and Site Privacy doesn't offer the switch there.
+        settings.privacy.setEnabled(true, .youtubeAds)
+        settings.privacy.skipYouTubeAds = true
+        for host in YouTubeProtection.hosts {
+            XCTAssertNil(script(for: URL(string: "https://\(host)")!))
+            XCTAssertFalse(YouTubeProtection.supports(URL(string: "https://\(host)")!))
+        }
+        #else
+        XCTAssertTrue(YouTubeProtection.supports(youtube))
         for host in YouTubeProtection.hosts {
             XCTAssertNotNil(script(for: URL(string: "https://\(host)")!))
         }
@@ -138,6 +148,7 @@ import UIKit
         blocker.setMode(.balanced)
         settings.privacy.setEnabled(false, .youtubeAds)
         XCTAssertNil(script(for: youtube))
+        #endif
     }
 
     func testYouTubeFixturePrunesInlineFetchAndXHR() async throws {
