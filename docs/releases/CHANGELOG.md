@@ -26,7 +26,6 @@ Oriv asks before it opens a link that might work only once, and several ways to 
 **Reading**
 
 - **Read Page Text** keeps paragraphs that it used to leave out on some pages, and says so when a page has no clear main article.
-- **Notes and warnings** inside an article stay in the reading view.
 - **Summaries and translation** tell you when a part of the page couldn't be read or translated.
 
 ## 1.7.8 (2027-01-01)
