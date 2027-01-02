@@ -86,7 +86,7 @@ internet,adblock,tracker,privacy,secure,bookmarks,profiles,sync,passkey,authenti
 | Support URL | `https://oriv.dev/support/` |
 | Marketing URL | `https://oriv.dev/` |
 | Copyright | **You:** `2026` and the name on your developer account |
-| Version | `1.7.8` |
+| Version | `1.7.9` |
 
 ## Screenshots
 
@@ -153,6 +153,9 @@ Settings > Sync. It uses CloudKit in the person's private database and needs a s
 CAMERA
 Used when the person scans a QR code in Oriv Passwords (Library > Passwords > + > Verification Codes), or when a website asks and the person allows it.
 
+LINKS FROM OTHER APPS
+With Oriv as the default browser, a link opens signed out in a new private tab. A link that looks like a sign-in or one-time link first asks where to open. To open links as normal tabs: Settings > Browsing > "Open links from other apps privately".
+
 MICROPHONE AND LOCATION
 Used only when a website asks and the person allows it.
 
@@ -164,7 +167,7 @@ The source code is public: https://github.com/orivdev/browser
 
 ## Before submitting
 
-- [ ] Use 1.7.8 (117) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
+- [ ] Use 1.7.9 (118) or later, which has every fix since 1.0. Builds before 0.30.46 contain a private WebKit name that only Oriv for Mac needs, and `scripts/release-iphone.sh` now refuses such a build.
 - [ ] oriv.dev/support/ no longer says the iPhone app is coming soon.
 - [ ] Under **Version Release**, choose **Manually release this version** to pick the day.
 
